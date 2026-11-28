@@ -16,3 +16,5 @@ supabase/migrations/20261211*.sql text eol=lf
 supabase/rollbacks/20261211_*.sql text eol=lf
 supabase/migrations/20261212*.sql text eol=lf
 supabase/rollbacks/20261212_*.sql text eol=lf
+supabase/migrations/20261214*.sql text eol=lf
+supabase/rollbacks/20261214_*.sql text eol=lf
