@@ -215,8 +215,9 @@ select ok((select count(*) = 1 from public.payment_evidence_candidates where boo
   'retry: no second candidate, review or decision, and the same review is reported');
 select is(current_setting('s76.r01b')::jsonb ->> 'already_processed', 'true', 'retry: the receipt path is idempotent too');
 select case when current_setting('s76.stub') = 'on' then
-  ok((select count(*) = 1 from pg_temp.s76_calls where body ->> 'booking_id' = 'c0de7644-0000-4000-8000-000000000001')
-            and (select count(*) = 1 from pg_temp.s76_calls where body ->> 'booking_id' = 'c0de7644-0000-4000-8000-000000000002'),
+  -- only the guest-messages posts: since 20261214 a confirm also queues guest-facebook-enrich for the same booking
+  ok((select count(*) = 1 from pg_temp.s76_calls where url like '%/functions/v1/guest-messages' and body ->> 'booking_id' = 'c0de7644-0000-4000-8000-000000000001')
+            and (select count(*) = 1 from pg_temp.s76_calls where url like '%/functions/v1/guest-messages' and body ->> 'booking_id' = 'c0de7644-0000-4000-8000-000000000002'),
     'retry: a replay with the same key does not queue guest-messages a second time')
   else skip('pg_net is real here (CI), the call stub is not installed: the queued post cannot be read', 1) end;
 select is(current_setting('s76.r08')::jsonb - 'booking_id' - 'guest_name' - 'checkin' - 'checkout',

@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "release_id": "booking_payments_20261214",
+  "phase": "expand",
+  "source": {
+    "branch": "ph2/booking-payments-sql",
+    "commit": "00271aab586211454a5a27304fe2372a3f950885"
+  },
+  "migrations": [
+    "20261214000000_booking_payments.sql"
+  ],
+  "migration_sha256": {
+    "20261214000000_booking_payments.sql": "8b9f6f49e837a9ee1d73b97377bc828a34abc06726fd2b28901d36ac5bed1c20"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261128T174611Z",
+    "verified_at": "2026-11-28T17:50:42Z",
+    "production_rule": "Adds public.booking_payments (RLS, owner/admin read, writes only through definer functions), guest_profile_details.home_city, twelve functions and two AFTER UPDATE triggers on booking_inquiries (confirm). No existing function body, grant or column is changed. Data written at apply time: one payment row per confirmed direct booking with a positive deposit_amount (read 2026-11-29: 2 bookings, neither with an approved review, so each takes deposit_amount). No transactions row is written.",
+    "notes": "restore_point and verified_at name the rehearsal copy: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). From apply time a confirm also queues a call to guest-facebook-enrich; until that function is deployed the call finds nothing and changes nothing. After lane B is deployed, POST {booking_id} to it once for each already confirmed booking with a chat thread (plan G-P4, PSID and Facebook name back-fill); this migration does not do that part. The two back-filled bookings are old-rule rows, left as they are for the owner to decide after the apply: 92f94d0e (July stay, row 1 is the 50% reservation fee of the old rule) and bd296460 (row 1 is the full amount, no receipt on file). Peso amounts are kept out of this public repository; they are in the lane notes."
+  },
+  "forward_verification": [
+    {
+      "name": "table_has_rls_and_one_read_policy",
+      "query": "select (select relrowsecurity from pg_class where oid = 'public.booking_payments'::regclass) and (select count(*) = 1 and bool_and(polcmd = 'r') from pg_policy where polrelid = 'public.booking_payments'::regclass)",
+      "expect": true
+    },
+    {
+      "name": "table_is_read_only_for_clients",
+      "query": "select not has_table_privilege('anon', 'public.booking_payments', 'select, insert, update, delete, truncate') and has_table_privilege('authenticated', 'public.booking_payments', 'select') and not has_table_privilege('authenticated', 'public.booking_payments', 'insert, update, delete, truncate') and has_table_privilege('service_role', 'public.booking_payments', 'select') and not has_table_privilege('service_role', 'public.booking_payments', 'insert, update, delete, truncate')",
+      "expect": true
+    },
+    {
+      "name": "each_function_has_only_its_caller",
+      "query": "select not has_function_privilege('anon', 'public.booking_payment_add_v1(uuid, text, numeric, text, text, date, text)', 'execute') and has_function_privilege('authenticated', 'public.booking_payment_add_v1(uuid, text, numeric, text, text, date, text)', 'execute') and not has_function_privilege('service_role', 'public.booking_payment_add_v1(uuid, text, numeric, text, text, date, text)', 'execute') and not has_function_privilege('anon', 'public.booking_payment_void_v1(uuid, text)', 'execute') and has_function_privilege('authenticated', 'public.booking_payment_void_v1(uuid, text)', 'execute') and not has_function_privilege('service_role', 'public.booking_payment_void_v1(uuid, text)', 'execute') and not has_function_privilege('anon', 'public.booking_payment_first_v1(uuid)', 'execute') and not has_function_privilege('authenticated', 'public.booking_payment_first_v1(uuid)', 'execute') and has_function_privilege('service_role', 'public.booking_payment_first_v1(uuid)', 'execute') and not has_function_privilege('anon', 'public.booking_payment_proof_set_v1(uuid, text, text, uuid)', 'execute') and not has_function_privilege('authenticated', 'public.booking_payment_proof_set_v1(uuid, text, text, uuid)', 'execute') and has_function_privilege('service_role', 'public.booking_payment_proof_set_v1(uuid, text, text, uuid)', 'execute') and not has_function_privilege('anon', 'public.receipt_prior_use_v1(uuid, text, text, uuid)', 'execute') and not has_function_privilege('authenticated', 'public.receipt_prior_use_v1(uuid, text, text, uuid)', 'execute') and has_function_privilege('service_role', 'public.receipt_prior_use_v1(uuid, text, text, uuid)', 'execute') and not has_function_privilege('anon', 'public.guest_facebook_target_v1(uuid)', 'execute') and not has_function_privilege('authenticated', 'public.guest_facebook_target_v1(uuid)', 'execute') and has_function_privilege('service_role', 'public.guest_facebook_target_v1(uuid)', 'execute') and not has_function_privilege('anon', 'public.guest_facebook_enrich_v1(uuid, jsonb)', 'execute') and not has_function_privilege('authenticated', 'public.guest_facebook_enrich_v1(uuid, jsonb)', 'execute') and has_function_privilege('service_role', 'public.guest_facebook_enrich_v1(uuid, jsonb)', 'execute') and not has_function_privilege('anon', 'public._booking_payment_totals_v1(uuid, boolean)', 'execute') and not has_function_privilege('authenticated', 'public._booking_payment_totals_v1(uuid, boolean)', 'execute') and not has_function_privilege('service_role', 'public._booking_payment_totals_v1(uuid, boolean)', 'execute') and not has_function_privilege('anon', 'public._payment_evidence_withdrawn_v1(uuid, text)', 'execute') and not has_function_privilege('authenticated', 'public._payment_evidence_withdrawn_v1(uuid, text)', 'execute') and not has_function_privilege('service_role', 'public._payment_evidence_withdrawn_v1(uuid, text)', 'execute') and not has_function_privilege('anon', 'public._booking_payments_backfill_v1()', 'execute') and not has_function_privilege('authenticated', 'public._booking_payments_backfill_v1()', 'execute') and not has_function_privilege('service_role', 'public._booking_payments_backfill_v1()', 'execute') and not has_function_privilege('anon', 'public.fn_booking_confirmed_payment_first()', 'execute') and not has_function_privilege('authenticated', 'public.fn_booking_confirmed_payment_first()', 'execute') and not has_function_privilege('service_role', 'public.fn_booking_confirmed_payment_first()', 'execute') and not has_function_privilege('anon', 'public.fn_booking_confirmed_facebook_enrich()', 'execute') and not has_function_privilege('authenticated', 'public.fn_booking_confirmed_facebook_enrich()', 'execute') and not has_function_privilege('service_role', 'public.fn_booking_confirmed_facebook_enrich()', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "functions_are_definer_with_empty_path_and_one_owner",
+      "query": "select count(*) = 12 and bool_and(prosecdef and proconfig = array['search_path=\"\"']) and count(distinct proowner) = 1 from pg_proc where oid in ('public.booking_payment_add_v1(uuid, text, numeric, text, text, date, text)'::regprocedure, 'public.booking_payment_void_v1(uuid, text)'::regprocedure, 'public.booking_payment_first_v1(uuid)'::regprocedure, 'public.booking_payment_proof_set_v1(uuid, text, text, uuid)'::regprocedure, 'public.receipt_prior_use_v1(uuid, text, text, uuid)'::regprocedure, 'public.guest_facebook_target_v1(uuid)'::regprocedure, 'public.guest_facebook_enrich_v1(uuid, jsonb)'::regprocedure, 'public._booking_payment_totals_v1(uuid, boolean)'::regprocedure, 'public._payment_evidence_withdrawn_v1(uuid, text)'::regprocedure, 'public._booking_payments_backfill_v1()'::regprocedure, 'public.fn_booking_confirmed_payment_first()'::regprocedure, 'public.fn_booking_confirmed_facebook_enrich()'::regprocedure)",
+      "expect": true
+    },
+    {
+      "name": "policy_helper_runs_for_signed_in_staff",
+      "query": "select has_function_privilege('authenticated', 'public.current_staff_authorized(text, uuid)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "confirm_triggers_enabled",
+      "query": "select count(*) = 2 from pg_trigger where tgrelid = 'public.booking_inquiries'::regclass and tgname in ('booking_confirmed_payment_first', 'booking_confirmed_facebook_enrich') and tgenabled = 'O'",
+      "expect": true
+    },
+    {
+      "name": "home_city_added",
+      "query": "select count(*) = 1 from information_schema.columns where table_schema = 'public' and table_name = 'guest_profile_details' and column_name = 'home_city' and is_nullable = 'YES'",
+      "expect": true
+    },
+    {
+      "name": "every_confirmed_paid_booking_has_a_first_payment",
+      "query": "select not exists (select 1 from public.booking_inquiries b where b.source = 'direct' and b.status = 'confirmed' and round(b.deposit_amount, 2) > 0 and (b.total_amount is null or round(b.total_amount, 2) > 0) and not exists (select 1 from public.booking_payments p where p.booking_id = b.id))",
+      "expect": true
+    },
+    {
+      "name": "backfilled_amounts_follow_the_evidence_rule",
+      "query": "select not exists (select 1 from public.booking_payments p join public.booking_inquiries b on b.id = p.booking_id left join public.payment_evidence_candidates e on e.id = p.evidence_candidate_id and e.normalized_amount is not null and coalesce(e.normalized_currency, 'PHP') = 'PHP' and (e.source_type = 'receipt_ocr' or (e.source_type = 'manual_evidence' and e.advisory_labels && array['paid_outside', 'reattest'])) cross join lateral (select coalesce(e.normalized_amount, round(b.deposit_amount, 2)) as paid) x where p.idempotency_key = 'first:' || b.id::text and (p.kind <> 'stay' or p.proof_path is not null or p.voided_at is not null or p.amount is distinct from least(x.paid, coalesce(round(b.total_amount, 2), x.paid))))",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. It drops the triggers and functions; booking_payments and home_city are dropped only while they hold nothing this migration did not write, otherwise they are kept with a NOTICE.",
+    "steps": [
+      {
+        "name": "take_the_callers_down_first",
+        "action": "Staff payments block, staff-payment-proof and guest-facebook-enrich stop calling"
+      },
+      {
+        "name": "remove_functions_and_triggers",
+        "action": "apply supabase/rollbacks/20261214_booking_payments.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_callers_ship_after",
+      "required_state": "Apply before deploying staff-payment-proof, guest-facebook-enrich and the Staff payments block."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-11-29 on throwaway copies of production backup 20261128T174611Z (alfred), no pre-SQL; every run below used commit 00271aa. Forward: 1/1 migration, checks 9/9, pgTAP booking_payments 95/95, 148 tables before and 149 after, 0 leftovers. Rollback: with only first-payment rows it removes every object and the migration applies again (9/9, 95/95); with a later payment and a home_city value the table, rows and column are kept and it applies again (9/9). The new test 95 fails against the migration of 986d547 (94/95). 21 older suites at 00271aa: 2 pass and 19 fail both with this migration and in a no-op control run at the same commit; the per-suite results and the 58 not-ok lines are identical (failures taken to come from the --no-acl copy and suite age; not each proven). npm run test:recovery 66/66 (0 function reference gaps, 0 unguarded production seeds, md5 failing 0) and test:release-safety 19/19 at 00271aa. Not applied to production."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "public.booking_payments already exists before the apply, unless an earlier rollback of this release recorded the NOTICE booking_payments KEPT (a re-apply over the kept table is allowed)",
+    "the pgTAP suite booking_payments has not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed"
+  ],
+  "risks": [
+    "On the pure receipt path the amount the host typed at confirm is kept only in the review reason text, so payment row 1 follows the receipt as read (capped at the total).",
+    "Writing payment row 1 does not change deposit_amount: where the evidence amount differs from it, deposit_amount moves to the sum of payments only at the first later add or remove.",
+    "A later payment removed because it was entered on the wrong booking stops blocking its reference in the payment functions (row 1 evidence never does); the older confirm path (_confirm_direct_booking_core) still refuses that reference because it reads every evidence record.",
+    "A failure writing payment row 1 at confirm time only raises a warning; booking_payment_add_v1 and booking_payment_first_v1 write it before the first later use."
+  ]
+}
