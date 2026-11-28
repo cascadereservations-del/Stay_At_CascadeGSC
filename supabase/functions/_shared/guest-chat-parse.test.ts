@@ -54,6 +54,17 @@ Deno.test('parseCity: cities the guest named', () => {
   assertEquals(parseCity('based in cebu for work'), 'Cebu');
 });
 
+Deno.test('parseCity: barangay names that are also municipalities (R-1)', () => {
+assertEquals(parseCity("I'm from Bagumbayan, Quezon City"), 'Quezon City');
+assertEquals(parseCity("I'm from San Jose"), null);
+assertEquals(parseCity("I'm from Santo Nino"), null);
+assertEquals(parseCity("I'm from Esperanza"), null);
+assertEquals(parseCity("I'm from San Jose City"), 'San Jose City');
+assertEquals(parseCity("I'm from San Jose, Occidental Mindoro"), 'San Jose, Occidental Mindoro');
+assertEquals(parseCity("I'm from Davao City"), 'Davao City');
+assertEquals(parseCity('taga Koronadal ko'), 'Koronadal');
+});
+
 Deno.test('parseCity: only known places; village, condo and estate names are never a city', () => {
   assertEquals(parseCity('I live in Camella Homes Lagao'), null);
   assertEquals(parseCity("I'm from Mabuhay Heights"), null);

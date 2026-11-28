@@ -15,7 +15,7 @@ export function parseEmail(text: string): string | null {
   return m ? m[0].toLowerCase() : null;
 }
 
-import { isKnownPlace } from './ph-places.ts';
+import { isAmbiguousPlace, isKnownPlace, isProvince } from './ph-places.ts';
 
 // ---- birthday ---------------------------------------------------------------------------------------------------------------------------------------
 
@@ -115,6 +115,22 @@ export function parseCity(text: string): string | null {
     const head = comma ? words.slice(0, comma) : words, tail = comma ? words.slice(comma) : [];
     let k = head.length;
     while (k > 0 && !isKnownPlace(head.slice(0, k).join(' '))) k--;
+    if (!k && comma) {
+      // The head is no known place (a barangay, or an ambiguous barangay/municipality name): a known city or province after the comma is kept
+      // alone ("Bagumbayan, Quezon City" gives "Quezon City"); an ambiguous head stays only when a province follows ("San Jose, Occidental Mindoro").
+      let tp = tail.length;
+      while (tp > 0 && !isKnownPlace(tail.slice(0, tp).join(' '))) tp--;
+      if (!tp) continue;
+      const tailOut = tail.slice(0, tp).map(titleCase).join(' ');
+      const keepHead = isAmbiguousPlace(head.join(' ')) && isProvince(tail.slice(0, tp).join(' ')) && !/^city$/i.test(tail[tp - 1]); // "Quezon City" is the city, not the Quezon province
+      const o = keepHead ? `${head.map(titleCase).join(' ')}, ${tailOut}` : tailOut;
+      if (o.length >= 2 && o.length <= 60 && !/\d/.test(o)) return o;
+      continue;
+    }
+    if (!k && isAmbiguousPlace(head.join(' ')) && /^city$/i.test(words[words.length - 1] ?? '')) {
+      const o = words.map(titleCase).join(' '); // "San Jose City": the city is named outright
+      if (o.length <= 60 && !/\d/.test(o)) return o;
+    }
     if (!k) continue;
     let pv = k === head.length ? tail.length : 0;
     while (pv > 0 && !isKnownPlace(tail.slice(0, pv).join(' '))) pv--;

@@ -104,7 +104,9 @@ function realDeps(): Deps | null {
     // types, so the marker is one byte declared image/png; it is never listed or served.
     async claimFinance(bookingId, uploadKey) {
       const { error } = await db.storage.from(BUCKET).upload(`staff/${bookingId}/${uploadKey}.finance`, new Uint8Array([0]), { contentType: 'image/png', upsert: false });
-      return !error;
+      if (!error) return 'claimed';
+      const m = `${(error as { statusCode?: string | number }).statusCode ?? ''} ${(error as { message?: string }).message ?? ''}`.toLowerCase();
+      return /409|already exists|duplicate/.test(m) ? 'held' : 'error'; // only a duplicate is "held"; any other failure is 'error'
     },
     async releaseFinance(bookingId, uploadKey) { await db.storage.from(BUCKET).remove([`staff/${bookingId}/${uploadKey}.finance`]); },
     async notifyFinance(n) {

@@ -59,7 +59,8 @@ export type Deps = {
   chatImage(psid: string, imageId: string): Promise<{ bytes: Uint8Array; mime: string } | null>;
   recentCalls(): Promise<number>;
   /** true = this upload key had no Finance line yet and now holds the claim; false = already claimed (never a second line). */
-  claimFinance(bookingId: string, uploadKey: string): Promise<boolean>;
+  /** 'claimed' = first for this key; 'held' = a marker already exists (duplicate); 'error' = storage failed, so nothing is known */
+  claimFinance(bookingId: string, uploadKey: string): Promise<'claimed' | 'held' | 'error'>;
   /** gives the claim back when the send itself failed, so a retry with the same key can send it */
   releaseFinance(bookingId: string, uploadKey: string): Promise<void>;
   notifyFinance(n: FinanceNote): Promise<void>;
@@ -206,12 +207,19 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
   const prior = await deps.priorUse(booking.property_id, hash, read?.reference ?? null, bookingId).catch(() => [] as PriorUse[]);
   const differs = !!read && read.amount != null && Math.abs(read.amount - pay.amount) > AMOUNT_TOLERANCE;
   const flagged = differs || prior.length > 0;
-  if (flagged && await deps.claimFinance(bookingId, uploadKey).catch(() => false)) {
-    let sent = true;
-    await deps.notifyFinance({ bookingId, key: uploadKey, kind: pay.kind, paid: pay.amount, readAmount: read?.amount ?? null, priorCount: prior.length }).catch(() => { sent = false; });
-    if (!sent) await deps.releaseFinance(bookingId, uploadKey).catch(() => {});
+  let finance: 'sent' | 'held' | 'failed' | 'error' | 'none' = 'none';
+  if (flagged) {
+    // A storage error is not "already claimed": the line is sent anyway (a rare duplicate beats a lost line).
+    const claim = await deps.claimFinance(bookingId, uploadKey).catch(() => 'error' as const);
+    if (claim === 'held') finance = 'held';
+    else {
+      let sent = true;
+      await deps.notifyFinance({ bookingId, key: uploadKey, kind: pay.kind, paid: pay.amount, readAmount: read?.amount ?? null, priorCount: prior.length }).catch(() => { sent = false; });
+      if (!sent) { if (claim === 'claimed') await deps.releaseFinance(bookingId, uploadKey).catch(() => {}); finance = 'failed'; }
+      else finance = claim === 'error' ? 'error' : 'sent';
+    }
   }
-  deps.log(JSON.stringify({ event: 'staff_payment_proof', mode, outcome: 'attached', booking_id: bookingId, payment_id: pay.id, bytes: img.bytes.byteLength, ext: v.extension, already: !!set.already_processed, read: !!read, prior: prior.length, flagged, retry: !first }));
+  deps.log(JSON.stringify({ event: 'staff_payment_proof', mode, outcome: 'attached', booking_id: bookingId, payment_id: pay.id, bytes: img.bytes.byteLength, ext: v.extension, already: !!set.already_processed, read: !!read, prior: prior.length, flagged, finance, retry: !first }));
   return json({
     ok: true, outcome: 'attached', already_processed: !!set.already_processed, payment_id: pay.id, booking_id: bookingId,
     read: readOut(read), note: noteCode(note), prior_use: priorOut(prior), flagged,

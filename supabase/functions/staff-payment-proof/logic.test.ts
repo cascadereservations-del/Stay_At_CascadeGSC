@@ -35,7 +35,7 @@ function setup(over: Partial<Deps> = {}, pay: Partial<PaymentRow> = {}) {
     chatImages: () => Promise.resolve({ ok: true, images: [{ id: 'm_1.0', at: '2026-11-29T01:00:00+0000' }] }),
     chatImage: (_p, id) => Promise.resolve(id === 'm_1.0' ? { bytes: JPEG, mime: 'image/jpeg' } : null),
     recentCalls: () => Promise.resolve(0),
-    claimFinance: (b, k) => { const id = `${b}:${k}`; if (st.claims.has(id)) return Promise.resolve(false); st.claims.add(id); return Promise.resolve(true); },
+    claimFinance: (b, k) => { const id = `${b}:${k}`; if (st.claims.has(id)) return Promise.resolve('held' as const); st.claims.add(id); return Promise.resolve('claimed' as const); },
     releaseFinance: (b, k) => { st.claims.delete(`${b}:${k}`); return Promise.resolve(); },
     notifyFinance: (n) => { st.notes.push(n); return Promise.resolve(); },
     log: (l) => st.logs.push(l),
@@ -46,7 +46,7 @@ function setup(over: Partial<Deps> = {}, pay: Partial<PaymentRow> = {}) {
 function req(h: Record<string, string>, body: Uint8Array | null = JPEG, method = 'POST') {
   const headers: Record<string, string> = { authorization: 'Bearer jwt-token', 'x-receipt-filename': 'proof.jpg', ...h };
   if (body && method === 'POST') { headers['content-type'] ??= 'image/jpeg'; headers['content-length'] = String(body.byteLength); }
-  return new Request('http://x/staff-payment-proof', { method, headers, body: method === 'POST' && body ? body : undefined });
+  return new Request('http://x/staff-payment-proof', { method, headers, body: method === 'POST' && body ? new Blob([body as BlobPart]) : undefined });
 }
 const store = (h: Record<string, string> = {}) => req({ 'x-mode': 'store', 'x-booking-id': BID, 'x-upload-key': KEY, 'content-type': 'image/jpeg', ...h });
 const body = async (r: Response) => await r.json();
@@ -256,6 +256,19 @@ Deno.test('store retry after a lost answer: OCR and Finance line still run, once
   lost.d.notifyFinance = () => Promise.reject(new Error('tg'));
   await handleProof(store(), lost.d);
   assertEquals(lost.st.claims.size, 0); // a failed send gives the claim back, so the next retry can send
+});
+
+Deno.test('claimFinance storage error is not "held": the Finance line is still sent and logged as a code (R-2)', async () => {
+  const hash = await sha256Hex(JPEG);
+  const mk = (claim: 'error' | 'held') => setup({ ocr: () => Promise.resolve({ read: { ...READ, amount: 1 }, note: null }), claimFinance: () => Promise.resolve(claim) }, { proof_path: `staff/${BID}/${KEY}.jpg`, content_hash: hash });
+  const e = mk('error');
+  const j = await body(await handleProof(store(), e.d));
+  assertEquals([j.ok, j.flagged, e.st.notes.length], [true, true, 1]);
+  assert(e.st.logs.some((l) => l.includes('"finance":"error"')));
+  const h = mk('held');
+  await handleProof(store(), h.d);
+  assertEquals(h.st.notes.length, 0);
+  assert(h.st.logs.some((l) => l.includes('"finance":"held"')));
 });
 
 Deno.test('chat picks use the booking own thread: x-psid that differs is 409 psid_mismatch', async () => {
