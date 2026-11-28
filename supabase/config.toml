@@ -397,6 +397,12 @@ verify_jwt = true
 [functions.staff-reply-context]
 verify_jwt = true
 
+[functions.staff-payment-proof]
+verify_jwt = true
+
+[functions.guest-facebook-enrich]
+verify_jwt = false
+
 [functions.guest-reply-draft]
 verify_jwt = true
 
