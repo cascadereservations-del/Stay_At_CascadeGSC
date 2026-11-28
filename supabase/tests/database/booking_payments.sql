@@ -5,7 +5,7 @@
 --   bookings  A, B: recorded through record_offline_booking_v1 (the real confirm path, so the triggers fire)
 --             C, D: confirmed rows with no payment row (older bookings)   E: pending   F: recorded, for the Facebook details
 begin;
-select plan(94);
+select plan(95);
 
 -- pg_net and Vault stand-ins where the database has neither (rehearsal copy); the enqueue checks are skipped where it has the real ones.
 create temp table bp_env(stubbed boolean not null);
@@ -519,6 +519,17 @@ create temp table bp_n as select count(*)::int as n, coalesce(sum(amount), 0) as
 select public._booking_payments_backfill_v1();
 select is((select count(*)::int || '|' || coalesce(sum(amount), 0)::text from public.booking_payments), (select n::text || '|' || total::text from bp_n),
   'running the back-fill again adds nothing and revives nothing');
+
+-- 16. an unreviewed proof record that row 1 also rests on ----------------------------------------------------------------------------------------------
+create temp table bp_i as select public.record_payment_evidence_candidate('ab1f1200-0000-4000-8000-000000000012', 'receipt_ocr', 'receipt:bp-synthetic-i-0001',
+  repeat('5', 64), 'bp-synthetic-receipt-i-0001', 'ocr-v1', now(), 4000, 'PHP', 'SYNFIRSTI001') as e;
+select pg_temp.proof(pg_temp.first('ab1f1200-0000-4000-8000-000000000012'), 'staff/ab1f1200-0000-4000-8000-000000000012/55555555-aaaa.jpg', repeat('5', 64), (select e from bp_i));
+insert into bp_r values ('icash', pg_temp.add('ab1f1200-0000-4000-8000-000000000012', 10, null, 'bp-pay-I-00000001', p_method => 'cash', p_kind => 'security_deposit'));
+select pg_temp.proof(pg_temp.pid('bp-pay-I-00000001'), 'staff/ab1f1200-0000-4000-8000-000000000012/44444444-bbbb.jpg', repeat('4', 64), (select e from bp_i));
+select pg_temp.void(pg_temp.pid('bp-pay-I-00000001'), 'synthetic: wrong booking');
+select is(concat_ws(',', (select r ->> 'outcome' from bp_r where k = 'icash'),
+            (select public._payment_evidence_withdrawn_v1(e, 'receipt:bp-synthetic-i-0001')::text from bp_i)),
+  'recorded,false', 'a proof record row 1 rests on is never withdrawn by a later payment that shared it');
 
 select * from finish();
 rollback;

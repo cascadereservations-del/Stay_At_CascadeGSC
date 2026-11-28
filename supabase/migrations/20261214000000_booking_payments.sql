@@ -147,7 +147,9 @@ returns boolean language sql stable security definer set search_path = '' as $$
                              and not exists (select 1 from public.payment_finance_reviews r
                                                join public.payment_evidence_comparisons c on c.id = r.comparison_id
                                               where r.booking_id = p.booking_id and r.outcome = 'approved'
-                                                and p_candidate_id = any (c.evidence_candidate_ids)))));
+                                                and p_candidate_id = any (c.evidence_candidate_ids))
+                             and not exists (select 1 from public.booking_payments f
+                                              where f.idempotency_key like 'first:%' and f.evidence_candidate_id = p_candidate_id))));
 $$;
 revoke all on function public._payment_evidence_withdrawn_v1(uuid, text) from public, anon, authenticated, service_role;
 
