@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "ph2/booking-payments-sql",
-    "commit": "754c833e4d66e848574270b1424885f5baa50127"
+    "commit": "8215139b54e20787f4c85e0813a29404aad7112f"
   },
   "migrations": [
     "20261214000000_booking_payments.sql"
   ],
   "migration_sha256": {
-    "20261214000000_booking_payments.sql": "6ef4bc45d4bfdd4fae2fcc54a28b07b3f9ccfd0651668bb71e78105f8fd77a3d"
+    "20261214000000_booking_payments.sql": "5457330c6eb11f669055ca5a3c3cf85a7f6be5b9f2ad4ef1f99ec1ba2c9b7d2f"
   },
   "backup": {
     "required": true,
@@ -92,7 +92,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": true,
-    "evidence": "Rehearsed 2026-11-29 (audit round 1) on throwaway copies of production backup 20261128T174611Z (alfred), no pre-SQL. Forward: 1/1 migration, checks 9/9, pgTAP booking_payments 92/92, 148 tables before and 149 after, 0 leftovers. Rollback: with only first-payment rows it removes every object and the migration applies again (9/9, 92/92); with a later payment and a home_city value the table, rows and column are kept and it applies again (9/9). 21 older suites run with this migration: the not-ok lines are the same 58 as in the earlier no-op control runs (they come from the --no-acl copy and its age). Not applied to production."
+    "evidence": "Rehearsed 2026-11-29 (audit round 1 and lane B item B-7) on throwaway copies of production backup 20261128T174611Z (alfred), no pre-SQL. Forward: 1/1 migration, checks 9/9, pgTAP booking_payments 94/94, 148 tables before and 149 after, 0 leftovers. Rollback: with only first-payment rows it removes every object and the migration applies again (9/9, 94/94); with a later payment and a home_city value the table, rows and column are kept and it applies again (9/9). 21 older suites, last run before B-7 (it only widens the city word list): the not-ok lines are the same 58 as in the earlier no-op control runs (they come from the --no-acl copy and its age). Not applied to production."
   },
   "approvals": {
     "production_required": true,
