@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "release_id": "record_offline_booking_20261211",
+  "phase": "expand",
+  "source": {
+    "branch": "rb/record-offline-sql",
+    "commit": "a79c54053566d7ce70cf5c51fc9f95040804bf71"
+  },
+  "migrations": [
+    "20261211000000_record_offline_booking.sql"
+  ],
+  "migration_sha256": {
+    "20261211000000_record_offline_booking.sql": "3dfc1dbc3198cd050dfabeec30635e3b2b27e7236fb8c4ef2da788b0f0e8006d"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261128T160149Z",
+    "verified_at": "2026-11-28T16:08:08.141Z",
+    "production_rule": "Record a booking made outside the site (phase 1). 20261211000000 adds booking_inquiries.channel (text, not null, default site, check: site, messenger, facebook, walk_in, phone, other), the function record_offline_booking_v1 (signed-in owners and admins only, 17 arguments, returns jsonb) and ONE added predicate in decide_direct_booking_without_finance_review(uuid,text,text): an Airbnb blocked row labelled direct no longer conflicts when the transaction setting cascade.offline_booking_id (read as empty when unset) equals the booking id and the block note names the booking reference. Without that setting (every site confirm) the engine behaves as before. The migration stops (55000) unless the engine body is the one it was cut from (md5 8f9384913791779afd0cd38ed5152220, carriage returns removed) and re-hashes the patched body (7b6bc2ccdf2fefddc0e21c36d7a7590c). Nothing is granted to anon or service_role. The function relabels overlapping Airbnb blocks to direct (note DIR <ref> confirmed), writes the hold, the booking, the income row (pending_review, full total at check-in) and the optional Messenger thread link, then confirms through the one-tap core; any refusal rolls the whole sub-block back.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it); the rollback carries its own; it keeps the channel column with a NOTICE once a booking carries a channel other than site. Before apply, read the live engine md5 (read-only) and compare it with 8f9384913791779afd0cd38ed5152220. Apply the SQL before the Staff release that calls the function."
+  },
+  "forward_verification": [
+    {
+      "name": "channel_column_and_check",
+      "query": "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'booking_inquiries' and column_name = 'channel' and is_nullable = 'NO' and column_default like '%site%') and exists (select 1 from pg_constraint where conrelid = 'public.booking_inquiries'::regclass and conname = 'booking_inquiries_channel_check')",
+      "expect": true
+    },
+    {
+      "name": "engine_has_the_patched_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '7b6bc2ccdf2fefddc0e21c36d7a7590c' from pg_proc where oid = 'public.decide_direct_booking_without_finance_review(uuid,text,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "function_for_signed_in_users_only",
+      "query": "select has_function_privilege('authenticated', 'public.record_offline_booking_v1(uuid,date,date,text,text,text,text,integer,numeric,numeric,text,text,text,text,boolean,text[],text)', 'execute') and not has_function_privilege('anon', 'public.record_offline_booking_v1(uuid,date,date,text,text,text,text,integer,numeric,numeric,text,text,text,text,boolean,text[],text)', 'execute') and not has_function_privilege('service_role', 'public.record_offline_booking_v1(uuid,date,date,text,text,text,text,integer,numeric,numeric,text,text,text,text,boolean,text[],text)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "engine_reachable_by_nobody",
+      "query": "select not has_function_privilege('anon', 'public.decide_direct_booking_without_finance_review(uuid,text,text)', 'execute') and not has_function_privilege('authenticated', 'public.decide_direct_booking_without_finance_review(uuid,text,text)', 'execute') and not has_function_privilege('service_role', 'public.decide_direct_booking_without_finance_review(uuid,text,text)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "every_existing_booking_is_channel_site",
+      "query": "select not exists (select 1 from public.booking_inquiries where channel <> 'site')",
+      "expect": true
+    },
+    {
+      "name": "no_offline_setting_left_behind",
+      "query": "select coalesce(current_setting('cascade.offline_booking_id', true), '') = ''",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "always for the engine and the function; the channel column and its check are kept (NOTICE) once a booking carries a channel other than site, so no channel is lost",
+    "steps": [
+      {
+        "name": "restore_engine_and_drop_additions",
+        "action": "apply supabase/rollbacks/20261211_record_offline_booking.sql with run-sql-on-host.sh (takes the one predicate out of the engine, md5 back to 8f9384913791779afd0cd38ed5152220, drops record_offline_booking_v1, and the channel check and column when every booking is site, else keeps them with a NOTICE). Bookings already recorded stay as confirmed direct bookings; the Airbnb blocks relabelled direct stay so (calendar-sync resets them after a cancel)."
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "staff_app_release_follows_the_sql",
+      "required_state": "Apply this SQL first; the Staff release that calls record_offline_booking_v1 goes second. Nothing calls the function until then, and existing readers ignore the new channel column."
+    }
+  ],
+  "compatibility": {
+    "mode": "widening",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-11-28 on host alfred (migration-rehearsal-on-host.sh) against backup 20261126T124215Z with 20261210000000 replayed first: both migrations applied, forward verification 6/6, pgTAP record_offline_booking 61/61, record-then-cancel scenario 10/10 (record over an unexplained Airbnb block, cancel with record_booking_lifecycle_action: booking and calendar row cancelled, income row untouched, block keeps direct/auto), rollback with every booking site 5/5 (engine md5 back to 8f9384913791779afd0cd38ed5152220, function, column and check dropped), re-apply plus rollback with one non-site booking 6/6 (column and channel kept). inquiry_one_tap, staff_decide_direct_booking, telegram_inquiry_decisions and verifier_direct_uid fail only their grant checks (7 total), identically in a control run with 20261210000000 alone: the backup is taken --no-acl, so pre-existing functions keep the default PUBLIC execute in the copy. Not applied to production."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000 (the live engine is not the body it was cut from)",
+    "the pgTAP suites record_offline_booking, staff_decide_direct_booking, telegram_inquiry_decisions, inquiry_one_tap and verifier_direct_uid have not passed on this commit",
+    "the Opus 5.5 review of this SQL lane has not passed"
+  ],
+  "risks": [
+    "The engine is patched in place (one predicate). It is inert unless a booking carries an Airbnb block labelled direct whose note names its reference AND the transaction setting names the booking; only record_offline_booking_v1 sets it, and it resets it right after the core call.",
+    "record_offline_booking_v1 writes the income row with payment_method null (the contract names none); the ledger shows it as pending_review.",
+    "The rollback was rehearsed both ways (all site: column dropped; one non-site: column kept with a NOTICE). Running it twice fails at the engine step (55000) by design.",
+    "An overlapping manual calendar row (confirmed or blocked, not a brownout hold) answers conflict / manual_block."
+  ]
+}
