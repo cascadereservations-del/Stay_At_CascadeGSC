@@ -17,6 +17,8 @@ import { sha256Hex, type ReceiptRead } from '../_shared/receipt-ocr.ts';
 export const PROPERTY_ID = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
 export const BUCKET = 'booking-receipts';
 export const MAX_BYTES = 10 * 1024 * 1024;
+export const MAX_CHAT_IMAGES = 12;
+export const MAX_THUMB_CHARS = 82_000; // a 60 KB image is about 80,000 base64 characters
 export const MAX_CALLS_PER_HOUR = 60; // llm_usage has no actor column, so this counts every caller together
 export const AMOUNT_TOLERANCE = 1; // PHP: a read that differs from the payment by more than this goes to Finance (G-P2)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -36,7 +38,7 @@ export type PaymentRow = { id: string; booking_id: string; kind: string; amount:
 export type BookingRow = { id: string; property_id: string; status: string; source: string };
 export type Auth = { ok: true; can: (propertyId: string) => Promise<boolean> } | { ok: false; status: number; error: string };
 export type ProofSet = { ok: boolean; outcome: string; already_processed?: boolean; field?: string; reason?: string };
-export type FinanceNote = { bookingId: string; kind: string; paid: number; readAmount: number | null; priorCount: number };
+export type FinanceNote = { bookingId: string; key: string; kind: string; paid: number; readAmount: number | null; priorCount: number };
 
 export type Deps = {
   authenticate(token: string): Promise<Auth>;
@@ -53,9 +55,13 @@ export type Deps = {
   signedUrl(path: string): Promise<string | null>;
   psidOf(bookingId: string): Promise<string | null>;
   threadExists(psid: string): Promise<boolean>;
-  chatImages(psid: string): Promise<{ ok: boolean; images: Array<{ id: string; at: string }> }>;
+  chatImages(psid: string): Promise<{ ok: boolean; images: Array<{ id: string; at: string; thumb?: string }> }>;
   chatImage(psid: string, imageId: string): Promise<{ bytes: Uint8Array; mime: string } | null>;
   recentCalls(): Promise<number>;
+  /** true = this upload key had no Finance line yet and now holds the claim; false = already claimed (never a second line). */
+  claimFinance(bookingId: string, uploadKey: string): Promise<boolean>;
+  /** gives the claim back when the send itself failed, so a retry with the same key can send it */
+  releaseFinance(bookingId: string, uploadKey: string): Promise<void>;
   notifyFinance(n: FinanceNote): Promise<void>;
   log(line: string): void;
 };
@@ -91,7 +97,7 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
 
   const h = (k: string) => (req.headers.get(k) ?? '').trim();
   const mode = h('x-mode');
-  const bookingId = h('x-booking-id'), paymentId = h('x-payment-id'), uploadKey = h('x-upload-key'), psidHdr = h('x-psid'), chatId = h('x-chat-image-id');
+  const bookingId = h('x-booking-id').toLowerCase(), paymentId = h('x-payment-id').toLowerCase(), uploadKey = h('x-upload-key'), psidHdr = h('x-psid'), chatId = h('x-chat-image-id');
   if (bookingId && !UUID.test(bookingId)) return fail('invalid_booking_id', 400);
   if (paymentId && !UUID.test(paymentId)) return fail('invalid_payment_id', 400);
   if (psidHdr && !PSID.test(psidHdr)) return fail('invalid_psid', 400);
@@ -116,8 +122,12 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
     if (!psid.ok) return fail(psid.error, psid.status);
     const r = await deps.chatImages(psid.psid).catch(() => ({ ok: false, images: [] }));
     if (!r.ok) return fail('chat_unavailable', 502);
-    deps.log(JSON.stringify({ event: 'staff_payment_proof', mode, outcome: 'images', count: r.images.length }));
-    return json({ ok: true, outcome: 'images', images: r.images.slice(0, 20).map((i) => ({ id: i.id, at: i.at })) });
+    const images = r.images.slice(0, MAX_CHAT_IMAGES).map((i) => ({
+      id: i.id, at: i.at,
+      ...(typeof i.thumb === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(i.thumb) && i.thumb.length <= MAX_THUMB_CHARS ? { thumb: i.thumb } : {}),
+    }));
+    deps.log(JSON.stringify({ event: 'staff_payment_proof', mode, outcome: 'images', count: images.length, thumbs: images.filter((i) => 'thumb' in i).length }));
+    return json({ ok: true, outcome: 'images', images });
   }
 
   if (mode !== 'read' && mode !== 'store') return fail('invalid_mode', 400);
@@ -139,7 +149,7 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
     const declared = Number(req.headers.get('content-length') ?? 0);
     if (!Number.isFinite(declared) || declared < 1) return fail('file_required', 400);
     if (declared > MAX_BYTES) return fail('file_too_large', 413);
-    img = { bytes: new Uint8Array(await req.arrayBuffer()), mime: h('content-type'), filename: h('x-receipt-filename') || 'receipt' };
+    img = { bytes: new Uint8Array(await req.arrayBuffer()), mime: h('content-type').split(';')[0].trim().toLowerCase(), filename: h('x-receipt-filename') || 'receipt' };
   }
   const v = validateReceiptUpload({ filename: img.filename, mimeType: img.mime, bytes: img.bytes, contentLength: img.bytes.byteLength, existingReceiptPath: null });
   if (!v.ok) return fail(v.error, v.error === 'file_too_large' ? 413 : v.error === 'unsupported_file_type' ? 415 : 400);
@@ -180,9 +190,11 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
     } else uploadedNow = true;
   }
 
+  // First attach, or a retry of the same key after a lost answer (same path and hash already attached): both read the image and settle the
+  // Finance line, so a lost answer never swallows it. The candidate is idempotent by upload key; the Finance claim is keyed on it too.
   const first = !pay.proof_path;
-  const { read, note } = first ? await deps.ocr(img.bytes, img.mime) : { read: null, note: null };
-  const candidateId = first ? await deps.candidate(bookingId, uploadKey, hash, read).catch(() => null) : null;
+  const { read, note } = await deps.ocr(img.bytes, img.mime);
+  const candidateId = await deps.candidate(bookingId, uploadKey, hash, read).catch(() => null);
   const set = await deps.proofSet(pay.id, path, hash, candidateId).catch(() => null);
   if (!set) return fail('proof_set_failed', 502); // ambiguous: the object stays, a retry with the same key settles it
   if (!set.ok) {
@@ -191,21 +203,30 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
     return fail(set.outcome, status, { ...(set.field ? { field: set.field } : {}), ...(set.reason ? { reason: set.reason } : {}) });
   }
 
-  const prior = first ? await deps.priorUse(booking.property_id, hash, read?.reference ?? null, bookingId).catch(() => [] as PriorUse[]) : [];
+  const prior = await deps.priorUse(booking.property_id, hash, read?.reference ?? null, bookingId).catch(() => [] as PriorUse[]);
   const differs = !!read && read.amount != null && Math.abs(read.amount - pay.amount) > AMOUNT_TOLERANCE;
-  if (first && (differs || prior.length > 0)) {
-    await deps.notifyFinance({ bookingId, kind: pay.kind, paid: pay.amount, readAmount: read?.amount ?? null, priorCount: prior.length }).catch(() => {});
+  const flagged = differs || prior.length > 0;
+  if (flagged && await deps.claimFinance(bookingId, uploadKey).catch(() => false)) {
+    let sent = true;
+    await deps.notifyFinance({ bookingId, key: uploadKey, kind: pay.kind, paid: pay.amount, readAmount: read?.amount ?? null, priorCount: prior.length }).catch(() => { sent = false; });
+    if (!sent) await deps.releaseFinance(bookingId, uploadKey).catch(() => {});
   }
-  deps.log(JSON.stringify({ event: 'staff_payment_proof', mode, outcome: 'attached', booking_id: bookingId, payment_id: pay.id, bytes: img.bytes.byteLength, ext: v.extension, already: !!set.already_processed, read: !!read, prior: prior.length, flagged: differs || prior.length > 0 }));
+  deps.log(JSON.stringify({ event: 'staff_payment_proof', mode, outcome: 'attached', booking_id: bookingId, payment_id: pay.id, bytes: img.bytes.byteLength, ext: v.extension, already: !!set.already_processed, read: !!read, prior: prior.length, flagged, retry: !first }));
   return json({
     ok: true, outcome: 'attached', already_processed: !!set.already_processed, payment_id: pay.id, booking_id: bookingId,
-    read: readOut(read), note: noteCode(note), prior_use: priorOut(prior), flagged: first && (differs || prior.length > 0),
+    read: readOut(read), note: noteCode(note), prior_use: priorOut(prior), flagged,
   });
 }
 
+/** With a booking id the PSID is the booking's own thread (G-F2): a different x-psid is refused, never followed. */
 async function resolvePsid(deps: Deps, bookingId: string, psidHdr: string): Promise<{ ok: true; psid: string } | { ok: false; error: string; status: number }> {
   let psid = psidHdr;
-  if (!psid && bookingId) psid = (await deps.psidOf(bookingId).catch(() => null)) ?? '';
+  if (bookingId) {
+    const own = (await deps.psidOf(bookingId).catch(() => null)) ?? '';
+    if (!own) return { ok: false, error: 'no_thread', status: 404 };
+    if (psidHdr && psidHdr !== own) return { ok: false, error: 'psid_mismatch', status: 409 };
+    psid = own;
+  }
   if (!psid) return { ok: false, error: 'no_thread', status: 404 };
   if (!(await deps.threadExists(psid).catch(() => false))) return { ok: false, error: 'no_thread', status: 404 };
   return { ok: true, psid };

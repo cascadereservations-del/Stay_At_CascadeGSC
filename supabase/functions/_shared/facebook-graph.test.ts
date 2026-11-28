@@ -1,6 +1,6 @@
 // deno test --no-check --no-lock -A supabase/functions/_shared/facebook-graph.test.ts
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { downloadImage, guestImages, imageHostOk, participantName } from './facebook-graph.ts';
+import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { downloadImage, guestImages, imageHostOk, participantName, withThumbs } from './facebook-graph.ts';
 
 const json = (o: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(o), { status }));
 const asF = (fn: unknown) => fn as typeof fetch;
@@ -36,4 +36,24 @@ Deno.test('imageHostOk and downloadImage refuse non-Meta hosts and oversize file
   assertEquals(await downloadImage('https://scontent.fbcdn.net/x', ok), { bytes: new Uint8Array([1, 2, 3]), mime: 'image/jpeg' });
   const big = asF(() => Promise.resolve(new Response(new Uint8Array([1]), { headers: { 'content-length': '99999999' } })));
   assertEquals(await downloadImage('https://scontent.fbcdn.net/x', big), null);
+});
+
+Deno.test('guestImages keeps Meta preview_url only on Meta hosts; withThumbs makes capped data: previews and never returns a URL', async () => {
+  const data = [{ messages: { data: [
+    { id: 'm1', created_time: '2026-11-29T01:00:00+0000', from: { id: '555555' }, attachments: { data: [{ image_data: { url: 'https://scontent.xx.fbcdn.net/a.jpg', preview_url: 'https://scontent.xx.fbcdn.net/p.jpg' } }] } },
+    { id: 'm2', created_time: '2026-11-28T01:00:00+0000', from: { id: '555555' }, attachments: { data: [{ image_data: { url: 'https://scontent.xx.fbcdn.net/b.jpg', preview_url: 'https://evil.example.com/p.jpg' } }] } },
+  ] } }];
+  const imgs = (await guestImages('555555', 'tok', asF(() => json({ data })))).images;
+  assertEquals(imgs.map((i) => i.preview), ['https://scontent.xx.fbcdn.net/p.jpg', undefined]);
+  const calls: Array<[string, unknown]> = [];
+  const f = asF((u: string, o: { redirect?: string }) => { calls.push([u, o.redirect]); return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/jpeg' } })); });
+  const out = await withThumbs(imgs, 12, f);
+  assertEquals(out, [{ id: 'm1.0', at: '2026-11-29T01:00:00+0000', thumb: 'data:image/jpeg;base64,AQID' }, { id: 'm2.0', at: '2026-11-28T01:00:00+0000' }]);
+  assertEquals(calls, [['https://scontent.xx.fbcdn.net/p.jpg', 'error']]);
+  assert(!JSON.stringify(out).includes('http'));
+  const big = asF(() => Promise.resolve(new Response(new Uint8Array(61 * 1024), { headers: { 'content-type': 'image/jpeg' } })));
+  assertEquals((await withThumbs(imgs, 12, big))[0].thumb, undefined); // over 60 KB: left out
+  const html = asF(() => Promise.resolve(new Response(new Uint8Array([1]), { headers: { 'content-type': 'text/html' } })));
+  assertEquals((await withThumbs(imgs, 12, html))[0].thumb, undefined);
+  assertEquals((await withThumbs(Array.from({ length: 20 }, (_, i) => ({ id: `m.${i}`, url: 'u', at: 't' })), 12, f)).length, 12);
 });

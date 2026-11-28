@@ -3,7 +3,7 @@
 // of them must redeploy this function too. The Page token (META_PAGE_TOKEN) is read from the project-wide Edge secrets.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { downloadImage, guestImages, PSID_RE } from '../_shared/facebook-graph.ts';
+import { downloadImage, guestImages, PSID_RE, withThumbs } from '../_shared/facebook-graph.ts';
 import { readReceipt, recordReceiptCandidate } from '../_shared/receipt-ocr.ts';
 import { groups, withHeader } from '../_shared/cascade-core/format.ts';
 import { BUCKET, handleProof, json, type Deps, type PaymentRow } from './logic.ts';
@@ -88,7 +88,7 @@ function realDeps(): Deps | null {
     async chatImages(psid) {
       const r = await guestImages(psid, token());
       if (!r.ok) console.error(`[${TAG}] graph images status`, r.status);
-      return { ok: r.ok, images: r.images.map((i) => ({ id: i.id, at: i.at })) };
+      return { ok: r.ok, images: r.ok ? await withThumbs(r.images, 12) : [] };
     },
     async chatImage(psid, imageId) {
       const r = await guestImages(psid, token()); // re-listed on every pick: the caller never supplies a URL
@@ -100,6 +100,13 @@ function realDeps(): Deps | null {
       if (error) throw error;
       return count ?? 0;
     },
+    // One Finance line per upload key: a marker object is created first (it fails when the key already holds one). The bucket only takes image
+    // types, so the marker is one byte declared image/png; it is never listed or served.
+    async claimFinance(bookingId, uploadKey) {
+      const { error } = await db.storage.from(BUCKET).upload(`staff/${bookingId}/${uploadKey}.finance`, new Uint8Array([0]), { contentType: 'image/png', upsert: false });
+      return !error;
+    },
+    async releaseFinance(bookingId, uploadKey) { await db.storage.from(BUCKET).remove([`staff/${bookingId}/${uploadKey}.finance`]); },
     async notifyFinance(n) {
       const tg = Deno.env.get('TELEGRAM_BOT_TOKEN'), chat = Deno.env.get('TELEGRAM_FINANCE_CHAT_ID');
       if (!tg || !chat) return;
@@ -109,9 +116,10 @@ function realDeps(): Deps | null {
         [n.readAmount != null ? `🔍 The image reads ${peso(n.readAmount)}.` : '', n.priorCount ? `⚠️ This image or reference was used on ${n.priorCount} other booking${n.priorCount > 1 ? 's' : ''}.` : ''],
         ['Do: open the payment in Staff and check it against the wallet.'],
       ));
-      await fetch(`https://api.telegram.org/bot${tg}/sendMessage`, {
+      const r = await fetch(`https://api.telegram.org/bot${tg}/sendMessage`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }), signal: AbortSignal.timeout(10_000),
-      }).catch(() => {});
+      });
+      if (!r.ok) throw new Error('telegram_failed'); // the caller gives the claim back so a retry with the same key can send it
     },
     log: (line) => console.log(line),
   };

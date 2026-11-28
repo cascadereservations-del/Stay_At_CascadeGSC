@@ -11,10 +11,10 @@ const READ: ReceiptRead = { amount: 5400, reference: 'REF102975', date: '2026-11
 
 type St = {
   uploads: Array<{ path: string; len: number }>; removed: string[]; proofSets: Array<{ pid: string; path: string; hash: string; cand: string | null }>;
-  notes: FinanceNote[]; logs: string[]; ocrCalls: number; candidates: number; first: number;
+  notes: FinanceNote[]; logs: string[]; ocrCalls: number; candidates: number; first: number; claims: Set<string>;
 };
 function setup(over: Partial<Deps> = {}, pay: Partial<PaymentRow> = {}) {
-  const st: St = { uploads: [], removed: [], proofSets: [], notes: [], logs: [], ocrCalls: 0, candidates: 0, first: 0 };
+  const st: St = { uploads: [], removed: [], proofSets: [], notes: [], logs: [], ocrCalls: 0, candidates: 0, first: 0, claims: new Set() };
   const stored = new Map<string, Uint8Array>();
   const payment: PaymentRow = { id: PID, booking_id: BID, kind: 'stay', amount: 5400, proof_path: null, content_hash: null, voided_at: null, ...pay };
   const d: Deps = {
@@ -35,6 +35,8 @@ function setup(over: Partial<Deps> = {}, pay: Partial<PaymentRow> = {}) {
     chatImages: () => Promise.resolve({ ok: true, images: [{ id: 'm_1.0', at: '2026-11-29T01:00:00+0000' }] }),
     chatImage: (_p, id) => Promise.resolve(id === 'm_1.0' ? { bytes: JPEG, mime: 'image/jpeg' } : null),
     recentCalls: () => Promise.resolve(0),
+    claimFinance: (b, k) => { const id = `${b}:${k}`; if (st.claims.has(id)) return Promise.resolve(false); st.claims.add(id); return Promise.resolve(true); },
+    releaseFinance: (b, k) => { st.claims.delete(`${b}:${k}`); return Promise.resolve(); },
     notifyFinance: (n) => { st.notes.push(n); return Promise.resolve(); },
     log: (l) => st.logs.push(l),
     ...over,
@@ -150,7 +152,7 @@ Deno.test('store: a payment that already has a different proof is refused and no
   assertEquals([r.status, (await body(r)).error, a.st.uploads.length], [409, 'proof_exists', 0]);
   const b = setup({ proofSet: () => Promise.resolve({ ok: true, outcome: 'attached', already_processed: true }) }, { proof_path: `staff/${BID}/${KEY}.jpg`, content_hash: hash });
   const j = await body(await handleProof(store(), b.d));
-  assertEquals([j.ok, j.already_processed, b.st.uploads.length, b.st.ocrCalls, j.flagged], [true, true, 0, 0, false]);
+  assertEquals([j.ok, j.already_processed, b.st.uploads.length, b.st.ocrCalls, j.flagged], [true, true, 0, 1, false]);
 });
 
 Deno.test('store: a retry with the same key finds its own object; a different image under the same key is refused', async () => {
@@ -188,7 +190,7 @@ Deno.test('store: OCR or candidate failure never blocks attaching the proof', as
 Deno.test('store: a read that differs from the payment by more than 1 peso, or a reused image, sends one Finance note', async () => {
   const diff = setup({ ocr: () => Promise.resolve({ read: { ...READ, amount: 5398.5 }, note: null }) });
   assertEquals((await body(await handleProof(store(), diff.d))).flagged, true);
-  assertEquals(diff.st.notes, [{ bookingId: BID, kind: 'stay', paid: 5400, readAmount: 5398.5, priorCount: 0 }]);
+  assertEquals(diff.st.notes, [{ bookingId: BID, key: KEY, kind: 'stay', paid: 5400, readAmount: 5398.5, priorCount: 0 }]);
   const within = setup({ ocr: () => Promise.resolve({ read: { ...READ, amount: 5400.8 }, note: null }) });
   assertEquals((await body(await handleProof(store(), within.d))).flagged, false);
   const reused = setup({ priorUse: () => Promise.resolve([{ booking_id: 'b2', guest_name: 'X', seen_at: 't', match: 'image' }]) });
@@ -203,6 +205,12 @@ Deno.test('chat modes: list needs a thread; a picked image is read from Meta by 
   const list = await body(await handleProof(req({ 'x-mode': 'chat_list', 'x-booking-id': BID }, null), d));
   assertEquals([list.ok, list.images], [true, [{ id: 'm_1.0', at: '2026-11-29T01:00:00+0000' }]]);
   assert(!JSON.stringify(list).includes('http'));
+  const THUMB = 'data:image/jpeg;base64,AQID';
+  const many = setup({ chatImages: () => Promise.resolve({ ok: true, images: Array.from({ length: 20 }, (_, i) => ({ id: `m_${i}.0`, at: 't', thumb: i === 1 ? 'https://scontent.fbcdn.net/x.jpg' : i === 2 ? `data:image/jpeg;base64,${'A'.repeat(90_000)}` : THUMB })) }) });
+  const ml = await body(await handleProof(req({ 'x-mode': 'chat_list', 'x-booking-id': BID }, null), many.d));
+  assertEquals([ml.images.length, ml.images[0].thumb, 'thumb' in ml.images[1], 'thumb' in ml.images[2]], [12, THUMB, false, false]); // 12 max; a URL or an oversize thumb is dropped
+  assert(!JSON.stringify(ml).includes('http'));
+  assert(many.st.logs.every((l) => !l.includes('base64')));
   const noThread = setup({ psidOf: () => Promise.resolve(null) });
   assertEquals((await handleProof(req({ 'x-mode': 'chat_list', 'x-booking-id': BID }, null), noThread.d)).status, 404);
   const strange = setup();
@@ -233,4 +241,35 @@ Deno.test('logs hold ids, sizes and codes only: no name, OCR text, reference, ps
   const all = st.logs.join('\n');
   for (const s of ['Secret Payer', 'REF102975', 'Zed', 'GCash', '5551234567', 'staff/', 'm_1', 'proof.jpg']) assert(!all.includes(s), `log leaked ${s}`);
   assert(st.logs.length >= 3);
+});
+
+Deno.test('store retry after a lost answer: OCR and Finance line still run, once per upload key', async () => {
+  const path = `staff/${BID}/${KEY}.jpg`;
+  const hash = await sha256Hex(JPEG);
+  const mk = () => setup({ ocr: () => Promise.resolve({ read: { ...READ, amount: 1 }, note: null }) }, { proof_path: path, content_hash: hash });
+  const a = mk();
+  const j = await body(await handleProof(store(), a.d));
+  assertEquals([j.ok, j.flagged, a.st.notes.length, a.st.uploads.length], [true, true, 1, 0]);
+  const again = await body(await handleProof(store(), a.d)); // a second retry: the claim is held, nothing is sent again
+  assertEquals([again.flagged, a.st.notes.length], [true, 1]);
+  const lost = mk();
+  lost.d.notifyFinance = () => Promise.reject(new Error('tg'));
+  await handleProof(store(), lost.d);
+  assertEquals(lost.st.claims.size, 0); // a failed send gives the claim back, so the next retry can send
+});
+
+Deno.test('chat picks use the booking own thread: x-psid that differs is 409 psid_mismatch', async () => {
+  const { d, st } = setup();
+  const mis = await handleProof(store({ 'x-chat-image-id': 'm_1.0', 'x-psid': '9999999999' }), d);
+  assertEquals([mis.status, (await body(mis)).error, st.uploads.length], [409, 'psid_mismatch', 0]);
+  const same = await body(await handleProof(store({ 'x-chat-image-id': 'm_1.0', 'x-psid': '5551234567' }), d));
+  assertEquals(same.ok, true);
+  const rd2 = await handleProof(req({ 'x-mode': 'read', 'x-booking-id': BID, 'x-psid': '9999999999', 'x-chat-image-id': 'm_1.0' }, null), d);
+  assertEquals([rd2.status, (await body(rd2)).error], [409, 'psid_mismatch']);
+});
+
+Deno.test('content-type parameters are stripped; ids are lower-cased', async () => {
+  const { d, st } = setup();
+  const r = await body(await handleProof(store({ 'content-type': 'image/jpeg; charset=binary', 'x-booking-id': BID.toUpperCase(), 'x-payment-id': PID.toUpperCase() }), d));
+  assertEquals([r.ok, r.booking_id, r.payment_id, st.uploads[0].path], [true, BID, PID, `staff/${BID}/${KEY}.jpg`]);
 });

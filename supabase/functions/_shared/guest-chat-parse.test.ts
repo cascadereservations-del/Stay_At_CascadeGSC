@@ -17,20 +17,32 @@ Deno.test('parsePhone and parseEmail keep the moved behaviour, and booking.ts re
 
 Deno.test('parseBirthday: month name, day-first, ISO and unambiguous numeric forms', () => {
   assertEquals(parseBirthday('my birthday is March 5, 1990', NOW), '1990-03-05');
-  assertEquals(parseBirthday('Birthday: 5 March 1990', NOW), '1990-03-05');
-  assertEquals(parseBirthday('bday sept 21 1985', NOW), '1985-09-21');
+  assertEquals(parseBirthday('My Birthday: 5 March 1990', NOW), '1990-03-05');
+  assertEquals(parseBirthday('my bday sept 21 1985', NOW), '1985-09-21');
   assertEquals(parseBirthday('dob 1990-03-05', NOW), '1990-03-05');
-  assertEquals(parseBirthday('born on 25/03/1990', NOW), '1990-03-25');
-  assertEquals(parseBirthday('birthday 03/25/1990', NOW), '1990-03-25');
+  assertEquals(parseBirthday('I was born on 25/03/1990', NOW), '1990-03-25');
+  assertEquals(parseBirthday('my birthday 03/25/1990', NOW), '1990-03-25');
+});
+
+Deno.test('parseBirthday: only the guest own birthday, a plausible age', () => {
+  assertEquals(parseBirthday('birthday trip! check in Nov 20, 2026', NOW), null);
+  assertEquals(parseBirthday("my wife's birthday, she was born March 5, 1990", NOW), null);
+  assertEquals(parseBirthday('my son was born on 2019-03-05', NOW), null);
+  assertEquals(parseBirthday("my wife's DOB: 1990-03-05", NOW), null);
+  assertEquals(parseBirthday('my birthday is March 5, 2012', NOW), null); // under 16
+  assertEquals(parseBirthday('my birthday is March 5, 1920', NOW), null); // over 100
+  assertEquals(parseBirthday('Date of birth: 2008-03-05', NOW), '2008-03-05'); // 18
+  assertEquals(parseBirthday('DOB 12/25/1985', NOW), '1985-12-25');
+  assertEquals(parseBirthday('I was born on 1990-03-05', NOW), '1990-03-05');
 });
 
 Deno.test('parseBirthday refuses: no birthday word, no year, ambiguous numeric, impossible, future', () => {
   assertEquals(parseBirthday('we arrive March 5, 2027', NOW), null);
   assertEquals(parseBirthday('my birthday is March 5', NOW), null);
-  assertEquals(parseBirthday('birthday 05/03/1990', NOW), null);
-  assertEquals(parseBirthday('birthday 31 Feb 1990', NOW), null);
-  assertEquals(parseBirthday('birthday Dec 1, 2027', NOW), null);
-  assertEquals(parseBirthday('birthday Jan 1, 1850', NOW), null);
+  assertEquals(parseBirthday('my birthday 05/03/1990', NOW), null);
+  assertEquals(parseBirthday('my birthday 31 Feb 1990', NOW), null);
+  assertEquals(parseBirthday('my birthday Dec 1, 2027', NOW), null);
+  assertEquals(parseBirthday('my birthday Jan 1, 1850', NOW), null);
 });
 
 Deno.test('parseCity: cities the guest named', () => {
@@ -40,6 +52,20 @@ Deno.test('parseCity: cities the guest named', () => {
   assertEquals(parseCity('taga-Cagayan de Oro po kami'), 'Cagayan de Oro');
   assertEquals(parseCity('city: General Santos'), 'General Santos');
   assertEquals(parseCity('based in cebu for work'), 'Cebu');
+});
+
+Deno.test('parseCity: only known places; village, condo and estate names are never a city', () => {
+  assertEquals(parseCity('I live in Camella Homes Lagao'), null);
+  assertEquals(parseCity("I'm from Mabuhay Heights"), null);
+  assertEquals(parseCity('I am from Avida Residences Tower'), null);
+  assertEquals(parseCity('I live in Greenfield Villas'), null);
+  assertEquals(parseCity("I'm from Sampaguita"), null); // not on the list
+  assertEquals(parseCity("I'm from Davao City"), 'Davao City');
+  assertEquals(parseCity('taga Koronadal ko'), 'Koronadal');
+  assertEquals(parseCity("I'm from Singapore"), 'Singapore');
+  assertEquals(parseCity("I'm from Gen. Santos City"), 'Gen Santos City');
+  assertEquals(parseCity('taga Santo Niño'), 'Santo Niño');
+  assertEquals(parseCity('I live in Quezon City, Sampaguita Village'), null);
 });
 
 Deno.test('parseCity never returns an address', () => {
@@ -55,7 +81,7 @@ Deno.test('parseCity never returns an address', () => {
 });
 
 Deno.test('chatFacts: flow slots first, newest guest line wins, only guest text is read', () => {
-  const f = chatFacts(['hi', 'my number 0917 000 1111', "we're from Iloilo", 'birthday: Jan 2, 1991', 'actually 0918 222 3333'], { phone: '0905 111 2222', email: 'A@B.CO' }, NOW);
+  const f = chatFacts(['hi', 'my number 0917 000 1111', "we're from Iloilo", 'my birthday: Jan 2, 1991', 'actually 0918 222 3333'], { phone: '0905 111 2222', email: 'A@B.CO' }, NOW);
   assertEquals(f, { phone: '09051112222', email: 'a@b.co', birthday: '1991-01-02', city: 'Iloilo' });
   assertEquals(chatFacts([], null, NOW), {});
   assertEquals(chatFacts(['call 0918 222 3333'], null, NOW), { phone: '09182223333' });
