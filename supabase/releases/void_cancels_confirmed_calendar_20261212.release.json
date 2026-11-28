@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/PLACEHOLDER",
-    "verified_at": "1970-01-01T00:00:00Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261128T174611Z",
+    "verified_at": "2026-11-28T17:50:42.621Z",
     "production_rule": "Re-creates public.fn_direct_booking_cascade() with one changed where-clause: a voided direct-booking income row now cancels the calendar rows 'direct:<id>' and 'cascade-direct-<id>' (before: only the first). It stops (55000) unless the live body is the 20261008100000 one or this one. It also adds the BEFORE trigger trg_guard_direct_booking_income_void: voiding the income row of a CONFIRMED direct booking is refused (42501) unless the signed-in user has manage_booking (owner or admin); the service role is refused too. No table, column, existing trigger or stored row changes; calendar rows left confirmed by an earlier void are not repaired.",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). record_offline_booking_20261211 is a separate release with an older timestamp that does not touch this function: apply it first, or the CLI will see 20261211 as out of order."
   },
