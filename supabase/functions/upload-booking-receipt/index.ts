@@ -3,7 +3,7 @@ import { withHeader, groups, doSend, autoKeyboard } from '../_shared/cascade-cor
 import { SECURITY_DEPOSIT_PHP, legacyBalance, nightsBetween } from '../_shared/cascade-core/pricing.ts';
 import { longStayLine } from '../_shared/cascade-core/inquiry.ts';
 import { CAPTION_MAX, guestFollowUp, hostDoLine, overpaymentLines, priorUseLines, verdictLine, verdictOf, type Lang, type PriorUse } from './followup.ts';
-import { hasVisionKey, visionExtractText, parseModelJson } from '../_shared/cascade-core/vision.ts';
+import { readReceipt, recordReceiptCandidate, sha256Hex, type ReceiptRead } from '../_shared/receipt-ocr.ts'; // phase 2: moved from this file
 import { storePayer } from './payer.ts';
 import {
   buildReceiptObjectPath,
@@ -101,41 +101,19 @@ Deno.serve(async (request) => {
   return response({ ok: true });
 });
 
-const PAYMENT_PROMPT = `You are reading a Philippine payment proof (GCash, Maya, bank transfer, InstaPay/PESONet screenshot or a deposit slip) that a guest sent to pay for a stay. Return ONLY a JSON object with exactly these keys:
-{"amount": number|null, "currency": "PHP", "reference": string|null, "date": "YYYY-MM-DD"|null, "sender_name": string|null, "channel": string|null, "confidence": number}
-Rules: amount = the amount sent, as a plain number without symbols. reference = the transaction or reference number exactly as printed, else null. channel e.g. "GCash", "Maya", "BPI", "BDO". confidence 0-1 that amount and reference are right. If the image is not a payment proof, set amount null and confidence below 0.2. Never invent a reference you cannot see.`;
-
-type Read = { amount: number | null; reference: string | null; date: string | null; sender_name: string | null; channel: string | null; confidence: number };
-type Evidence = { read: Read | null; candidateId: string | null; comparisonId: string | null; note: string | null };
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as unknown as BufferSource)), (b) => b.toString(16).padStart(2, '0')).join('');
-}
+type Evidence = { read: ReceiptRead | null; candidateId: string | null; comparisonId: string | null; note: string | null };
 
 // deno-lint-ignore no-explicit-any
 async function produceEvidence(db: any, bookingId: string, nonce: string, bytes: Uint8Array, mime: string, objectPath: string): Promise<Evidence> {
-  let read: Read | null = null, note: string | null = null;
-  const readable = /^image\/(jpeg|png|webp)$/i.test(mime) && hasVisionKey();
-  if (readable) {
-    try {
-      const j = parseModelJson<Partial<Read>>(await visionExtractText(PAYMENT_PROMPT, bytes, mime, 'Cascade Guest Receipt'), {});
-      const amt = Number(j.amount);
-      const ref = String(j.reference ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      read = { amount: Number.isFinite(amt) && amt > 0 ? amt : null, reference: ref.length >= 4 && ref.length <= 64 ? ref : null,
-        date: /^\d{4}-\d{2}-\d{2}$/.test(String(j.date ?? '')) ? String(j.date) : null, sender_name: j.sender_name ? String(j.sender_name).slice(0, 80) : null,
-        channel: j.channel ? String(j.channel).slice(0, 40) : null, confidence: Math.max(0, Math.min(1, Number(j.confidence) || 0)) };
-    } catch (e) { note = 'OCR failed: ' + String(e).slice(0, 80); console.error('[upload-booking-receipt] ocr', String(e)); }
-  } else note = mime.startsWith('application/pdf') ? 'PDF — not read automatically' : 'no vision key';
+  // record booking phase 2: the OCR and the candidate write live in _shared/receipt-ocr.ts, one copy for this function and staff-payment-proof.
+  const { read, note } = await readReceipt(bytes, mime, 'Cascade Guest Receipt', 'upload-booking-receipt');
   // SPEC-42 9a: keep who paid (first receipt wins) so /refund can be checked against it.
   await storePayer(db, bookingId, read);
-  const { data: candId, error: cErr } = await db.rpc('record_payment_evidence_candidate', {
-    p_booking_id: bookingId, p_source_type: 'receipt_ocr', p_source_artifact_id: `receipt:${nonce}`, p_content_hash: await sha256Hex(bytes),
-    p_idempotency_key: `receipt-ocr:${bookingId}:${nonce}`, p_parser_version: 'receipt-ocr-v1', p_observed_at: new Date().toISOString(),
-    p_amount: read?.amount ?? null, p_currency: read ? 'PHP' : null, p_reference: read?.reference ?? null, p_confidence: read?.confidence ?? null,
-    p_advisory_labels: read?.channel ? [read.channel.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 40)].filter((l) => /^[a-z0-9_]{2,40}$/.test(l)) : [],
-    p_failure_code: read ? null : 'unreadable',
+  const { candidateId: candId } = await recordReceiptCandidate(db, {
+    bookingId, artifactId: `receipt:${nonce}`, idempotencyKey: `receipt-ocr:${bookingId}:${nonce}`, parserVersion: 'receipt-ocr-v1',
+    hash: await sha256Hex(bytes), read, tag: 'upload-booking-receipt',
   });
-  if (cErr || !candId) { console.error('[upload-booking-receipt] candidate', cErr?.message); return { read, candidateId: null, comparisonId: null, note: note ?? 'evidence not recorded' }; }
+  if (!candId) return { read, candidateId: null, comparisonId: null, note: note ?? 'evidence not recorded' };
   const { data: cmpId, error: mErr } = await db.rpc('compare_booking_payment_evidence', { p_booking_id: bookingId, p_candidate_ids: [candId] });
   if (mErr || !cmpId) { console.error('[upload-booking-receipt] compare', mErr?.message); return { read, candidateId: candId, comparisonId: null, note: note ?? 'comparison not recorded' }; }
   console.log(JSON.stringify({ event: 'payment_evidence_recorded', booking_id: bookingId, candidate_id: candId, comparison_id: cmpId, object: objectPath.length }));

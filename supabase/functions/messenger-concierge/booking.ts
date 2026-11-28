@@ -3,6 +3,7 @@
 // questions. State is one jsonb on concierge_threads.booking_flow.
 import { cardOn, currentCard, isLongStay, legacyBalance, quote, type Quote, type RateCard } from '../_shared/cascade-core/pricing.ts';
 // D-268 / D-269: every guest-facing word lives in persona.ts; this file decides the move and seals the facts.
+import { parseEmail, parsePhone } from '../_shared/guest-chat-parse.ts'; // record booking phase 2: parsers live in _shared (guest-facebook-enrich uses them); re-exported below
 import * as P from './persona.ts';
 import { thinPo } from './voice.ts'; // read inside functions only (voice.ts imports this file)
 export { botReply, CASSY_INTRO, cancelReply, greetBlock, greeting, paymentPromise, pick } from './persona.ts';
@@ -288,11 +289,6 @@ export function overCapacity(text: string, p: number): boolean {
   const adults = a ? (/^\d+$/.test(a[1]) ? +a[1] : words[a[1].toLowerCase()]) : 0;
   return p > 4 || adults >= 4;
 }
-export function parsePhone(text: string): string | null {
-  const digits = text.replace(/[^\d+]/g, '');
-  const m = /(?:\+?63|0)(9\d{9})/.exec(digits);
-  return m ? '0' + m[1] : null;
-}
 /** SPEC-14 (D-184): the name for the reservation - the message minus phone and e-mail, title-cased.
  *  Courtesy words and slot answers are not names, so "yes po" and "skip" never become one. */
 const NAME_STOP = /^(yes|yeah|yep|sure|ok|okay|sige|oo|opo|po|salamat|thanks?|thank|you|hi|hello|hey|my|name|is|the|for|reservation|and|or|email|e-?mail|mobile|number|contact|address|no|none|skip|na|lang|ako|si|im|this|kay|ang|sa|ni|akong|nako|namo|tawag|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|nights?|days?|guests?|adults?|pax|kids?|children)$/i;
@@ -312,10 +308,7 @@ export function parseName(text: string): string | null {
   if (!toks.length) return null;
   return toks.slice(0, 4).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
 }
-export function parseEmail(text: string): string | null {
-  const m = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(text);
-  return m ? m[0].toLowerCase() : null;
-}
+export { parseEmail, parsePhone };
 
 const dm = (d: string) => { const x = new Date(d + 'T00:00:00Z'); return `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][x.getUTCMonth()]} ${x.getUTCDate()}`; };
 /** SPEC-14 (D-184): "Nov 17 to 19" inside one month, "Nov 30 to Dec 2" across two. */
