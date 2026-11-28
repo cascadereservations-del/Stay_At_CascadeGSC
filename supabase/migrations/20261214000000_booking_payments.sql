@@ -493,7 +493,7 @@ begin
         when 'email' then char_length(v_text) <= 200 and v_text ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$'
         -- a city or town and at most its province: anything that reads like an address is dropped
         when 'city' then char_length(v_text) between 2 and 60 and v_text !~ '[0-9#@/:]' and v_text !~ ',.*,'
-             and v_text !~* '\m(blk|block|lot|street|road|avenue|purok|prk|brgy|bgy|barangay|subdivision|subd|village|phase|sitio|zone|house|unit|apartment|apt|building|bldg|floor|highway|drive)\M'
+             and v_text !~* '\m(blk|block|lot|street|road|avenue|purok|prk|brgy|bgy|barangay|subdivision|subd|village|phase|sitio|zone|house|unit|apartment|apt|building|bldg|floor|highway|drive|homes|heights|residence|residences|residencia|tower|towers|estate|estates|villa|villas|garden|gardens|park|hills|ville|place|court|townhomes|town ?house|condo)\M'
              and v_text !~* '\m(st|rd|ave|dr)[.]'
       end, false) then
       v_skipped := v_skipped || jsonb_build_object('field', v_key, 'reason', 'invalid');

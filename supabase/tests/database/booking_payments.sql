@@ -5,7 +5,7 @@
 --   bookings  A, B: recorded through record_offline_booking_v1 (the real confirm path, so the triggers fire)
 --             C, D: confirmed rows with no payment row (older bookings)   E: pending   F: recorded, for the Facebook details
 begin;
-select plan(92);
+select plan(94);
 
 -- pg_net and Vault stand-ins where the database has neither (rehearsal copy); the enqueue checks are skipped where it has the real ones.
 create temp table bp_env(stubbed boolean not null);
@@ -385,6 +385,10 @@ select is(concat_ws(',',
     jsonb_array_length(pg_temp.enrich((select b from bp_f), '{"city":"Purok Uno"}') -> 'skipped'),
     jsonb_array_length(pg_temp.enrich((select b from bp_f), '{"city":"Synthetic Village, Testtown"}') -> 'skipped')),
   'future,invalid,1,1,1', 'a future or unreadable birthday and anything like an address are refused');
+select is(pg_temp.enrich((select b from bp_f), '{"city":"Camella Homes Lagao"}') -> 'skipped' -> 0 ->> 'reason', 'invalid',
+  'a development name is not a city: Camella Homes Lagao');
+select is(pg_temp.enrich((select b from bp_f), '{"city":"Avida Residences Tower"}') -> 'skipped' -> 0 ->> 'reason', 'invalid',
+  'a development name is not a city: Avida Residences Tower');
 select is((select count(*)::int from public.guest_profile_details where guest_id = (select g from bp_f) and (home_city is not null or birthday is not null)), 0,
   'nothing refused was stored');
 insert into bp_r values ('good', pg_temp.enrich((select b from bp_f), jsonb_build_object(
