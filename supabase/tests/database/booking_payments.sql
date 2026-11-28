@@ -169,9 +169,16 @@ select is((select concat_ws('|', amount, method, coalesce(reference, '-')) from 
   '1000.00|cash|-', 'cash: row 1 without a reference');
 select is(pg_temp.rows(pg_temp.bid('bp-key-booking-A001')) || '|' || pg_temp.income(pg_temp.bid('bp-key-booking-A001')), '1|1|4000.00',
   'one payment row; income stays one row at the total');
+-- net.bp_calls exists only where the stand-in was created; a plpgsql body is planned at first call, so the real-pg_net branch never touches it
+create function pg_temp.bp_enqueued(p_booking uuid) returns text language plpgsql as $f$
+declare v text;
+begin
+  select count(*)::text || '|' || max(headers ->> 'x-cascade-cron-secret') || '|' || max((select string_agg(k, ',') from jsonb_object_keys(body) k))
+    into v from net.bp_calls where url like '%/functions/v1/guest-facebook-enrich' and body ->> 'booking_id' = p_booking::text;
+  return v;
+end $f$;
 select case when (select stubbed from bp_env) then
-  is((select count(*)::text || '|' || max(headers ->> 'x-cascade-cron-secret') || '|' || max((select string_agg(k, ',') from jsonb_object_keys(body) k))
-        from net.bp_calls where url like '%/functions/v1/guest-facebook-enrich' and body ->> 'booking_id' = pg_temp.bid('bp-key-booking-A001')::text),
+  is(pg_temp.bp_enqueued(pg_temp.bid('bp-key-booking-A001')),
      '1|synthetic-secret-value|booking_id', 'confirm queues one guest-facebook-enrich call with the cron secret and only the booking id')
   else skip('real pg_net or Vault present: enqueue not inspected', 1) end;
 
