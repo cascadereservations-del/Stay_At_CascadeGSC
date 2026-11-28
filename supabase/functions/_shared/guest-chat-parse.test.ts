@@ -75,7 +75,7 @@ Deno.test('parseCity: only known places; village, condo and estate names are nev
   assertEquals(parseCity('taga Koronadal ko'), 'Koronadal');
   assertEquals(parseCity("I'm from Singapore"), 'Singapore');
   assertEquals(parseCity("I'm from Gen. Santos City"), 'Gen Santos City');
-  assertEquals(parseCity('taga Santo Niño'), 'Santo Niño');
+  assertEquals(parseCity('taga Santo Niño'), null); // R-1: a barangay name as well as a municipality, so never returned bare
   assertEquals(parseCity('I live in Quezon City, Sampaguita Village'), null);
 });
 
