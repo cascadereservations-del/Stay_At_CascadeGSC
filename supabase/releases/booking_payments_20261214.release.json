@@ -92,7 +92,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": true,
-    "evidence": "Rehearsed 2026-11-29 on throwaway copies of production backup 20261128T174611Z (alfred), no pre-SQL. Forward: 1/1 migration, checks 9/9, pgTAP booking_payments 80/80, 148 tables before and 149 after, 0 leftovers. Rollback: with only first-payment rows it removes every object and the migration applies again (9/9, 80/80); with a later payment and a home_city value the table, rows and column are kept and it applies again (9/9). 22 older suites run with this migration and with a no-op control: after one assertion in inquiry_one_tap was narrowed to guest-messages posts, the not-ok lines are the same in both (they come from the --no-acl copy and its age). Not applied to production."
+    "evidence": "Rehearsed 2026-11-29 on throwaway copies of production backup 20261128T174611Z (alfred), no pre-SQL. Forward: 1/1 migration, checks 9/9, pgTAP booking_payments 80/80, 148 tables before and 149 after, 0 leftovers. Rollback: with only first-payment rows it removes every object and the migration applies again (9/9, 80/80); with a later payment and a home_city value the table, rows and column are kept and it applies again (9/9). 21 older suites run with this migration and with a no-op control: after one assertion in inquiry_one_tap was narrowed to guest-messages posts, the not-ok lines are the same in both (they come from the --no-acl copy and its age). Not applied to production."
   },
   "approvals": {
     "production_required": true,
