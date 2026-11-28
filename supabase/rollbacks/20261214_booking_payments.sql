@@ -1,6 +1,7 @@
 -- Rollback of 20261214000000_booking_payments.sql. Compensating: it removes the triggers and functions at once, and removes data
 -- only when nothing but this migration could have made it.
---   booking_payments  dropped only when every row is an untouched payment row 1 (it repeats deposit_amount). Otherwise the table
+--   booking_payments  dropped only when every row is an untouched payment row 1 (made from deposit_amount or the approved
+--                     review's evidence, both kept, so applying again writes it again). Otherwise the table
 --                     STAYS (owner/admin read; nothing can write to it) and deposit_amount keeps the paid sums.
 --   home_city         dropped only when empty in every row, otherwise kept.
 -- Nothing in transactions, booking_inquiries, calendar or evidence rows is changed or deleted. Applying the migration again after
@@ -17,6 +18,7 @@ drop function if exists public.booking_payment_proof_set_v1(uuid, text, text, uu
 drop function if exists public.receipt_prior_use_v1(uuid, text, text, uuid);
 drop function if exists public.guest_facebook_target_v1(uuid);
 drop function if exists public.guest_facebook_enrich_v1(uuid, jsonb);
+drop function if exists public._booking_payments_backfill_v1();
 drop function if exists public.booking_payment_first_v1(uuid);
 drop function if exists public._booking_payment_totals_v1(uuid, boolean);
 drop function if exists public._payment_evidence_withdrawn_v1(uuid, text);

@@ -1,10 +1,12 @@
 -- Release booking_payments_20261214 (lane A, phase 2 of "record booking", D-444). Plan: docs/record-booking-phase2-20261129/plan.md 1.3, 2.3.
 --   1. booking_payments   cash received against a booking. A later payment is a row HERE, never a second income row (G-P1): this file
---                         writes no transactions row. booking_inquiries.deposit_amount = sum of live stay payments, capped at the total.
+--                         writes no transactions row. Every add and remove sets booking_inquiries.deposit_amount to the sum of live stay
+--                         payments, capped at the total. Writing row 1 does not change deposit_amount.
 --                         RLS on; owner/admin read (manage_booking); every write goes through the definer functions below. No hard delete.
---   2. Payment row 1      what phase 1 / the site already holds in deposit_amount. Written by a trigger when a direct booking is
---                         confirmed, again (a no-op once any row exists) before a later payment, and back-filled here for bookings
---                         already confirmed. One per booking (key 'first:<booking id>'); a voided row 1 is never recreated.
+--   2. Payment row 1      what was paid up to the confirm: the amount on the approved review's evidence, else deposit_amount (on a
+--                         site booking that is the deposit ASKED for). Written by a trigger when a direct booking is confirmed, again
+--                         (a no-op once any row exists) before a later payment, and back-filled here for bookings already confirmed.
+--                         One per booking (key 'first:<booking id>'); a voided row 1 is never recreated.
 --   3. RPCs               booking_payment_add_v1, booking_payment_void_v1 (signed-in owner/admin);
 --                         booking_payment_first_v1, booking_payment_proof_set_v1, receipt_prior_use_v1 (service_role).
 --   4. Facebook details   guest_profile_details.home_city; guest_facebook_target_v1 and guest_facebook_enrich_v1 (service_role): empty
@@ -48,14 +50,18 @@ create policy booking_payments_manage_read on public.booking_payments for select
 
 -- 2. Internal helpers (no client grants) -------------------------------------------------------------------------------------------------------------
 
--- 2.1 Payment row 1 from deposit_amount. Writes nothing unless the booking is a confirmed direct booking with a known positive
---     deposit_amount and no payment row at all. Method and reference come from the approved review's evidence when it names them.
---     Returns the live row 1 of the booking (null when there is none or it was removed), so staff-payment-proof can call it
---     and attach the first proof. service_role only.
+-- 2.1 Payment row 1. Writes nothing unless the booking is a confirmed direct booking with no payment row at all and a positive
+--     amount. With an approved review (the newest one) the amount is its evidence: the host's own paid_outside / reattest
+--     entry, else the receipt as read. With no evidence amount it is deposit_amount. Capped at the total. Method and reference come
+--     from the same review's evidence, the host's entry first. Returns the live row 1 of the booking (null when there is none or it
+--     was removed), so staff-payment-proof can call it and attach the first proof. service_role only.
 create or replace function public.booking_payment_first_v1(p_booking_id uuid)
 returns uuid language plpgsql security definer set search_path = '' as $$
 declare
   b public.booking_inquiries%rowtype;
+  v_ids uuid[];
+  v_amount numeric(12,2);
+  v_amount_candidate uuid;
   v_candidate uuid;
   v_ref text;
   v_method text;
@@ -63,36 +69,55 @@ declare
   v_at timestamptz;
 begin
   select * into b from public.booking_inquiries where id = p_booking_id and source = 'direct' and status = 'confirmed';
-  if not found or b.deposit_amount is null or round(b.deposit_amount, 2) <= 0 or (b.total_amount is not null and round(b.total_amount, 2) <= 0) then
+  if not found or exists (select 1 from public.booking_payments p where p.booking_id = b.id) then
     return (select p.id from public.booking_payments p where p.idempotency_key = 'first:' || p_booking_id::text and p.voided_at is null);
   end if;
-  if exists (select 1 from public.booking_payments p where p.booking_id = b.id) then
-    return (select p.id from public.booking_payments p where p.idempotency_key = 'first:' || b.id::text and p.voided_at is null);
-  end if;
 
-  select r.reviewer_user_id, r.reviewed_at, e.id, e.normalized_reference,
-         (select l from unnest(e.advisory_labels) l where l in ('messenger_gcash', 'gcash_qr', 'bank', 'cash', 'other') limit 1)
-    into v_actor, v_at, v_candidate, v_ref, v_method
+  select r.reviewer_user_id, r.reviewed_at, c.evidence_candidate_ids into v_actor, v_at, v_ids
     from public.payment_finance_reviews r
     join public.payment_evidence_comparisons c on c.id = r.comparison_id
-    join public.payment_evidence_candidates e on e.id = any (c.evidence_candidate_ids)
    where r.booking_id = b.id and r.outcome = 'approved'
-   -- the host's own entry (manual) first: it carries the method and the typed reference
-   order by r.created_at desc, (e.source_type = 'manual_evidence') desc, e.created_at desc, e.id
+   order by r.created_at desc, r.id
    limit 1;
+
+  select e.id, e.normalized_amount into v_amount_candidate, v_amount
+    from public.payment_evidence_candidates e
+   where e.id = any (v_ids) and e.booking_id = b.id and e.normalized_amount is not null and coalesce(e.normalized_currency, 'PHP') = 'PHP'
+     and (e.source_type = 'receipt_ocr'
+          or (e.source_type = 'manual_evidence' and e.advisory_labels && array['paid_outside', 'reattest']))
+   order by (e.source_type = 'manual_evidence') desc, e.created_at desc, e.id
+   limit 1;
+
+  -- each value from the first record that has one, the host's own entry first: a re-attest may name no reference while the receipt does
+  select (array_agg(e.id order by (e.source_type = 'manual_evidence') desc, e.created_at desc, e.id))[1],
+         (array_agg(e.normalized_reference order by (e.source_type = 'manual_evidence') desc, e.created_at desc, e.id)
+            filter (where e.normalized_reference is not null))[1],
+         (array_agg(m.label order by (e.source_type = 'manual_evidence') desc, e.created_at desc, e.id)
+            filter (where m.label is not null))[1]
+    into v_candidate, v_ref, v_method
+    from public.payment_evidence_candidates e
+    left join lateral (select l as label from unnest(e.advisory_labels) l
+                        where l in ('messenger_gcash', 'gcash_qr', 'bank', 'cash', 'other') limit 1) m on true
+   where e.id = any (v_ids) and e.booking_id = b.id;
+
+  v_amount := coalesce(v_amount, round(b.deposit_amount, 2));
+  if v_amount is null or v_amount <= 0 or (b.total_amount is not null and round(b.total_amount, 2) <= 0) then
+    return null;
+  end if;
 
   insert into public.booking_payments (property_id, booking_id, kind, amount, method, reference, received_on,
                                        evidence_candidate_id, recorded_by, idempotency_key)
-  values (b.property_id, b.id, 'stay', least(round(b.deposit_amount, 2), coalesce(round(b.total_amount, 2), round(b.deposit_amount, 2))),
+  values (b.property_id, b.id, 'stay', least(v_amount, coalesce(round(b.total_amount, 2), v_amount)),
           v_method, v_ref, (coalesce(v_at, b.submitted_at, now()) at time zone 'Asia/Manila')::date,
-          v_candidate, v_actor, 'first:' || b.id::text)
+          coalesce(v_amount_candidate, v_candidate), v_actor, 'first:' || b.id::text)
   on conflict (idempotency_key) do nothing;
   return (select p.id from public.booking_payments p where p.idempotency_key = 'first:' || b.id::text and p.voided_at is null);
 end $$;
 revoke all on function public.booking_payment_first_v1(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.booking_payment_first_v1(uuid) to service_role;
 
--- 2.2 The money of one booking; p_write puts the paid sum into deposit_amount. A security deposit never counts as paid.
+-- 2.2 The money of one booking; p_write puts the paid sum into deposit_amount, only once the booking has a stay payment row (live or
+--     removed): without one, an unknown (null) deposit_amount stays unknown. A security deposit never counts as paid.
 create or replace function public._booking_payment_totals_v1(p_booking_id uuid, p_write boolean)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -103,20 +128,26 @@ begin
   select coalesce(sum(p.amount), 0) into v_paid from public.booking_payments p
    where p.booking_id = p_booking_id and p.kind = 'stay' and p.voided_at is null;
   if v_total is not null then v_paid := least(v_paid, v_total); end if;
-  if p_write then
+  if p_write and exists (select 1 from public.booking_payments p where p.booking_id = p_booking_id and p.kind = 'stay') then
     update public.booking_inquiries set deposit_amount = v_paid where id = p_booking_id and deposit_amount is distinct from v_paid;
   end if;
   return jsonb_build_object('total', v_total, 'paid', v_paid, 'owed', case when v_total is null then null else v_total - v_paid end);
 end $$;
 revoke all on function public._booking_payment_totals_v1(uuid, boolean) from public, anon, authenticated, service_role;
 
--- 2.3 Evidence that came with a payment since removed: it no longer blocks its reference, so a payment typed on the wrong
---     booking can be entered on the right one.
+-- 2.3 Evidence that a removed payment itself brought in: it no longer blocks its reference, so a payment typed on the wrong
+--     booking can be entered on the right one. That is the record booking_payment_add_v1 made for it, or a proof attached to a
+--     later payment. What the booking already had (row 1's evidence, anything an approved review rests on) is never withdrawn.
 create or replace function public._payment_evidence_withdrawn_v1(p_candidate_id uuid, p_artifact_id text)
 returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.booking_payments p
                   where p.voided_at is not null
-                    and (p.evidence_candidate_id = p_candidate_id or p_artifact_id = 'payment:' || p.id::text));
+                    and (p_artifact_id = 'payment:' || p.id::text
+                         or (p.evidence_candidate_id = p_candidate_id and p.idempotency_key not like 'first:%'
+                             and not exists (select 1 from public.payment_finance_reviews r
+                                               join public.payment_evidence_comparisons c on c.id = r.comparison_id
+                                              where r.booking_id = p.booking_id and r.outcome = 'approved'
+                                                and p_candidate_id = any (c.evidence_candidate_ids)))));
 $$;
 revoke all on function public._payment_evidence_withdrawn_v1(uuid, text) from public, anon, authenticated, service_role;
 
@@ -341,7 +372,8 @@ language sql stable security definer set search_path = '' as $$
     select p.booking_id, p.created_at, case when p.content_hash = q.hash then 'image' else 'reference' end
       from q join public.booking_payments p
         on p.property_id = p_property_id and (p.content_hash = q.hash or p.reference = q.ref)
-     where p.voided_at is null
+     -- a removed row 1 still counts: its proof is the booking's original receipt, and may live only on this row
+     where p.voided_at is null or p.idempotency_key like 'first:%'
   ), one as (
     select distinct on (h.booking_id) h.booking_id, h.created_at, h.match
       from hits h
@@ -511,7 +543,9 @@ begin
     v_prov := v_prov || jsonb_build_object('city', 'chat');
   end if;
   if f ? 'email' and nullif(btrim(v_guest.email), '') is null then
-    update public.guests set email = f ->> 'email' where id = v_guest.id;
+    -- the value passed the e-mail pattern and is lower case: record_offline_booking_v1's rule for email_normalized
+    update public.guests set email = f ->> 'email', email_normalized = coalesce(nullif(btrim(email_normalized), ''), f ->> 'email')
+     where id = v_guest.id;
     v_filled := v_filled || 'email'::text;
     v_prov := v_prov || jsonb_build_object('email', 'chat');
   end if;
@@ -585,13 +619,20 @@ after update of status on public.booking_inquiries
 for each row when (new.source = 'direct' and new.status = 'confirmed' and old.status is distinct from 'confirmed')
 execute function public.fn_booking_confirmed_facebook_enrich();
 
--- 6. Back-fill payment row 1 for bookings already confirmed (no proof). Cancelled bookings get none.
-do $backfill$
-declare r record; v_n integer;
+-- 6. Back-fill payment row 1 for bookings already confirmed (no proof). Cancelled bookings get none. A function so the suite can run
+--    the same loop on a fixture; no client role may call it. Safe to run again: a booking with any payment row is left alone.
+create or replace function public._booking_payments_backfill_v1()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare r record;
 begin
   for r in select b.id from public.booking_inquiries b where b.source = 'direct' and b.status = 'confirmed' order by b.id loop
     perform public.booking_payment_first_v1(r.id);
   end loop;
-  select count(*) into v_n from public.booking_payments where idempotency_key like 'first:%';
-  raise notice 'booking_payments back-fill: % first payment row(s)', v_n;
+  return (select count(*)::integer from public.booking_payments p where p.idempotency_key like 'first:%');
+end $$;
+revoke all on function public._booking_payments_backfill_v1() from public, anon, authenticated, service_role;
+
+do $backfill$
+begin
+  raise notice 'booking_payments back-fill: % first payment row(s)', public._booking_payments_backfill_v1();
 end $backfill$;

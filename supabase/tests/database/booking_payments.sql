@@ -5,7 +5,7 @@
 --   bookings  A, B: recorded through record_offline_booking_v1 (the real confirm path, so the triggers fire)
 --             C, D: confirmed rows with no payment row (older bookings)   E: pending   F: recorded, for the Facebook details
 begin;
-select plan(80);
+select plan(92);
 
 -- pg_net and Vault stand-ins where the database has neither (rehearsal copy); the enqueue checks are skipped where it has the real ones.
 create temp table bp_env(stubbed boolean not null);
@@ -45,11 +45,11 @@ create temp view bp_fn as
     from pg_proc p where p.pronamespace = 'public'::regnamespace
      and p.proname in ('booking_payment_add_v1', 'booking_payment_void_v1', 'booking_payment_first_v1', 'booking_payment_proof_set_v1',
                        'receipt_prior_use_v1', 'guest_facebook_target_v1', 'guest_facebook_enrich_v1', '_booking_payment_totals_v1',
-                       '_payment_evidence_withdrawn_v1', 'fn_booking_confirmed_payment_first', 'fn_booking_confirmed_facebook_enrich');
+                       '_payment_evidence_withdrawn_v1', '_booking_payments_backfill_v1', 'fn_booking_confirmed_payment_first', 'fn_booking_confirmed_facebook_enrich');
 select is((select string_agg(proname || '=' || callers, ',' order by proname collate "C") from bp_fn),
-  '_booking_payment_totals_v1=,_payment_evidence_withdrawn_v1=,booking_payment_add_v1=auth,booking_payment_first_v1=service,booking_payment_proof_set_v1=service,booking_payment_void_v1=auth,fn_booking_confirmed_facebook_enrich=,fn_booking_confirmed_payment_first=,guest_facebook_enrich_v1=service,guest_facebook_target_v1=service,receipt_prior_use_v1=service',
+  '_booking_payment_totals_v1=,_booking_payments_backfill_v1=,_payment_evidence_withdrawn_v1=,booking_payment_add_v1=auth,booking_payment_first_v1=service,booking_payment_proof_set_v1=service,booking_payment_void_v1=auth,fn_booking_confirmed_facebook_enrich=,fn_booking_confirmed_payment_first=,guest_facebook_enrich_v1=service,guest_facebook_target_v1=service,receipt_prior_use_v1=service',
   'each function is callable by exactly the intended role, none by anon');
-select is((select count(*)::int from bp_fn where prosecdef and proconfig = array['search_path=""']), 11,
+select is((select count(*)::int from bp_fn where prosecdef and proconfig = array['search_path=""']), 12,
   'all are security definer with an empty search_path');
 select has_column('public', 'guest_profile_details', 'home_city', 'home_city exists');
 select is((select count(*)::int from pg_trigger where tgrelid = 'public.booking_inquiries'::regclass
@@ -292,7 +292,12 @@ select is(pg_temp.out(pg_temp.add('ab1f0d00-0000-4000-8000-00000000000d', 100, n
   'invalid_state|total_unknown', 'no stay payment while the total is unknown');
 select is(pg_temp.add('ab1f0d00-0000-4000-8000-00000000000d', 1000, null, 'bp-pay-D-00000002', p_method => 'cash', p_kind => 'security_deposit') ->> 'outcome',
   'recorded', 'a security deposit needs no total');
-select ok(coalesce((select deposit_amount from public.booking_inquiries where id = 'ab1f0d00-0000-4000-8000-00000000000d'), 0) = 0, 'a security deposit alone leaves paid at zero');
+select is((select deposit_amount from public.booking_inquiries where id = 'ab1f0d00-0000-4000-8000-00000000000d'), null::numeric,
+  'a security deposit alone leaves an unknown paid amount null');
+select pg_temp.void(pg_temp.pid('bp-pay-D-00000002'), 'synthetic void then re-add');
+select is((select deposit_amount from public.booking_inquiries where id = 'ab1f0d00-0000-4000-8000-00000000000d'), null::numeric,
+  'and removing it leaves it null');
+insert into bp_r values ('dagain', pg_temp.add('ab1f0d00-0000-4000-8000-00000000000d', 1000, null, 'bp-pay-D-00000003', p_method => 'cash', p_kind => 'security_deposit'));
 
 -- 8. proof -------------------------------------------------------------------------------------------------------------------------------------------
 create temp table bp_ids as select pg_temp.pid('bp-pay-C-00000001') as pay, 'staff/ab1f0c00-0000-4000-8000-00000000000c/'::text as dir;
@@ -317,7 +322,7 @@ select is(concat_ws(',',
 select pg_temp.proof(pg_temp.first('ab1f0c00-0000-4000-8000-00000000000c'), (select dir from bp_ids) || '33333333-cccc.png', repeat('c', 64));
 select is((select receipt_image_path = (select dir from bp_ids) || '11111111-aaaa.jpg' from public.booking_inquiries where id = 'ab1f0c00-0000-4000-8000-00000000000c'),
   true, 'a later proof does not replace the booking''s receipt');
-select pg_temp.proof(pg_temp.pid('bp-pay-D-00000002'), 'staff/ab1f0d00-0000-4000-8000-00000000000d/44444444-dddd.pdf', repeat('d', 64));
+select pg_temp.proof(pg_temp.pid('bp-pay-D-00000003'), 'staff/ab1f0d00-0000-4000-8000-00000000000d/44444444-dddd.pdf', repeat('d', 64));
 select is((select coalesce(receipt_image_path, '-') from public.booking_inquiries where id = 'ab1f0d00-0000-4000-8000-00000000000d'), '-',
   'a security deposit proof is not the booking''s receipt');
 select is(pg_temp.out(pg_temp.proof(pg_temp.pid('bp-pay-A-00000006'), 'staff/' || pg_temp.bid('bp-key-booking-A001')::text || '/55555555-eeee.jpg', repeat('e', 64))),
@@ -360,7 +365,7 @@ select is(concat_ws(',', pg_temp.out(pg_temp.target('ab1f0e00-0000-4000-8000-000
   'invalid_state|not_confirmed,invalid_state|not_found', 'target: only a confirmed booking');
 -- start from an empty profile
 delete from public.guest_profile_details where guest_id = (select g from bp_f);
-update public.guests set email = null where id = (select g from bp_f);
+update public.guests set email = null, email_normalized = null where id = (select g from bp_f);
 select is(concat_ws(',', pg_temp.out(pg_temp.enrich((select b from bp_f), '{"phone":"09990000111","address":"synthetic"}')),
                          pg_temp.out(pg_temp.enrich((select b from bp_f), '{"home_address":"synthetic"}')),
                          pg_temp.out(pg_temp.enrich((select b from bp_f), '["phone"]')),
@@ -387,9 +392,9 @@ insert into bp_r values ('good', pg_temp.enrich((select b from bp_f), jsonb_buil
   'phone', '+63 999 000 0111', 'email', ' Synthetic.F@Example.Test ', 'birthday', '1991-02-27', 'city', 'Testtown, Sample Province')));
 select is((select concat_ws('|', r ->> 'outcome', (select string_agg(x, ',' order by x) from jsonb_array_elements_text(r -> 'filled') x), jsonb_array_length(r -> 'skipped')) from bp_r where k = 'good'),
   'saved|birthday,city,email,messenger_link,name,phone,preferred_channel,psid|0', 'good values fill the empty fields');
-select is((select concat_ws('|', messenger_psid, display_name, preferred_channel, contact_number, birthday, home_city, coalesce(address, '-'), g.email)
+select is((select concat_ws('|', messenger_psid, display_name, preferred_channel, contact_number, birthday, home_city, coalesce(address, '-'), g.email, g.email_normalized)
              from public.guest_profile_details p join public.guests g on g.id = p.guest_id where p.guest_id = (select g from bp_f)),
-  'bp-psid-synthetic-f|Synthetic Facebook Name|messenger|+639990000111|1991-02-27|Testtown, Sample Province|-|synthetic.f@example.test',
+  'bp-psid-synthetic-f|Synthetic Facebook Name|messenger|+639990000111|1991-02-27|Testtown, Sample Province|-|synthetic.f@example.test|synthetic.f@example.test',
   'stored cleaned; the address stays empty');
 select is((select concat_ws('|', contact_provenance ->> 'name', contact_provenance ->> 'phone', contact_provenance ->> 'email', contact_provenance ->> 'birthday',
                             contact_provenance ->> 'city', contact_provenance ->> 'facebook_name', contact_provenance ? 'at')
@@ -436,6 +441,80 @@ alter table public.booking_payments drop constraint bp_synthetic_break;
 insert into bp_r values ('lateG', pg_temp.add(pg_temp.bid('bp-key-booking-G001'), 100, null, 'bp-pay-G-00000001', p_method => 'cash'));
 select is((select pg_temp.money(r) from bp_r where k = 'lateG') || '|' || pg_temp.rows(pg_temp.bid('bp-key-booking-G001')), '4000.00|1334.56|2665.44|2',
   'the next payment writes the missed row 1 first');
+
+-- 13. a site booking confirmed from its receipt, for less than the deposit asked for ----------------------------------------------------------------
+--   H: the site asked 2,000; the guest's receipt says 1,500; the host confirms on the receipt path
+insert into public.booking_inquiries(id, property_id, guest_name, guest_phone, checkin_date, checkout_date, pax, status, source, total_amount, deposit_amount, receipt_image_path) values
+  ('ab1f1100-0000-4000-8000-000000000011', 'ab1f0000-0000-4000-8000-0000000000a1', 'Synthetic Site H', '09990000108', pg_temp.d(680), pg_temp.d(682), 2, 'pending', 'direct', 4000, 2000, 'receipts/bp-synthetic-h.jpg');
+create temp table bp_h as select 'ab1f1100-0000-4000-8000-000000000011'::uuid as b,
+  public.record_payment_evidence_candidate('ab1f1100-0000-4000-8000-000000000011', 'receipt_ocr', 'receipt:bp-synthetic-h-0001', repeat('9', 64),
+    'bp-synthetic-receipt-h-0001', 'ocr-v1', now(), 1500, 'PHP', 'SYNSITEH0001', null, array['gcash_qr']) as e;
+alter table bp_h add column c uuid;
+update bp_h set c = public.compare_booking_payment_evidence(b, array[e]);
+create function pg_temp.confirm_receipt(p_booking uuid, p_amount numeric, p_comparison uuid, p_key text) returns jsonb language plpgsql as $f$
+declare r jsonb;
+begin
+  perform pg_temp.claims('ab1f0000-0000-4000-8000-0000000000c1');
+  set local role authenticated;
+  r := public.staff_confirm_direct_booking_v1(p_booking, null, null, p_amount, null, p_comparison, p_key);
+  reset role;
+  return r;
+end $f$;
+insert into bp_r select 'confH', pg_temp.confirm_receipt(b, 1500, c, 'bp-onetap-key-site-h-0001') from bp_h;
+select is((select r ->> 'outcome' from bp_r where k = 'confH'), 'confirmed', 'the site booking confirms on the receipt path');
+select is((select concat_ws('|', p.amount, p.method, p.reference, p.recorded_by, p.evidence_candidate_id = h.e)
+             from public.booking_payments p cross join bp_h h where p.id = pg_temp.first(h.b)),
+  '1500.00|gcash_qr|SYNSITEH0001|ab1f0000-0000-4000-8000-0000000000c1|t',
+  'row 1 is what the receipt says, not the deposit asked for, with its method and reference');
+select is(pg_temp.dep((select b from bp_h)), '2000.00', 'writing row 1 leaves deposit_amount as the confirm left it');
+select pg_temp.void(pg_temp.first((select b from bp_h)), 'synthetic: remove row 1');
+select is(concat_ws(',', pg_temp.prior(repeat('9', 64), null), pg_temp.prior(null, 'SYNSITEH0001')),
+  'ab1f1100-0000-4000-8000-000000000011:image,ab1f1100-0000-4000-8000-000000000011:reference',
+  'removing row 1 does not hide the booking''s own receipt');
+select is(pg_temp.out(pg_temp.add(pg_temp.bid('bp-key-booking-B001'), 100, 'SYNSITEH0001', 'bp-pay-B-00000005')),
+  'reference_reused', 'nor free its reference for another booking');
+-- the same when row 1's proof exists only on the payment row
+select pg_temp.proof(pg_temp.first(pg_temp.bid('bp-key-booking-F001')), 'staff/' || pg_temp.bid('bp-key-booking-F001')::text || '/66666666-ffff.jpg', repeat('8', 64));
+select pg_temp.void(pg_temp.first(pg_temp.bid('bp-key-booking-F001')), 'synthetic: remove row 1 with a proof');
+select is(pg_temp.prior(repeat('8', 64), null), pg_temp.bid('bp-key-booking-F001')::text || ':image', 'a removed row 1 keeps its proof findable');
+-- a proof record that a later payment brought in goes with it; evidence the review rests on never does
+insert into bp_r values ('hcash', pg_temp.add((select b from bp_h), 100, null, 'bp-pay-H-00000001', p_method => 'cash'));
+insert into bp_r values ('hcash2', pg_temp.add((select b from bp_h), 100, null, 'bp-pay-H-00000002', p_method => 'cash'));
+create temp table bp_h2 as select public.record_payment_evidence_candidate((select b from bp_h), 'receipt_ocr', 'receipt:bp-synthetic-h-0002',
+  repeat('7', 64), 'bp-synthetic-receipt-h-0002', 'ocr-v1', now(), 100, 'PHP', 'SYNLATERH002') as e;
+select pg_temp.proof(pg_temp.pid('bp-pay-H-00000001'), 'staff/ab1f1100-0000-4000-8000-000000000011/77777777-aaaa.jpg', repeat('7', 64), (select e from bp_h2));
+select pg_temp.proof(pg_temp.pid('bp-pay-H-00000002'), 'staff/ab1f1100-0000-4000-8000-000000000011/88888888-bbbb.jpg', repeat('6', 64), (select e from bp_h));
+select pg_temp.void(pg_temp.pid('bp-pay-H-00000001'), 'synthetic: wrong booking');
+select pg_temp.void(pg_temp.pid('bp-pay-H-00000002'), 'synthetic: wrong booking');
+select is(concat_ws(',', pg_temp.prior(null, 'SYNLATERH002'),
+            (select public._payment_evidence_withdrawn_v1(e, 'receipt:bp-synthetic-h-0001')::text from bp_h)),
+  '-,false', 'a later payment''s own proof record goes with it; the reviewed receipt stays');
+
+-- 14. limits -----------------------------------------------------------------------------------------------------------------------------------------
+select is(concat_ws(',',
+    pg_temp.out(pg_temp.add(pg_temp.bid('bp-key-booking-A001'), 10, 'SYNLIMIT0001', 'bp-pay-lim-0000001', p_on => pg_temp.today() - 731)),
+    pg_temp.out(pg_temp.add(pg_temp.bid('bp-key-booking-A001'), 10, 'SYNLIMIT0002', rpad('bp-pay-lim-', 101, '0'))),
+    pg_temp.out(pg_temp.add(pg_temp.bid('bp-key-booking-A001'), 10, repeat('A', 101), 'bp-pay-lim-0000003'))),
+  'invalid_input|received_on,invalid_input|idempotency_key,invalid_input|reference',
+  'older than 730 days, a key over 100 characters and a reference over 100 characters are refused');
+select is(pg_temp.add('ab1f0d00-0000-4000-8000-00000000000d', 10, null, rpad('bp-pay-lim-ok-', 100, '0'), p_method => 'cash', p_kind => 'security_deposit',
+            p_on => pg_temp.today() - 730) ->> 'outcome', 'recorded', '730 days and a 100 character key are still accepted');
+
+-- 15. the back-fill loop -----------------------------------------------------------------------------------------------------------------------------
+--   I: confirmed before this release, over-total deposit; J: cancelled; K: confirmed, nothing paid
+insert into public.booking_inquiries(id, property_id, guest_name, guest_phone, checkin_date, checkout_date, pax, status, source, total_amount, deposit_amount) values
+  ('ab1f1200-0000-4000-8000-000000000012', 'ab1f0000-0000-4000-8000-0000000000a1', 'Synthetic Backfill I', '09990000110', pg_temp.d(690), pg_temp.d(692), 2, 'confirmed', 'direct', 4000, 4500),
+  ('ab1f1300-0000-4000-8000-000000000013', 'ab1f0000-0000-4000-8000-0000000000a1', 'Synthetic Backfill J', '09990000112', pg_temp.d(700), pg_temp.d(702), 2, 'cancelled', 'direct', 4000, 2000),
+  ('ab1f1400-0000-4000-8000-000000000014', 'ab1f0000-0000-4000-8000-0000000000a1', 'Synthetic Backfill K', '09990000113', pg_temp.d(710), pg_temp.d(712), 2, 'confirmed', 'direct', 4000, 0);
+select public._booking_payments_backfill_v1();
+select is(concat_ws(',', pg_temp.rows('ab1f1200-0000-4000-8000-000000000012'), pg_temp.rows('ab1f1300-0000-4000-8000-000000000013'),
+            pg_temp.rows('ab1f1400-0000-4000-8000-000000000014'),
+            (select amount::text || '|' || (proof_path is null)::text from public.booking_payments where id = pg_temp.first('ab1f1200-0000-4000-8000-000000000012'))),
+  '1,0,0,4000.00|true', 'back-fill: one capped row for a confirmed paid booking; none when cancelled or nothing paid');
+create temp table bp_n as select count(*)::int as n, coalesce(sum(amount), 0) as total from public.booking_payments;
+select public._booking_payments_backfill_v1();
+select is((select count(*)::int || '|' || coalesce(sum(amount), 0)::text from public.booking_payments), (select n::text || '|' || total::text from bp_n),
+  'running the back-fill again adds nothing and revives nothing');
 
 select * from finish();
 rollback;
