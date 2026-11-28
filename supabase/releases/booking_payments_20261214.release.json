@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "ph2/booking-payments-sql",
-    "commit": "8215139b54e20787f4c85e0813a29404aad7112f"
+    "commit": "00271aab586211454a5a27304fe2372a3f950885"
   },
   "migrations": [
     "20261214000000_booking_payments.sql"
   ],
   "migration_sha256": {
-    "20261214000000_booking_payments.sql": "5457330c6eb11f669055ca5a3c3cf85a7f6be5b9f2ad4ef1f99ec1ba2c9b7d2f"
+    "20261214000000_booking_payments.sql": "8b9f6f49e837a9ee1d73b97377bc828a34abc06726fd2b28901d36ac5bed1c20"
   },
   "backup": {
     "required": true,
@@ -92,7 +92,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": true,
-    "evidence": "Rehearsed 2026-11-29 (audit round 1 and lane B item B-7) on throwaway copies of production backup 20261128T174611Z (alfred), no pre-SQL. Forward: 1/1 migration, checks 9/9, pgTAP booking_payments 94/94, 148 tables before and 149 after, 0 leftovers. Rollback: with only first-payment rows it removes every object and the migration applies again (9/9, 94/94); with a later payment and a home_city value the table, rows and column are kept and it applies again (9/9). 21 older suites, last run before B-7 (it only widens the city word list): the not-ok lines are the same 58 as in the earlier no-op control runs (they come from the --no-acl copy and its age). Not applied to production."
+    "evidence": "Rehearsed 2026-11-29 on throwaway copies of production backup 20261128T174611Z (alfred), no pre-SQL; every run below used commit 00271aa. Forward: 1/1 migration, checks 9/9, pgTAP booking_payments 95/95, 148 tables before and 149 after, 0 leftovers. Rollback: with only first-payment rows it removes every object and the migration applies again (9/9, 95/95); with a later payment and a home_city value the table, rows and column are kept and it applies again (9/9). The new test 95 fails against the migration of 986d547 (94/95). 21 older suites at 00271aa: 2 pass and 19 fail both with this migration and in a no-op control run at the same commit; the per-suite results and the 58 not-ok lines are identical (failures taken to come from the --no-acl copy and suite age; not each proven). npm run test:recovery 66/66 (0 function reference gaps, 0 unguarded production seeds, md5 failing 0) and test:release-safety 19/19 at 00271aa. Not applied to production."
   },
   "approvals": {
     "production_required": true,
