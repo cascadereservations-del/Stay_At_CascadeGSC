@@ -409,6 +409,10 @@ verify_jwt = true
 [functions.staff-guest-details]
 verify_jwt = true
 
+# The caller (Apps Script) holds only the publishable key, which is not a JWT: the function checks an HMAC signature itself (auth.ts).
+[functions.airbnb-email-sync]
+verify_jwt = false
+
 [functions.job-heartbeat-liveness]
 verify_jwt = false
 

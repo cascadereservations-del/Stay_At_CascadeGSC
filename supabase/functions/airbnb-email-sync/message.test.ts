@@ -2,7 +2,7 @@
 // Airbnb guest-message e-mail parsing (session 72, SPEC-42 section 2). Synthetic names, numbers and e-mails only (public repo).
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { parseGuestTap } from '../telegram-expense/guest.ts';
-import { buildPlan, cardText, extract, findNames, findPhone, gateMessages, handleMessage, logRow, matchStay, secretMatches, type MessageDeps, stripQuoted, type Stay } from './message.ts';
+import { buildPlan, cardText, extract, findNames, findPhone, handleMessage, logRow, matchStay, type MessageDeps, stripQuoted, type Stay } from './message.ts';
 
 const GID = 'e2000000-0000-4000-8000-0000000000c1';
 const cand = { guest_id: GID, name: 'Jonas Example', checkin: '2026-10-10', checkout: '2026-10-13', last_stay: null, id_on_file: false, has_contact: false, companions: [] as string[] };
@@ -86,20 +86,6 @@ Deno.test('logRow: the event log row has no text, no subject and exactly the doc
   assertEquals(Object.keys(row!.raw_payload).sort(), ['confirmation_code', 'guest_first_name']);
   assertEquals(logRow({ ...ev, text: undefined }, 'P'), null);
   assertEquals(logRow({ ...ev, guest_first_name: undefined, confirmation_code: undefined }, 'P')!.raw_payload, { guest_first_name: null, confirmation_code: null });
-});
-
-Deno.test('secret gate: message events need the exact secret; unset, missing or wrong drops them; the old types always pass', () => {
-  assert(secretMatches('s3cret-synthetic', 's3cret-synthetic'));
-  assert(!secretMatches('s3cret-synthetic', 's3cret-synthetiC'));
-  assert(!secretMatches('s3cret', 's3cret-synthetic'), 'a prefix is not a match');
-  assert(!secretMatches(null, 's3cret-synthetic'));
-  assert(!secretMatches('anything', undefined), 'env var unset: refused');
-  assert(!secretMatches('', ''), 'empty is never a secret');
-  const evs = [{ email_type: 'booking' }, { email_type: 'message' }, { email_type: 'payout' }, { email_type: 'message' }];
-  assertEquals(gateMessages(evs, 'wrong', 's3cret-synthetic'), { events: [evs[0], evs[2]], refused: 2 });
-  assertEquals(gateMessages(evs, null, undefined), { events: [evs[0], evs[2]], refused: 2 });
-  assertEquals(gateMessages(evs, 's3cret-synthetic', 's3cret-synthetic'), { events: evs, refused: 0 });
-  assertEquals(gateMessages([{ email_type: 'message' }], 'wrong', 's3cret-synthetic').events.length, 0, 'only message events and refused: nothing left, the function answers 401');
 });
 
 Deno.test('stripQuoted: quote lines, the "wrote:" tail and the signature are cut; the text is capped', () => {
