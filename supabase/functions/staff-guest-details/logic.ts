@@ -18,7 +18,7 @@
 import { bearerToken, StaffAuthError } from '../_shared/staff-auth.ts';
 import { normalizeEmail } from '../_shared/guest-identity.ts';
 import { cleanName, normalizePhone, sameName, toIdType, type IdType } from '../telegram-expense/guest.ts';
-import { sniffImage, stripMetadata } from '../guest-intake/validate.ts';
+import { prepareIdPhoto, storeIdPhoto, type Prepared } from '../_shared/id-photo-store.ts';
 
 export const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -213,7 +213,7 @@ function decodeImage(v: unknown): { bytes: Uint8Array; mime: string } | string {
   } catch { return 'bad_image'; }
 }
 // s82 G: `features` tells a newer client which keys this deployed version understands (an older one leaves it out, so the client hides the feature).
-export const FEATURES = { guest_id: true, preferences: true, replace_id: true, remove_id: true };
+export const FEATURES = { guest_id: true, preferences: true, replace_id: true, remove_id: true, add_id: true };
 const view = (s: Stay | null, g: OnFile) => ({
   features: FEATURES,
   stay: s ? { uid: s.uid, guest_name: s.guestName, checkin: s.checkin, checkout: s.checkout, source: s.source } : null,
@@ -237,7 +237,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   try { body = await req.json(); } catch { return fail('bad_json', 400); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('bad_json', 400);
   const action = body.action;
-  if (action !== 'context' && action !== 'extract' && action !== 'save' && action !== 'replace_id' && action !== 'remove_id') return fail('bad_action', 400);
+  if (action !== 'context' && action !== 'extract' && action !== 'save' && action !== 'replace_id' && action !== 'remove_id' && action !== 'add_id') return fail('bad_action', 400);
   // A request names a stay (uid, the staff app's guest card) or, from s82, the guest directly (guest_id, the Guests screen).
   let stay: Stay | null = null, guestId: string | null, propertyId: string;
   if (body.guest_id != null) {
@@ -285,6 +285,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       return fail('read_failed', 502);
     }
   }
+  if (action === 'add_id') return addId(body, g, ops, deps);
   if (action === 'replace_id' || action === 'remove_id') return photo(action, body, g, ops, deps);
   return save(body, g, ops, deps);
 }
@@ -322,14 +323,14 @@ async function save(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Respons
   if (names.length > 12 || ids.length > MAX_IMAGES) return fail('too_many', 400);
   const companions = names.map(cleanName);
   if (companions.some((n: string | null) => !n)) return fail('bad_name', 400);
-  const photos: Array<{ name: string; idType: IdType; bytes: Uint8Array; ext: 'jpg' | 'png' | 'webp'; mime: string }> = [];
+  const photos: Array<{ name: string; idType: IdType; prepared: Prepared }> = [];
   for (const it of ids) {
     const name = cleanName(it?.name), d = decodeImage(it?.image);
     if (!name) return fail('bad_name', 400);
     if (typeof d === 'string') return fail(d, d === 'image_too_large' ? 413 : 400);
-    const kind = sniffImage(d.bytes), clean = kind ? stripMetadata(d.bytes, kind.ext) : null;
-    if (!kind || !clean) return fail('bad_image', 400); // a file we cannot clean is never stored
-    photos.push({ name, idType: toIdType(it?.id_type), bytes: clean, ext: kind.ext, mime: kind.mime });
+    const prep = prepareIdPhoto(d.bytes);
+    if (typeof prep === 'string') return fail('bad_image', 400); // a file we cannot clean is never stored
+    photos.push({ name, idType: toIdType(it?.id_type), prepared: prep });
   }
   if (!phone && !email && !companions.length && !photos.length && !prefs && !birthday && !tagList.length) return fail('empty', 400);
 
@@ -366,10 +367,9 @@ async function save(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Respons
     // match), so the staff card shows it first (staff_primary_id_path_v1 orders an exact name match first).
     const c = own ? await companionFor(g.name, false) : await companionFor(p.name);
     if (typeof c === 'string') { out.push({ what: 'id_photo', ok: false, reason: c }); continue; }
-    const path = `${c.id}/${deps.uuid()}.${p.ext}`;
-    if (await ops.upload(path, p.bytes, p.mime)) { out.push({ what: 'id_photo', ok: false, reason: 'upload_failed' }); continue; }
-    const linked = await ops.saveCompanion(g.guestId, c.id, { id_photo_path: path, id_type: p.idType }, reason);
-    if (err(linked)) { await ops.remove(path).catch(() => null); out.push({ what: 'id_photo', ok: false, reason: err(linked)! }); continue; }
+    const stored = await storeIdPhoto({ prepared: p.prepared, companionId: c.id, idType: p.idType, uuid: deps.uuid, upload: ops.upload, remove: ops.remove,
+      link: async (path, t) => err(await ops.saveCompanion(g.guestId, c.id, { id_photo_path: path, id_type: t }, reason)) });
+    if (!stored.ok) { out.push({ what: 'id_photo', ok: false, reason: stored.reason }); continue; }
     out.push({ what: 'id_photo', ok: true }); anyPhoto = true;
     if (own) ownType = p.idType;
   }
@@ -434,16 +434,76 @@ async function photo(action: 'replace_id' | 'remove_id', body: any, g: OnFile, o
   }
   const d = decodeImage(body.image);
   if (typeof d === 'string') return fail(d, d === 'image_too_large' ? 413 : 400);
-  const kind = sniffImage(d.bytes), clean = kind ? stripMetadata(d.bytes, kind.ext) : null;
-  if (!kind || !clean) return fail('bad_image', 400);
-  const path = `${comp.id}/${deps.uuid()}.${kind.ext}`;
-  if (await ops.upload(path, clean, kind.mime)) return json({ ok: false, saved: [{ what: 'id_photo', ok: false, reason: 'upload_failed' }] }, 207);
-  const patch: Record<string, unknown> = { id_photo_path: path };
-  if (body.id_type != null) patch.id_type = toIdType(body.id_type);
-  const linked = await ops.saveCompanion(g.guestId, comp.id, patch, reason);
-  if (err(linked)) { await ops.remove(path).catch(() => null); deps.log(JSON.stringify({ fn: 'staff_guest_details', action, ok: false })); return json({ ok: false, saved: [{ what: 'id_photo', ok: false, reason: err(linked)! }] }, 207); }
+  const prep = prepareIdPhoto(d.bytes);
+  if (typeof prep === 'string') return fail('bad_image', 400);
+  const stored = await storeIdPhoto({ prepared: prep, companionId: comp.id, idType: body.id_type != null ? toIdType(body.id_type) : undefined, uuid: deps.uuid, upload: ops.upload, remove: ops.remove,
+    link: async (path, t) => err(await ops.saveCompanion(g.guestId, comp.id, t === undefined ? { id_photo_path: path } : { id_photo_path: path, id_type: t }, reason)) });
+  if (!stored.ok) {
+    if (stored.reason !== 'upload_failed') deps.log(JSON.stringify({ fn: 'staff_guest_details', action, ok: false })); // as before: an upload failure logged nothing
+    return json({ ok: false, saved: [{ what: 'id_photo', ok: false, reason: stored.reason }] }, 207);
+  }
   const out: Saved[] = [{ what: 'id_photo', ok: true }];
   if (!g.idOnFile) { const r = await ops.saveProfile(g.guestId, { id_on_file: true }, g.version, reason); out.push({ what: 'profile', ok: !err(r), ...(err(r) ? { reason: err(r)! } : {}) }); }
   deps.log(JSON.stringify({ fn: 'staff_guest_details', action, ok: out.every((x) => x.ok) }));
   return json({ ok: out.every((x) => x.ok), saved: out }, out.every((x) => x.ok) ? 200 : 207);
+}
+
+/** add_id (W1): one ID photo for the guest ('own', named from the record), an existing companion, or a new person by name, in one call.
+ *  Never reads the image with the model and never counts against MAX_READS_PER_HOUR. The profile flag follows save/replace_id exactly
+ *  (id_on_file is set when the guest had none; the guest's own ID also records id_type) until a database lane takes it over.
+ *  Logs carry codes and counts only. */
+// deno-lint-ignore no-explicit-any
+async function addId(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Response> {
+  const reason = cleanReason(body.reason);
+  if (!reason) return fail('bad_reason', 400);
+  const t = body.target;
+  const isObj = !!t && typeof t === 'object' && !Array.isArray(t);
+  const kind: 'own' | 'companion' | 'name' | null = t === 'own' ? 'own' : isObj && t.companion_id != null ? 'companion' : isObj && t.name != null ? 'name' : null;
+  if (!kind) return fail('bad_target', 400);
+  let comp: OnFile['companions'][number] | undefined, newName: string | null = null;
+  if (kind === 'companion') {
+    if (typeof t.companion_id !== 'string' || !UUID.test(t.companion_id)) return fail('bad_companion', 400);
+    comp = g.companions.find((c) => c.id.toLowerCase() === t.companion_id.toLowerCase());
+    if (!comp) return fail('companion_not_found', 404); // not a person on THIS guest's record
+  } else if (kind === 'name') {
+    newName = cleanName(t.name); // a name typed by staff gets the same guard as a name read from a chat
+    if (!newName) return fail('bad_name', 400);
+  }
+  const d = decodeImage(body.image);
+  if (typeof d === 'string') return fail(d, d === 'image_too_large' ? 413 : 400);
+  const prep = prepareIdPhoto(d.bytes);
+  if (typeof prep === 'string') return fail(prep, prep === 'image_too_large' ? 413 : 400);
+  const idType = body.id_type != null && body.id_type !== '' ? toIdType(body.id_type) : undefined;
+  const err = (r: RpcOut) => r.error ? (r.error.code === '42501' ? 'denied' : r.error.code === '40001' ? 'changed' : 'save_failed') : null;
+  const own = kind === 'own' || (kind === 'name' && sameName(newName!, g.name));
+  const done = (saved: Saved[], companionId: string | null) => {
+    const ok = saved.every((x) => x.ok);
+    deps.log(JSON.stringify({ fn: 'staff_guest_details', action: 'add_id', target: kind, own, ok, reasons: saved.filter((x) => !x.ok).map((x) => x.reason) }));
+    return json({ ok, saved, companion_id: companionId }, ok ? 200 : 207);
+  };
+
+  // Find or create the person. The guest's own ID goes on a companion row named EXACTLY as the guest record (never a loose match, and the
+  // name is the record's, not cleaned, so a one-letter name works), the same rule as save.
+  const norm = (a: string) => a.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!comp) {
+    const name = own ? g.name : newName!;
+    comp = g.companions.find((c) => norm(name) === norm(c.name) || (!own && sameName(name, c.name)));
+    if (!comp) {
+      const r = await ops.saveCompanion(g.guestId, null, { name }, reason);
+      // deno-lint-ignore no-explicit-any
+      const id = (r.data as any)?.id;
+      if (err(r) || !id) return done([{ what: 'id_photo', ok: false, reason: err(r) ?? 'save_failed' }], null);
+      comp = { id: String(id), name, hasPhoto: false };
+    }
+  }
+  const person = comp;
+  const stored = await storeIdPhoto({ prepared: prep, companionId: person.id, idType, uuid: deps.uuid, upload: ops.upload, remove: ops.remove,
+    link: async (path, ty) => err(await ops.saveCompanion(g.guestId, person.id, ty === undefined ? { id_photo_path: path } : { id_photo_path: path, id_type: ty }, reason)) });
+  if (!stored.ok) return done([{ what: 'id_photo', ok: false, reason: stored.reason }], person.id);
+  const out: Saved[] = [{ what: 'id_photo', ok: true }];
+  const patch: Record<string, unknown> = {};
+  if (!g.idOnFile) patch.id_on_file = true;
+  if (own && idType) patch.id_type = idType;
+  if (Object.keys(patch).length) { const r = await ops.saveProfile(g.guestId, patch, g.version, reason); out.push({ what: 'profile', ok: !err(r), ...(err(r) ? { reason: err(r)! } : {}) }); }
+  return done(out, person.id);
 }
