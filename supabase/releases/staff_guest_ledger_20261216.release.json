@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261129T003829Z",
-    "verified_at": "2026-11-29T00:42:58.509Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261129T051849Z",
+    "verified_at": "2026-11-29T05:23:36.142Z",
     "production_rule": "Adds one function, public.staff_guest_ledger_v1(uuid, uuid, uuid): read-only, stable, security definer, empty search_path, execute for authenticated only. No table, column, trigger, policy or existing function body changes; no data is written. It reads booking_payments, so booking_payments_20261214 and turnover_who_is_inside_20261213 must be applied first (a 55000 guard stops the apply otherwise).",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Plan gate G3 (phase-b-plan.md section 7). Apply before the Staff Stays card, Payments block ID line and Log a booking result ship; those hide themselves while the function is missing."
   },
