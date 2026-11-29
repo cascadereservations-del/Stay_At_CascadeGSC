@@ -4,6 +4,7 @@
 // Captions and posts are PLAIN TEXT (no parse_mode): nothing here escapes anything, and the senders must not set a parse_mode.
 // Card text follows Lloyd's notice rule (what happened and who acts first, plain sentences, ids last) and keeps the shape Honey
 // already uses in the staff group: "Cleaning services / Sep 27 Sun (Joseph)= 650 / other exp. ... / Total : P1,340".
+import { VISION_PROMPTS } from '../vision-prompts.ts';
 
 /** One line of the immutable snapshot staff_pay_request_create_v1 stores in staff_pay_requests.lines. */
 export type PayLine =
@@ -282,9 +283,7 @@ export function tapRefusal(reason: string, o: { status?: string; date?: string; 
   }
 }
 
-export const PROOF_PROMPT = `You are reading a Philippine bank or e-wallet transfer confirmation (GCash, BPI, OwnBank, MariBank, Maya, InstaPay). Return ONLY a JSON object:
-{"amount": number|null, "reference": string|null, "date": "YYYY-MM-DD"|null, "recipient_name": string|null, "status": "success"|"pending"|"failed"|null, "confidence": number}
-Rules: amount = the amount transferred, not the fee or the balance. reference = the transaction or reference number exactly as printed. status = what the screen says. If this is not a finished transfer (a confirm screen before sending, a QR code, a balance screen), set amount null. Never invent a reference you cannot see.`;
+export const PROOF_PROMPT = VISION_PROMPTS.staff_pay_proof.prompt as string; // text lives in _shared/vision-prompts.ts
 
 export type ProofRead = { amount: number | null; reference: string | null; date: string | null; recipient_name: string | null; status: 'success' | 'pending' | 'failed' | null; confidence: number };
 

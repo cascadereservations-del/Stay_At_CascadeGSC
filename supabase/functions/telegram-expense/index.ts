@@ -21,6 +21,7 @@
 //   a reply to a bot card that asked nothing is refused and never reaches the expense parser (D-195).
 // session 70 (SPEC-37, D-298): the Staff Payment Request. spr: taps and the transfer screenshot are staffpay-flow.ts; bookCleaningFee and
 //   payCleanList refuse a clean that sits in a pay request; the dead cleanpayinvoice: branch (its producer inserted a refused kind) is removed.
+import { telegramReceiptPrompt } from '../_shared/vision-prompts.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { againForVoidedPhoto, bindHoldPrompt, droppedReceipt, HOLD_GONE_LINE, planSave, RECEIPT_LOST_LINE, takeHoldForPrompt, categoryKeyboardFrom, categoryUnion, confirmExpense, keyForMessage, keyForPending, keyForPhoto, lookalikeLine, ocrDate, ocrTxn, onReplayedReceipt, pickableCategories, readableTotal, saveExpense, typedTxn, setExpenseAmount, voidExpense, writeLineItems, voidMany } from './expense-write.ts'; // s134 (D-405): every expense save and review goes through the two Telegram RPCs
 import { withObservability } from '../_shared/observability.ts';
@@ -669,13 +670,10 @@ async function geminiFetch(url:string,init:RequestInit,tries=3):Promise<Response
   for(let i=0;i<tries;i++){const res=await fetch(url,init);if(res.ok||(res.status!==429&&res.status!==503))return res;if(i<tries-1)await new Promise(r=>setTimeout(r,800*(i+1)));}
   return fetch(url,init);
 }
-function buildGeminiPrompt(categoryHint:string,slugs:string[]=[]) {
-  const h=categoryHint?`The user already classified this as "${categoryHint}" — use that as category_hint unless clearly wrong.`:'Infer category_hint from the items.';
-  return `You are a receipt data extractor for a Philippine boutique Airbnb expense ledger.\nReturn ONLY a JSON object with these exact keys:\n{"amount":number|null,"currency":"PHP","date":"YYYY-MM-DD"|null,"vendor":string|null,"category_hint":${categoryUnion(slugs)},"line_items":[{"name":string,"qty":number,"unit_price":number}],"confidence":number}\n${h}\nRules: amount=total paid. qty=units bought (default 1), unit_price=price per unit. If unreadable set amount null and confidence<0.2. Never invent a vendor.`;
-}
+function buildGeminiPrompt(categoryHint:string,slugs:string[]=[]) { return telegramReceiptPrompt(categoryHint,categoryUnion(slugs)); } // text lives in _shared/vision-prompts.ts
 function parseGeminiResponse(text:string,cat:string) { try{return JSON.parse(String(text).replace(/^```json\s*|\s*```$/g,'').trim());}catch{return{amount:null,currency:'PHP',date:null,vendor:null,category_hint:cat||'other',line_items:[],confidence:0};} }
 async function geminiExtract(bytes:Uint8Array,mime:string,cat='',slugs:string[]=[]) {
-  const txt=await visionExtractText(buildGeminiPrompt(cat,slugs),bytes,mime,'Cascade Finance OCR');
+  const txt=await visionExtractText(buildGeminiPrompt(cat,slugs),bytes,mime,'Cascade Finance OCR TG');
   return parseGeminiResponse(txt,cat);
 }
 async function categoryKeyboard(db:any,pre:number,hold=false){return categoryKeyboardFrom(pickableCategories(await getCategories(db)),pre,hold);} // s134: the live list minus guest_refund and airbnb_adjustment
