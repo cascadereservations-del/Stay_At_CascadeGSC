@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "release_id": "staff_guest_ledger_20261216",
+  "phase": "expand",
+  "source": {
+    "branch": "phaseb/bq1-guest-ledger",
+    "commit": "7d8daa82c0da02ef7fea317bb71801696b74f442"
+  },
+  "migrations": [
+    "20261216000000_staff_guest_ledger.sql"
+  ],
+  "migration_sha256": {
+    "20261216000000_staff_guest_ledger.sql": "5a76d35abe16e69f0834ea703f8b47fa7065c55feb29fa560722e2bca8d9eebf"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261129T051849Z",
+    "verified_at": "2026-11-29T05:23:36.142Z",
+    "production_rule": "Adds one function, public.staff_guest_ledger_v1(uuid, uuid, uuid): read-only, stable, security definer, empty search_path, execute for authenticated only. No table, column, trigger, policy or existing function body changes; no data is written. It reads booking_payments, so booking_payments_20261214 and turnover_who_is_inside_20261213 must be applied first (a 55000 guard stops the apply otherwise).",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Plan gate G3 (phase-b-plan.md section 7). Apply before the Staff Stays card, Payments block ID line and Log a booking result ship; those hide themselves while the function is missing."
+  },
+  "forward_verification": [
+    {
+      "name": "ledger_function_exists_once",
+      "query": "select count(*) = 1 from pg_proc where oid = 'public.staff_guest_ledger_v1(uuid, uuid, uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "ledger_is_stable_definer_with_empty_search_path",
+      "query": "select p.prosecdef and p.provolatile = 's' and p.proconfig = array['search_path=\"\"'] and pg_get_function_result(p.oid) = 'jsonb' from pg_proc p where p.oid = 'public.staff_guest_ledger_v1(uuid, uuid, uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "only_signed_in_staff_execute_it",
+      "query": "select has_function_privilege('authenticated', 'public.staff_guest_ledger_v1(uuid, uuid, uuid)', 'execute') and not has_function_privilege('anon', 'public.staff_guest_ledger_v1(uuid, uuid, uuid)', 'execute') and not has_function_privilege('service_role', 'public.staff_guest_ledger_v1(uuid, uuid, uuid)', 'execute') and not exists (select 1 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where p.oid = 'public.staff_guest_ledger_v1(uuid, uuid, uuid)'::regprocedure and a.grantee = 0)",
+      "expect": true
+    },
+    {
+      "name": "receipt_prior_use_body_unchanged",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '26c67f9d2344bb59b5294022e6eebe7d' from pg_proc where oid = 'public.receipt_prior_use_v1(uuid, text, text, uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "payment_totals_body_unchanged",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '468b48a397b8834dc1deb08e3f410f84' from pg_proc where oid = 'public._booking_payment_totals_v1(uuid, boolean)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "stay_phase_helper_present",
+      "query": "select count(*) = 1 from pg_proc where oid = 'public.stay_phase_v1(date, date, time without time zone, time without time zone, timestamp without time zone)'::regprocedure",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; it only drops the new function, which no other database object depends on",
+    "steps": [
+      {
+        "name": "take_the_callers_down_first",
+        "action": "Staff Stays card, Payments block ID line and Log a booking result hide themselves when the function is missing; no action needed, or ship the previous Staff build"
+      },
+      {
+        "name": "drop_the_function",
+        "action": "apply supabase/rollbacks/20261216_staff_guest_ledger.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_callers_ship_after",
+      "required_state": "Apply before the Staff build that calls staff_guest_ledger_v1 (BS1, BS2). The function is unused until then."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "2026-11-29 rehearsal on Alfred (throwaway restore of backup set 20261129T003829Z, which predates 20261213/20261214, so those two were applied first from the same branch): 3 migrations applied, 0 failed; forward_verification 6 passed, 0 failed; pgTAP staff_guest_ledger 38/38 and receipt_prior_use 28/28; cleanup leftovers 0; production untouched. Rollback is a plain drop of a new function (not separately rehearsed: the script has no rollback mode)."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000 (booking_payments or stay_phase_v1 not applied yet)",
+    "the pgTAP suites staff_guest_ledger and receipt_prior_use have not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed"
+  ],
+  "risks": [
+    "manage_operations and manage_booking are held by the same roles today (owner, admin), so the money-hidden branch cannot be reached by a real user until the role matrix changes; it is tested with a stub matrix inside the pgTAP transaction.",
+    "An Airbnb stay never carries money (Lloyd 2026-11-29), so the Stays card shows dates and nights only for 142 of 145 stays.",
+    "The receipt-reuse check stays advisory (Lloyd 2026-11-29); this release changes no function body of it."
+  ]
+}
