@@ -97,7 +97,7 @@ function callArgs(src: string, name: string, index: number): string[] {
       else if (c === ')' || c === ']' || c === '}') { depth--; if (depth === 0) args.push(src.slice(start, i)); }
       else if (c === ',' && depth === 1) { args.push(src.slice(start, i)); start = i + 1; arg++; }
     }
-    if (args[index] !== undefined) out.push(args[index].trim());
+    if (args[index]?.trim()) out.push(args[index].trim()); // a trailing comma leaves an empty last segment: not an argument
   }
   return out;
 }
