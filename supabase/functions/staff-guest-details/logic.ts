@@ -291,6 +291,10 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   return save(body, g, ops, deps);
 }
 
+/** Same-name rule shared by add_id and set_id_type: trimmed, single-spaced, case-insensitive. */
+const norm = (a: string) => a.trim().replace(/\s+/g, ' ').toLowerCase();
+const SET_ID_TYPE_REASON = 'staff app: ID type changed';
+
 type Saved = { what: string; ok: boolean; reason?: string };
 
 /** The reason written to the history rows: the person's own (3 to 500 characters) or the default. Anything else is null (refused). */
@@ -476,7 +480,7 @@ async function addId(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Respon
   if (typeof prep === 'string') return fail(prep, prep === 'image_too_large' ? 413 : 400);
   const idType = body.id_type != null && body.id_type !== '' ? toIdType(body.id_type) : undefined;
   const err = (r: RpcOut) => r.error ? (r.error.code === '42501' ? 'denied' : r.error.code === '40001' ? 'changed' : 'save_failed') : null;
-  const own = kind === 'own' || (kind === 'name' && sameName(newName!, g.name));
+  const own = kind === 'own' || (kind === 'name' && norm(newName!) === norm(g.name)); // exact, not the loose sameName: 'Maria Santos' is not 'Maria Clara Santos'
   const done = (saved: Saved[], companionId: string | null) => {
     const ok = saved.every((x) => x.ok);
     deps.log(JSON.stringify({ fn: 'staff_guest_details', action: 'add_id', target: kind, own, ok, reasons: saved.filter((x) => !x.ok).map((x) => x.reason) }));
@@ -485,10 +489,9 @@ async function addId(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Respon
 
   // Find or create the person. The guest's own ID goes on a companion row named EXACTLY as the guest record (never a loose match, and the
   // name is the record's, not cleaned, so a one-letter name works), the same rule as save.
-  const norm = (a: string) => a.trim().replace(/\s+/g, ' ').toLowerCase();
   if (!comp) {
     const name = own ? g.name : newName!;
-    comp = g.companions.find((c) => norm(name) === norm(c.name) || (!own && sameName(name, c.name)));
+    comp = g.companions.find((c) => norm(name) === norm(c.name)); // exact only: a loose match put 'Ana Reyes' on 'Ana Reyes Cruz'
     if (!comp) {
       const r = await ops.saveCompanion(g.guestId, null, { name }, reason);
       // deno-lint-ignore no-explicit-any
@@ -513,7 +516,7 @@ async function addId(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Respon
  *  (toIdType has no empty value and the profile column is never blanked by this path). Logs carry codes only. */
 // deno-lint-ignore no-explicit-any
 async function setIdType(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Response> {
-  const reason = cleanReason(body.reason);
+  const reason = body.reason == null || body.reason === '' ? SET_ID_TYPE_REASON : cleanReason(body.reason);
   if (!reason) return fail('bad_reason', 400);
   const t = body.target;
   const isObj = !!t && typeof t === 'object' && !Array.isArray(t);
@@ -524,14 +527,26 @@ async function setIdType(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Re
   if (!idType || (idType === 'other' && raw.toLowerCase().replace(/[^a-z]/g, '') !== 'other')) return fail('bad_id_type', 400);
   const err = (r: RpcOut) => r.error ? (r.error.code === '42501' ? 'denied' : r.error.code === '40001' ? 'changed' : 'save_failed') : null;
   let r: RpcOut;
-  if (t === 'own') r = await ops.saveProfile(g.guestId, { id_type: idType }, g.version, reason);
-  else {
+  let ownComp: OnFile['companions'][number] | undefined;
+  if (t === 'own') {
+    r = await ops.saveProfile(g.guestId, { id_type: idType }, g.version, reason);
+    // The guest's own ID photo lives on the companion row named exactly as the guest (add_id own); the context view reads its id_type, so keep it in step.
+    if (!err(r)) ownComp = g.companions.find((c) => norm(g.name) === norm(c.name));
+  } else {
     if (typeof t.companion_id !== 'string' || !UUID.test(t.companion_id)) return fail('bad_companion', 400);
     const comp = g.companions.find((c) => c.id.toLowerCase() === t.companion_id.toLowerCase());
     if (!comp) return fail('companion_not_found', 404);
     r = await ops.saveCompanion(g.guestId, comp.id, { id_type: idType }, reason);
   }
   const e = err(r);
+  if (!e && ownComp) {
+    const rc = await ops.saveCompanion(g.guestId, ownComp.id, { id_type: idType }, reason);
+    const ec = err(rc);
+    if (ec) { // profile already saved: partial, reported like add_id (207 with a per-part list)
+      deps.log(JSON.stringify({ fn: 'staff_guest_details', action: 'set_id_type', target: 'own', ok: false, reasons: [ec] }));
+      return json({ ok: false, saved: [{ what: 'profile', ok: true }, { what: 'companion', ok: false, reason: ec }] }, 207);
+    }
+  }
   deps.log(JSON.stringify({ fn: 'staff_guest_details', action: 'set_id_type', target: t === 'own' ? 'own' : 'companion', ok: !e, reason: e }));
   if (e) return json({ ok: false, error: e }, e === 'denied' ? 403 : e === 'changed' ? 409 : 500);
   return json({ ok: true, target: t === 'own' ? 'own' : { companion_id: t.companion_id }, id_type: idType });

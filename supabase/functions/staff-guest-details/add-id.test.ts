@@ -183,3 +183,91 @@ Deno.test('set_id_type: unknown, empty, null and non-string id_type are 400; not
   assertEquals((await handle(post({ action: 'set_id_type', guest_id: GID, target: 'x', id_type: 'passport' }), deps)).status, 400);
   assertEquals([rec.companions, rec.profile], [[], []]);
 });
+
+const OWN_COMP = { id: CID, name: 'ana  MARIA reyes', hasPhoto: true, idType: 'other' };
+const WITH_OWN: OnFile = { ...GUEST, companions: [{ id: '44444444-4444-4444-8444-444444444444', name: 'Ben Cruz', hasPhoto: false }, OWN_COMP] };
+const setT = (target: unknown, id_type: unknown, extra: Record<string, unknown> = {}) => ({ action: 'set_id_type', guest_id: GID, target, id_type, ...extra });
+const E = (code: string): RpcOut => ({ data: null, error: { code, message: 'x' } });
+
+Deno.test('set_id_type own also updates the matching own companion row, and no other row', async () => {
+  const { deps, rec } = rig(WITH_OWN);
+  const res = await handle(post(setT('own', 'passport')), deps);
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), { ok: true, target: 'own', id_type: 'passport' });
+  assertEquals(rec.profile, [[{ id_type: 'passport' }, 3]]);
+  assertEquals(rec.companions, [[CID, { id_type: 'passport' }]]);
+});
+
+Deno.test('set_id_type own with no matching companion writes the profile only', async () => {
+  const { deps, rec } = rig();
+  assertEquals((await handle(post(setT('own', 'passport')), deps)).status, 200);
+  assertEquals(rec.companions, []);
+});
+
+Deno.test('set_id_type own: companion write failure after the profile save is 207 with a per-part list', async () => {
+  const { deps, rec } = rig(WITH_OWN, { saveCompanion: () => Promise.resolve(E('XX000')) });
+  const res = await handle(post(setT('own', 'passport')), deps);
+  assertEquals(res.status, 207);
+  assertEquals(await res.json(), { ok: false, saved: [{ what: 'profile', ok: true }, { what: 'companion', ok: false, reason: 'save_failed' }] });
+  assertEquals(rec.profile.length, 1);
+});
+
+Deno.test('set_id_type own: profile failure writes no companion', async () => {
+  const { deps, rec } = rig(WITH_OWN, { saveProfile: () => Promise.resolve(E('40001')) });
+  assertEquals((await handle(post(setT('own', 'passport')), deps)).status, 409);
+  assertEquals(rec.companions, []);
+});
+
+Deno.test('set_id_type: changed (40001) is 409 and denied (42501) is 403, for own and companion', async () => {
+  for (const [code, status, error] of [['40001', 409, 'changed'], ['42501', 403, 'denied'], ['XX000', 500, 'save_failed']] as const) {
+    for (const target of ['own', { companion_id: CID }]) {
+      const { deps } = rig(GUEST, { saveProfile: () => Promise.resolve(E(code)), saveCompanion: () => Promise.resolve(E(code)) });
+      const res = await handle(post(setT(target, 'passport')), deps);
+      assertEquals(res.status, status);
+      assertEquals((await res.json()).error, error);
+    }
+  }
+});
+
+Deno.test('set_id_type accepts other, national_id and drivers_license', async () => {
+  for (const id_type of ['other', 'national_id', 'drivers_license']) {
+    const { deps, rec } = rig();
+    const res = await handle(post(setT({ companion_id: CID }, id_type)), deps);
+    assertEquals(res.status, 200);
+    assertEquals(rec.companions, [[CID, { id_type }]]);
+  }
+});
+
+Deno.test('set_id_type reason: specific default, a sent reason is kept, a bad one is 400', async () => {
+  const seen: string[] = [];
+  const spy = { saveProfile: (_g: string, _p: Record<string, unknown>, _v: number | null, r: string) => { seen.push(r); return Promise.resolve({ data: { ok: true }, error: null } as RpcOut); } };
+  let { deps } = rig(GUEST, spy);
+  await handle(post(setT('own', 'passport')), deps);
+  await handle(post(setT('own', 'passport', { reason: 'typo fix' })), deps);
+  assertEquals(seen, ['staff app: ID type changed', 'typo fix']);
+  assertEquals((await handle(post(setT('own', 'passport', { reason: 'x' })), deps)).status, 400);
+});
+
+Deno.test('add_id by name is exact: "Maria Santos" is not the guest "Maria Clara Santos"', async () => {
+  const { deps, rec } = rig({ ...GUEST, name: 'Maria Clara Santos', companions: [] });
+  const j = await (await handle(post(add({ target: { name: 'Maria Santos' }, id_type: 'passport' })), deps)).json();
+  assertEquals(rec.companions.filter(([id]) => id === null), [[null, { name: 'Maria Santos' }]]);
+  assertEquals(j.companion_id, 'c-new-1');
+  assertEquals(rec.profile, [[{ id_on_file: true }, 3]]); // not own: no id_type on the profile
+});
+
+Deno.test('add_id by name is exact: "Ana Reyes" does not reuse companion "Ana Reyes Cruz"', async () => {
+  const guest = { ...GUEST, companions: [{ id: CID, name: 'Ana Reyes Cruz', hasPhoto: false }, { id: '55555555-5555-4555-8555-555555555555', name: 'Ana Reyes', hasPhoto: false }] };
+  let r = rig(guest);
+  assertEquals((await (await handle(post(add({ target: { name: 'Ana Reyes' } })), r.deps)).json()).companion_id, '55555555-5555-4555-8555-555555555555');
+  r = rig({ ...guest, companions: [guest.companions[0]] });
+  const j = await (await handle(post(add({ target: { name: 'Ana Reyes' } })), r.deps)).json();
+  assertEquals(r.rec.companions.filter(([id]) => id === null), [[null, { name: 'Ana Reyes' }]]);
+  assertEquals(j.companion_id, 'c-new-1');
+});
+
+Deno.test('add_id by exact own name (case/space-insensitive) is the guest own row', async () => {
+  const { deps, rec } = rig(GUEST);
+  await handle(post(add({ target: { name: ' ana  MARIA reyes' }, id_type: 'passport' })), deps);
+  assertEquals(rec.profile, [[{ id_on_file: true, id_type: 'passport' }, 3]]);
+});
