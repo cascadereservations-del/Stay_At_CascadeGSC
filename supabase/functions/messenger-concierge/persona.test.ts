@@ -88,7 +88,7 @@ const SAMPLES: Record<string, (l: Lang) => string[]> = {
   holdOffer: (l) => [P.holdOffer(true, l), P.holdOffer(false, l), P.holdOffer(false, l, false)],
   choiceAck: (l) => [`${P.choiceAck('Oct 2', l)} ${P.partyAsk(l)}`],
   detailsAsk: (l) => [P.detailsAsk('Suzanne', l), P.detailsAsk('', l), P.detailsAsk('', l, false), P.detailsAsk('Maria', l, true, 'night'), P.detailsAsk('Maria', l, true, 'thanks'), P.detailsAsk('', l, true, 'night')],
-  nextDetail: (l) => (['name', 'phone', 'email'] as const).map((m) => P.nextDetail(m, 'Ben Munez', l)),
+  nextDetail: (l) => (['name', 'full_name', 'phone', 'email', 'ready'] as const).map((m) => P.nextDetail(m, 'Ben', l)),
   stayCard: (l) => [P.stayCard(card, l), P.stayCard({ ...HELD, resume: true, pax: 3, children: 1 }, l), P.stayCard({ ...HELD, hold: false, until: null }, l)],
   // SPEC-39 3.6b; s138: 3 tones per register, the full stay amount and the separate deposit, each alone and under the card it rides with
   payNudge: (l) => TONES.map((t) => P.payNudge(PAYF, t, l)),
