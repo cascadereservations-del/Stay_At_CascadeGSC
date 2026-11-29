@@ -21,7 +21,8 @@ insert into public.concierge_turn_stats (at, probe, lint, house, miss) values
   ('2030-01-10', true,  '{exclaim,exclaim}',   'miss', 'probe words'),  -- a probe never counts
   ('2029-12-01', false, '{exclaim,exclaim}',   'miss', 'old words');    -- before the week never counts
 
-select is((public.cassy_week_v1('2030-01-01') - 'rules' - 'teach'), '{"turns": 5, "linted": 3, "misses": 3}'::jsonb, 'counts skip probes and rows before p_since');
+-- cassy_lessons_20261215 added four keys (tested in cassy_lessons.sql); they are set aside here.
+select is((public.cassy_week_v1('2030-01-01') - 'rules' - 'teach' - 'flagged' - 'flag_counts' - 'takeovers' - 'lessons_new'), '{"turns": 5, "linted": 3, "misses": 3}'::jsonb, 'counts skip probes and rows before p_since');
 select is(public.cassy_week_v1('2030-01-01') -> 'rules', '[{"rule": "too_long", "n": 2}, {"rule": "exclaim", "n": 1}]'::jsonb, 'top two rules, most first, ties by name');
 select is(public.cassy_week_v1('2030-01-01') -> 'teach', '[{"words": "parking gate", "n": 2}, {"words": "laundry", "n": 1}]'::jsonb, 'teach list, most first, no probe or old words');
 
