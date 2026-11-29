@@ -1,8 +1,8 @@
 -- Rollback of 20261215000000_cassy_lessons.sql. Order: take the callers down first (messenger-concierge capture and flags, daily-digest's new keys, the Staff
 -- lessons screen); the old messenger-concierge and daily-digest work against the restored schema.
 -- Puts cassy_week_v1 and guest_retention_nightly_v1 back byte for byte, drops the new functions, the cassy_learning switch and concierge_turn_stats.flags
--- (the recorded flags are lost). Lessons: untaught rows are deleted (they were disposable, and the restored nightly job would no longer delete them).
--- The table is dropped when nothing is left; otherwise the taught rows are KEPT (they hold the row each fact replaced) with no API read for signed-in users.
+-- (the recorded flags are lost). Lessons: rows never taught, or whose teach was undone, are deleted (they were disposable, and the restored nightly job would no
+-- longer delete them). The table is dropped when nothing is left; otherwise the live taught rows are KEPT (they hold the row each fact replaced) with no API read for signed-in users.
 -- house_facts is not touched: retire or restore taught facts BEFORE rolling back if they must go.
 begin;
 
@@ -17,7 +17,7 @@ drop function if exists public.cassy_lesson_capture_v1(text, text, text, text, t
 drop function if exists public.cassy_lessons_list();
 drop function if exists public.cassy_lesson_decide(uuid, text, text, text, text, text, text[]);
 drop function if exists public.cassy_learning_set(boolean);
-drop function if exists public.s_cassy_text_blocked_v1(text);
+drop function if exists public.s_cassy_text_blocked_v1(text, boolean);
 
 create or replace function public.cassy_week_v1(p_since timestamptz)
 returns jsonb language sql stable security definer set search_path = public as $$
@@ -67,7 +67,7 @@ declare v_kept integer;
 begin
   if to_regclass('public.cassy_lessons') is null then return; end if;
   lock table public.cassy_lessons in access exclusive mode;
-  delete from public.cassy_lessons where status <> 'taught';
+  delete from public.cassy_lessons where not (status = 'taught' and restored_at is null);
   select count(*) into v_kept from public.cassy_lessons;
   if v_kept = 0 then
     drop table public.cassy_lessons;

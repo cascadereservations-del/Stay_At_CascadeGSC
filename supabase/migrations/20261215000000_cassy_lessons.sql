@@ -2,13 +2,15 @@
 -- Release cassy_lessons_20261215: the Cassy learning loop (contract: Cascade/docs/cassy-review-20261129/contract-lessons.md; owner answers of 2026-11-29). Additive.
 -- (1) concierge_turn_stats.flags: flow flags of one reply (retry, reask, lang_flip, repeat, dates_unread), written by messenger-concierge.
 -- (2) cassy_lessons: what the guest asked, what Cassy said and what the host typed, already masked by the caller. A lesson changes nothing Cassy says until an active
---     owner or admin taps Teach. RLS on, no anon or authenticated grant; the host text is never added to chat history.
+--     owner or admin taps Teach. RLS on, no anon or authenticated grant; the host text is never added to chat history. As a backstop to the caller's masking, capture
+--     withholds a text that still trips the word-or-code check.
 -- (3) app_settings cassy_learning {"capture": true}: the switch for capture. A missing row or any other value means off.
 -- (4) cassy_lesson_capture_v1 (service_role): one lesson per thread per Manila day, at most 40 undecided rows.
 -- (5) cassy_lessons_list, cassy_lesson_decide, cassy_learning_set (signed-in active owner or admin). Teach upserts one house_facts row and keeps the row it replaced in prev;
---     restore puts it back, newest teach of the topic first (restored_at marks the ones already undone). Business refusals return {ok:false, reason}; the wrong caller gets 42501.
+--     restore puts it back, newest teach of the topic first (restored_at marks the ones already undone). taught keeps what each teach wrote: restore and retire are
+--     refused (changed_since) once the fact no longer matches it, so an edit made elsewhere is never lost. Business refusals return {ok:false, reason}; the wrong caller gets 42501.
 -- (6) cassy_week_v1: every old key unchanged, plus flagged, flag_counts, takeovers, lessons_new.
--- (7) guest_retention_nightly_v1: also deletes lessons older than 180 days that were never taught. Either purge failing records 'failed' and returns -1.
+-- (7) guest_retention_nightly_v1: also deletes lessons older than 180 days that were never taught, or whose teach was undone. Either purge failing records 'failed' and returns -1.
 -- No begin/commit: the apply runner wraps the file with its ledger row. To undo apply supabase/rollbacks/20261215_cassy_lessons.sql.
 
 do $guard$
@@ -40,13 +42,14 @@ create table if not exists public.cassy_lessons (
   status      text not null default 'new' check (status in ('new', 'taught', 'not_a_lesson', 'bug')),
   topic       text,
   prev        jsonb,
+  taught      jsonb,  -- what the teach wrote (title, body, keywords, tier, is_active); a retire sets is_active false
   decided_by  text,
   decided_at  timestamptz,
   restored_at timestamptz
 );
 create index if not exists cassy_lessons_status_created_idx on public.cassy_lessons (status, created_at);
 create index if not exists cassy_lessons_psid_created_idx on public.cassy_lessons (psid, created_at);
-comment on table public.cassy_lessons is 'Cassy learning loop: masked guest, bot and host text of one takeover. Untaught rows are deleted after 180 days; at most 40 undecided. No anon or authenticated grant.';
+comment on table public.cassy_lessons is 'Cassy learning loop: masked guest, bot and host text of one takeover. Rows never taught, or whose teach was undone, are deleted after 180 days; at most 40 undecided. No anon or authenticated grant.';
 
 alter table public.cassy_lessons enable row level security;
 -- No policy: the service role, and staff through the definer functions below.
@@ -56,7 +59,31 @@ grant select, insert, update, delete on table public.cassy_lessons to service_ro
 -- 3. switch --------------------------------------------------------------------------------------------------------------------------------------
 insert into public.app_settings (key, value) values ('cassy_learning', '{"capture": true}'::jsonb) on conflict (key) do nothing;
 
--- 4. capture -------------------------------------------------------------------------------------------------------------------------------------
+-- 4. what may not be stored or taught -------------------------------------------------------------------------------------------------------------
+-- True for the words pin, pincode, p.i.n, passcode, password or passwd, or for a code of 4+ digits. Digits split by one space, dot, slash or dash are joined first,
+-- so "12 34" and "4-8-1-5" count as 1234 and 4815. Only then are peso amounts set aside, and only those that cannot pass for a code: up to 3 digits, or written
+-- with a thousands comma (centavos .00 or .50 are dropped first). So "PHP 800" and "PHP 1,691" pass while 4815 with a peso sign or "pesos" does not.
+-- p_code_only (guest and bot text at capture): digits count only next to the word "code". {{WIFI_PASSWORD}} is not the word: "_" is part of a word here.
+create or replace function public.s_cassy_text_blocked_v1(p_text text, p_code_only boolean default false)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(p_text, '') ~* '\y(pins?|pin[[:space:]-]?codes?|p\.[[:space:]]?i\.[[:space:]]?n|pass[[:space:]-]?codes?|pass[[:space:]-]?words?|passwd)\y'
+      or regexp_replace(
+           regexp_replace(
+             regexp_replace(
+               regexp_replace(
+                 regexp_replace(coalesce(p_text, ''), '((\yphp|₱)\s*(\d{1,3}(,\d{3})+|\d{1,3}))\.(00|50)(?![[:space:]./-]?\d)', '\1', 'gi'),
+                 '(,\d{3}|\y\d{1,3})\.(00|50)(?=\s*pesos?\y)', '\1', 'gi'),
+               '(\d)[[:space:]./\u2013\u2014-](?=\d)', '\1', 'g'),
+             '(\yphp|₱)\s*(\d{1,3}(,\d{3})+|\d{1,3})(?!,?\d)', ' ', 'gi'),
+           '\y(\d{1,3}(,\d{3})+|\d{1,3})\s*pesos?\y', ' ', 'gi')
+         ~* case when p_code_only then '\ycodes?\y[^0-9.?!]{0,12}\d{4}|\d{4}[^0-9.?!]{0,12}\ycodes?\y' else '\d{4}' end
+$$;
+
+-- 5. capture -------------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.cassy_lesson_capture_v1(p_psid text, p_guest_text text, p_bot_text text, p_host_text text, p_flags text[] default '{}')
 returns uuid
 language plpgsql
@@ -73,8 +100,13 @@ begin
               where l.psid = p_psid and (l.created_at at time zone 'Asia/Manila')::date = (now() at time zone 'Asia/Manila')::date) then
     return null;
   end if;
+  -- backstop behind the caller's masking, judged on the whole text before it is cut
   insert into public.cassy_lessons (psid, source, guest_text, bot_text, host_text, flags)
-  values (p_psid, 'takeover', left(p_guest_text, 300), left(p_bot_text, 700), left(p_host_text, 600), coalesce(p_flags, '{}'))
+  values (p_psid, 'takeover',
+          case when public.s_cassy_text_blocked_v1(p_guest_text, true) then '[access details, not stored]' else left(p_guest_text, 300) end,
+          case when public.s_cassy_text_blocked_v1(p_bot_text, true) then '[access details, not stored]' else left(p_bot_text, 700) end,
+          case when public.s_cassy_text_blocked_v1(p_host_text) then '[access details, not stored]' else left(p_host_text, 600) end,
+          coalesce(p_flags, '{}'))
   returning id into v_id;
   -- status is repeated outside the sub-select so that a row decided while this waits on its lock is kept
   delete from public.cassy_lessons d
@@ -85,21 +117,7 @@ begin
 end;
 $$;
 
--- 5. staff ---------------------------------------------------------------------------------------------------------------------------------------
--- What a taught title, body or keyword may never hold: the words pin, passcode or password, or a run of 4+ digits that is not a peso amount
--- ("PHP 1000", the peso sign + 1000, "1000 pesos"). {{WIFI_PASSWORD}} is not the word: "_" is part of a word here; the public-tier check is in decide.
-create or replace function public.s_cassy_text_blocked_v1(p_text text)
-returns boolean
-language sql
-immutable
-set search_path = ''
-as $$
-  select coalesce(p_text, '') ~* '\y(pin|passcode|password)s?\y'
-      or regexp_replace(
-           regexp_replace(coalesce(p_text, ''), '(\yphp|₱)\s*\d+(,\d{3})*(\.\d{1,2})?', ' ', 'gi'),
-           '\y\d+(,\d{3})*(\.\d{1,2})?\s*pesos?\y', ' ', 'gi') ~ '\d{4}'
-$$;
-
+-- 6. staff ---------------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.cassy_lessons_list()
 returns jsonb
 language plpgsql
@@ -207,6 +225,7 @@ begin
       is_active = true, updated_by = excluded.updated_by, updated_at = excluded.updated_at;
     update public.cassy_lessons
        set status = 'taught', topic = v_topic, prev = case when v_had then to_jsonb(v_f) end,
+           taught = jsonb_build_object('title', v_title, 'body', v_body, 'keywords', to_jsonb(v_kw), 'tier', v_tier, 'is_active', true),
            decided_by = v_who, decided_at = clock_timestamp(), restored_at = null
      where id = p_id;
     return jsonb_build_object('ok', true, 'status', 'taught', 'topic', v_topic);
@@ -221,11 +240,16 @@ begin
       return jsonb_build_object('ok', false, 'reason', 'not_latest');
     end if;
   end if;
+  -- the fact must still be what this lesson wrote: an edit made elsewhere (the Telegram teach writes house_facts directly) is never overwritten or switched off
+  select * into v_f from public.house_facts where topic = v_l.topic for update;
+  if jsonb_build_object('title', v_f.title, 'body', v_f.body, 'keywords', to_jsonb(v_f.keywords), 'tier', v_f.tier, 'is_active', v_f.is_active)
+     is distinct from v_l.taught then
+    return jsonb_build_object('ok', false, 'reason', 'changed_since');
+  end if;
   if p_decision = 'retire' or v_l.prev is null then
     update public.house_facts set is_active = false, updated_by = v_who, updated_at = now() where topic = v_l.topic;
   else
     v_p := jsonb_populate_record(null::public.house_facts, v_l.prev);
-    select * into v_f from public.house_facts where topic = v_l.topic for update;
     if v_p.is_active and v_p.tier in ('public', 'guest') and not coalesce(v_f.is_active and v_f.tier in ('public', 'guest'), false)
        and (select count(*) from public.house_facts where is_active and tier in ('public', 'guest')) >= 60 then
       return jsonb_build_object('ok', false, 'reason', 'facts_full');
@@ -237,6 +261,11 @@ begin
   end if;
   if p_decision = 'restore' then
     update public.cassy_lessons set restored_at = clock_timestamp() where id = p_id;
+  else
+    -- the switched-off fact is now what the newest live teach left behind, so that teach can still be restored
+    update public.cassy_lessons set taught = taught || '{"is_active": false}'::jsonb
+     where id = (select l.id from public.cassy_lessons l where l.topic = v_l.topic and l.status = 'taught' and l.restored_at is null
+                  order by l.decided_at desc, l.id desc limit 1);
   end if;
   return jsonb_build_object('ok', true, 'status', 'taught', 'topic', v_l.topic);
 end;
@@ -259,7 +288,7 @@ begin
 end;
 $$;
 
--- 6. the week ------------------------------------------------------------------------------------------------------------------------------------
+-- 7. the week ------------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.cassy_week_v1(p_since timestamptz)
 returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
@@ -282,8 +311,8 @@ returns jsonb language sql stable security definer set search_path = public as $
   );
 $$;
 
--- 7. nightly retention ---------------------------------------------------------------------------------------------------------------------------
--- The s96 wrapper plus the lesson purge. Each purge has its own block, so one failing does not undo the other; any failure records 'failed' (no raise:
+-- 8. nightly retention ---------------------------------------------------------------------------------------------------------------------------
+-- The s96 wrapper plus the lesson purge (only a live teach is kept). Each purge has its own block, so one failing does not undo the other; any failure records 'failed' (no raise:
 -- it would roll the heartbeat back) and returns -1.
 create or replace function public.guest_retention_nightly_v1()
 returns integer
@@ -300,7 +329,7 @@ begin
     v_error := 'TOPIC_PURGE_FAILED';
   end;
   begin
-    delete from public.cassy_lessons where created_at < now() - interval '180 days' and status <> 'taught';
+    delete from public.cassy_lessons where created_at < now() - interval '180 days' and not (status = 'taught' and restored_at is null);
     get diagnostics v_lessons = row_count;
   exception when others then
     v_error := coalesce(v_error, 'LESSON_PURGE_FAILED');
@@ -314,10 +343,10 @@ begin
 end;
 $$;
 
--- 8. grants (restated in full, ML-21) ------------------------------------------------------------------------------------------------------------
+-- 9. grants (restated in full, ML-21) ------------------------------------------------------------------------------------------------------------
 revoke all on function public.cassy_lesson_capture_v1(text, text, text, text, text[]) from public, anon, authenticated, service_role;
 grant execute on function public.cassy_lesson_capture_v1(text, text, text, text, text[]) to service_role;
-revoke all on function public.s_cassy_text_blocked_v1(text) from public, anon, authenticated, service_role;
+revoke all on function public.s_cassy_text_blocked_v1(text, boolean) from public, anon, authenticated, service_role;
 revoke all on function public.cassy_lessons_list() from public, anon, authenticated, service_role;
 grant execute on function public.cassy_lessons_list() to authenticated;
 revoke all on function public.cassy_lesson_decide(uuid, text, text, text, text, text, text[]) from public, anon, authenticated, service_role;
@@ -330,4 +359,4 @@ revoke all on function public.guest_retention_nightly_v1() from public, anon, au
 
 comment on function public.cassy_lesson_capture_v1(text, text, text, text, text[]) is 'Cassy learning: stores one masked takeover (null when off, blank, or this thread already has one today). service_role only.';
 comment on function public.cassy_lesson_decide(uuid, text, text, text, text, text, text[]) is 'Cassy learning: teach, not_a_lesson, bug, retire, restore. Active owner or admin; returns {ok:true,status,topic} or {ok:false,reason}.';
-comment on function public.guest_retention_nightly_v1() is 'S96 + cassy lessons: nightly (pg_cron guest-retention-nightly) purge of guest topics (365 days) and untaught lessons (180 days) with started / succeeded / failed heartbeats; returns rows deleted, or -1 after a failure.';
+comment on function public.guest_retention_nightly_v1() is 'S96 + cassy lessons: nightly (pg_cron guest-retention-nightly) purge of guest topics (365 days) and lessons never taught or since restored (180 days) with started / succeeded / failed heartbeats; returns rows deleted, or -1 after a failure.';

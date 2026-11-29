@@ -2,7 +2,7 @@
 -- retention. Synthetic, invented data only (public repo). Everything rolls back.
 --   users  f1 owner  f2 admin  f3 finance  f4 cleaner  f5 disabled owner  f6 signed in with no staff profile
 begin;
-select plan(87);
+select plan(125);
 
 grant usage on schema public to anon, authenticated, service_role;
 
@@ -150,10 +150,41 @@ select ok(not exists (select 1 from public.cassy_lessons where id = pg_temp.l(1)
 select ok(exists (select 1 from public.cassy_lessons where id = pg_temp.l(100)), 'a decided row is never rolled off, however old');
 
 -- 3. what a fact may not hold --------------------------------------------------------------------------------------------------------------------
-select is((select count(*)::int from unnest(array['The code is 0000', 'Call 0000-123-4567', 'Ask for the PIN', 'your passcode', 'Password: demo', 'two passwords',
-             'PHP 800 and key 0000', '0000 PHP 800', 'room 12345', '0000, pesos aside']) t where public.s_cassy_text_blocked_v1(t)), 10, 'digit runs and the secret words are blocked');
-select is((select count(*)::int from unnest(array['A PHP 1000 fee', 'PHP 1,000 fee', 'php1500.50 total', U&'\20B12500 deposit', '1500 pesos each', 'Spin cycle takes 45 minutes',
-             'Check-in is 2:00 PM, 300 W, call 911', '{{WIFI_PASSWORD}}']) t where public.s_cassy_text_blocked_v1(t)), 0, 'peso amounts and ordinary text pass');
+select is((select coalesce(string_agg(t, ' / '), '') from unnest(array['The code is 0000', 'Call 0000-123-4567', 'Ask for the PIN', 'your passcode', 'Password: demo', 'two passwords',
+             'PHP 800 and key 0000', '0000 PHP 800', 'room 12345', '0000, pesos aside']) t where public.s_cassy_text_blocked_v1(t) is not true), '', 'digit runs and the secret words are blocked');
+-- one assertion per way round the first version of this check
+select ok(public.s_cassy_text_blocked_v1('Door code 12 34'), 'split by a space');
+select ok(public.s_cassy_text_blocked_v1('The door is 4-8-1-5'), 'split by dashes');
+select ok(public.s_cassy_text_blocked_v1('The door is 4.8.1.5'), 'split by dots');
+select ok(public.s_cassy_text_blocked_v1('The door is 48/15'), 'split by a slash');
+select ok(public.s_cassy_text_blocked_v1(U&'The door is 48\201315'), 'split by a long dash');
+select ok(public.s_cassy_text_blocked_v1('Your pincode comes later'), 'pincode');
+select ok(public.s_cassy_text_blocked_v1('Your PIN-code comes later'), 'pin-code');
+select ok(public.s_cassy_text_blocked_v1('Your P.I.N. comes later'), 'p.i.n');
+select ok(public.s_cassy_text_blocked_v1('The passwd is on the card'), 'passwd');
+select ok(public.s_cassy_text_blocked_v1('Both passcodes work'), 'passcodes');
+select ok(public.s_cassy_text_blocked_v1(U&'Key \20B14815'), 'a peso sign does not hide 4 digits');
+select ok(public.s_cassy_text_blocked_v1('PHP 4815'), 'PHP does not hide 4 digits');
+select ok(public.s_cassy_text_blocked_v1('4815 pesos'), 'pesos does not hide 4 digits');
+select ok(public.s_cassy_text_blocked_v1('PHP 48 15'), 'PHP does not hide a split code');
+select ok(public.s_cassy_text_blocked_v1('4 815 pesos'), 'pesos does not hide a split code');
+select ok(public.s_cassy_text_blocked_v1(U&'\20B14-8-1-5'), 'nor a dashed one');
+select is((select coalesce(string_agg(t, ' / '), '') from unnest(array['PHP 800', 'PHP 1,691', 'A PHP 1,000 fee', 'PHP 800, 2 guests', 'php1,500.50 total', 'PHP 800.00 only',
+             U&'\20B12,500 deposit', '1,500 pesos each', '800.00 pesos', 'Spin cycle takes 45 minutes', 'Check-in is 2:00 PM, 300 W, call 911', '{{WIFI_PASSWORD}}'])
+             t where public.s_cassy_text_blocked_v1(t) is not false), '', 'ordinary peso amounts and ordinary text pass');
+
+-- the capture backstop: what the caller failed to mask is not stored
+delete from public.cassy_lessons;
+create temp table c_mask as select public.cassy_lesson_capture_v1('demo-m1', 'What is the door code? I booked for 2026.', 'Staff will send it. Rate is PHP 1691.', 'Door code 12 34') as id;
+select is((select concat_ws('|', guest_text, bot_text, host_text) from public.cassy_lessons where id = (select id from c_mask)),
+  'What is the door code? I booked for 2026.|Staff will send it. Rate is PHP 1691.|[access details, not stored]',
+  'a code in host text is withheld; guest and bot text with no secret word and no code beside "code" are kept');
+create temp table c_mask2 as select public.cassy_lesson_capture_v1('demo-m2', 'my password is demo', 'The door code is 48 15.', 'Sent it by text, thank you') as id;
+select is((select concat_ws('|', guest_text, bot_text, host_text) from public.cassy_lessons where id = (select id from c_mask2)),
+  '[access details, not stored]|[access details, not stored]|Sent it by text, thank you', 'a secret word, or a code beside "code", withholds guest and bot text');
+create temp table c_mask3 as select public.cassy_lesson_capture_v1('demo-m3', '4815 is the code', repeat('x', 700) || ' PIN', repeat('y', 600) || ' 4815') as id;
+select is((select concat_ws('|', guest_text, bot_text, host_text) from public.cassy_lessons where id = (select id from c_mask3)),
+  '[access details, not stored]|[access details, not stored]|[access details, not stored]', 'the whole text is judged, before the cut; the code may come first');
 
 -- 4. teach, restore, retire ----------------------------------------------------------------------------------------------------------------------
 delete from public.cassy_lessons;
@@ -215,6 +246,39 @@ select is(concat_ws(',',
 select ok(not exists (select 1 from public.house_facts where topic = 'zz-new') and (select status = 'new' from public.cassy_lessons where id = pg_temp.l(6)), 'a refusal writes nothing');
 select is(pg_temp.decide(pg_temp.l(6), 'teach', 'zz-new', 'Demo fee', rpad('The fee is PHP 1,000. ', 1200, 'a'), 'guest') ->> 'ok', 'true', 'a peso amount and a 1,200-character body are accepted');
 
+-- 4b. an edit made elsewhere is never lost (the Telegram teach writes house_facts directly) ----------------------------------------------------------
+select pg_temp.lesson(i) from generate_series(61, 64) i;
+select is(pg_temp.decide(pg_temp.l(61), 'teach', 'zz-edit', 'Demo edit', 'First wording.') ->> 'ok', 'true', 'teach, before an outside edit');
+select is((select taught from public.cassy_lessons where id = pg_temp.l(61)),
+  '{"title": "Demo edit", "body": "First wording.", "keywords": ["demo", "edit"], "tier": "staff", "is_active": true}'::jsonb, 'taught holds what was written');
+update public.house_facts set body = 'Edited elsewhere.', updated_by = 'telegram' where topic = 'zz-edit';
+select is(pg_temp.decide(pg_temp.l(61), 'restore') ->> 'reason', 'changed_since', 'restore is refused after an outside edit');
+select is(pg_temp.decide(pg_temp.l(61), 'retire') ->> 'reason', 'changed_since', 'retire is refused after an outside edit');
+select is(pg_temp.fact('zz-edit') ->> 'body' || '|' || (pg_temp.fact('zz-edit') ->> 'is_active'), 'Edited elsewhere.|true', 'the newer edit is untouched');
+select ok((select restored_at is null from public.cassy_lessons where id = pg_temp.l(61)), 'and the lesson is not marked restored');
+update public.house_facts set body = 'First wording.', updated_by = 'telegram' where topic = 'zz-edit';
+update public.house_facts set keywords = array['other'] where topic = 'zz-edit';
+select is(pg_temp.decide(pg_temp.l(61), 'restore') ->> 'reason', 'changed_since', 'a keyword edit counts');
+update public.house_facts set keywords = array['demo', 'edit'], tier = 'guest' where topic = 'zz-edit';
+select is(pg_temp.decide(pg_temp.l(61), 'restore') ->> 'reason', 'changed_since', 'a tier edit counts');
+update public.house_facts set tier = 'staff', title = 'Renamed' where topic = 'zz-edit';
+select is(pg_temp.decide(pg_temp.l(61), 'retire') ->> 'reason', 'changed_since', 'a title edit counts');
+update public.house_facts set title = 'Demo edit', is_active = false where topic = 'zz-edit';
+select is(pg_temp.decide(pg_temp.l(61), 'restore') ->> 'reason', 'changed_since', 'switching the fact off elsewhere counts');
+update public.house_facts set is_active = true where topic = 'zz-edit';
+-- an edit between two teaches: the second can be undone back to the edit, the first then cannot undo over it
+update public.house_facts set body = 'Edited between.' where topic = 'zz-edit';
+select is(pg_temp.decide(pg_temp.l(62), 'teach', 'zz-edit', null, 'Second wording.') ->> 'ok', 'true', 'a second teach after the edit');
+select is(pg_temp.decide(pg_temp.l(62), 'restore') ->> 'ok', 'true', 'it restores');
+select is(pg_temp.decide(pg_temp.l(61), 'restore') ->> 'reason', 'changed_since', 'the first teach may not remove the edit');
+select is(pg_temp.fact('zz-edit') ->> 'body', 'Edited between.', 'the edit is what is left');
+-- retire, teach over the retired fact, then undo both steps
+select is(pg_temp.decide(pg_temp.l(63), 'teach', 'zz-chain', 'Demo chain', 'One.') ->> 'ok', 'true', 'chain: first teach');
+select is(concat_ws(',', pg_temp.decide(pg_temp.l(63), 'retire') ->> 'ok', pg_temp.decide(pg_temp.l(63), 'retire') ->> 'ok'), 'true,true', 'retiring twice is harmless');
+select is(pg_temp.decide(pg_temp.l(64), 'teach', 'zz-chain', null, 'Two.') ->> 'ok', 'true', 'chain: teach over the retired fact');
+select is(pg_temp.decide(pg_temp.l(64), 'restore') ->> 'ok', 'true', 'chain: undo the second');
+select is(pg_temp.decide(pg_temp.l(63), 'restore') ->> 'ok', 'true', 'chain: undo the first');
+
 -- 5. the 60-fact cap -----------------------------------------------------------------------------------------------------------------------------
 insert into public.house_facts(topic, title, body, tier)
 select 'zz-fill-' || i, 'Demo fill', 'Demo fill.', 'public'
@@ -235,7 +299,7 @@ select ok((select (select string_agg(k, ',' order by k collate "C") from jsonb_o
              and r -> 'capture' = 'true'::jsonb from (select pg_temp.list() r) x), 'the list has the contract keys');
 select ok(position('demo-thread-' in pg_temp.list()::text) = 0 and pg_temp.list() -> 'lessons' -> 0 ->> 'id' = pg_temp.l(20)::text, 'no thread id leaves the database; new lessons come first');
 select is((select string_agg(f ->> 'topic', ',' order by f ->> 'topic' collate "C") from jsonb_array_elements(pg_temp.list() -> 'facts') f),
-  'aircon,zz-demo-topic,zz-new,zz-over,zz-staff-only', 'facts lists only topics a lesson taught');
+  'aircon,zz-chain,zz-demo-topic,zz-edit,zz-new,zz-over,zz-staff-only', 'facts lists only topics a lesson taught');
 
 -- 7. the week ------------------------------------------------------------------------------------------------------------------------------------
 insert into public.concierge_turn_stats (at, probe, lint, flags) values
@@ -259,9 +323,12 @@ select is(public.cassy_week_v1('2031-01-01') -> 'lessons_new', to_jsonb((select 
 delete from public.cassy_lessons;
 delete from public.guest_topics;
 select pg_temp.lesson(41, 'new', now() - interval '181 days'), pg_temp.lesson(42, 'not_a_lesson', now() - interval '181 days'), pg_temp.lesson(43, 'bug', now() - interval '181 days'),
-       pg_temp.lesson(44, 'taught', now() - interval '400 days'), pg_temp.lesson(45, 'new', now() - interval '179 days'), pg_temp.lesson(46, 'bug', now() - interval '179 days');
-select is(public.guest_retention_nightly_v1(), 3, 'the nightly job reports the rows it deleted');
-select is((select string_agg(psid, ',' order by psid) from public.cassy_lessons), 'demo-thread-44,demo-thread-45,demo-thread-46', 'only untaught rows older than 180 days go');
+       pg_temp.lesson(44, 'taught', now() - interval '400 days'), pg_temp.lesson(45, 'new', now() - interval '179 days'), pg_temp.lesson(46, 'bug', now() - interval '179 days'),
+       pg_temp.lesson(48, 'taught', now() - interval '181 days'), pg_temp.lesson(49, 'taught', now() - interval '179 days');
+update public.cassy_lessons set restored_at = now() where id in (pg_temp.l(48), pg_temp.l(49));
+select is(public.guest_retention_nightly_v1(), 4, 'the nightly job reports the rows it deleted');
+select is((select string_agg(psid, ',' order by psid) from public.cassy_lessons), 'demo-thread-44,demo-thread-45,demo-thread-46,demo-thread-49',
+  'older than 180 days, only a live teach stays: a taught-then-restored row goes too');
 select ok((select last_error_code is null and consecutive_failures = 0 from public.job_heartbeats where job_name = 'guest-retention-nightly'), 'heartbeat: succeeded');
 create function pg_temp.boom() returns trigger language plpgsql as $f$ begin raise exception 'synthetic purge failure'; end $f$;
 create trigger zz_cassy_boom before delete on public.cassy_lessons for each row execute function pg_temp.boom();
