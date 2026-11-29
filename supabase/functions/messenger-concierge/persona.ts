@@ -333,13 +333,17 @@ export const detailsAsk = (name: string, lang?: Lang, thank = true, echo: Echo =
   });
 };
 /** SPEC-14 (D-184): after a partial answer, only the first missing item is asked for. `who` is the reservation name. */
-export function nextDetail(missing: 'name' | 'full_name' | 'phone' | 'email' | 'ready', who: string, lang?: Lang): string {
+export function nextDetail(missing: 'name' | 'phone' | 'email', who: string, lang?: Lang, fullName = false): string {
   if (missing === 'name') return by(lang, { en: `Thank you. And your full name for the reservation?`, tl: `Salamat po. At ang full name para sa reservation?`, bis: `Salamat. Ug ang full name for the reservation?` });
-  // Owner 2026-11-29: the complete name is preferred - asked once after a partial answer (booking.ts), never insisted on.
-  if (missing === 'full_name') return by(lang, { en: `Thank you, ${who}. May we have your full name, first and last, for the reservation?`, tl: `Salamat po, ${who}. Pwede namin makuha ang full name, first and last, para sa reservation?`, bis: `Salamat, ${who}. Pwede namo makuha ang full name, first ug last, for the reservation?` });
-  if (missing === 'ready') return by(lang, { en: `Whenever you are ready, ${who}, reply here and we will prepare your reservation.`, tl: `Kapag ready na po kayo, ${who}, reply lang dito at ipe-prepare namin ang reservation.`, bis: `Kung ready na mo, ${who}, reply lang diri ug i-prepare namo ang reservation.` });
-  if (missing === 'phone') return by(lang, { en: `Thank you, ${who}. And a mobile number we can reach you on?`, tl: `Salamat po, ${who}. At ang mobile number na matatawagan namin?`, bis: `Salamat, ${who}. Ug ang mobile number nga ma-contact namo?` });
-  return by(lang, { en: `Thank you, ${who}. And an email address for your confirmation?`, tl: `Salamat po, ${who}. At ang email address para sa confirmation?`, bis: `Salamat, ${who}. Ug ang email address for your confirmation?` });
+  // Owner 2026-11-29: under a partial name the next ask also asks for the full one, in the same question.
+  const too = !fullName ? '' : by(lang, { en: `, with your full name, first and last, for the reservation`, tl: `, kasama ang full name, first and last, para sa reservation`, bis: `, uban ang full name, first and last, for the reservation` });
+  if (missing === 'phone') return by(lang, { en: `Thank you, ${who}. And a mobile number we can reach you on${too}?`, tl: `Salamat po, ${who}. At ang mobile number na matatawagan namin${too}?`, bis: `Salamat, ${who}. Ug ang mobile number nga ma-contact namo${too}?` });
+  return by(lang, { en: `Thank you, ${who}. And an email address for your confirmation${too}?`, tl: `Salamat po, ${who}. At ang email address para sa confirmation${too}?`, bis: `Salamat, ${who}. Ug ang email address for your confirmation${too}?` });
+}
+/** The one line under the payment message when the request went out with a partial name. A request only: nothing reads the
+ *  answer into the booking. */
+export function fullNameAfter(lang?: Lang): string {
+  return by(lang, { en: `For the booking, please also send us your full name, first and last.`, tl: `Para sa booking, paki-send din ang inyong full name, first and last.`, bis: `Para sa booking, palihug i-send pud ang inyong full name, first and last.` });
 }
 
 // ---- The confirm card ----

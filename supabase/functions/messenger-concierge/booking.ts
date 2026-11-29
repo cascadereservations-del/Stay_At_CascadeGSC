@@ -17,7 +17,7 @@ export type Flow = {
   checkin?: string; checkout?: string; pax?: number; phone?: string; email?: string | null;
   /** SPEC-14 (D-184): the name for the reservation, asked in the details step; it wins over the Facebook profile name. */
   name?: string;
-  /** Owner 2026-11-29: the full name was asked after a partial answer. It is asked once; the next reply never waits on it. */
+  /** The next ask already carried the full-name request (owner 2026-11-29). Picks the wording only; it never gates a step. */
   full_name_asked?: boolean;
   /** s138 (D-428): every stay is paid in full to confirm, so this is always true on a new booking; kept for stored flows and the host card's reader */
   pay_full?: boolean; asked?: 'availability' | 'question' | null;
@@ -293,7 +293,7 @@ export function overCapacity(text: string, p: number): boolean {
 }
 /** SPEC-14 (D-184): the name for the reservation - the message minus phone and e-mail, title-cased.
  *  Courtesy words and slot answers are not names, so "yes po" and "skip" never become one. */
-const NAME_STOP = /^(yes|yeah|yep|sure|ok|okay|sige|oo|opo|po|salamat|thanks?|thank|you|hi|hello|hey|my|name|is|the|for|reservation|and|or|email|e-?mail|mobile|number|contact|address|no|none|skip|na|lang|ako|si|im|this|kay|ang|sa|ni|akong|nako|namo|tawag|full|complete|buong|pangalan|actually|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|nights?|days?|guests?|adults?|pax|kids?|children)$/i;
+const NAME_STOP = /^(yes|yeah|yep|sure|ok|okay|sige|oo|opo|po|salamat|thanks?|thank|you|hi|hello|hey|my|name|is|the|for|reservation|and|or|email|e-?mail|mobile|number|contact|address|no|none|skip|na|lang|ako|si|im|this|kay|ang|sa|ni|akong|nako|namo|tawag|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|nights?|days?|guests?|adults?|pax|kids?|children)$/i;
 export function parseName(text: string): string | null {
   const rest = text
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, ' ')
@@ -352,37 +352,6 @@ function keepName(had: string | undefined, parsed: string | null, text: string):
   if (!had) return parsed ?? undefined;
   const said = isCompleteName(had) ? null : nameReply(had, text);
   return said && isCompleteName(said) ? said : had;
-}
-const PARTICLE_RE = /^(de|del|dela|delos|la|las|los|da|di|van|von|san|santa)$/i;
-/** One capitalised word that is an answer, a greeting or a question, never a surname. */
-const NOT_SURNAME = /^(ok|okay|okie|noted|thanks|thank|salamat|tnx|ty|hi|hello|hey|bye|good|great|nice|cool|fine|sure|done|wait|teka|sandali|saglit|kadiyot|ayaw|ayoko|yes|no|oo|opo|wala|go|sent|send|paid|copy|roger|received|confirm|confirmed|proceed|book|amen|sorry|pasensya|goodmorning|goodevening|goodnight|morning|afternoon|evening|night|gabi|gabii|umaga|buntag|hapon|maayong|magandang|today|tomorrow|tonight|later|bukas|ugma|ngayon|karon|parking|wifi|price|rate|magkano|pila|how|what|when|where|why|who|paano|unsa|asa|saan|kailan|help|please|pls|cancel|stop)$/i;
-/** "Cruz" or "dela Cruz" after a single first name: the reply is the surname and nothing else, typed with a capital. */
-function surnameReply(had: string, text: string): string | null {
-  if (nameWords(had).length !== 1 || isCompleteName(had)) return null;
-  const words = text.replace(/\b(po ba|po|lang)\b/gi, ' ').trim().replace(/[.!]+$/, '').trim().split(/\s+/);
-  const last = words.pop() ?? '';
-  if (!/^\p{Lu}[\p{L}'-]+$/u.test(last) || words.length > 2 || !words.every((w) => PARTICLE_RE.test(w))) return null;
-  const parsed = parseName(last);
-  if (!parsed || NOT_SURNAME.test(last) || NOT_NAME_PART.test(last) || startsAs(had, parsed)) return null;
-  return [had, ...words, parsed].join(' ');
-}
-const DECLINE_RE = /\b(ayaw|ayoko|next time|di na|dili na|hindi na)\b/i;
-const NO_MORE_MARK = /^(lang|lng|ra|only|wala|walang|same|yes)$/;
-const NO_MORE_WORDS = new Set(['lang', 'lng', 'ra', 'only', 'wala', 'walang', 'same', 'yes', 'yun', 'yon', 'yan', 'iyon', 'un', 'yung', 'po', 'na', 'just', 'thats', 'that', 'is', 'its', 'it', 'all', 'my', 'name', 'apelyido', 'surname', 'akong', 'ako', 'ko', 'oo', 'opo', 'mao', 'ni']);
-/** "Ben lang po", "yun lang", "wala po akong apelyido": at most four words, every one of them part of that answer. */
-function noMoreName(had: string, text: string): boolean {
-  const words = text.toLowerCase().replace(/['’]/g, '').match(/\p{L}+/gu) ?? [];
-  return words.length > 0 && words.length <= 4 && words.some((w) => NO_MORE_MARK.test(w)) && words.every((w) => NO_MORE_WORDS.has(w) || nameWords(had).includes(w));
-}
-/** The one wait for a full name: every detail is in and only a partial name is on file. Only a clear answer opens the hold. */
-function waitedReply(had: string, text: string): { say: 'submit'; name?: string } | { say: 'decline' } | null {
-  if (DECLINE_RE.test(text)) return { say: 'decline' };
-  if (noMoreName(had, text) || isChatYes(text)) return { say: 'submit' };
-  if (OFFER_NO_RE.test(text)) return { say: 'decline' };
-  const said = nameReply(had, text);
-  if (said) return { say: 'submit', name: isCompleteName(said) ? said : undefined };
-  const joined = surnameReply(had, text);
-  return joined ? { say: 'submit', name: joined } : null;
 }
 
 const dm = (d: string) => { const x = new Date(d + 'T00:00:00Z'); return `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][x.getUTCMonth()]} ${x.getUTCDate()}`; };
@@ -559,12 +528,11 @@ export function flowLead(flow: Flow, name: string | null, line: string, now = ne
 
 /** SPEC-14 (D-184): the details are taken progressively - only the first missing item is ever asked for. */
 export function nextAsk(flow: Flow): string {
-  const missing = !flow.name ? 'name' : needsFullName(flow) ? 'full_name' : !flow.phone ? 'phone' : !flow.email ? 'email'
-    : !isCompleteName(flow.name) && flow.full_name_asked ? 'ready' : null; // all given while the full name was asked: no second ask
-  return missing ? P.nextDetail(missing, missing === 'full_name' || missing === 'ready' ? P.first(flow.name) : flow.name ?? '', flow.lang) : '';
+  const missing = !flow.name ? 'name' : !flow.phone ? 'phone' : !flow.email ? 'email' : null;
+  return missing ? P.nextDetail(missing, flow.name ?? '', flow.lang, owesFullName(flow)) : '';
 }
-/** A partial name still owed its one full-name ask. */
-const needsFullName = (f: Flow) => !!f.name && !f.full_name_asked && !isCompleteName(f.name);
+/** A stored partial name, with another detail still to ask for, owes one full-name request beside that ask. */
+const owesFullName = (f: Flow) => !!f.name && !f.full_name_asked && !isCompleteName(f.name) && (!f.phone || !f.email);
 /** The question for the current slot, in the Cassy voice: calm, gracious, precise; guide rather than command. */
 export function prompt(flow: Flow, name: string | null, resume = false, now = new Date()): string {
   const first = P.first(name);
@@ -605,6 +573,15 @@ export function stayPayMessage(flow: Flow, name: string | null, now = new Date()
     name: P.first(flow.name ?? name), party: P.partyName(flow.pax, flow.lang, flow.children ?? 0),
   }, flow.tone ?? 'warm', flow.lang);
   return thinPo(`${P.stayCard(cardFacts(flow, name, resume, now), flow.lang)}\n\n${nudge}`, flow.lang === 'bis' ? 0 : 2);
+}
+/** The reply to the turn that sends the request: the payment message, and under a partial name one line asking for the full
+ *  one (owner 2026-11-29). Nothing reads a later name into the booking (await_receipt), so the line promises no update. */
+export function submitMessage(flow: Flow, name: string | null, now = new Date()): string {
+  const m = stayPayMessage(flow, name, now);
+  if (isCompleteName(flow.name)) return m;
+  const tail = / 🌿$/u.test(m) ? ' 🌿' : ''; // the one leaf stays at the close (D-269)
+  // a line of the closing paragraph, so the message keeps its four paragraphs
+  return `${m.slice(0, m.length - tail.length)}\n${P.fullNameAfter(flow.lang)}${tail}`;
 }
 /** SPEC-39 3.6b: the guest's tone, no model call. Gentle when anything in the thread hesitates (a first-timer, trust, the
  *  price) or Jev read trust or negotiation; brisk when the booking turns are short and plain (median four words or fewer, no
@@ -682,8 +659,9 @@ function answerStep(flow: Flow, text: string, now = new Date(), name: string | n
   const today = f.updated_at.slice(0, 10);
   if (CANCEL_RE.test(text) && f.step !== 'await_receipt') return { flow: { ...f, step: 'cancelled' }, reply: P.cancelReply(L), action: 'cancelled' };
   const ask = (reply?: string): Step => ({ flow: f, reply: reply ?? null, action: 'ask' });
-  const askNext = (): Step => { const r = nextAsk(f); if (needsFullName(f)) f.full_name_asked = true; return ask(r); };
-  const retry = (what: P.RetryWhat): Step => text.includes('?') ? { flow: f, reply: null, action: 'passthrough' } : ask(P.retryLine(what, prompt(f, null), L));
+  const worded = (r: string) => { if (f.step === 'contact' && owesFullName(f)) f.full_name_asked = true; return r; }; // the ask just built carried it
+  const askNext = (): Step => ask(worded(nextAsk(f)));
+  const retry = (what: P.RetryWhat): Step => text.includes('?') ? { flow: f, reply: null, action: 'passthrough' } : ask(worded(P.retryLine(what, prompt(f, null), L)));
   switch (f.step) {
     case 'dates': {
       const d = datesOf(text, now);
@@ -769,17 +747,9 @@ function answerStep(flow: Flow, text: string, now = new Date(), name: string | n
       const ph = parsePhone(text), em = parseEmail(text), nm = parseName(text);
       if (ph) f.phone = ph;
       if (em) f.email = em;
-      // The full name was asked and nothing else is missing: the booking never waits on the name, only on a clear answer.
-      if (flow.full_name_asked && flow.name && flow.phone && flow.email && !isCompleteName(flow.name)) {
-        const w = waitedReply(flow.name, text);
-        if (w?.say === 'decline') return { flow: { ...f, step: 'cancelled' }, reply: P.cancelReply(L), action: 'cancelled' };
-        if (!w) return ph || em ? askNext() : { flow: f, reply: null, action: 'passthrough' };
-        f.name = w.name ?? f.name;
-      } else {
-        f.name = keepName(f.name, nm, text);
-        if (!ph && !em && !nm) return retry('details');
-        if (!f.name || !f.phone || !f.email || needsFullName(f)) return askNext();
-      }
+      f.name = keepName(f.name, nm, text);
+      if (!ph && !em && !nm) return retry('details');
+      if (!f.name || !f.phone || !f.email) return askNext();
       // SPEC-39 3.6b (D-300.3): the details are complete - the hold opens now, and the card, the payment and the amount-set
       // QR go out as one turn. s138: the full stay amount, whatever the days to check-in.
       f.step = 'confirm'; f.pay_full = true;
