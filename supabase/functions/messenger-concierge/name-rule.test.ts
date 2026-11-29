@@ -250,3 +250,15 @@ Deno.test('through handle(): "ok", a complete stored name and a contact-only cor
     assertEquals(amends((await turn(f, t)).calls), [], t);
   assertEquals(amends((await turn(booked('Ben'), '09998887777')).calls), [{ booking: 'b1', pax: 2, guest_phone: '09998887777', guest_email: 'ben@example.com' }]);
 });
+
+Deno.test('a sentence that opens with the stored first name is chatter, not a surname, before and after the request is sent', () => {
+  const said = ['Ben will pay tonight', 'Ben will send later', 'Ben just sent', 'Ben paid already', 'Ben check in late', "I am Ben still waiting", 'Ben magbabayad mamaya', 'Ben nagbayad kanina', 'Ben mobayad unya', 'Ben mubayad ugma', 'Ben arriving tomorrow'];
+  for (const t of said) {
+    for (const f of [held('Ben', 'en'), sent('Ben')]) {
+      const s = lateStep(f, t);
+      assert(s.flow.name === 'Ben' && s.action !== 'correct', `${f.step} ${t}: ${s.action} ${s.flow.name}`);
+    }
+    assertEquals(say({ ...base, name: 'Ben' }, t).flow.name, 'Ben', t);
+  }
+  for (const [had, t] of [['Ben', 'Ben Go'], ['Ben', 'Ben So'], ['Ben', 'Ben dela Cruz'], ['Will', 'Will Cruz']]) assert(say({ ...base, name: had }, t).flow.name !== had, t);
+});

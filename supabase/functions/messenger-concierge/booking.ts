@@ -341,13 +341,17 @@ function startsAs(had: string, next: string): boolean {
 }
 /** "Ben's wife": the clause is about somebody tied to a name, not the guest's own name. "O'Shea" is not one. */
 const POSSESSIVE_RE = /\p{L}['’]s(?!\p{L})/iu;
+/** A word of a sentence, not of a surname ("Ben will pay tonight"). Short surnames (Go, So, On) stay out of the list.
+ *  Read after the first word only, so a first name such as Will stands. A miss in it leaves the partial name as it was. */
+const SENTENCE_WORD_RE = /^(will|ll|gonna|pay|pays|paying|paid|send|sends|sending|sent|transfer|transferred|deposit|receipt|resibo|gcash|just|already|later|tonight|today|tomorrow|now|wait|waiting|still|check|checking|late|early|arrive|arriving|coming|done|please|pls|morning|afternoon|evening|night|here|again|back|mamaya|mamayang|bukas|kanina|ngayon|magbabayad|magbayad|nagbayad|babayad|bayad|bayaran|magpapadala|nagpadala|padala|mobayad|mubayad|nibayad|bayran|unya|ugma|karon|gabii|buntag|naghulat|naghihintay)$/i;
+const surnameOnly = (n: string | null) => n && !n.split(' ').slice(1).some((w) => SENTENCE_WORD_RE.test(w)) ? n : null;
 /** The name this reply gives for the guest who is on file as `had`, or null. */
 function nameReply(had: string, text: string): string | null {
   const self = SELF_RE.exec(text);
-  if (self) { const c = clause(text.slice(self.index + self[0].length)); return NEGATED_RE.test(c) || POSSESSIVE_RE.test(c) ? null : onlyName(c); }
+  if (self) { const c = clause(text.slice(self.index + self[0].length)); return NEGATED_RE.test(c) || POSSESSIVE_RE.test(c) ? null : surnameOnly(onlyName(c)); }
   const am = I_AM_RE.exec(text);
   const said = am ? clause(text.slice(am.index + am[0].length)) : text;
-  const n = POSSESSIVE_RE.test(said) ? null : onlyName(said);
+  const n = POSSESSIVE_RE.test(said) ? null : surnameOnly(onlyName(said));
   return n && startsAs(had, n) ? n : null;
 }
 // The first capture is parseName, except when what it read is the label itself ("full name: Ben Cruz" was read as "Full").
