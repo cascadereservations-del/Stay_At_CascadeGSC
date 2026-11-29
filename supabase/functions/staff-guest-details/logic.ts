@@ -213,11 +213,11 @@ function decodeImage(v: unknown): { bytes: Uint8Array; mime: string } | string {
   } catch { return 'bad_image'; }
 }
 // s82 G: `features` tells a newer client which keys this deployed version understands (an older one leaves it out, so the client hides the feature).
-export const FEATURES = { guest_id: true, preferences: true, replace_id: true, remove_id: true, add_id: true };
+export const FEATURES = { guest_id: true, preferences: true, replace_id: true, remove_id: true, add_id: true, set_id_type: true };
 const view = (s: Stay | null, g: OnFile) => ({
   features: FEATURES,
   stay: s ? { uid: s.uid, guest_name: s.guestName, checkin: s.checkin, checkout: s.checkout, source: s.source } : null,
-  on_file: { name: g.name, phone: g.phone, email: g.email, id_on_file: g.idOnFile, companions: g.companions.map((c) => ({ name: c.name, photo: c.hasPhoto })) },
+  on_file: { name: g.name, phone: g.phone, email: g.email, id_on_file: g.idOnFile, companions: g.companions.map((c) => ({ id: c.id, name: c.name, photo: c.hasPhoto, id_type: c.idType ?? null })) },
 });
 
 export async function handle(req: Request, deps: Deps): Promise<Response> {
@@ -237,7 +237,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   try { body = await req.json(); } catch { return fail('bad_json', 400); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('bad_json', 400);
   const action = body.action;
-  if (action !== 'context' && action !== 'extract' && action !== 'save' && action !== 'replace_id' && action !== 'remove_id' && action !== 'add_id') return fail('bad_action', 400);
+  if (action !== 'context' && action !== 'extract' && action !== 'save' && action !== 'replace_id' && action !== 'remove_id' && action !== 'add_id' && action !== 'set_id_type') return fail('bad_action', 400);
   // A request names a stay (uid, the staff app's guest card) or, from s82, the guest directly (guest_id, the Guests screen).
   let stay: Stay | null = null, guestId: string | null, propertyId: string;
   if (body.guest_id != null) {
@@ -286,6 +286,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     }
   }
   if (action === 'add_id') return addId(body, g, ops, deps);
+  if (action === 'set_id_type') return setIdType(body, g, ops, deps);
   if (action === 'replace_id' || action === 'remove_id') return photo(action, body, g, ops, deps);
   return save(body, g, ops, deps);
 }
@@ -506,4 +507,32 @@ async function addId(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Respon
   if (own && idType) patch.id_type = idType;
   if (Object.keys(patch).length) { const r = await ops.saveProfile(g.guestId, patch, g.version, reason); out.push({ what: 'profile', ok: !err(r), ...(err(r) ? { reason: err(r)! } : {}) }); }
   return done(out, person.id);
+}
+
+/** set_id_type: change only the ID type of the guest ('own') or one of THIS guest's companions. No photo, no read. Clearing is refused
+ *  (toIdType has no empty value and the profile column is never blanked by this path). Logs carry codes only. */
+// deno-lint-ignore no-explicit-any
+async function setIdType(body: any, g: OnFile, ops: Ops, deps: Deps): Promise<Response> {
+  const reason = cleanReason(body.reason);
+  if (!reason) return fail('bad_reason', 400);
+  const t = body.target;
+  const isObj = !!t && typeof t === 'object' && !Array.isArray(t);
+  if (t !== 'own' && !(isObj && t.companion_id != null)) return fail('bad_target', 400);
+  const raw = typeof body.id_type === 'string' ? body.id_type.trim() : '';
+  const idType = raw ? toIdType(raw) : null;
+  // toIdType maps anything unknown to 'other'; only an explicit 'other' may produce it here.
+  if (!idType || (idType === 'other' && raw.toLowerCase().replace(/[^a-z]/g, '') !== 'other')) return fail('bad_id_type', 400);
+  const err = (r: RpcOut) => r.error ? (r.error.code === '42501' ? 'denied' : r.error.code === '40001' ? 'changed' : 'save_failed') : null;
+  let r: RpcOut;
+  if (t === 'own') r = await ops.saveProfile(g.guestId, { id_type: idType }, g.version, reason);
+  else {
+    if (typeof t.companion_id !== 'string' || !UUID.test(t.companion_id)) return fail('bad_companion', 400);
+    const comp = g.companions.find((c) => c.id.toLowerCase() === t.companion_id.toLowerCase());
+    if (!comp) return fail('companion_not_found', 404);
+    r = await ops.saveCompanion(g.guestId, comp.id, { id_type: idType }, reason);
+  }
+  const e = err(r);
+  deps.log(JSON.stringify({ fn: 'staff_guest_details', action: 'set_id_type', target: t === 'own' ? 'own' : 'companion', ok: !e, reason: e }));
+  if (e) return json({ ok: false, error: e }, e === 'denied' ? 403 : e === 'changed' ? 409 : 500);
+  return json({ ok: true, target: t === 'own' ? 'own' : { companion_id: t.companion_id }, id_type: idType });
 }

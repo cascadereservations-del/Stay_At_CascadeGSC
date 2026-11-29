@@ -139,3 +139,47 @@ Deno.test('add_id: bad target and bad reason; logs hold codes only', async () =>
   const logs = rec.logs.join('\n');
   assertEquals(/Carla|Dizon|base64|Reyes/.test(logs), false);
 });
+
+Deno.test('context exposes companion id and id_type; set_id_type is advertised', async () => {
+  const guest = { ...GUEST, companions: [{ id: CID, name: 'Ben Cruz', hasPhoto: true, idType: 'passport' }, { id: 'c2', name: 'Cy', hasPhoto: false }] };
+  const { deps } = rig(guest);
+  const j = await (await handle(post({ action: 'context', guest_id: GID }), deps)).json();
+  assertEquals(j.on_file.companions, [{ id: CID, name: 'Ben Cruz', photo: true, id_type: 'passport' }, { id: 'c2', name: 'Cy', photo: false, id_type: null }]);
+  assertEquals(j.features.set_id_type, true);
+});
+
+Deno.test('set_id_type own writes the profile id_type with the record version', async () => {
+  const { deps, rec } = rig();
+  const res = await handle(post({ action: 'set_id_type', guest_id: GID, target: 'own', id_type: 'passport' }), deps);
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), { ok: true, target: 'own', id_type: 'passport' });
+  assertEquals(rec.profile, [[{ id_type: 'passport' }, 3]]);
+  assertEquals(rec.companions, []);
+});
+
+Deno.test('set_id_type companion writes through saveCompanion', async () => {
+  const { deps, rec } = rig();
+  const res = await handle(post({ action: 'set_id_type', guest_id: GID, target: { companion_id: CID }, id_type: 'drivers_license' }), deps);
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), { ok: true, target: { companion_id: CID }, id_type: 'drivers_license' });
+  assertEquals(rec.companions, [[CID, { id_type: 'drivers_license' }]]);
+  assertEquals(rec.profile, []);
+});
+
+Deno.test('set_id_type: a companion of another guest is 404 and nothing is written', async () => {
+  const { deps, rec } = rig();
+  const res = await handle(post({ action: 'set_id_type', guest_id: GID, target: { companion_id: '33333333-3333-4333-8333-333333333333' }, id_type: 'passport' }), deps);
+  assertEquals(res.status, 404);
+  assertEquals([rec.companions, rec.profile], [[], []]);
+});
+
+Deno.test('set_id_type: unknown, empty, null and non-string id_type are 400; nothing is written', async () => {
+  const { deps, rec } = rig();
+  for (const id_type of ['banana', '', null, 5, undefined]) {
+    const res = await handle(post({ action: 'set_id_type', guest_id: GID, target: 'own', id_type }), deps);
+    assertEquals(res.status, 400);
+    assertEquals((await res.json()).error, 'bad_id_type');
+  }
+  assertEquals((await handle(post({ action: 'set_id_type', guest_id: GID, target: 'x', id_type: 'passport' }), deps)).status, 400);
+  assertEquals([rec.companions, rec.profile], [[], []]);
+});

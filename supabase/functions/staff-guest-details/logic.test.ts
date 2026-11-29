@@ -200,7 +200,7 @@ Deno.test('G: context by guest_id returns features and needs no stay; unknown gu
   assertEquals(res.status, 200);
   const j = await res.json();
   assertEquals(j.stay, null);
-  assertEquals(j.features, { guest_id: true, preferences: true, replace_id: true, remove_id: true, add_id: true });
+  assertEquals(j.features, { guest_id: true, preferences: true, replace_id: true, remove_id: true, add_id: true, set_id_type: true });
   assertEquals((await handle(post({ action: 'context', guest_id: GID }), fake({ guestProperty: () => Promise.resolve(null) }).deps)).status, 404);
   assertEquals((await handle(post({ action: 'context', guest_id: 'nope' }), a.deps)).status, 400);
   assertEquals((await handle(post({ action: 'context', guest_id: GID }), fake({}, { canManage: () => Promise.resolve(false) }, GUEST2).deps)).status, 403);
