@@ -1,4 +1,7 @@
-// airbnb-email-sync v13
+// airbnb-email-sync v14
+//
+// v14: every request must be signed (auth.ts) before any database or Telegram work; no CORS (server-to-server only). A booking or payout write that
+// fails releases the e-mail's log row so the next run retries it.
 //
 // v12 (Step 9 of income-model-v2 / Option B — completes the income_stage model):
 //   - Booking insert now sets income_stage='estimated' (Tier 1 estimate).
@@ -48,7 +51,8 @@ import { guestContext, guestContextLines } from '../_shared/cascade-core/tools.t
 import { welcomeBack } from '../messenger-concierge/persona.ts';
 import { dmRange } from '../messenger-concierge/booking.ts';
 import { maskMoney } from '../_shared/ops-money.ts'; // D-306: OPS never shows booking money, guest-history free text included
-import { gateMessages, handleMessage, logRow, type MessageEvent } from './message.ts'; // session 72: guest-message e-mails -> one /guest review card in OPS
+import { MAX_BODY_BYTES, readCapped, verifySignature } from './auth.ts';
+import { handleMessage, logRow, type MessageEvent } from './message.ts'; // session 72: guest-message e-mails -> one /guest review card in OPS
 import { tierBadge } from './tier.ts'; // SPEC-46: vip | regular | returning
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -58,10 +62,6 @@ type LegacyDatabaseClient = {
   rpc: (functionName: string, args?: Record<string, unknown>) => PromiseLike<any>;
 };
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
 const PROPERTY_ID              = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
 const TELEGRAM_FINANCE_CHAT_ID = Deno.env.get('TELEGRAM_FINANCE_CHAT_ID');
 const TELEGRAM_OPS_CHAT_ID     = Deno.env.get('TELEGRAM_CHAT_ID');
@@ -78,8 +78,27 @@ async function sendTelegram(chatId: string|undefined, text: string, reply_markup
   } catch (_) {}
 }
 
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
 Deno.serve(withObservability({ functionName: 'airbnb-email-sync', route: 'ops' }, async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
+
+  // verify_jwt=false: this is the only gate. Nothing below it runs for an unsigned request, whatever the event type.
+  const raw = await readCapped(req, MAX_BODY_BYTES);
+  if (!raw) return reply({ error: 'Payload too large' }, 413);
+  const refusal = await verifySignature(raw, req.headers, Deno.env.get('AIRBNB_SYNC_SECRET'), Math.floor(Date.now() / 1000));
+  if (refusal) {
+    console.warn(`airbnb-email-sync unauthorized code=${refusal}`); // a code only
+    return reply({ error: 'Unauthorized' }, 401);
+  }
+
+  let body: { events: EmailEvent[] };
+  try { body = JSON.parse(new TextDecoder().decode(raw)); }
+  catch { return reply({ error: 'Invalid JSON' }, 400); }
+
+  const events: EmailEvent[] = body?.events ?? [];
+  if (!Array.isArray(events) || events.length === 0)
+    return reply({ inserted: 0, skipped: 0, errors: [] });
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL') ?? '',
@@ -87,33 +106,12 @@ Deno.serve(withObservability({ functionName: 'airbnb-email-sync', route: 'ops' }
     { auth: { persistSession: false } }
   ) as unknown as LegacyDatabaseClient;
 
-  let body: { events: EmailEvent[] };
-  try { body = await req.json(); }
-  catch {
-    return new Response(JSON.stringify({ error: 'Invalid JSON' }),
-      { status: 400, headers: { ...CORS, 'Content-Type': 'application/json' } });
-  }
-
-  const all: EmailEvent[] = body?.events ?? [];
-  if (!Array.isArray(all) || all.length === 0)
-    return new Response(JSON.stringify({ inserted: 0, skipped: 0, errors: [] }),
-      { headers: { ...CORS, 'Content-Type': 'application/json' } });
-
-  // Session 72: this function is verify_jwt=false, so a message event (it can make an OPS card) must carry the shared secret. The 3 old types are not gated yet:
-  // gate them too once Lloyd has set AIRBNB_SYNC_SECRET and the GAS patch sends the header.
-  const { events, refused } = gateMessages(all, req.headers.get('x-airbnb-sync-secret'), Deno.env.get('AIRBNB_SYNC_SECRET'));
-  if (refused) console.warn(`airbnb-email-sync message_secret_refused count=${refused}`); // no card, no text logged
-  if (!events.length)
-    return new Response(JSON.stringify({ error: 'Unauthorized' }),
-      { status: 401, headers: { ...CORS, 'Content-Type': 'application/json' } });
-
   const results = { inserted: 0, skipped: 0, errors: [] as string[] };
   for (const event of events) {
     try { await processEvent(supabase, event, results); }
     catch (err) { results.errors.push(`${event.gmail_message_id}: ${String(err)}`); }
   }
-  return new Response(JSON.stringify(results),
-    { headers: { ...CORS, 'Content-Type': 'application/json' } });
+  return reply(results);
 }));
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -175,6 +173,11 @@ async function refreshGuestStats(supabase: LegacyDatabaseClient, guestId: string
   }
 }
 
+// A write that failed before any card or alert went out, and that is safe to run again (the reservation is upserted on confirmation_code; income rows
+// are unique on external_ref + source). processEvent releases the e-mail's log row for these only, so the next hourly run retries it.
+// Any other failure keeps the row: re-running after a Telegram send could post a card twice.
+class RetryableError extends Error {}
+
 // ── Event router ───────────────────────────────────────────────────────────
 async function processEvent(
   supabase: LegacyDatabaseClient,
@@ -196,11 +199,19 @@ async function processEvent(
     if (logErr.code === '23505') { results.skipped++; return; }
     throw new Error(`log insert: ${logErr.message}`);
   }
-  switch (event.email_type) {
-    case 'booking':      await handleBooking(supabase, event);      break;
-    case 'payout':       await handlePayout(supabase, event);       break;
-    case 'cancellation': await handleCancellation(supabase, event); break;
-    case 'message':      await processMessage(supabase, event);     break;
+  try {
+    switch (event.email_type) {
+      case 'booking':      await handleBooking(supabase, event);      break;
+      case 'payout':       await handlePayout(supabase, event);       break;
+      case 'cancellation': await handleCancellation(supabase, event); break;
+      case 'message':      await processMessage(supabase, event);     break;
+    }
+  } catch (err) {
+    if (err instanceof RetryableError) {
+      const { error } = await supabase.from('airbnb_email_events').delete().eq('gmail_message_id', event.gmail_message_id);
+      if (error) console.error(`airbnb-email-sync claim_release_failed code=${error.code ?? 'unknown'}`);
+    }
+    throw err;
   }
   results.inserted++;
 }
@@ -232,6 +243,13 @@ async function handleBooking(
   event: EmailEvent
 ): Promise<void> {
   if (!event.confirmation_code || !event.guest_name) return;
+
+  // ── 0. Never bring a cancelled stay back ─────────────────────────────────
+  // A retried booking (or a batch, which is newest first) can arrive after its cancellation was handled; the upsert below would set it to confirmed again.
+  const { data: cancelled, error: cancelErr } = await supabase.from('airbnb_email_events').select('gmail_message_id')
+    .eq('email_type', 'cancellation').eq('raw_payload->>cancelled_code', event.confirmation_code).limit(1);
+  if (cancelErr) throw new RetryableError(`cancellation check: ${cancelErr.message}`);
+  if (cancelled?.length) { console.warn('airbnb-email-sync booking_after_cancellation skipped=1'); return; }
 
   // ── 1. Guest upsert ──────────────────────────────────────────────────────
   let guestId: string|null = null;
@@ -271,7 +289,7 @@ async function handleBooking(
     host_payout:              event.host_payout ?? null,
     booking_email_message_id: event.gmail_message_id,
   }, { onConflict: 'confirmation_code', ignoreDuplicates: false }).select('id').single();
-  if (resErr) throw new Error(`reservation upsert: ${resErr.message}`);
+  if (resErr) throw new RetryableError(`reservation upsert: ${resErr.message}`);
 
   // ── 3. Income transaction (pending — will be reconciled on payout) ───────
   if (event.host_payout && event.checkin_date) {
@@ -288,7 +306,7 @@ async function handleBooking(
       external_ref:     event.confirmation_code,
       notes:            `Booking ${event.confirmation_code} — awaiting payout`,
     });
-    if (txnErr && txnErr.code !== '23505') throw new Error(`transaction insert: ${txnErr.message}`);
+    if (txnErr && txnErr.code !== '23505') throw new RetryableError(`transaction insert: ${txnErr.message}`);
   }
 
   // ── 4. Phase E: reconcile financials for this code ───────────────────────
@@ -394,7 +412,7 @@ async function handlePayout(
     external_ref:     event.gmail_message_id,
     notes:            `Payout email: ${event.subject}`,
   });
-  if (txnErr && txnErr.code !== '23505') throw new Error(`payout transaction: ${txnErr.message}`);
+  if (txnErr && txnErr.code !== '23505') throw new RetryableError(`payout transaction: ${txnErr.message}`);
 
   const details: PayoutDetail[] = event.detail_lines ?? [];
   const homeCodes = details

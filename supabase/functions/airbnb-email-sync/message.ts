@@ -130,22 +130,6 @@ export function logRow(ev: MessageEvent, propertyId: string) {
     raw_payload: { guest_first_name: ev.guest_first_name ?? null, confirmation_code: ev.confirmation_code ?? null } };
 }
 
-/** Constant-time compare of the shared secret. An unset or empty expected value never matches. */
-export function secretMatches(given: string | null, expected: string | null | undefined): boolean {
-  if (!expected || !given) return false;
-  const enc = new TextEncoder(), a = enc.encode(given), b = enc.encode(expected);
-  let diff = a.length ^ b.length;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  return diff === 0;
-}
-
-/** Message events need the shared secret; the three old types pass untouched. `refused` counts the message events dropped. */
-export function gateMessages<T extends { email_type?: string }>(events: T[], given: string | null, expected: string | null | undefined): { events: T[]; refused: number } {
-  if (secretMatches(given, expected)) return { events, refused: 0 };
-  const kept = events.filter((e) => e?.email_type !== 'message');
-  return { events: kept, refused: events.length - kept.length };
-}
-
 const DAY = 86_400_000;
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const CARD_TTL_H = 72;
