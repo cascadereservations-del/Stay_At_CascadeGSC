@@ -333,10 +333,18 @@ export const detailsAsk = (name: string, lang?: Lang, thank = true, echo: Echo =
   });
 };
 /** SPEC-14 (D-184): after a partial answer, only the first missing item is asked for. `who` is the reservation name. */
-export function nextDetail(missing: 'name' | 'phone' | 'email', who: string, lang?: Lang): string {
-  if (missing === 'name') return by(lang, { en: `Thank you. And the name for the reservation?`, tl: `Salamat po. At ang pangalan para sa reservation?`, bis: `Salamat. Ug ang name for the reservation?` });
-  if (missing === 'phone') return by(lang, { en: `Thank you, ${who}. And a mobile number we can reach you on?`, tl: `Salamat po, ${who}. At ang mobile number na matatawagan namin?`, bis: `Salamat, ${who}. Ug ang mobile number nga ma-contact namo?` });
-  return by(lang, { en: `Thank you, ${who}. And an email address for your confirmation?`, tl: `Salamat po, ${who}. At ang email address para sa confirmation?`, bis: `Salamat, ${who}. Ug ang email address for your confirmation?` });
+export function nextDetail(missing: 'name' | 'phone' | 'email', who: string, lang?: Lang, fullName = false): string {
+  if (missing === 'name') return by(lang, { en: `Thank you. And your full name for the reservation?`, tl: `Salamat po. At ang full name para sa reservation?`, bis: `Salamat. Ug ang full name for the reservation?` });
+  // Owner 2026-11-29: under a partial name the next ask also asks for the full one, in the same question.
+  // The format is named because only a labelled full name replaces the stored one (booking.ts fullNameFor).
+  const too = !fullName ? '' : by(lang, { en: `, plus your full name sent as "Full name: first and last"`, tl: `, kasama ang full name na ganito: "Full name: first and last"`, bis: `, uban ang full name nga ingon ani: "Full name: first and last"` });
+  if (missing === 'phone') return by(lang, { en: `Thank you, ${who}. And a mobile number we can reach you on${too}?`, tl: `Salamat po, ${who}. At ang mobile number na matatawagan namin${too}?`, bis: `Salamat, ${who}. Ug ang mobile number nga ma-contact namo${too}?` });
+  return by(lang, { en: `Thank you, ${who}. And an email address for your confirmation${too}?`, tl: `Salamat po, ${who}. At ang email address para sa confirmation${too}?`, bis: `Salamat, ${who}. Ug ang email address for your confirmation${too}?` });
+}
+/** The one line under the payment message when the request went out with a partial name. It names the format that is read
+ *  (booking.ts fullNameFor) and promises nothing: nothing is saved while a host holds the chat or after the flow lapses. */
+export function fullNameAfter(lang?: Lang): string {
+  return by(lang, { en: `For the booking, please also send your name as "Full name: first and last".`, tl: `Para sa booking, paki-send din nang ganito: "Full name: first and last".`, bis: `Para sa booking, palihug i-send pud nga ingon ani: "Full name: first and last".` });
 }
 
 // ---- The confirm card ----

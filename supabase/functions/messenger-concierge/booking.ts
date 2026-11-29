@@ -17,6 +17,8 @@ export type Flow = {
   checkin?: string; checkout?: string; pax?: number; phone?: string; email?: string | null;
   /** SPEC-14 (D-184): the name for the reservation, asked in the details step; it wins over the Facebook profile name. */
   name?: string;
+  /** The next ask already carried the full-name request (owner 2026-11-29). Picks the wording only; it never gates a step. */
+  full_name_asked?: boolean;
   /** s138 (D-428): every stay is paid in full to confirm, so this is always true on a new booking; kept for stored flows and the host card's reader */
   pay_full?: boolean; asked?: 'availability' | 'question' | null;
   /** SPEC-28 section 2: the first message also asked something besides availability ("is Oct 26 to 28 open? is there wifi?") */
@@ -309,6 +311,85 @@ export function parseName(text: string): string | null {
   return toks.slice(0, 4).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
 }
 export { parseEmail, parsePhone };
+/** Words that never count as a part of a person's name: particles, suffixes, titles, placeholders and chat words parseName
+ *  lets through ("got it", "send ko mamaya", "wala akong apelyido"). Short real surnames (Go, Uy, Sy, To) stay out of it. */
+const NOT_NAME_PART = /^(de|del|dela|delos|la|las|los|da|di|van|von|san|santa|jr|sr|ii|iii|iv|mr|mrs|ms|dr|sir|maam|madam|atty|engr|guest|airbnb|messenger|reserved|blocked|wait|later|mamaya|send|got|it|here|there|same|again|wala|walang|akong|apelyido|surname|just|sorry|please|pls|noted|done|only|lang|po|ko|mo|ako|name|full)$/i;
+/** Owner 2026-11-29: a complete name has at least a first and a last name. Initials ("D."), a leading "Ma." (Maria), short
+ *  abbreviations and the words above do not count. A two-word first name ("Mary Jane") cannot be told apart and counts. */
+export function isCompleteName(name: string | null | undefined): boolean {
+  const parts = (name ?? '').trim().split(/[\s,]+/).filter(Boolean);
+  return parts.filter((t, i) => {
+    const w = t.replace(/[^\p{L}]/gu, '');
+    return w.length >= 2 && !/\d/.test(t) && !(t.endsWith('.') && w.length <= 3) && !(i === 0 && /^ma$/i.test(w)) && !NOT_NAME_PART.test(w);
+  }).length >= 2;
+}
+// First capture helpers. parseName reads any chat as a name ("ok thanks so much").
+const nameWords = (t: string) => (t.match(/[\p{L}][\p{L}'.-]*/gu) ?? []).map((w) => w.replace(/[^\p{L}'-]/gu, '').toLowerCase()).filter((w) => w.length >= 2);
+const noContact = (t: string) => t.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, ' ').replace(/[+\d][\d\s().-]{4,}\d/g, ' ');
+const bare = (t: string) => noContact(t).replace(/\b(po ba|po|lang)\b/gi, ' ').replace(/^\W*(full\s+)?name\s*:/i, ' ');
+/** The name when the text is nothing but a name: every word left belongs to the parsed name. */
+const onlyName = (t: string) => { const n = parseName(bare(t)); return n && nameWords(bare(t)).join(' ') === nameWords(n).join(' ') ? n : null; };
+const SELF_RE = /\b(?:my\s+(?:full\s+|complete\s+)?name\s+is|(?:(?:full|complete|buong)\s+)?(?:name|pangalan|ngalan)\s+(?:ko|nako)(?:\s+po)?(?:\s+(?:ay|is|kay|si))?(?:\s+po)?|akong\s+(?:(?:full|complete|tibuok)\s+(?:nga\s+)?)?(?:name|ngalan)(?:\s+(?:kay|is))?|ako(?:\s+po)?\s+si)\b[\s:,-]*/i;
+/** The words after a self-statement, up to the end of that clause ("Ma." does not end it). */
+const clause = (t: string) => noContact(t).split(/[,;!?\n]|\s(?:and|at|tapos|ug)\s|(?<=\p{L}{3})\.\s/iu)[0];
+/** "Ben's wife": the clause is about somebody tied to a name, not the guest's own name. "O'Shea" is not one. */
+const POSSESSIVE_RE = /\p{L}['’]s(?!\p{L})/iu;
+// The first capture is parseName, except when what it read is the label itself ("full name: Ben Cruz" was read as "Full").
+const NEGATED_RE = /\b(not|hindi|dili)\b/i;
+const LABEL_WORD_RE = /^(full|complete|buong|tibuok|name|pangalan|ngalan)$/i;
+const LABEL_ONLY_RE = /^(full|complete|buong|tibuok|name|pangalan|ngalan|my|akong|ang|ko|nako|nga|po)$/i;
+/** A bare label opening a line or a clause: "Full name: ...", "buong pangalan ...". Group 1 is its separator. */
+const LABEL_RE = /(?:^|[\n,;])\W*(?:(?:my|ang|akong)\s+)?(?:(?:full|complete|buong|tibuok)\s+(?:name|pangalan|ngalan)|name)(?:\s+po)?(\s*[:=-]|\s+(?:is|ay|kay)\b)?[\s:,-]*/iu;
+// "full name ba kailangan", "full name ng asawa ko ...": a full-name label that nothing connects to a name gives no name.
+const ANY_FULL_RE = /\b(?:full|complete|buong|tibuok(?:\s+nga)?)\s+(?:name|pangalan|ngalan)\b/i;
+const LINKED_FULL_RE = new RegExp(ANY_FULL_RE.source + String.raw`(?:\s+(?:ko|nako|po)\b)*(?:\s*[:：]|\s+(?:is|ay|kay)\b)`, 'i');
+function firstName(parsed: string | null, text: string): string | undefined {
+  if (ANY_FULL_RE.test(text) && !LINKED_FULL_RE.test(text)) return undefined;
+  const words = parsed?.split(' ') ?? [];
+  if (!words.some((w) => LABEL_WORD_RE.test(w))) return parsed ?? undefined;
+  const t = noContact(text);
+  const self = SELF_RE.exec(t), label = self ? null : LABEL_RE.exec(t), m = self ?? label;
+  if (!m) return words.every((w) => LABEL_ONLY_RE.test(w)) ? undefined : parsed!;
+  const c = bare(clause(t.slice(m.index + m[0].length)));
+  const n = NEGATED_RE.test(c) || POSSESSIVE_RE.test(c) ? null : parseName(c);
+  if (!n || n.split(' ').every((w) => LABEL_ONLY_RE.test(w))) return undefined;
+  // After a marker the words that are nothing but a name count; with no separator ("full name later") only a complete one does.
+  if ((self || label![1]) && onlyName(c)) return n;
+  return isCompleteName(n) && nameWords(c).join(' ').startsWith(nameWords(n).join(' ')) ? n : undefined;
+}
+// The ONE way a stored name is ever replaced, at every step (owner re-plan 2026-11-29): the stored name is partial and one
+// whole line of the message is "Full name: <stored first name> <one surname>". Free text around a name cannot be told from
+// a surname ("Ben Cruz haha"), so nothing else may be on that line. When unsure, nothing is written.
+const FULL_LINE_RE = /^(?:(?:my\s+)?full\s+name|tibuok\s+ngalan)(?:\s+(?:ko|nako|po))*\s*[:：]\s*(.+?)(?:\s+(?:po|opo))?\s*\.?$/iu;
+const PARTICLE_RE = /^(de|del|dela|delos|la|las|los|da|di|van|von|san|santa)$/i;
+const SUFFIX_RE = /^(jr|sr|ii|iii|iv)\.?$/i;
+const NAME_TOKEN_RE = /^\p{L}[\p{L}\p{M}'’-]*$/u;
+/** Never a surname: the words of the asked format and joining words. */
+const NOT_SURNAME_RE = /^(last|lastname|surname|and|at|ug|with|kasama|kauban)$/i;
+/** The first name; "Ma." (Maria) is only read together with the word after it. */
+function leadName(name: string): string {
+  const w = name.toLowerCase().split(/[\s,]+/).map((x) => x.replace(/[^\p{L}'-]/gu, ''));
+  return w.slice(0, w[0] === 'ma' ? 2 : 1).join(' ');
+}
+const titled = (raw: string) => {
+  const w = raw.replace(/\./g, ''), t = w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  return w.length <= 2 && raw.endsWith('.') ? `${t}.` : t;
+};
+/** The labelled full name that replaces the partial `had`, or null. */
+function fullNameFor(had: string | undefined, text: string): string | null {
+  if (!had || isCompleteName(had)) return null;
+  const line = text.split(/\r?\n/).map((l) => FULL_LINE_RE.exec(l.trim())).find((m) => m);
+  if (!line) return null;
+  // the one comma allowed is the one before a suffix
+  const words = line[1].replace(/\s*,\s*(?=(?:jr|sr|ii|iii|iv)\.?$)/i, ' ').split(/\s+/);
+  const first = words.splice(0, /^ma\.?$/i.test(words[0]) ? 2 : 1);
+  const suffix = SUFFIX_RE.test(words.at(-1) ?? '') ? words.pop()! : '';
+  const surname = words.pop() ?? '';
+  if (![...first, surname].every((w) => NAME_TOKEN_RE.test(w) || /^ma\.$/i.test(w)) || !words.every((w) => PARTICLE_RE.test(w))) return null;
+  if ([PARTICLE_RE, SUFFIX_RE, NOT_SURNAME_RE, POSSESSIVE_RE, NAME_STOP, NOT_NAME_PART].some((re) => re.test(surname))) return null;
+  const full = [...[...first, ...words, surname].map(titled), ...(suffix ? [/^[iv]+\.?$/i.test(suffix) ? suffix : titled(suffix)] : [])].join(' ');
+  return isCompleteName(full) && leadName(full) === leadName(had) ? full : null;
+}
 
 const dm = (d: string) => { const x = new Date(d + 'T00:00:00Z'); return `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][x.getUTCMonth()]} ${x.getUTCDate()}`; };
 /** SPEC-14 (D-184): "Nov 17 to 19" inside one month, "Nov 30 to Dec 2" across two. */
@@ -485,8 +566,10 @@ export function flowLead(flow: Flow, name: string | null, line: string, now = ne
 /** SPEC-14 (D-184): the details are taken progressively - only the first missing item is ever asked for. */
 export function nextAsk(flow: Flow): string {
   const missing = !flow.name ? 'name' : !flow.phone ? 'phone' : !flow.email ? 'email' : null;
-  return missing ? P.nextDetail(missing, flow.name ?? '', flow.lang) : '';
+  return missing ? P.nextDetail(missing, flow.name ?? '', flow.lang, owesFullName(flow)) : '';
 }
+/** A stored partial name, with another detail still to ask for, owes one full-name request beside that ask. */
+const owesFullName = (f: Flow) => !!f.name && !f.full_name_asked && !isCompleteName(f.name) && (!f.phone || !f.email);
 /** The question for the current slot, in the Cassy voice: calm, gracious, precise; guide rather than command. */
 export function prompt(flow: Flow, name: string | null, resume = false, now = new Date()): string {
   const first = P.first(name);
@@ -527,6 +610,26 @@ export function stayPayMessage(flow: Flow, name: string | null, now = new Date()
     name: P.first(flow.name ?? name), party: P.partyName(flow.pax, flow.lang, flow.children ?? 0),
   }, flow.tone ?? 'warm', flow.lang);
   return thinPo(`${P.stayCard(cardFacts(flow, name, resume, now), flow.lang)}\n\n${nudge}`, flow.lang === 'bis' ? 0 : 2);
+}
+/** The card a correction after the hold shows again. */
+export const correctionCard = (flow: Flow, name: string | null, now = new Date(), lang = flow.lang): string => P.stayCard(cardFacts(flow, name, true, now), lang);
+/** After the receipt only the full name is still read from a message: the labelled rule, no question. The card drops the
+ *  hold line, which would still speak of a payment to come. */
+export function nameAfterReceipt(flow: Flow, text: string, now = new Date(), name: string | null = null): Step {
+  const full = text.includes('?') ? null : fullNameFor(flow.name, text);
+  if (!full) return { flow, reply: null, action: 'passthrough' };
+  const f: Flow = { ...flow, name: full, updated_at: now.toISOString() };
+  return { flow: f, reply: correctionCard(f, name, now).replace(/\n\u23f3[^\n]*/u, ''), action: 'correct' };
+}
+/** The reply to the turn that sends the request: the payment message, and under a partial name one line asking for the full
+ *  one (owner 2026-11-29). A labelled full name is saved on the pending request (nameAfterReceipt, await_receipt);
+ *  any other is not, so the line promises no update. */
+export function submitMessage(flow: Flow, name: string | null, now = new Date()): string {
+  const m = stayPayMessage(flow, name, now);
+  if (isCompleteName(flow.name)) return m;
+  const tail = / 🌿$/u.test(m) ? ' 🌿' : ''; // the one leaf stays at the close (D-269)
+  // a line of the closing paragraph, so the message keeps its four paragraphs
+  return `${m.slice(0, m.length - tail.length)}\n${P.fullNameAfter(flow.lang)}${tail}`;
 }
 /** SPEC-39 3.6b: the guest's tone, no model call. Gentle when anything in the thread hesitates (a first-timer, trust, the
  *  price) or Jev read trust or negotiation; brisk when the booking turns are short and plain (median four words or fewer, no
@@ -604,7 +707,9 @@ function answerStep(flow: Flow, text: string, now = new Date(), name: string | n
   const today = f.updated_at.slice(0, 10);
   if (CANCEL_RE.test(text) && f.step !== 'await_receipt') return { flow: { ...f, step: 'cancelled' }, reply: P.cancelReply(L), action: 'cancelled' };
   const ask = (reply?: string): Step => ({ flow: f, reply: reply ?? null, action: 'ask' });
-  const retry = (what: P.RetryWhat): Step => text.includes('?') ? { flow: f, reply: null, action: 'passthrough' } : ask(P.retryLine(what, prompt(f, null), L));
+  const worded = (r: string) => { if (f.step === 'contact' && owesFullName(f)) f.full_name_asked = true; return r; }; // the ask just built carried it
+  const askNext = (): Step => ask(worded(nextAsk(f)));
+  const retry = (what: P.RetryWhat): Step => text.includes('?') ? { flow: f, reply: null, action: 'passthrough' } : ask(worded(P.retryLine(what, prompt(f, null), L)));
   switch (f.step) {
     case 'dates': {
       const d = datesOf(text, now);
@@ -685,14 +790,14 @@ function answerStep(flow: Flow, text: string, now = new Date(), name: string | n
         f.checkin = dc[0];
         if (dc[1] && dc[1] > dc[0]) f.checkout = dc[1];
         else if (f.checkout! <= dc[0]) { f.step = 'checkout'; return ask(); }
-        return ask(nextAsk(f));
+        return askNext();
       }
       const ph = parsePhone(text), em = parseEmail(text), nm = parseName(text);
       if (ph) f.phone = ph;
       if (em) f.email = em;
-      if (nm && !f.name) f.name = nm;
+      f.name = f.name ? fullNameFor(f.name, text) ?? f.name : firstName(nm, text);
       if (!ph && !em && !nm) return retry('details');
-      if (!f.name || !f.phone || !f.email) return ask(nextAsk(f));
+      if (!f.name || !f.phone || !f.email) return askNext();
       // SPEC-39 3.6b (D-300.3): the details are complete - the hold opens now, and the card, the payment and the amount-set
       // QR go out as one turn. s138: the full stay amount, whatever the days to check-in.
       f.step = 'confirm'; f.pay_full = true;
@@ -729,11 +834,13 @@ function answerStep(flow: Flow, text: string, now = new Date(), name: string | n
       if (text.includes('?')) return { flow: f, reply: null, action: 'passthrough' };
       const who = P.first(f.name ?? name);
       const p = PAX_WORD_RE.test(text) ? parsePax(text) : null, ph = parsePhone(text), e = parseEmail(text);
-      if ((p && !overCapacity(text, p)) || ph || e) {
+      const full = fullNameFor(f.name, text); // the answer to the full-name line under the payment message
+      if (full) f.name = full;
+      if (full || (p && !overCapacity(text, p)) || ph || e) {
         if (p && !overCapacity(text, p)) { f.pax = p; f.children = kidsIn(text) || undefined; }
         if (ph) f.phone = ph;
         if (e) f.email = e;
-        return { flow: f, reply: P.stayCard(cardFacts(f, name, true, now), L), action: 'correct' };
+        return { flow: f, reply: correctionCard(f, name, now, L), action: 'correct' };
       }
       if (YES_RE.test(text)) return ask(P.qrAckLine(who, peso(f.deposit ?? f.total ?? 0), L));
       return { flow: f, reply: null, action: 'passthrough' };

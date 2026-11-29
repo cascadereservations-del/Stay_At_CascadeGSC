@@ -424,7 +424,7 @@ export function paragraphs(reply: string): string[] {
   return out;
 }
 /** SPEC-39 3.6b: the stay card, the hold and the payment in one code-written message - the one named exception to 700. */
-export const STAY_PAY_CAP = 960; // measured worst case 948 (tl gentle, a promo line, a long name and e-mail); the approved wording, not padding
+export const STAY_PAY_CAP = 1060; // measured worst case 948 (tl gentle, a promo line, a long name and e-mail) plus the full-name line under a partial name (at most 90); the approved wording, not padding
 
 /** persona.ts greeting(), alone in its paragraph, every register ("Hi Ben, thank you for reaching out to Cascade Hideaway."). */
 const GREET_ONLY_RE = /^(?:hi|hello)\b[^\n]{0,40}?(?:thank you for reaching out to|salamat sa pag-message sa) cascade hideaway\.$/i;

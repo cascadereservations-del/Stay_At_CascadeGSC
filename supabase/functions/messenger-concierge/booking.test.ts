@@ -94,7 +94,7 @@ Deno.test('flow: the details are taken progressively, in any order', () => {
   // phone first: the name is still the first thing missing
   s = answer(atContact(), '09171234567', now);
   assertEquals([s.flow.step, s.flow.phone], ['contact', '09171234567']);
-  assertEquals(s.reply!.includes('And the name for the reservation?'), true);
+  assertEquals(s.reply!.includes('And your full name for the reservation?'), true);
   // all three at once
   s = answer(atContact(), 'Ben Munez 09475977727 ben@example.com', now);
   assertEquals([s.action, s.flow.step, s.flow.name, s.flow.email], ['submit', 'confirm', 'Ben Munez', 'ben@example.com']);
