@@ -1,7 +1,8 @@
 // airbnb-email-sync v14
 //
 // v14: every request must be signed (auth.ts) before any database or Telegram work; no CORS (server-to-server only). A booking or payout write that
-// fails releases the e-mail's log row so the next run retries it.
+// fails releases the e-mail's log row so the next run retries it. Every 200 carries `signed: true`: the Apps Script moves to 5-minute runs, and
+// remembers what it has sent, only on that answer (the old function's 200 does not have it).
 //
 // v12 (Step 9 of income-model-v2 / Option B — completes the income_stage model):
 //   - Booking insert now sets income_stage='estimated' (Tier 1 estimate).
@@ -98,7 +99,7 @@ Deno.serve(withObservability({ functionName: 'airbnb-email-sync', route: 'ops' }
 
   const events: EmailEvent[] = body?.events ?? [];
   if (!Array.isArray(events) || events.length === 0)
-    return reply({ inserted: 0, skipped: 0, errors: [] });
+    return reply({ signed: true, inserted: 0, skipped: 0, errors: [] });
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL') ?? '',
@@ -106,7 +107,7 @@ Deno.serve(withObservability({ functionName: 'airbnb-email-sync', route: 'ops' }
     { auth: { persistSession: false } }
   ) as unknown as LegacyDatabaseClient;
 
-  const results = { inserted: 0, skipped: 0, errors: [] as string[] };
+  const results = { signed: true, inserted: 0, skipped: 0, errors: [] as string[] };
   for (const event of events) {
     try { await processEvent(supabase, event, results); }
     catch (err) { results.errors.push(`${event.gmail_message_id}: ${String(err)}`); }
@@ -174,7 +175,7 @@ async function refreshGuestStats(supabase: LegacyDatabaseClient, guestId: string
 }
 
 // A write that failed before any card or alert went out, and that is safe to run again (the reservation is upserted on confirmation_code; income rows
-// are unique on external_ref + source). processEvent releases the e-mail's log row for these only, so the next hourly run retries it.
+// are unique on external_ref + source). processEvent releases the e-mail's log row for these only, so the next run retries it.
 // Any other failure keeps the row: re-running after a Telegram send could post a card twice.
 class RetryableError extends Error {}
 

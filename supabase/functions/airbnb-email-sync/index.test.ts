@@ -71,13 +71,14 @@ for (const ev of EVENTS) {
 
 Deno.test('signed booking event reaches the database (proves the fake sees calls)', async () => {
   const r = await signed([BOOKING]);
-  assertEquals(r.status, 200);
+  assertEquals([r.status, r.body.signed], [200, true]);
   assert(r.calls.some((c) => c.method === 'POST' && c.url.startsWith('http://db.invalid/rest/v1/airbnb_email_events')));
 });
 
 Deno.test('signed empty list: 200 inserted 0 with no call; unsigned empty list: 401 (the signature is checked before the early return)', async () => {
   const ok = await signed([]);
-  assertEquals([ok.status, ok.body.inserted, ok.calls], [200, 0, []]);
+  // `signed: true` is the proof the Apps Script waits for before it moves to 5-minute runs; the old function's 200 does not carry it.
+  assertEquals([ok.status, ok.body, ok.calls], [200, { signed: true, inserted: 0, skipped: 0, errors: [] }, []]);
   assertEquals((await call({ body: JSON.stringify({ events: [] }) })).status, 401);
 });
 

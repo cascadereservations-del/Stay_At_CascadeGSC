@@ -2,16 +2,22 @@
  * AirbnbEmailSync.gs
  * Cascade Hideaway — Airbnb Gmail Email Sync
  *
- * Trigger: syncAirbnbEmails() — hourly (Hour timer).
+ * Trigger: syncAirbnbEmails(). Hourly until the signed function is proven, then every 5 minutes: the script changes that one trigger itself.
  * First run: back-fills 180 days. Subsequent: 1-day lookback (idempotent).
  *
- * Version: 2.3.0 — every request is signed (airbnb-email-sync v14 refuses unsigned requests).
- *   Needs Script Property AIRBNB_SYNC_SECRET = the Supabase function secret of the same name. Never write the value in this file.
- *   Prove it with testSignedPath(): it sends an empty list, so it writes nothing. Run it after pasting this file, and again after the Edge
- *   Function is deployed or rolled back.
- *   A run with any failed post or reported error ends as a FAILED execution (Google mails the owner). Each hourly run searches the last day
- *   again, so an e-mail is retried for about 24 hours. After a longer outage run resyncLast7Days() once (safe to repeat: gmail_message_id is
- *   the dedup key). Chat messages older than 3 days are never sent.
+ * Version: 2.4.0
+ *   Every request is signed (airbnb-email-sync v14 refuses unsigned requests). Needs Script Property AIRBNB_SYNC_SECRET = the Supabase
+ *   function secret of the same name. Never write the value in this file.
+ *   selfTestSignature() sends a signed EMPTY list, so it writes nothing. Only the new function answers { signed: true }.
+ *   5-minute trigger: while it is not on, each run sends that same request first. On { signed: true } it creates the 5-minute trigger, then
+ *   deletes the older syncAirbnbEmails trigger(s). No other trigger is touched. The Executions log has one "5-minute trigger:" line per try.
+ *   Handled list (Script Property AES_HANDLED_IDS): message ids the signed function accepted without an error, and e-mails of no synced type,
+ *   are skipped before their body is read (kept 2 days, newest 250). With nothing new, nothing is posted. Against the old function nothing
+ *   that was posted is remembered, so it behaves as before.
+ *   A script lock stops two runs from overlapping.
+ *   A run with any failed post or reported error ends as a FAILED execution (Google mails the owner). Every run searches the last day again,
+ *   so an e-mail that was not accepted is retried for about 24 hours. After a longer outage run resyncLast7Days() once (safe to repeat: it
+ *   ignores the handled list and gmail_message_id is the dedup key). Chat messages older than 3 days are never sent.
  *
  * Earlier: 2.1.0
  * Fix from 2.0.0: interleaved parse+POST in thread batches to avoid
@@ -25,9 +31,14 @@ const AES_CONFIG = {
   ANON_KEY:               'sb_publishable_JFuRYZ9csmQULcMRmHXDSg_Abo9UeCj',
   AIRBNB_SENDER:          'automated@airbnb.com',
   FIRST_RUN_KEY:          'AES_FIRST_RUN_DONE',
-  SIGNED_LIVE_KEY:        'AES_SIGNED_LIVE', // set and cleared by testSignedPath()
+  SIGNED_LIVE_KEY:        'AES_SIGNED_LIVE', // set while the function answers { signed: true }
+  FAST_TRIGGER_KEY:       'AES_FAST_TRIGGER', // set once the 5-minute trigger has replaced the hourly one
+  HANDLED_KEY:            'AES_HANDLED_IDS',  // { messageId: epoch seconds when it was accepted }
+  HANDLED_MAX:            250,                // about 7.5 KB; one property holds 9 KB
+  HANDLED_KEEP_S:    2 * 86400,               // longer than the 1-day search window
+  TRIGGER_MINUTES:          5,
   SEARCH_DAYS_INITIAL:    180,
-  SEARCH_DAYS_SUBSEQUENT:   1,   // hourly trigger — the 1-day overlap gives each e-mail about 24 tries
+  SEARCH_DAYS_SUBSEQUENT:   1,   // every run searches 1 day, so an unaccepted e-mail is retried for about 24 hours
   MAX_THREADS:            500,   // paginated ceiling
   THREAD_BATCH:            50,   // parse+POST this many threads at a time
   CHUNK_SIZE:              20,   // events per EF POST within a batch
@@ -36,14 +47,75 @@ const AES_CONFIG = {
 
 // ─── Entry point ──────────────────────────────────────────────────────────────
 
-/** The hourly trigger. A trigger passes an event object, so this takes no argument. */
+/** The time trigger. A trigger passes an event object, so this takes no argument. */
 function syncAirbnbEmails() {
-  runSync_(null);
+  aesSecret_(); // stop with a clear error before anything else when the secret is missing
+  aesWithLock_(() => {
+    ensureFiveMinuteTrigger_();
+    runSync_(null);
+  });
 }
 
 /** Recovery after posts failed for more than a day: run once by hand. The scheduled 1-day window is unchanged. */
 function resyncLast7Days() {
-  runSync_(7);
+  aesWithLock_(() => runSync_(7));
+}
+
+/** One run at a time: a 5-minute run that finds another still working does nothing. */
+function aesWithLock_(work) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) {
+    Logger.log('AirbnbEmailSync: another run is active; this one did nothing.');
+    return;
+  }
+  try { work(); } finally { lock.releaseLock(); }
+}
+
+// ─── The 5-minute trigger ─────────────────────────────────────────────────────
+
+/** Runs until it has succeeded once. It never throws: the sync must run whatever happens here. */
+function ensureFiveMinuteTrigger_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(AES_CONFIG.FAST_TRIGGER_KEY)) return;
+
+  const proof = aesProbe_();
+  if (proof !== 'signed') {
+    Logger.log(`5-minute trigger: not switched (reason=${proof}). The current trigger stays; the next run tries again.`);
+    return;
+  }
+  try {
+    const older = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'syncAirbnbEmails');
+    if (older.length > 2) throw new Error('more than 2 syncAirbnbEmails triggers; delete the extra ones on the Triggers page');
+    // Create first, then delete: a failure in between leaves an extra trigger, never none.
+    ScriptApp.newTrigger('syncAirbnbEmails').timeBased().everyMinutes(AES_CONFIG.TRIGGER_MINUTES).create();
+    older.forEach(t => ScriptApp.deleteTrigger(t));
+    props.setProperty(AES_CONFIG.FAST_TRIGGER_KEY, 'true');
+    Logger.log(`5-minute trigger: switched on (replaced ${older.length} syncAirbnbEmails trigger(s)).`);
+  } catch (e) {
+    Logger.log(`5-minute trigger: not switched (reason=trigger_error: ${(e && e.message) || 'error'}). The next run tries again.`);
+  }
+}
+
+// ─── Handled message ids ──────────────────────────────────────────────────────
+
+/** The stored list without entries older than 2 days. A missing or damaged value is an empty list (the database drops duplicates). */
+function aesReadHandled_(text, nowSeconds) {
+  let stored = null;
+  try { stored = JSON.parse(text); } catch (_) { /* damaged: start again */ }
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {};
+  return Object.fromEntries(Object.entries(stored)
+    .filter(([, at]) => typeof at === 'number' && nowSeconds - at <= AES_CONFIG.HANDLED_KEEP_S));
+}
+
+/** The newest HANDLED_MAX entries, as the text to store. */
+function aesHandledText_(handled) {
+  const newest = Object.keys(handled).sort((a, b) => handled[b] - handled[a]).slice(0, AES_CONFIG.HANDLED_MAX);
+  return JSON.stringify(Object.fromEntries(newest.map(id => [id, handled[id]])));
+}
+
+/** A subject the parsers handle. Such an e-mail is remembered only after the function accepts it, so one that does not parse is read again. */
+function aesIsSyncSubject_(subject) {
+  return [AES_SUBJECT.PAYOUT, AES_SUBJECT.BOOKING, AES_SUBJECT.CANCELLATION, AES_MSG.SUBJECT].some(re => re.test(subject));
 }
 
 function runSync_(daysOverride) {
@@ -55,7 +127,15 @@ function runSync_(daysOverride) {
     ? AES_CONFIG.SEARCH_DAYS_INITIAL
     : AES_CONFIG.SEARCH_DAYS_SUBSEQUENT);
 
-  Logger.log(`AirbnbEmailSync v2.3.0 (signed): newer_than:${days}d (firstRun=${firstRun})`);
+  Logger.log(`AirbnbEmailSync v2.4.0 (signed): newer_than:${days}d (firstRun=${firstRun})`);
+
+  let   saved   = props.getProperty(AES_CONFIG.HANDLED_KEY) || '{}';
+  const handled = aesReadHandled_(saved, Math.floor(Date.now() / 1000));
+  const remember = id => { if (!handled[id]) handled[id] = Math.floor(Date.now() / 1000); };
+  const saveHandled = () => {
+    const text = aesHandledText_(handled);
+    if (text !== saved) { props.setProperty(AES_CONFIG.HANDLED_KEY, text); saved = text; }
+  };
 
   const query   = `from:${AES_CONFIG.AIRBNB_SENDER} newer_than:${days}d`;
   const threads = searchAllThreads_(query, AES_CONFIG.MAX_THREADS);
@@ -68,7 +148,7 @@ function runSync_(daysOverride) {
   Logger.log(`Found ${threads.length} threads. Processing in batches of ${AES_CONFIG.THREAD_BATCH}...`);
 
   const totals = { inserted: 0, skipped: 0, errors: [] };
-  const counts = { booking: 0, payout: 0, cancellation: 0, message: 0, skipped: 0, errors: 0 };
+  const counts = { booking: 0, payout: 0, cancellation: 0, message: 0, skipped: 0, errors: 0, known: 0 };
   let   batchNum = 0;
 
   // Process THREAD_BATCH threads at a time — parse + POST + discard before next batch
@@ -85,6 +165,8 @@ function runSync_(daysOverride) {
     // Parse this batch
     for (const thread of batchThreads) {
       for (const msg of thread.getMessages()) {
+        // Skipped before the body is read. resyncLast7Days() (daysOverride) reads everything again.
+        if (!daysOverride && handled[msg.getId()]) { counts.known++; continue; }
         try {
           const event = parseMessage_(msg);
           if (event) {
@@ -92,6 +174,7 @@ function runSync_(daysOverride) {
             counts[event.email_type]++;
           } else {
             counts.skipped++;
+            if (!aesIsSyncSubject_(msg.getSubject())) remember(msg.getId());
           }
         } catch (e) {
           counts.errors++;
@@ -102,7 +185,7 @@ function runSync_(daysOverride) {
 
     // POST this batch immediately (don't accumulate across batches)
     if (events.length > 0) {
-      const batchResult = postInChunks_(events);
+      const batchResult = postInChunks_(events, remember);
       totals.inserted += batchResult.inserted;
       totals.skipped  += batchResult.skipped;
       totals.errors    = totals.errors.concat(batchResult.errors);
@@ -113,12 +196,13 @@ function runSync_(daysOverride) {
     } else {
       Logger.log(`Batch ${batchNum}: threads=${batchThreads.length} events=0 (all skipped)`);
     }
+    saveHandled(); // per batch, so a run cut off later keeps what was accepted
     // events array goes out of scope here — memory freed before next batch
   }
 
   Logger.log(
     `Done. Types: booking=${counts.booking} payout=${counts.payout} ` +
-    `cancellation=${counts.cancellation} message=${counts.message} skipped=${counts.skipped} parseErrors=${counts.errors}`
+    `cancellation=${counts.cancellation} message=${counts.message} skipped=${counts.skipped} alreadyHandled=${counts.known} parseErrors=${counts.errors}`
   );
   Logger.log(
     `EF totals: inserted=${totals.inserted} skipped=${totals.skipped} ` +
@@ -133,7 +217,7 @@ function runSync_(daysOverride) {
 
   if (totals.errors.length > 0) {
     throw new Error(
-      `AirbnbEmailSync: ${totals.errors.length} error(s), see the log. Hourly runs search the last day again; ` +
+      `AirbnbEmailSync: ${totals.errors.length} error(s), see the log. Later runs search the last day again; ` +
       'if this has been failing for more than a day, fix the cause and run resyncLast7Days().'
     );
   }
@@ -165,7 +249,7 @@ function searchAllThreads_(query, maxThreads) {
 
 // ─── Chunked POST ─────────────────────────────────────────────────────────────
 
-function postInChunks_(events) {
+function postInChunks_(events, onAccepted) {
   const totals = { inserted: 0, skipped: 0, errors: [] };
 
   for (let i = 0; i < events.length; i += AES_CONFIG.CHUNK_SIZE) {
@@ -175,6 +259,12 @@ function postInChunks_(events) {
       totals.inserted += (r.inserted || 0);
       totals.skipped  += (r.skipped  || 0);
       if (Array.isArray(r.errors)) totals.errors = totals.errors.concat(r.errors);
+      // Remembered only on the signed function's answer, and only for ids it reported no error for ("<id>: ..."). Anything else is sent again.
+      if (r.signed === true && Array.isArray(r.errors)) {
+        chunk.forEach(ev => {
+          if (!r.errors.some(error => String(error).startsWith(ev.gmail_message_id + ':'))) onAccepted(ev.gmail_message_id);
+        });
+      }
     } catch (e) {
       const label = `chunk[${i}–${i + chunk.length - 1}]`;
       totals.errors.push(`${label}: ${e}`);
@@ -184,6 +274,13 @@ function postInChunks_(events) {
 
   return totals;
 }
+
+// The subjects that are synced (chat e-mails: AES_MSG.SUBJECT).
+const AES_SUBJECT = {
+  PAYOUT:       /We sent a payout of/i,
+  BOOKING:      /Reservation confirmed/i,
+  CANCELLATION: /^Canceled: Reservation/i,
+};
 
 // ─── Message classifier ───────────────────────────────────────────────────────
 
@@ -195,13 +292,13 @@ function parseMessage_(msg) {
   const dateIso = date.toISOString();
   const id      = msg.getId();
 
-  if (/We sent a payout of/i.test(subject))
+  if (AES_SUBJECT.PAYOUT.test(subject))
     return parsePayout_(id, subject, body, dateIso);
 
-  if (/Reservation confirmed/i.test(subject))
+  if (AES_SUBJECT.BOOKING.test(subject))
     return parseBooking_(id, subject, body, date, dateIso);
 
-  if (/^Canceled: Reservation/i.test(subject))
+  if (AES_SUBJECT.CANCELLATION.test(subject))
     return parseCancellation_(id, subject, body, dateIso);
 
   if (isGuestMessageEmail_(msg, subject))
@@ -404,54 +501,62 @@ function aesFetch_(payload, extraHeaders) {
   return { code: response.getResponseCode(), text: response.getContentText() };
 }
 
-function postToEF_(events) {
-  const secret  = aesSecret_();
-  const payload = aesBody_(events);
+/**
+ * Signs and sends one payload. { signed: true } comes only from the signed function, and only when the two secrets match.
+ * Transition: the function that was live before v14 needs the old x-airbnb-sync-secret header for chat messages (v14 ignores it). It is sent
+ * until a { signed: true } answer arrives, and again after an answer without it (a rolled-back function).
+ */
+function aesSend_(payload, secret) {
+  const props   = PropertiesService.getScriptProperties();
+  const proven  = !!props.getProperty(AES_CONFIG.SIGNED_LIVE_KEY);
   const headers = aesSignHeaders_(payload, secret, Math.floor(Date.now() / 1000));
-  // Transition only: the function that was live before v14 needs this header for chat messages; v14 ignores it.
-  // testSignedPath() stops it being sent once it has proved the signed function is live.
-  if (!PropertiesService.getScriptProperties().getProperty(AES_CONFIG.SIGNED_LIVE_KEY)) {
-    headers['x-airbnb-sync-secret'] = secret;
-  }
+  if (!proven) headers['x-airbnb-sync-secret'] = secret;
 
   const r = aesFetch_(payload, headers);
+  let parsed = null;
+  try { parsed = JSON.parse(r.text); } catch (_) { /* not JSON */ }
+  const signed = r.code === 200 && !!parsed && parsed.signed === true;
+
+  if (signed && !proven) props.setProperty(AES_CONFIG.SIGNED_LIVE_KEY, 'true');
+  if (!signed && proven && (r.code === 200 || r.code === 401)) props.deleteProperty(AES_CONFIG.SIGNED_LIVE_KEY);
+  return { code: r.code, parsed: parsed, length: r.text.length, signed: signed };
+}
+
+function postToEF_(events) {
+  const r = aesSend_(aesBody_(events), aesSecret_());
 
   if (r.code !== 200) throw new Error(`HTTP ${r.code}`); // the response body is never logged
-
-  try {
-    return JSON.parse(r.text);
-  } catch {
-    throw new Error(`Non-JSON response (${r.text.length} chars)`);
-  }
+  if (!r.parsed) throw new Error(`Non-JSON response (${r.length} chars)`);
+  return r.parsed;
 }
 
 /**
- * Proves the signature path end to end and writes nothing: both requests carry an EMPTY event list.
- * New function: unsigned = 401 and signed = 200 with inserted 0 -> PASS (the two secrets match).
- * Old function: unsigned = 200 -> says so; the secret is not proven yet. Run again after the deploy.
+ * One signed request with an EMPTY event list, so it writes nothing.
+ * 'signed' | 'old_function' (200 without the marker) | 'unauthorized' | 'http_<code>' | 'network'.
  */
-function testSignedPath() {
-  const secret   = aesSecret_();
-  const payload  = aesBody_([]);
-  const unsigned = aesFetch_(payload, {});
-  const signed   = aesFetch_(payload, aesSignHeaders_(payload, secret, Math.floor(Date.now() / 1000)));
-  const props    = PropertiesService.getScriptProperties();
-  let inserted = null;
-  try { inserted = JSON.parse(signed.text).inserted; } catch (_) { /* not JSON: fails below */ }
+function aesProbe_() {
+  const secret = aesSecret_();
+  let r;
+  try { r = aesSend_(aesBody_([]), secret); } catch (_) { return 'network'; }
+  if (r.code === 401) return 'unauthorized';
+  if (r.code !== 200) return `http_${r.code}`;
+  return r.signed ? 'signed' : 'old_function';
+}
 
-  if (unsigned.code === 401 && signed.code === 200 && inserted === 0) {
-    props.setProperty(AES_CONFIG.SIGNED_LIVE_KEY, 'true');
-    Logger.log('PASS: unsigned=401 signed=200 inserted=0. The signed function is live and the secrets match.');
+/** Run from the editor. It changes no trigger and writes nothing to the database. */
+function selfTestSignature() {
+  const proof = aesProbe_();
+  if (proof === 'signed') {
+    Logger.log('selfTestSignature: PASS. The signed function is live and the two secrets match.');
     return;
   }
-  props.deleteProperty(AES_CONFIG.SIGNED_LIVE_KEY);
-  if (unsigned.code === 200 && signed.code === 200) {
-    Logger.log('OLD function still live: unsigned=200 signed=200. The new headers are harmless. The secret is NOT proven yet; run this again after the deploy.');
+  if (proof === 'old_function') {
+    Logger.log('selfTestSignature: OLD function still live (200 without the signed marker). The secret is NOT proven until the new function is deployed.');
     return;
   }
   throw new Error(
-    `testSignedPath FAILED: unsigned=${unsigned.code} signed=${signed.code}. If both are 401, make the Script Property ` +
-    'AIRBNB_SYNC_SECRET and the Supabase function secret the same value.'
+    `selfTestSignature FAILED: reason=${proof}. If unauthorized, make the Script Property AIRBNB_SYNC_SECRET and the Supabase function ` +
+    'secret of that name the same value.'
   );
 }
 
