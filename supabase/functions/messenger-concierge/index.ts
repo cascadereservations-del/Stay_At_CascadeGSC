@@ -37,6 +37,7 @@ import { raiseWorkOrder } from '../_shared/cascade-core/workorders.ts';
 // SPEC-45: a guest's ID photo is read once (name + ID type, D-291) and saved privately to the booking's guest.
 import { GUEST_PROMPT, type GuestRead, parseGuestRead, sniffImage } from '../telegram-expense/guest.ts';
 import { visionExtractText } from '../_shared/cascade-core/vision.ts';
+import { storeIdPhoto } from '../_shared/id-photo-store.ts'; // W2
 import { noteTopics } from './note-topics.ts'; // SPEC-47 (own module: index.ts runs Deno.serve at import, so a test cannot import it)
 import { bookingIdOf, idOpsLine, type IdPlan, mayRead, planId, stayNotOver } from './id-capture.ts';
 import { idThanks } from './persona.ts';
@@ -808,15 +809,29 @@ async function idRead(url: string): Promise<IdImage | null> {
 const ID_READ_MS = 8_000; // s79 re-audit M1: download 4 s + read 8 s stays under the ~20 s after which Meta re-delivers (a re-delivery would read again)
 const ID_BUCKET = 'guest-id-photos';
 /** Photo first (the RPC checks the object exists), then concierge_save_guest_id_v1. A refusal removes the photo: nothing saved. */
-async function idSave(db: Db, plan: Extract<IdPlan, { act: 'save' }>, img: IdImage): Promise<{ ok: boolean; reason?: string }> {
-  const companionId = crypto.randomUUID(), path = `${companionId}/${crypto.randomUUID()}.${img.ext}`;
-  const up = await db.storage.from(ID_BUCKET).upload(path, img.bytes, { contentType: img.mime, upsert: false });
-  if (up.error) { console.error('id_upload_failed', String(up.error.message ?? up.error).slice(0, 160)); return { ok: false, reason: 'upload_failed' }; }
-  const { data, error } = await db.rpc('concierge_save_guest_id_v1', { p_booking_id: plan.bookingId, p_companion_id: companionId, p_name: plan.name, p_id_type: plan.idType, p_path: path, p_mark_id_on_file: plan.own });
-  if (!error && data?.ok === true) return { ok: true };
-  const reason = error ? 'rpc_error' : String(data?.reason ?? 'refused');
-  console.error('id_save_refused', reason, error ? String(error.message ?? error).slice(0, 160) : '');
-  await db.storage.from(ID_BUCKET).remove([path]).catch(() => null); // an object no row points at helps nobody
+export async function idSave(db: Db, plan: Extract<IdPlan, { act: 'save' }>, img: IdImage): Promise<{ ok: boolean; reason?: string }> {
+  // W2: the shared store strips the metadata, then upload, link, and remove-on-refusal; the object, path and row are as before.
+  let linkLog = '';
+  const r = await storeIdPhoto({
+    bytes: img.bytes, companionId: crypto.randomUUID(), idType: plan.idType, uuid: () => crypto.randomUUID(),
+    upload: async (path, bytes, mime) => {
+      const up = await db.storage.from(ID_BUCKET).upload(path, bytes, { contentType: mime, upsert: false });
+      if (up.error) { console.error('id_upload_failed', String(up.error.message ?? up.error).slice(0, 160)); return 'upload_failed'; }
+      return null;
+    },
+    link: async (path, idType) => {
+      const cid = path.split('/')[0];
+      const { data, error } = await db.rpc('concierge_save_guest_id_v1', { p_booking_id: plan.bookingId, p_companion_id: cid, p_name: plan.name, p_id_type: idType, p_path: path, p_mark_id_on_file: plan.own });
+      if (!error && data?.ok === true) return null;
+      linkLog = error ? String(error.message ?? error).slice(0, 160) : '';
+      return error ? 'rpc_error' : String(data?.reason ?? 'refused');
+    },
+    remove: async (path) => { await db.storage.from(ID_BUCKET).remove([path]).catch(() => null); }, // an object no row points at helps nobody
+  });
+  if (r.ok) return { ok: true };
+  // an unreadable or oversize photo is "could not be stored" to OPS (an existing reason line); the guest-facing text is unchanged
+  const reason = r.reason === 'bad_image' || r.reason === 'image_too_large' ? 'upload_failed' : r.reason;
+  if (reason !== 'upload_failed') console.error('id_save_refused', reason, linkLog);
   return { ok: false, reason };
 }
 /** SPEC-45: read one photo; when it is an ID, save it to the booking's guest and tell OPS (text only). null: not an ID, or unreadable -
