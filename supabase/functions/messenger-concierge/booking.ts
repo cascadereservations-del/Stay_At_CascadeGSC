@@ -334,42 +334,38 @@ const SELF_RE = /\b(?:my\s+(?:full\s+|complete\s+)?name\s+is|(?:(?:full|complete
 const clause = (t: string) => noContact(t).split(/[,;!?\n]|\s(?:and|at|tapos|ug)\s|(?<=\p{L}{3})\.\s/iu)[0];
 /** "Ben's wife": the clause is about somebody tied to a name, not the guest's own name. "O'Shea" is not one. */
 const POSSESSIVE_RE = /\p{L}['’]s(?!\p{L})/iu;
-/** Courtesy words after a labelled name ("... Ben Cruz po sir"). */
-const COURTESY = String.raw`po|opo|ito|sir|ma['’]?am|thank\s+you|thanks|ty|salamat`;
-const TRAILING_RE = new RegExp(String.raw`(?:[\s\p{P}\p{S}\u200d\ufe0f]+|(?<![\p{L}'’-])(?:${COURTESY}))$`, 'iu');
-const COURTESY_WORD_RE = new RegExp(`^(?:${COURTESY})$`, 'i');
-function trimCourtesy(t: string): string {
-  for (let next = t.replace(TRAILING_RE, ''); next !== t; next = t.replace(TRAILING_RE, '')) t = next;
-  return t;
-}
 // The first capture is parseName, except when what it read is the label itself ("full name: Ben Cruz" was read as "Full").
 const NEGATED_RE = /\b(not|hindi|dili)\b/i;
 const LABEL_WORD_RE = /^(full|complete|buong|tibuok|name|pangalan|ngalan)$/i;
 const LABEL_ONLY_RE = /^(full|complete|buong|tibuok|name|pangalan|ngalan|my|akong|ang|ko|nako|nga|po)$/i;
 /** A bare label opening a line or a clause: "Full name: ...", "buong pangalan ...". Group 1 is its separator. */
 const LABEL_RE = /(?:^|[\n,;])\W*(?:(?:my|ang|akong)\s+)?(?:(?:full|complete|buong|tibuok)\s+(?:name|pangalan|ngalan)|name)(?:\s+po)?(\s*[:=-]|\s+(?:is|ay|kay)\b)?[\s:,-]*/iu;
+// "full name ba kailangan", "full name ng asawa ko ...": a full-name label that nothing connects to a name gives no name.
+const ANY_FULL_RE = /\b(?:full|complete|buong|tibuok(?:\s+nga)?)\s+(?:name|pangalan|ngalan)\b/i;
+const LINKED_FULL_RE = new RegExp(ANY_FULL_RE.source + String.raw`(?:\s+(?:ko|nako|po)\b)*(?:\s*[:：]|\s+(?:is|ay|kay)\b)`, 'i');
 function firstName(parsed: string | null, text: string): string | undefined {
+  if (ANY_FULL_RE.test(text) && !LINKED_FULL_RE.test(text)) return undefined;
   const words = parsed?.split(' ') ?? [];
   if (!words.some((w) => LABEL_WORD_RE.test(w))) return parsed ?? undefined;
   const t = noContact(text);
   const self = SELF_RE.exec(t), label = self ? null : LABEL_RE.exec(t), m = self ?? label;
   if (!m) return words.every((w) => LABEL_ONLY_RE.test(w)) ? undefined : parsed!;
-  const c = trimCourtesy(bare(clause(t.slice(m.index + m[0].length))));
+  const c = bare(clause(t.slice(m.index + m[0].length)));
   const n = NEGATED_RE.test(c) || POSSESSIVE_RE.test(c) ? null : parseName(c);
   if (!n || n.split(' ').every((w) => LABEL_ONLY_RE.test(w))) return undefined;
   // After a marker the words that are nothing but a name count; with no separator ("full name later") only a complete one does.
   if ((self || label![1]) && onlyName(c)) return n;
   return isCompleteName(n) && nameWords(c).join(' ').startsWith(nameWords(n).join(' ')) ? n : undefined;
 }
-// The ONE way a stored name is ever replaced, at every step (owner re-plan 2026-11-29): the stored name is partial and the
-// message labels the new one as the FULL name. A bare name, "I'm X", "ako si X" and "my name is X" change nothing: no word
-// list can tell "Ben po ito" from a first and last name. When unsure, nothing is written.
-const FULL_LABEL_RE = /\b(?:full\s+name|tibuok(?:\s+nga)?\s+(?:ngalan|name))\b(?:\s+(?:ko|nako|po)\b)*(?:\s*[:=]|\s+(?:is|ay|kay)\b)?[\s:=-]*/iu;
-/** The name ends at a line break, a digit or sentence punctuation. The dot of "Ma.", "Jr.", "Sta." or an initial is not one. */
-const NAME_END_RE = /[\n\r\d+,;:!?]|(?<!(?<!\p{L})(?:\p{L}|ma|jr|sr|sta|sto))\./iu;
-const JOIN_RE = /^(and|at|ug|with|kasama|kauban)$/i;
-/** The entries of NOT_NAME_PART that do belong inside a full name. */
-const PARTICLE_RE = /^(de|del|dela|delos|la|las|los|da|di|van|von|san|santa|jr|sr|ii|iii|iv)$/i;
+// The ONE way a stored name is ever replaced, at every step (owner re-plan 2026-11-29): the stored name is partial and one
+// whole line of the message is "Full name: <stored first name> <one surname>". Free text around a name cannot be told from
+// a surname ("Ben Cruz haha"), so nothing else may be on that line. When unsure, nothing is written.
+const FULL_LINE_RE = /^(?:(?:my\s+)?full\s+name|tibuok\s+ngalan)(?:\s+(?:ko|nako|po))*\s*[:：]\s*(.+?)(?:\s+(?:po|opo))?\s*\.?$/iu;
+const PARTICLE_RE = /^(de|del|dela|delos|la|las|los|da|di|van|von|san|santa)$/i;
+const SUFFIX_RE = /^(jr|sr|ii|iii|iv)\.?$/i;
+const NAME_TOKEN_RE = /^\p{L}[\p{L}\p{M}'’-]*$/u;
+/** Never a surname: the words of the asked format and joining words. */
+const NOT_SURNAME_RE = /^(last|lastname|surname|and|at|ug|with|kasama|kauban)$/i;
 /** The first name; "Ma." (Maria) is only read together with the word after it. */
 function leadName(name: string): string {
   const w = name.toLowerCase().split(/[\s,]+/).map((x) => x.replace(/[^\p{L}'-]/gu, ''));
@@ -382,21 +378,16 @@ const titled = (raw: string) => {
 /** The labelled full name that replaces the partial `had`, or null. */
 function fullNameFor(had: string | undefined, text: string): string | null {
   if (!had || isCompleteName(had)) return null;
-  const t = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '\n'), label = FULL_LABEL_RE.exec(t);
-  if (!label) return null;
-  const rest = t.slice(label.index + label[0].length), end = NAME_END_RE.exec(rest);
-  if (end?.[0] === ':') return null; // "Ben Cruz Mobile: ...": the last word is the next field's label
-  // "Cruz, Ben" or "Ben Carlo, Cruz": words after a comma may belong to the name, so only courtesy may follow it.
-  if (end?.[0] === ',' && trimCourtesy(rest.slice(end.index + 1).split(/[\n\r\d+.;!?]/)[0])) return null;
-  const words = trimCourtesy(rest.slice(0, end?.index ?? rest.length)).split(/\s+/);
-  if (words.length < 2 || words.length > 4) return null;
-  // "mobile", "email", "later", "ok" and the like inside it mean the name ran on into other words.
-  const notName = (raw: string) => {
-    const w = raw.replace(/\.$/, '');
-    return !/^\p{L}[\p{L}\p{M}'’.-]*$/u.test(raw) || POSSESSIVE_RE.test(w) || JOIN_RE.test(w) || NAME_STOP.test(w) || COURTESY_WORD_RE.test(w) || (NOT_NAME_PART.test(w) && !PARTICLE_RE.test(w));
-  };
-  if (words.some(notName)) return null;
-  const full = words.map(titled).join(' ');
+  const line = text.split(/\r?\n/).map((l) => FULL_LINE_RE.exec(l.trim())).find((m) => m);
+  if (!line) return null;
+  // the one comma allowed is the one before a suffix
+  const words = line[1].replace(/\s*,\s*(?=(?:jr|sr|ii|iii|iv)\.?$)/i, ' ').split(/\s+/);
+  const first = words.splice(0, /^ma\.?$/i.test(words[0]) ? 2 : 1);
+  const suffix = SUFFIX_RE.test(words.at(-1) ?? '') ? words.pop()! : '';
+  const surname = words.pop() ?? '';
+  if (![...first, surname].every((w) => NAME_TOKEN_RE.test(w) || /^ma\.$/i.test(w)) || !words.every((w) => PARTICLE_RE.test(w))) return null;
+  if ([PARTICLE_RE, SUFFIX_RE, NOT_SURNAME_RE, POSSESSIVE_RE, NAME_STOP, NOT_NAME_PART].some((re) => re.test(surname))) return null;
+  const full = [...[...first, ...words, surname].map(titled), ...(suffix ? [/^[iv]+\.?$/i.test(suffix) ? suffix : titled(suffix)] : [])].join(' ');
   return isCompleteName(full) && leadName(full) === leadName(had) ? full : null;
 }
 

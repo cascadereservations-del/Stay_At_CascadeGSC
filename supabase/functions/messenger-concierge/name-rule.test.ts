@@ -58,7 +58,7 @@ Deno.test('all details with a first name only submit on that same message, as be
 Deno.test('a partial or chatter never replaces a complete name; chatter never replaces a partial one', () => {
   for (const t of ['Ben', 'Juan D.', 'wait lang po', 'got it']) assertEquals(say({ ...base, name: 'Ben Cruz' }, t).flow.name, 'Ben Cruz', t);
   for (const t of ['got it', 'send ko mamaya', 'Ben here']) assertEquals(say({ ...base, name: 'Ben' }, t).flow.name, 'Ben', t);
-  assertEquals(say({ ...base, name: 'Ben' }, 'my full name is Ben Cruz').flow.name, 'Ben Cruz');
+  assertEquals(say({ ...base, name: 'Ben' }, 'full name: Ben Cruz').flow.name, 'Ben Cruz');
 });
 
 Deno.test('phone, e-mail and "yes po" are never names', () => {
@@ -84,38 +84,41 @@ Deno.test('chatter never replaces a stored partial name', () => {
   for (const t of CHATTER) assertEquals(say({ ...base, name: 'Juan D.' }, t).flow.name, 'Juan D.', t);
 });
 
-// Re-plan after two failed reviews (2026-11-29): a stored partial name is replaced by a labelled FULL name only.
+// Audit of fea6609 (2026-11-29): words after a labelled name became part of a write-once name. A replacement is now one
+// whole line, "Full name: <stored first name> <one surname>", and nothing else on that line.
 const LABELLED: Array<[string, string, string?]> = [
-  // en
-  ['full name: Ben Cruz', 'Ben Cruz'], ['Full Name Ben Cruz', 'Ben Cruz'], ['my full name is Ben Cruz', 'Ben Cruz'], ['Full name:\nBen Cruz', 'Ben Cruz'],
-  ['full name: Ben Cruz sir', 'Ben Cruz'], ["Full name: Ben Cruz, thank you ma'am", 'Ben Cruz'], ['my full name is Ben Cruz. I will pay later', 'Ben Cruz'],
-  ['Full name: Ben dela Cruz Jr.', 'Ben Dela Cruz Jr'], ['full name: Ben D. Cruz', 'Ben D. Cruz'], ["full name: Ben O'Shea \u{1F60A}", "Ben O'shea"], ['full name: BEN GO. thanks', 'Ben Go'],
-  ['Full name: Ben Cruz, 09171234567', 'Ben Cruz'], ['Full name: Ben Cruz, ben@example.com', 'Ben Cruz'],
-  // tl
-  ['full name ko po ay Ben Cruz', 'Ben Cruz'], ['Full name ko Ben Cruz po', 'Ben Cruz'], ['full name po: Ben Cruz, salamat po', 'Ben Cruz'], ['ito po ang full name ko: Ben Cruz po sir', 'Ben Cruz'],
-  // bis
-  ['full name nako kay Ben Cruz', 'Ben Cruz'], ['akong full name kay Ben Cruz maam', 'Ben Cruz'], ['full name nako Ben Cruz ty', 'Ben Cruz'], ['ang akong tibuok ngalan kay Ben Cruz', 'Ben Cruz'], ['tibuok nga ngalan nako Ben Cruz', 'Ben Cruz'],
+  ['Full name: Ben Cruz', 'Ben Cruz'], ['full name: Ben Cruz po', 'Ben Cruz'], ['Full Name: Ben Dela Cruz', 'Ben Dela Cruz'], ['full name: Ben de los Santos Jr', 'Ben De Los Santos Jr'],
+  ['Full name: Ben Cruz\n09171234567', 'Ben Cruz'], ['Hi po\n  my full name: Ben Cruz.  \nsalamat', 'Ben Cruz'], ['full name ko: Ben Cruz opo.', 'Ben Cruz'], ['full name nako po\uff1a Ben Cruz', 'Ben Cruz'],
+  ['tibuok ngalan nako: Ben Cruz', 'Ben Cruz'], ['full name: Ben Cruz, Jr.', 'Ben Cruz Jr'], ['full name: Ben Cruz III', 'Ben Cruz III'], ['full name: Ben Cruz iv', 'Ben Cruz iv'],
+  ['full name: BEN GO', 'Ben Go'], ["full name: Ben O'Shea", "Ben O'shea"],
   ['full name: Juan Reyes', 'Juan Reyes', 'Juan D.'], ['full name: Ma. Elizabeth Reyes', 'Ma. Elizabeth Reyes', 'Ma. Elizabeth'],
 ];
+const AFTER = ['haha', 'mam', 'tnx', 'kuya', 'rin', 'din', 'naman', 'ra', 'daghang', 'God bless', 'sir', 'salamat', 'diay', 'later', 'Cell 09171234567', 'Phone 09171234567', 'Age 30', 'x2', 'CP', '09171234567', 'ben@example.com', '(husband)', '!', '\u{1F60A}'];
 const UNLABELLED = [
+  ...AFTER.map((w) => `Full name: Ben Cruz ${w}`),
   'Ben Cruz', 'Ben Cruz po', 'Ben po ito', 'Ben Cruz sir', 'Ben to po', 'Ben otw po', 'Ben outside', 'Ben husband ko', 'Ben 3pm', 'Ben Block 47', 'Ben Lagao', 'Ben bdo', 'Ben thx', 'Ben Ana Cruz',
   'Ben will pay tonight', 'I am Ben still waiting', 'ako si Ben', 'my name is Ben nga pala', 'full name po?', 'my full name is Ben po ito', 'I am Ben Cruz', "I'm Ben Cruz po", 'ako po si Ben Cruz',
   'my name is Ben Cruz', 'Name: Ben Cruz', 'ang pangalan ko po ay Ben Cruz', 'Benjamin Cruz', 'full name: Benjamin Cruz', 'full name: Roberto Cruz', 'full name: Cruz, Ben', 'full name: Ben, Cruz',
-  'full name: Ben Carlo, Cruz', 'full name: Ben', 'full name Ben 3pm', 'full name: Ben thank you', 'full name: Ben Cruz and Ana Cruz', 'full name: Ben at Ana', 'full name: Ben ug Ana',
-  'full name: Ben with wife', 'full name: Ben kasama asawa', 'full name: Ben kauban asawa', 'full name: Ben & Ana', "full name: Ben's wife", 'full name: Ben Cruz (husband)',
-  'full name: Ben Cruz salamat kaayo', 'full name: Ben Santos Reyes dela Cruz', 'full name: first and last', 'my full name is not Ben Cruz', 'full name: Ben Cruz Mobile: 09171234567', 'full name: Ben Cruz CP: 09171234567', 'full name: Ben Cruz email ben@example.com', 'full name: Ben Cruz mobile number 09171234567', 'full name: Ben na lang', 'full name: Ben ok', 'full name: Ben Cruz later', 'full name Ben Cruz mamaya', 'full name: Ben Cruz only', 'full name\nben@example.com', 'full name later',
+  'full name Ben Cruz', 'my full name is Ben Cruz', 'full name ko po ay Ben Cruz', 'full name nako kay Ben Cruz', 'full name= Ben Cruz', 'Full name:\nBen Cruz', 'ito po full name: Ben Cruz', 'akong full name: Ben Cruz',
+  'Full name: first and last', '"Full name: Ben Cruz"', 'Full name: Ben Last', 'Full name: Ben lastname', 'full name: Ben Surname', 'full name: Ben', 'full name: Ben po', 'full name: Ben thank you',
+  'full name: Ben Cruz, thank you', 'full name: Ben Cruz. I will pay later', 'full name: Ben Cruz po sir', 'full name: Ben Cruz po po', 'full name: Ben D. Cruz', 'full name: Ben Santos Cruz', 'full name: Ben San',
+  'full name: Ben dela', 'full name: Ben Cruz Jr Sr', 'full name: Ben Jr', 'full name: Ben Cruz, Ana', "full name: Ben Cruz's", "full name: Ben's wife", 'full name: Ben and', 'full name: Ben ug', 'full name: Ben ok',
+  'full name: Ben later', 'full name: Ben sir', 'full name: Ben & Ana', 'full name: Ben at Ana', 'my full name is not Ben Cruz', 'full name\nben@example.com', 'full name later',
 ];
 
-Deno.test('a labelled full name replaces the partial; nothing else does', () => {
+Deno.test('one labelled line with the stored first name and one surname replaces the partial; nothing else does', () => {
   for (const [t, want, had = 'Ben'] of LABELLED) assertEquals(say({ ...base, name: had }, t).flow.name, want, `${had} + ${t}`);
   for (const t of UNLABELLED) assertEquals(say({ ...base, name: 'Ben' }, t).flow.name, 'Ben', t);
   assertEquals(say({ ...base, name: 'Ma. Elizabeth' }, 'full name: Ma. Teresa Cruz').flow.name, 'Ma. Elizabeth');
   for (const [t] of LABELLED) assertEquals(say({ ...base, name: 'Ben Reyes' }, t).flow.name, 'Ben Reyes', t);
 });
 
-Deno.test('first capture: trailing courtesy words are trimmed where a label was read', () => {
-  for (const [t, want] of [['full name: Ben Cruz sir', 'Ben Cruz'], ["my full name is Ben Cruz ma'am", 'Ben Cruz'], ['full name nako kay Ben Cruz ty', 'Ben Cruz'], ['my full name is Ben po ito', 'Ben']])
-    assertEquals(say(base, t).flow.name, want, t);
+Deno.test('first capture: a full-name label without ":", is, ay or kay is no name', () => {
+  for (const t of ['full name ba kailangan', 'full name para saan', 'full name pa jud', 'full name ng nagbayad: Ben Santos', 'full name ng asawa ko Ben Santos', 'full name Ben Cruz', 'full name nako Ben Cruz', 'buong pangalan ko Ben Cruz', 'complete name ng kasama ko Ben Santos', 'full name= Ben Cruz']) {
+    assertEquals(say(base, t).flow.name, undefined, t);
+    const all = say(base, `${t}\n09171234567 ben@example.com`);
+    assertEquals([all.flow.name, all.action], [undefined, 'ask'], t);
+  }
 });
 
 // Expected actions are what base 0d4d27c returns for the same stored flow and text (differential run, 2026-11-29).
@@ -150,8 +153,8 @@ Deno.test('a partial name at submit: one extra line on the payment message; a co
 
 Deno.test('first capture: a label or self-statement is stripped, in three languages', () => {
   for (const t of [
-    'full name: Ben Cruz', 'my full name is Ben Cruz', 'Full name ko po ay Ben Cruz', 'full name Ben Cruz', 'Full Name:\nBen Cruz', 'my complete name is Ben Cruz',
-    'buong pangalan ko Ben Cruz', 'Buong pangalan: Ben Cruz', 'ang buong pangalan ko po ay Ben Cruz', 'pangalan ko po ay Ben Cruz',
+    'full name: Ben Cruz', 'my full name is Ben Cruz', 'Full name ko po ay Ben Cruz', 'Full Name:\nBen Cruz', 'my complete name is Ben Cruz',
+    'Buong pangalan: Ben Cruz', 'ang buong pangalan ko po ay Ben Cruz', 'pangalan ko po ay Ben Cruz',
     'akong full name kay Ben Cruz', 'ang akong tibuok ngalan kay Ben Cruz', 'full name nako kay Ben Cruz',
   ]) {
     assertEquals(say(base, t).flow.name, 'Ben Cruz', t);
@@ -195,9 +198,9 @@ Deno.test('after the request is sent, the same allow rule turns a full name into
 });
 
 Deno.test('after the request is sent, chatter, questions and a complete stored name behave as before', () => {
-  for (const f of [held('Ben', 'en'), sent('Ben')]) for (const t of [...CHATTER, ...CHATTER_TL_BIS, ...CHATTER_MORE, ...UNLABELLED.filter((u) => !/@|\d{11}/.test(u)), 'ok', 'Ben', 'full name: Ben Cruz?', 'is it ok if my name is Ben Cruz?', 'sent na po']) {
+  for (const f of [held('Ben', 'en'), sent('Ben')]) for (const t of [...CHATTER, ...CHATTER_TL_BIS, ...CHATTER_MORE, ...UNLABELLED, 'ok', 'Ben', 'full name: Ben Cruz?', 'is it ok if my name is Ben Cruz?', 'sent na po']) {
     const s = lateStep(f, t);
-    assert(s.flow.name === 'Ben' && s.action !== 'correct', `${f.step} ${t}: ${s.action} ${s.flow.name}`);
+    assert(s.flow.name === 'Ben' && (s.action !== 'correct' || /@|\d{11}/.test(t)), `${f.step} ${t}: ${s.action} ${s.flow.name}`);
   }
   for (const f of [held('Ben Cruz', 'en'), sent('Ben Cruz')]) for (const t of ['Ben Reyes', 'my full name is Roberto Cruz', 'Ben']) {
     const s = lateStep(f, t);
@@ -254,7 +257,7 @@ Deno.test('through handle(): a full name after the request is saved by a name-on
     assert(r.said.includes('👤 Ben Cruz'), r.said);
     assertEquals(r.calls.map((c) => c.fx).filter((x) => x !== 'inbox'), ['amend', 'send'], step);
   }
-  const both = await turn(booked('Ben'), 'Full name: Ben Cruz 09998887777');
+  const both = await turn(booked('Ben'), 'Full name: Ben Cruz\n09998887777');
   assertEquals(amends(both.calls), [{ booking: 'b1', pax: 2, guest_phone: '09998887777', guest_email: 'ben@example.com', guest_name: 'Ben Cruz' }]);
 });
 
@@ -265,7 +268,7 @@ Deno.test('through handle(): with no pending request the reply claims no save an
     assertEquals(r.flow.name, 'Ben', step);
     assert(!/Ben Cruz|👤/.test(r.said), r.said);
   }
-  const both = await turn(booked('Ben'), 'Full name: Ben Cruz 09998887777', false);
+  const both = await turn(booked('Ben'), 'Full name: Ben Cruz\n09998887777', false);
   assertEquals(both.flow.name, 'Ben');
   assert(both.said.includes('👤 Ben') && !both.said.includes('Ben Cruz'), both.said);
 });
