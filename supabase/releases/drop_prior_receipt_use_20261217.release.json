@@ -47,7 +47,7 @@
       },
       {
         "name": "old_caller_optional",
-        "action": "only if upload-booking-receipt must go back to the old check: release-phaseb-functions.ps1 -Batch B -Rollback (redeploys it from waves 3415c56). The recreated function must exist first."
+        "action": "only if upload-booking-receipt must go back to the old check: powershell -ExecutionPolicy Bypass -File D:/Claude/Projects/Cascade/docs/guest-flow-review-20261129/release-phaseb-functions.ps1 -Batch B -Rollback (outside this repo; redeploys staff-guest-details, staff-payment-proof and upload-booking-receipt from waves 3415c56, whose upload-booking-receipt/index.ts:146 calls the old function). The recreated function must exist first."
       }
     ]
   },
