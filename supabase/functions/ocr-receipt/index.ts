@@ -46,6 +46,7 @@
 // expense row to `transactions`; matching line items to inventory_items and writing
 // inventory_purchases is the caller's job (telegram-cassy's purchase-report tool, not built yet).
 
+import { VISION_PROMPTS } from '../_shared/vision-prompts.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { requireStaffAccess, staffAuthResponse, type StaffIdentity } from '../_shared/staff-auth.ts';
@@ -82,24 +83,7 @@ async function tgSend(chatId: number | string, text: string): Promise<void> {
   }).catch(() => {});
 }
 
-const EXTRACTION_PROMPT = `You are a receipt data extractor for a Philippine boutique Airbnb's expense ledger.
-Read this receipt image and return ONLY a JSON object (no markdown, no prose) with exactly these keys:
-{
-  "amount": number | null,        // the TOTAL amount paid, in pesos, as a plain number (no currency symbol)
-  "currency": string,             // "PHP" unless clearly otherwise
-  "date": string | null,          // purchase date as "YYYY-MM-DD", or null if unreadable
-  "vendor": string | null,        // store/merchant name, or null
-  "category_hint": string,        // ONE of: supplies, utilities, cleaning, maintenance, repairs, platform_fees, other
-  "line_items": [                 // one entry per distinct item legible on the receipt, else []
-    {
-      "description": string,      // item name/description as printed
-      "qty": number | null,       // quantity purchased, or null if not legible/not printed
-      "unit_cost": number | null  // price per unit in pesos, or null if not legible/not printed
-    }
-  ],
-  "confidence": number            // 0.0-1.0, your overall confidence the amount+vendor are correct
-}
-Rules: Filipino receipts are often thermal/faded/handwritten. If the total is unclear, set amount to your best single guess and lower confidence. If you cannot read the receipt at all, set amount null and confidence below 0.2. Never invent a vendor you cannot see. For line_items, never invent a description you cannot see; leave qty/unit_cost null rather than guessing when illegible.`;
+const EXTRACTION_PROMPT = VISION_PROMPTS.expense_receipt.prompt as string; // text lives in _shared/vision-prompts.ts
 
 function parseExtraction(textOut: string): any {
   try {

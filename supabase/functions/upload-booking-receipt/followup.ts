@@ -60,7 +60,7 @@ export function guestFollowUp(v: Verdict, lang: Lang, name: string, expected: nu
 // read by Lloyd in the Finance group, not by a guest. Every one of them is advisory: none hides
 // the Confirm / Decline buttons or changes the callback data (Hard Rule 9).
 
-/** One row of prior_receipt_use_v1: another candidate on a DIFFERENT booking at this property. */
+/** One row of receipt_prior_use_v1: an evidence candidate or payment on a DIFFERENT booking at this property. */
 export type PriorUse = { booking_id: string; guest_name: string | null; seen_at: string; match: 'image' | 'reference' };
 
 /** Control 3. The first group on the card when this receipt was already used on another booking.

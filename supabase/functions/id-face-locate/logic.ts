@@ -1,11 +1,9 @@
 // id-face-locate logic (SPEC-47b). Pure: model text -> stored face box, and the run loop with injected deps.
 // Privacy: the model is asked for coordinates only; nothing it says is logged, and only counts leave this file.
+import { VISION_PROMPTS } from '../_shared/vision-prompts.ts';
 import { parseModelJson } from '../_shared/cascade-core/vision.ts';
 
-export const FACE_PROMPT =
-  'Find the largest human face in this photo. Reply with ONLY this JSON and nothing else: {"face":[ymin,xmin,ymax,xmax]} ' +
-  'with each number an integer from 0 to 1000 (fractions of the image height and width), or {"face":null} when no face is visible. ' +
-  'Do not read, mention or describe any name, number, text or other detail.';
+export const FACE_PROMPT = VISION_PROMPTS.face_box.prompt as string; // text lives in _shared/vision-prompts.ts
 
 export type FaceBox = { x: number; y: number; w: number; h: number; src: 'vision' | 'none' };
 // SQL CHECK needs all five keys even for "none", so none is the whole-image box with src none (the app ignores the numbers).

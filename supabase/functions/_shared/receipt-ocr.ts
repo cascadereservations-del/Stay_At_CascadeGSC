@@ -1,11 +1,10 @@
 // Receipt OCR + evidence candidate, moved out of upload-booking-receipt/index.ts (record booking phase 2) so that function and
 // staff-payment-proof call ONE copy. Behaviour of the guest upload is unchanged (same prompt, same notes, same RPC arguments).
 // Logs: outcome and error text only, never what the image said.
+import { VISION_PROMPTS } from './vision-prompts.ts';
 import { hasVisionKey, parseModelJson, visionExtractText } from './cascade-core/vision.ts';
 
-export const PAYMENT_PROMPT = `You are reading a Philippine payment proof (GCash, Maya, bank transfer, InstaPay/PESONet screenshot or a deposit slip) that a guest sent to pay for a stay. Return ONLY a JSON object with exactly these keys:
-{"amount": number|null, "currency": "PHP", "reference": string|null, "date": "YYYY-MM-DD"|null, "sender_name": string|null, "channel": string|null, "confidence": number}
-Rules: amount = the amount sent, as a plain number without symbols. reference = the transaction or reference number exactly as printed, else null. channel e.g. "GCash", "Maya", "BPI", "BDO". confidence 0-1 that amount and reference are right. If the image is not a payment proof, set amount null and confidence below 0.2. Never invent a reference you cannot see.`;
+export const PAYMENT_PROMPT = VISION_PROMPTS.payment_proof.prompt as string; // text lives in _shared/vision-prompts.ts
 
 export type ReceiptRead = { amount: number | null; reference: string | null; date: string | null; sender_name: string | null; channel: string | null; confidence: number };
 export type Vision = { has: () => boolean; extract: (prompt: string, bytes: Uint8Array, mime: string, title: string) => Promise<string> };

@@ -15,6 +15,7 @@
 // Never read, stored or logged: ID numbers, addresses. A birthday is read only from a chat the guest wrote, shown for review, and written
 // only after the person confirmed it; it is never logged. Screenshots are read once and dropped; only an ID photo the person
 // keeps in the sheet is stored. No OPS message (D-306). Logs carry counts only, never a name or a number.
+import { VISION_PROMPTS } from '../_shared/vision-prompts.ts';
 import { bearerToken, StaffAuthError } from '../_shared/staff-auth.ts';
 import { normalizeEmail } from '../_shared/guest-identity.ts';
 import { cleanName, normalizePhone, sameName, toIdType, type IdType } from '../telegram-expense/guest.ts';
@@ -36,15 +37,7 @@ const MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const REASON = 'staff app: Add guest details';
 
-export const READ_PROMPT = `You read guest details for a small guesthouse host in the Philippines. Return JSON only:
-{"kind":"id"|"chat"|"other","name":string|null,"id_type":"passport"|"drivers_license"|"national_id"|"other"|null,"nationality":string|null,"names":[string],"phone":string|null,"email":string|null,"guests":number|null,"stay_preferences":string|null,"birthday":string|null,"tags":[string]}
-- kind "id": a photo of a passport, driver's licence, national ID or other government or professional ID card. Fill "name" with the holder's full name as given names then surname, and "id_type". Leave "nationality" null for an ID. Never fill "stay_preferences", "birthday" or "tags" for an ID: leave them null and [].
-- kind "chat": a conversation or a message the guest wrote. Fill "names" with the full names of the people who will stay (not the host), "phone" and "email" with what the guest typed, exactly as written, "guests" with the number of people staying when it is stated, and "nationality" only when it is stated.
-  "stay_preferences": one or two short sentences with the preferences or requests the guest states for the stay (for example an allergy, a quiet room, a late arrival, a celebration), staying close to what the guest wrote; null when the guest states none.
-  "birthday": a full date as YYYY-MM-DD, only when the guest states their own birth date including the year; a month and day without a year is null; never a stay date, a booking date or another person's birthday.
-  "tags": up to 5 short lower-case labels of one to three words for facts the guest states about themselves or the group (such as "anniversary", "vegetarian", "traveling with a baby"); [] when none is stated.
-- kind "other": anything else, or not readable.
-STRICT: never invent. Fill "stay_preferences", "birthday" and "tags" only from words the guest actually wrote; when the text does not state it, use null or []. Never output an ID, passport, licence or card number, an address or a signature, and never read a birth date from an ID. The only digits you may output are a phone number the guest typed, the number of guests and a birth date the guest typed in a chat. If you are unsure, use null.`;
+export const READ_PROMPT = VISION_PROMPTS.guest_chat_details.prompt as string; // text lives in _shared/vision-prompts.ts
 
 export type Read =
   | { kind: 'id'; name: string; idType: IdType }

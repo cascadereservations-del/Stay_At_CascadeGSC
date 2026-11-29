@@ -5,7 +5,8 @@
 // is not an active owner/admin staff profile for this property. State lives in telegram_pending (kinds guest_pick, guest_save),
 // 15 minutes, one tap consumes it. Pure parts are in guest.ts. Nothing here logs a name, a number or a photo.
 import { withHeader } from '../_shared/cascade-core/format.ts';
-import { type Candidate, confirmBody, GUEST_PROMPT, idLabel, type Plan, parseGuestRead, parseGuestTap, pickLabel, planFor, sniffImage } from './guest.ts';
+import { storeIdPhoto } from '../_shared/id-photo-store.ts'; // W2
+import { type Candidate, confirmBody, GUEST_PROMPT, idLabel, type Plan, parseGuestRead, parseGuestTap, pickLabel, planFor } from './guest.ts';
 
 export const GUEST_NAME_PROMPT_HEAD = '🔎 Guest name:';
 export const GUEST_NAME_PROMPT = `${GUEST_NAME_PROMPT_HEAD} reply to this message with the guest's name (first or last name is enough).`;
@@ -188,20 +189,25 @@ async function savePlan(d: Deps, p: Plan, from: any, fileId: string): Promise<Ou
   try { id = String((await companion(p.companionName, p.idType, null, null)).id); }
   catch (e) { return fail(`Saving ${d.esc(p.name)} as a companion`, e); }
   done.push(`${d.esc(p.companionName)} as a companion`);
-  let path: string;
-  try {
-    const ph = await d.photo(fileId);
-    const kind = ph ? sniffImage(ph.bytes) : null;
-    if (!ph || !kind) throw new Error('the photo is gone from Telegram or is not a JPEG, PNG or WebP under 10 MB');
-    path = `${id}/${crypto.randomUUID()}.${kind.ext}`;
-    const { error } = await d.db.storage.from(BUCKET).upload(path, ph.bytes, { contentType: kind.mime, upsert: false });
-    if (error) throw new Error(error.message ?? String(error));
-  } catch (e) { return fail('Storing the photo', e); }
-  try { await companion(p.companionName, p.idType, path, null); done.push('photo in the private ID store'); }
-  catch (e) {
-    await d.db.storage.from(BUCKET).remove([path]).catch(() => null); // an object no row points at helps nobody
-    return fail('Linking the photo', e);
+  // W2: the shared store strips the metadata, then upload, link and remove-on-refusal. Failure text keeps the original wording.
+  let upErr: unknown = null, linkErr: unknown = null;
+  const ph = await d.photo(fileId).catch((e: unknown) => { upErr = e; return null; });
+  if (!ph) return fail('Storing the photo', upErr ?? new Error('the photo is gone from Telegram or is not a JPEG, PNG or WebP under 10 MB'));
+  const stored = await storeIdPhoto({
+    bytes: ph.bytes, companionId: id, idType: p.idType, uuid: () => crypto.randomUUID(),
+    upload: async (path, bytes, mime) => {
+      const { error } = await d.db.storage.from(BUCKET).upload(path, bytes, { contentType: mime, upsert: false });
+      if (error) { upErr = new Error(error.message ?? String(error)); return 'upload_failed'; }
+      return null;
+    },
+    link: async (path, idType) => { try { await companion(p.companionName, idType ?? null, path, null); return null; } catch (e) { linkErr = e; return 'link_failed'; } },
+    remove: async (path) => { await d.db.storage.from(BUCKET).remove([path]).catch(() => null); }, // an object no row points at helps nobody
+  });
+  if (!stored.ok) {
+    if (stored.reason === 'link_failed') return fail('Linking the photo', linkErr);
+    return fail('Storing the photo', upErr ?? new Error(stored.reason === 'image_too_large' ? 'the photo is over 4 MB' : 'the photo is gone from Telegram or is not a JPEG, PNG or WebP under 10 MB'));
   }
+  done.push('photo in the private ID store');
   try { await details(p.own ? { id_on_file: true, id_type: p.idType } : { id_on_file: true }); done.push('ID on file'); }
   catch (e) { return fail('Marking ID on file', e); }
   const whose = p.own ? `${d.esc(p.guestName)}'s own ${idLabel(p.idType)}` : `${d.esc(p.name)}'s ${idLabel(p.idType)}`;
