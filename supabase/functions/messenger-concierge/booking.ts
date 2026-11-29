@@ -323,8 +323,67 @@ export function isCompleteName(name: string | null | undefined): boolean {
     return w.length >= 2 && !/\d/.test(t) && !(t.endsWith('.') && w.length <= 3) && !(i === 0 && /^ma$/i.test(w)) && !NOT_NAME_PART.test(w);
   }).length >= 2;
 }
+// A stored partial name changes by an allow rule only (audit 2026-11-29): the guest says it is their name, or sends nothing but
+// the name. parseName reads any chat as a name ("ok thanks so much"), so what it returns is never enough on its own.
+const nameWords = (t: string) => (t.match(/[\p{L}][\p{L}'.-]*/gu) ?? []).map((w) => w.replace(/[^\p{L}'-]/gu, '').toLowerCase()).filter((w) => w.length >= 2);
+const noContact = (t: string) => t.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, ' ').replace(/[+\d][\d\s().-]{4,}\d/g, ' ');
+const bare = (t: string) => noContact(t).replace(/\b(po ba|po|lang)\b/gi, ' ').replace(/^\W*(full\s+)?name\s*:/i, ' ');
+/** The name when the text is nothing but a name: every word left belongs to the parsed name. */
+const onlyName = (t: string) => { const n = parseName(bare(t)); return n && nameWords(bare(t)).join(' ') === nameWords(n).join(' ') ? n : null; };
+const SELF_RE = /\b(?:my\s+(?:full\s+|complete\s+)?name\s+is|(?:pangalan|ngalan)\s+ko(?:\s+po)?(?:\s+(?:ay|is))?|akong\s+(?:full\s+)?(?:name|ngalan)(?:\s+(?:kay|is))?|ako(?:\s+po)?\s+si)\b[\s:,-]*/i;
+const I_AM_RE = /\b(?:i\s+am|i['’]?m)\b\s*/i; // also opens "I am at work": its name must start like the stored one
+/** The words after a self-statement, up to the end of that clause ("Ma." does not end it). */
+const clause = (t: string) => noContact(t).split(/[,;!?\n]|\s(?:and|at|tapos|ug)\s|(?<=\p{L}{3})\.\s/iu)[0];
+/** Same first name. A single stored word may also be a short form of it ("Ben", "Benjamin"). */
+function startsAs(had: string, next: string): boolean {
+  const a = nameWords(had), b = nameWords(next)[0] ?? '';
+  return !!a[0] && (b === a[0] || (a.length === 1 && a[0].length >= 3 && b.startsWith(a[0])));
+}
+/** The name this reply gives for the guest who is on file as `had`, or null. */
+function nameReply(had: string, text: string): string | null {
+  const self = SELF_RE.exec(text);
+  if (self) { const c = clause(text.slice(self.index + self[0].length)); return /\b(not|hindi|dili)\b/i.test(c) ? null : onlyName(c); }
+  const am = I_AM_RE.exec(text);
+  const n = onlyName(am ? clause(text.slice(am.index + am[0].length)) : text);
+  return n && startsAs(had, n) ? n : null;
+}
 /** A complete name replaces a partial one; nothing replaces a complete one, and a partial never replaces anything. */
-const keepName = (had: string | undefined, next: string | null) => !had ? next ?? undefined : next && !isCompleteName(had) && isCompleteName(next) ? next : had;
+function keepName(had: string | undefined, parsed: string | null, text: string): string | undefined {
+  if (!had) return parsed ?? undefined;
+  const said = isCompleteName(had) ? null : nameReply(had, text);
+  return said && isCompleteName(said) ? said : had;
+}
+const PARTICLE_RE = /^(de|del|dela|delos|la|las|los|da|di|van|von|san|santa)$/i;
+/** One capitalised word that is an answer, a greeting or a question, never a surname. */
+const NOT_SURNAME = /^(ok|okay|okie|noted|thanks|thank|salamat|tnx|ty|hi|hello|hey|bye|good|great|nice|cool|fine|sure|done|wait|teka|sandali|saglit|kadiyot|ayaw|ayoko|yes|no|oo|opo|wala|go|sent|send|paid|copy|roger|received|confirm|confirmed|proceed|book|amen|sorry|pasensya|goodmorning|goodevening|goodnight|morning|afternoon|evening|night|gabi|gabii|umaga|buntag|hapon|maayong|magandang|today|tomorrow|tonight|later|bukas|ugma|ngayon|karon|parking|wifi|price|rate|magkano|pila|how|what|when|where|why|who|paano|unsa|asa|saan|kailan|help|please|pls|cancel|stop)$/i;
+/** "Cruz" or "dela Cruz" after a single first name: the reply is the surname and nothing else, typed with a capital. */
+function surnameReply(had: string, text: string): string | null {
+  if (nameWords(had).length !== 1 || isCompleteName(had)) return null;
+  const words = text.replace(/\b(po ba|po|lang)\b/gi, ' ').trim().replace(/[.!]+$/, '').trim().split(/\s+/);
+  const last = words.pop() ?? '';
+  if (!/^\p{Lu}[\p{L}'-]+$/u.test(last) || words.length > 2 || !words.every((w) => PARTICLE_RE.test(w))) return null;
+  const parsed = parseName(last);
+  if (!parsed || NOT_SURNAME.test(last) || NOT_NAME_PART.test(last) || startsAs(had, parsed)) return null;
+  return [had, ...words, parsed].join(' ');
+}
+const DECLINE_RE = /\b(ayaw|ayoko|next time|di na|dili na|hindi na)\b/i;
+const NO_MORE_MARK = /^(lang|lng|ra|only|wala|walang|same|yes)$/;
+const NO_MORE_WORDS = new Set(['lang', 'lng', 'ra', 'only', 'wala', 'walang', 'same', 'yes', 'yun', 'yon', 'yan', 'iyon', 'un', 'yung', 'po', 'na', 'just', 'thats', 'that', 'is', 'its', 'it', 'all', 'my', 'name', 'apelyido', 'surname', 'akong', 'ako', 'ko', 'oo', 'opo', 'mao', 'ni']);
+/** "Ben lang po", "yun lang", "wala po akong apelyido": at most four words, every one of them part of that answer. */
+function noMoreName(had: string, text: string): boolean {
+  const words = text.toLowerCase().replace(/['’]/g, '').match(/\p{L}+/gu) ?? [];
+  return words.length > 0 && words.length <= 4 && words.some((w) => NO_MORE_MARK.test(w)) && words.every((w) => NO_MORE_WORDS.has(w) || nameWords(had).includes(w));
+}
+/** The one wait for a full name: every detail is in and only a partial name is on file. Only a clear answer opens the hold. */
+function waitedReply(had: string, text: string): { say: 'submit'; name?: string } | { say: 'decline' } | null {
+  if (DECLINE_RE.test(text)) return { say: 'decline' };
+  if (noMoreName(had, text) || isChatYes(text)) return { say: 'submit' };
+  if (OFFER_NO_RE.test(text)) return { say: 'decline' };
+  const said = nameReply(had, text);
+  if (said) return { say: 'submit', name: isCompleteName(said) ? said : undefined };
+  const joined = surnameReply(had, text);
+  return joined ? { say: 'submit', name: joined } : null;
+}
 
 const dm = (d: string) => { const x = new Date(d + 'T00:00:00Z'); return `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][x.getUTCMonth()]} ${x.getUTCDate()}`; };
 /** SPEC-14 (D-184): "Nov 17 to 19" inside one month, "Nov 30 to Dec 2" across two. */
@@ -710,11 +769,17 @@ function answerStep(flow: Flow, text: string, now = new Date(), name: string | n
       const ph = parsePhone(text), em = parseEmail(text), nm = parseName(text);
       if (ph) f.phone = ph;
       if (em) f.email = em;
-      f.name = keepName(f.name, nm);
-      // Once the full name was asked and nothing else is missing, any reply sends the request: a booking never waits on it.
-      const waited = !!flow.full_name_asked && !!f.name && !!f.phone && !!f.email;
-      if (!ph && !em && !nm && !waited) return retry('details');
-      if (!f.name || !f.phone || !f.email || needsFullName(f)) return askNext();
+      // The full name was asked and nothing else is missing: the booking never waits on the name, only on a clear answer.
+      if (flow.full_name_asked && flow.name && flow.phone && flow.email && !isCompleteName(flow.name)) {
+        const w = waitedReply(flow.name, text);
+        if (w?.say === 'decline') return { flow: { ...f, step: 'cancelled' }, reply: P.cancelReply(L), action: 'cancelled' };
+        if (!w) return ph || em ? askNext() : { flow: f, reply: null, action: 'passthrough' };
+        f.name = w.name ?? f.name;
+      } else {
+        f.name = keepName(f.name, nm, text);
+        if (!ph && !em && !nm) return retry('details');
+        if (!f.name || !f.phone || !f.email || needsFullName(f)) return askNext();
+      }
       // SPEC-39 3.6b (D-300.3): the details are complete - the hold opens now, and the card, the payment and the amount-set
       // QR go out as one turn. s138: the full stay amount, whatever the days to check-in.
       f.step = 'confirm'; f.pay_full = true;
