@@ -4,6 +4,7 @@
 // through its probe (real calendar, booking flow, persona.ts, voice guards; every send recorded, none made), so a fix to the
 // concierge is a fix to the drafts. Airbnb chats keep a separate model draft: Airbnb forbids links, off-platform contact and
 // payment, which the Messenger brain offers by design.
+import { VISION_PROMPTS } from '../_shared/vision-prompts.ts';
 import { loadContact } from '../_shared/cascade-core/contact.ts';
 import { factsFor, voiceFor, SITE_URL } from '../_shared/cascade-core/facts.ts';
 import { loadCard, type RateCard } from '../_shared/cascade-core/pricing.ts'; // SPEC-34: drafts quote the stored rate card
@@ -31,11 +32,11 @@ export type Platform = 'messenger' | 'airbnb' | 'other';
 export type Line = { from: 'guest' | 'host'; text: string };
 export type Transcript = { guest_name: string | null; platform: Platform; messages: Line[] };
 
-const TRANSCRIBE_PROMPT = `This is a screenshot of a chat between a guest and Cascade Hideaway (a small Airbnb in General Santos City). Return ONLY JSON: {"guest_name": string|null, "platform": "messenger"|"airbnb"|"other", "messages": [{"from": "guest"|"host", "text": string}]}. messages = every visible message, oldest first, verbatim (Tagalog/Bisaya/English as written); "host" is the Cascade side (right-hand or blue bubbles, the Page, the host or the concierge). platform "airbnb" when the Airbnb app or site is shown. If it is not a chat, return {"guest_name": null, "platform": "other", "messages": []}.`;
+const TRANSCRIBE_PROMPT = VISION_PROMPTS.chat_transcript.prompt as string; // text lives in _shared/vision-prompts.ts
 
 export async function transcribeChat(bytes: Uint8Array, mime: string): Promise<Transcript> {
   if (!hasVisionKey()) throw new Error('no vision key');
-  const t = parseModelJson<Partial<Transcript>>(await visionExtractText(TRANSCRIBE_PROMPT, bytes, mime, 'Cascade Guest Reader'), {});
+  const t = parseModelJson<Partial<Transcript>>(await visionExtractText(TRANSCRIBE_PROMPT, bytes, mime, 'Cascade Guest Reader TG'), {});
   const messages = (Array.isArray(t.messages) ? t.messages : []).filter((m) => m && (m.from === 'guest' || m.from === 'host') && String(m.text ?? '').trim()).map((m) => ({ from: m.from, text: String(m.text).trim() }));
   return { guest_name: t.guest_name ?? null, platform: t.platform === 'airbnb' || t.platform === 'messenger' ? t.platform : 'other', messages };
 }

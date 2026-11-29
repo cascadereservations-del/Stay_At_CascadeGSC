@@ -2,6 +2,7 @@
 // Scope (D-118, D-126, D-128): human-initiated, one photo at a time, confirm before save. The reader returns a NAME and an ID TYPE
 // from an ID photo, or guest names and a mobile number from a chat screenshot. It never returns an ID number, birthday or
 // address, and this file drops anything that looks like one even if the model sends it.
+import { VISION_PROMPTS } from '../_shared/vision-prompts.ts';
 import { monthDay } from '../_shared/cascade-core/brownout.ts';
 
 export type IdType = 'passport' | 'drivers_license' | 'national_id' | 'other';
@@ -16,12 +17,7 @@ export type Candidate = {
   id_on_file: boolean; has_contact: boolean; companions: string[];
 };
 
-export const GUEST_PROMPT = `You read ONE photo for a small guesthouse host in the Philippines. Return JSON only:
-{"kind":"id"|"chat"|"other","name":string|null,"id_type":"passport"|"drivers_license"|"national_id"|"other"|null,"names":[string],"phone":string|null}
-- kind "id": a passport, driver's licence, national ID or other government or professional ID card. Fill "name" with the holder's full name written as given names then surname (for example "Maria Santos Cruz"), and "id_type".
-- kind "chat": a screenshot of a message conversation. Fill "names" with the full names of the people the guest says will stay or are staying (not the host), and "phone" with a Philippine mobile number the guest typed, exactly as written.
-- kind "other": anything else, or not readable.
-STRICT: never output an ID, passport, licence or card number, a birth date, an address, a signature or any other digits. The only digits you may output are the phone number of a chat. If you are unsure, use kind "other".`;
+export const GUEST_PROMPT = VISION_PROMPTS.id.prompt as string; // text lives in _shared/vision-prompts.ts
 
 const ID_TYPES = new Set<string>(['passport', 'drivers_license', 'national_id', 'other']);
 
