@@ -10,7 +10,7 @@ import { setProviderKey } from '../_shared/cascade-core/providers.ts';
 import type { Flow } from './booking.ts';
 
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
-const { handle, probeEffects, graphPermission } = await import('./index.ts');
+const { handle, probeEffects, graphPermission, idSave } = await import('./index.ts');
 
 const now = new Date('2026-10-18T01:55:00Z');
 const BID = '6f1c2a3b-0000-4000-8000-000000000001';
@@ -188,4 +188,52 @@ Deno.test('handle: a bad_name refusal is not a save', async () => {
   const r = await photo({ saveFails: 'bad_name' });
   assert(r.reply.startsWith('Thank you, we have your file'), r.reply);
   assert(/not saved/.test(r.ops[0]), r.ops[0]);
+});
+
+// ---- W2: idSave goes through the shared store (metadata strip, upload, link, remove on refusal) ----------------------------------------
+const W2_JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0x4a, 0x46, 0xff, 0xe1, 0, 6, 0x45, 0x78, 0x69, 0x66, 0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9]);
+const W2_CLEAN = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 0x4a, 0x46, 0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9];
+function w2Db(rpc: { data?: unknown; error?: unknown }) {
+  const up: Array<{ path: string; bytes: Uint8Array; opts: unknown }> = [], removed: string[] = [], rpcs: Array<{ fn: string; args: Record<string, unknown> }> = [];
+  const db = { storage: { from: (_b: string) => ({ upload: (path: string, bytes: Uint8Array, opts: unknown) => { up.push({ path, bytes, opts }); return Promise.resolve({ error: null }); }, remove: (p: string[]) => { removed.push(...p); return Promise.resolve({}); } }) },
+    rpc: (fn: string, args: Record<string, unknown>) => { rpcs.push({ fn, args }); return Promise.resolve({ data: rpc.data ?? null, error: rpc.error ?? null }); } };
+  return { db, up, removed, rpcs };
+}
+const w2Plan = { act: 'save' as const, bookingId: BID, name: 'Angel Example', idType: 'passport' as const, own: true, guestLine: false };
+// deno-lint-ignore no-explicit-any
+const w2Img = (bytes: Uint8Array): any => ({ read: { kind: 'id' }, bytes, ext: 'jpg', mime: 'image/jpeg' });
+Deno.test('W2 idSave: stripped bytes reach upload, same path shape, the RPC links that path', async () => {
+  const r = w2Db({ data: { ok: true } });
+  // deno-lint-ignore no-explicit-any
+  assertEquals(await idSave(r.db as any, w2Plan as any, w2Img(W2_JPEG)), { ok: true });
+  assertEquals(r.up.length, 1);
+  assertEquals(Array.from(r.up[0].bytes), W2_CLEAN);
+  assertEquals(r.up[0].opts, { contentType: 'image/jpeg', upsert: false });
+  assert(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.jpg$/.test(r.up[0].path));
+  assertEquals(r.rpcs[0].fn, 'concierge_save_guest_id_v1');
+  assertEquals(r.rpcs[0].args.p_path, r.up[0].path);
+  assertEquals(r.rpcs[0].args.p_companion_id, r.up[0].path.split('/')[0]);
+  assertEquals([r.rpcs[0].args.p_booking_id, r.rpcs[0].args.p_name, r.rpcs[0].args.p_id_type, r.rpcs[0].args.p_mark_id_on_file], [BID, 'Angel Example', 'passport', true]);
+  assertEquals(r.removed, []);
+});
+Deno.test('W2 idSave: a refused link removes the uploaded object and keeps the reason codes', async () => {
+  const r = w2Db({ data: { ok: false, reason: 'too_many' } });
+  // deno-lint-ignore no-explicit-any
+  assertEquals(await idSave(r.db as any, w2Plan as any, w2Img(W2_JPEG)), { ok: false, reason: 'too_many' });
+  assertEquals(r.removed, [r.up[0].path]);
+  const e = w2Db({ error: { message: 'boom' } });
+  // deno-lint-ignore no-explicit-any
+  assertEquals(await idSave(e.db as any, w2Plan as any, w2Img(W2_JPEG)), { ok: false, reason: 'rpc_error' });
+  assertEquals(e.removed, [e.up[0].path]);
+});
+Deno.test('W2 idSave: bytes that cannot be cleaned are never uploaded; OPS reads "could not be stored"', async () => {
+  const r = w2Db({ data: { ok: true } });
+  // deno-lint-ignore no-explicit-any
+  const out = await idSave(r.db as any, w2Plan as any, w2Img(new Uint8Array(40)));
+  assertEquals(out, { ok: false, reason: 'upload_failed' });
+  assertEquals(r.up.length, 0);
+  assert(idOpsLine('Angel', w2Plan, out, 'https://x.invalid').includes('(the photo could not be stored)'));
+});
+Deno.test('W2: the guest-facing success text is unchanged (exact)', () => {
+  assertEquals(idThanks('en'), 'Thank you, we have your ID for the reservation. It is kept privately and only the host sees it.');
 });

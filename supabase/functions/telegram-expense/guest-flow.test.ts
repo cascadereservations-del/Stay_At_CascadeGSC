@@ -5,13 +5,16 @@ import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.t
 import { type Deps, onGuestNameReply, onGuestTap, startGuestIntake } from './guest-flow.ts';
 
 const GUEST = { guest_id: 'e2000000-0000-4000-8000-0000000000b1', name: 'Jonas Example', checkin: '2026-10-01', checkout: '2026-10-05', last_stay: null, id_on_file: false, has_contact: false, companions: [] };
-const JPEG = new Uint8Array(40); JPEG.set([0xff, 0xd8, 0xff, 0xe0]);
+// W2: the store strips metadata, so the fixture is a real minimal JPEG: SOI, JFIF APP0, an EXIF APP1 (must be dropped), scan, EOI.
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0x4a, 0x46, 0xff, 0xe1, 0, 6, 0x45, 0x78, 0x69, 0x66, 0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9]);
+const CLEAN = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0x4a, 0x46, 0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9]);
 
 /** A table with the few query shapes the flow uses. */
 function fakeDb(opts: { rpc?: (fn: string, args: any) => any; uploadError?: string } = {}) {
   const rows: any[] = [];
   const calls: Array<{ fn: string; args: any }> = [];
   const uploads: string[] = [];
+  const upBytes: Uint8Array[] = [];
   const removed: string[] = [];
   let n = 0;
   const jget = (o: any, path: string) => path.split('->>').reduce((x, k) => x?.[k], o);
@@ -31,9 +34,9 @@ function fakeDb(opts: { rpc?: (fn: string, args: any) => any; uploadError?: stri
   const db = {
     from: (_t: string) => ({ insert: (r: any) => q('insert', r), select: () => q('select'), delete: () => q('delete'), update: (p: any) => q('select').update(p) }),
     rpc: async (fn: string, args: any) => { calls.push({ fn, args }); return opts.rpc ? opts.rpc(fn, args) : { data: { ok: true, id: 'c0000000-0000-4000-8000-000000000001', guests: [GUEST] } }; },
-    storage: { from: (_b: string) => ({ upload: async (p: string) => { uploads.push(p); return { error: opts.uploadError ? { message: opts.uploadError } : null }; }, remove: async (p: string[]) => { removed.push(...p); return {}; } }) },
+    storage: { from: (_b: string) => ({ upload: async (p: string, b?: Uint8Array) => { uploads.push(p); if (b) upBytes.push(b); return { error: opts.uploadError ? { message: opts.uploadError } : null }; }, remove: async (p: string[]) => { removed.push(...p); return {}; } }) },
   };
-  return { db, rows, calls, uploads, removed };
+  return { db, rows, calls, uploads, upBytes, removed };
 }
 
 function deps(f: ReturnType<typeof fakeDb>, readOut: string, over: Partial<Deps> = {}) {
@@ -280,4 +283,26 @@ Deno.test('a credit_exhausted read shows a calm line, never the provider JSON; o
     assert(!t.includes('402') && !t.includes('openrouter'), t);
     if (!calm) assert(t.includes('I could not read that photo (boom)'), t);
   }
+});
+
+Deno.test('W2: the photo goes through the shared store - stripped bytes reach upload, same path and success text', async () => {
+  const f = fakeDb({ rpc: (fn) => fn === 'telegram_guest_candidates_v1' ? { data: { ok: true, guests: [GUEST] } } : { data: { ok: true, id: 'c0000000-0000-4000-8000-000000000001' } } });
+  const { d, sent, edits } = deps(f, ID_READ);
+  await startGuestIntake(d, photoMsg, 'F1');
+  await onGuestTap(d, tap(`gst:pick:${pidOf(sent[0].extra.reply_markup)}:0`));
+  await onGuestTap(d, tap(`gst:save:${pidOf(edits[edits.length - 1].rm)}`));
+  assertEquals(f.upBytes.length, 1);
+  assertEquals(Array.from(f.upBytes[0]), Array.from(CLEAN), 'the EXIF APP1 segment is gone');
+  assertEquals(f.removed.length, 0);
+  assert(edits[edits.length - 1].text.includes("Saved Nora Mae D. Sample's passport photo as a companion of Jonas Example and marked ID on file. It is in the dashboard under Companions."));
+});
+
+Deno.test('W2: a photo that is not a real image is refused before any upload, with the original wording', async () => {
+  const f = fakeDb({ rpc: (fn) => fn === 'telegram_guest_candidates_v1' ? { data: { ok: true, guests: [GUEST] } } : { data: { ok: true, id: 'c0000000-0000-4000-8000-000000000001' } } });
+  const { d, sent, edits } = deps(f, ID_READ, { photo: async () => ({ bytes: new Uint8Array(40), mime: 'image/jpeg' }) });
+  await startGuestIntake(d, photoMsg, 'F1');
+  await onGuestTap(d, tap(`gst:pick:${pidOf(sent[0].extra.reply_markup)}:0`));
+  await onGuestTap(d, tap(`gst:save:${pidOf(edits[edits.length - 1].rm)}`));
+  assertEquals(f.uploads.length, 0);
+  assert(edits[edits.length - 1].text.includes('Storing the photo failed: the photo is gone from Telegram or is not a JPEG, PNG or WebP under 10 MB.'));
 });
