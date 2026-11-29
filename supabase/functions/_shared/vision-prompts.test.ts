@@ -69,7 +69,7 @@ Deno.test('every entry has its own id and no title appears twice', () => {
 });
 
 // Titles of image reads that are NOT part of the guest-flow registry (plan 2.1: left alone). Anything else must be registered.
-const OUT_OF_REGISTRY = new Set(['Cascade Ops Reader', 'Cascade Count Sheet', 'Cascade Power Watch', 'Cascade Reader']);
+const OUT_OF_REGISTRY = new Set(['Cascade Ops Reader', 'Cascade Count Sheet', 'Cascade Power Watch']);
 
 async function* walk(dir: URL): AsyncGenerator<URL> {
   for await (const e of Deno.readDir(dir)) {
@@ -129,4 +129,16 @@ Deno.test('every literal title passed to visionExtractText / readReceipt is in t
   const used = new Set(found.map((f) => f.title));
   const dead = [...registry].filter((t) => !used.has(t));
   assertEquals(dead, [], 'registry titles no call site uses');
+});
+
+Deno.test('every visionExtractText call passes a title (no silent fall-back to the default title)', async () => {
+  const root = new URL('../', import.meta.url);
+  const missing: string[] = [];
+  for await (const u of walk(root)) {
+    const src = await Deno.readTextFile(u);
+    if (!src.includes('visionExtractText(')) continue;
+    const calls = callArgs(src, 'visionExtractText', 0).length, titled = callArgs(src, 'visionExtractText', 3).length;
+    if (calls !== titled) missing.push(`${u.pathname.split('/functions/')[1] ?? u.pathname}: ${calls - titled} call(s) without a title`);
+  }
+  assertEquals(missing, []);
 });
