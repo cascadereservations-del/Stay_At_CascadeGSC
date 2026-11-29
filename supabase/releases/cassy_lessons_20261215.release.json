@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "release_id": "cassy_lessons_20261215",
+  "phase": "backfill",
+  "source": {
+    "branch": "cassy/lessons-sql",
+    "commit": "875ced589571b3cd92e04e125f76ba30342e83cd"
+  },
+  "migrations": [
+    "20261215000000_cassy_lessons.sql"
+  ],
+  "migration_sha256": {
+    "20261215000000_cassy_lessons.sql": "decc914a522fdb84048dc281ff68c9ec54ca34662cd0fbc7745172d9556deff8"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "PENDING-take-a-fresh-backup-before-apply",
+    "verified_at": "1970-01-01T00:00:00Z",
+    "production_rule": "Adds public.cassy_lessons (RLS, no policy, nothing for anon or authenticated), concierge_turn_stats.flags, the app_settings row cassy_learning, five functions, and replaces the bodies of cassy_week_v1 and guest_retention_nightly_v1 (both guarded by md5). The apply writes no other data. The phase is backfill and not expand because the nightly retention function now deletes: lessons older than 180 days that were never taught or whose teach was restored.",
+    "notes": "NOT rehearsed and no restore point yet: restore_point and verified_at are placeholders. Stamp a fresh backup at apply time with scripts/migrations/fill-restore-point.mjs."
+  },
+  "forward_verification": [
+    {
+      "name": "lesson_table_is_closed_to_clients",
+      "query": "select (select relrowsecurity from pg_class where oid = 'public.cassy_lessons'::regclass) and not exists (select 1 from pg_policy where polrelid = 'public.cassy_lessons'::regclass) and not has_table_privilege('anon', 'public.cassy_lessons', 'select, insert, update, delete, truncate') and not has_table_privilege('authenticated', 'public.cassy_lessons', 'select, insert, update, delete, truncate')",
+      "expect": true
+    },
+    {
+      "name": "each_function_has_only_its_caller",
+      "query": "select string_agg(p.proname || '=' || concat_ws('+', case when has_function_privilege('anon', p.oid, 'execute') then 'anon' end, case when has_function_privilege('authenticated', p.oid, 'execute') then 'auth' end, case when has_function_privilege('service_role', p.oid, 'execute') then 'service' end), ',' order by p.proname collate \"C\") = 'cassy_learning_set=auth,cassy_lesson_capture_v1=service,cassy_lesson_decide=auth,cassy_lessons_list=auth,cassy_week_v1=service,guest_retention_nightly_v1=,s_cassy_text_blocked_v1=' from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('cassy_lesson_capture_v1', 'cassy_lessons_list', 'cassy_lesson_decide', 'cassy_learning_set', 's_cassy_text_blocked_v1', 'cassy_week_v1', 'guest_retention_nightly_v1')",
+      "expect": true
+    },
+    {
+      "name": "writers_are_definer_with_empty_path",
+      "query": "select count(*) = 5 and bool_and(prosecdef and proconfig = array['search_path=\"\"']) from pg_proc where oid in ('public.cassy_lesson_capture_v1(text, text, text, text, text[])'::regprocedure, 'public.cassy_lessons_list()'::regprocedure, 'public.cassy_lesson_decide(uuid, text, text, text, text, text, text[])'::regprocedure, 'public.cassy_learning_set(boolean)'::regprocedure, 'public.guest_retention_nightly_v1()'::regprocedure)",
+      "expect": true
+    },
+    {
+      "name": "secret_check_works",
+      "query": "select (select bool_and(public.s_cassy_text_blocked_v1(t)) from unnest(array['The code is 0000', 'Door code 12 34', 'Door 4-8-1-5', 'Door 4.8.1.5', 'your password', 'the passwd', 'your pincode', 'your PIN-code', 'your P.I.N. later', 'PHP 4815', chr(8369) || '4815', '4815 pesos', '4 815 pesos']) t) and (select bool_and(not public.s_cassy_text_blocked_v1(t)) from unnest(array['PHP 800', 'PHP 1,691', 'a PHP 1,000 fee, 800 pesos, 2:00 PM']) t)",
+      "expect": true
+    },
+    {
+      "name": "flags_column_added",
+      "query": "select count(*) = 1 from information_schema.columns where table_schema = 'public' and table_name = 'concierge_turn_stats' and column_name = 'flags' and is_nullable = 'NO'",
+      "expect": true
+    },
+    {
+      "name": "capture_switch_seeded_on",
+      "query": "select value = '{\"capture\": true}'::jsonb from public.app_settings where key = 'cassy_learning'",
+      "expect": true
+    },
+    {
+      "name": "week_has_old_and_new_keys",
+      "query": "select public.cassy_week_v1(now() - interval '7 days') ?& array['turns', 'linted', 'rules', 'misses', 'teach', 'flagged', 'flag_counts', 'takeovers', 'lessons_new']",
+      "expect": true
+    },
+    {
+      "name": "nightly_job_purges_topics_and_lessons",
+      "query": "select position('purge_guest_topics_v1' in prosrc) > 0 and position('LESSON_PURGE_FAILED' in prosrc) > 0 and position('restored_at is null' in prosrc) > 0 from pg_proc where oid = 'public.guest_retention_nightly_v1()'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "taught_column_added",
+      "query": "select count(*) = 1 from information_schema.columns where table_schema = 'public' and table_name = 'cassy_lessons' and column_name = 'taught' and data_type = 'jsonb'",
+      "expect": true
+    },
+    {
+      "name": "restore_and_retire_guard_outside_edits",
+      "query": "select position('changed_since' in prosrc) > 0 from pg_proc where oid = 'public.cassy_lesson_decide(uuid, text, text, text, text, text, text[])'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "capture_has_the_backstop",
+      "query": "select position('[access details, not stored]' in prosrc) > 0 from pg_proc where oid = 'public.cassy_lesson_capture_v1(text, text, text, text, text[])'::regprocedure",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. It restores cassy_week_v1 and guest_retention_nightly_v1, drops the new functions, the flags column and the switch row, and deletes lessons never taught or since restored. Live taught lessons keep the table, with a NOTICE. Facts already taught stay in house_facts.",
+    "steps": [
+      {
+        "name": "take_the_callers_down_first",
+        "action": "return the edge functions that write flags or call capture to their earlier version, and take down the Staff learning screen"
+      },
+      {
+        "name": "restore_previous_functions",
+        "action": "apply supabase/rollbacks/20261215_cassy_lessons.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "app_settings_cassy_learning_capture",
+      "required_state": "Seeded on. Nothing is captured until the edge code that calls cassy_lesson_capture_v1 is deployed; apply this before deploying any caller. The owner or an admin switches it off with cassy_learning_set(false)."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "NOT rehearsed on a production copy, and the full migration chain was NOT applied on a clean database (no Docker). Run locally on a throwaway PostgreSQL 18 cluster with hand-written Supabase stubs, the real earlier SQL for house_facts, concierge_turn_stats, job heartbeats, staff profiles, current_staff_active, bill_actor_name_v1 and the s96 retention functions, and a small stand-in for pgTAP: the migration applies (both md5 guards match), all 11 forward checks return true, cassy_lessons 125/125, concierge_turn_stats 10/10, 60 parallel captures leave 40 new rows, 20 parallel captures of one thread leave 1, the rollback applies with and without a taught row and the migration applies again after each, and a second apply without rollback is refused by the guard. s96_spec47 and the other suites were not run locally. The three PR checks, including the clean-database job, were reported green on the earlier commit 51d487e; they have not run on this commit. In the local run the word-or-code check would refuse three seeded facts if they were taught again unchanged: address-staff, emergency and wifi. Not applied to production."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is still the placeholder or is older than one hour",
+    "public.cassy_lessons already exists before the apply, unless an earlier rollback of this release recorded the NOTICE cassy_lessons KEPT",
+    "the pgTAP suites cassy_lessons, concierge_turn_stats and s96_spec47 have not passed with real pgTAP on this commit",
+    "the Opus 5.5 re-check of the fix round has not passed"
+  ],
+  "risks": [
+    "cassy_lesson_capture_v1 does not mask: the caller must mask guest, bot and host text before calling it. As a backstop it withholds a whole text that still trips the check.",
+    "The word check also blocks teaching a fact that only mentions a password or PIN, such as a Wi-Fi fact that says the word.",
+    "The Telegram teach path writes house_facts directly and has neither the 60-fact cap nor the word-or-code check. Restore and retire refuse (changed_since) after such an edit; a new teach from Staff on the same topic still replaces it and keeps it in prev.",
+    "The cassy_learning row is readable under the existing app_settings read policy; it holds only the capture switch.",
+    "Peso rule: only amounts of up to 3 digits or written with a thousands comma are set aside, after split digits are joined. A code written like an amount (4,815 pesos, or PHP 4,815) passes, and so do digits split by anything else (a comma, two characters, words, letters, or number words).",
+    "The same rule over-refuses ordinary text: years, ranges such as 10-15 minutes or PHP 500-800 (read as one number), 1500 pesos without a comma, and an amount followed by a space and another number.",
+    "The capture backstop judges guest and bot text only by the secret words, or 4+ digits within 12 characters of the word code in the same sentence; a code sent there without either is stored if the caller did not mask it."
+  ]
+}
