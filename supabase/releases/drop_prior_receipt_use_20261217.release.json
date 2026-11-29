@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261129T051849Z",
-    "verified_at": "2026-11-29T05:23:36.142Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261129T092415Z",
+    "verified_at": "2026-11-29T09:28:44.155Z",
     "production_rule": "Drops one read-only function, public.prior_receipt_use_v1(uuid), that no deployed code calls. No table, row, index, policy or other function changes. Guards stop the apply (55000) unless the replacement receipt_prior_use_v1 has its reviewed body and nothing in the database names the old one.",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Plan gate G8 (phase-b-plan.md section 3.4, lane BQ2)."
   },
