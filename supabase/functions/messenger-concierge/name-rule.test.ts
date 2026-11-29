@@ -9,6 +9,7 @@ const base: B.Flow = { step: 'contact', checkin: '2026-11-17', checkout: '2026-1
 const say = (f: B.Flow, ...turns: string[]) => turns.reduce((s, t) => B.answer(s.flow, t, now), { flow: f, reply: null, action: 'ask' } as B.Step);
 const FULL = /full name, first and last/i;
 const LANGS = ['en', 'tl', 'bis'] as const;
+const FULL_OR_NAME = /full name/i;
 const complete = (n: string | null | undefined) => B.isCompleteName(n);
 
 Deno.test('isCompleteName: a first and a last name', () => {
@@ -119,9 +120,64 @@ Deno.test('a partial name at submit: one extra line on the payment message; a co
   }
 });
 
-Deno.test('after the request is sent a name message changes nothing on the booking', () => {
-  const s = say(held('Ben', 'en'), 'Ben Cruz');
-  assertEquals([s.action, s.flow.name, s.flow.step], ['passthrough', 'Ben', 'await_receipt']);
+// ---- Fix round after the audit of 7e786ad ----
+
+Deno.test('first capture: a label or self-statement is stripped, in three languages', () => {
+  for (const t of [
+    'full name: Ben Cruz', 'my full name is Ben Cruz', 'Full name ko po ay Ben Cruz', 'full name Ben Cruz', 'Full Name:\nBen Cruz', 'my complete name is Ben Cruz',
+    'buong pangalan ko Ben Cruz', 'Buong pangalan: Ben Cruz', 'ang buong pangalan ko po ay Ben Cruz', 'pangalan ko po ay Ben Cruz',
+    'akong full name kay Ben Cruz', 'ang akong tibuok ngalan kay Ben Cruz', 'full name nako kay Ben Cruz',
+  ]) {
+    assertEquals(say(base, t).flow.name, 'Ben Cruz', t);
+    const all = say(base, `${t}, 09171234567, ben@example.com`);
+    assertEquals([all.action, all.flow.name], ['submit', 'Ben Cruz'], t);
+  }
+  assertEquals(say(base, 'full name: Ben').flow.name, 'Ben');
+});
+
+Deno.test('first capture: a label with no name is no name, and the name is still asked', () => {
+  for (const t of ['full name', 'full name po', 'Full name:', 'my full name is', 'buong pangalan ko po', 'akong full name', 'full name later', 'my full name is not Ben Cruz', 'full name ko is on my ID', 'full name: full name']) {
+    const s = say(base, t);
+    assertEquals(s.flow.name, undefined, t);
+    const all = say(base, `${t}\n09171234567 ben@example.com`);
+    if (!all.flow.name) assert(all.action === 'ask' && FULL_OR_NAME.test(all.reply!), `${t}: ${all.action} ${all.reply}`);
+  }
+});
+
+Deno.test('a possessive clause never replaces a partial name; an apostrophe inside a surname still does', () => {
+  for (const t of ["I'm Ben's wife, Ana Cruz", 'I’m Ben’s wife, Ana Cruz', "Ben's wife Ana Cruz", "my name is Ben's friend Ana", "I am Ben's mom"]) {
+    assertEquals(say({ ...base, name: 'Ben' }, t).flow.name, 'Ben', t);
+    assertEquals(say(held('Ben', 'en'), t).flow.name, 'Ben', t);
+  }
+  assertEquals(say({ ...base, name: 'Ben' }, "Ben O'Shea").flow.name, "Ben O'shea");
+});
+
+const LATE: Array<[string, string]> = [['Ben Cruz', 'Ben Cruz'], ['Ben Cruz po', 'Ben Cruz'], ['my full name is Ben Cruz', 'Ben Cruz'], ['full name: Ben Cruz', 'Ben Cruz'], ['Full name ko po ay Ben Cruz', 'Ben Cruz'], ['akong full name kay Ben Cruz', 'Ben Cruz']];
+const sent = (name: string, lang: 'en' | 'tl' | 'bis' = 'en'): B.Flow => ({ ...held(name, lang), step: 'receipt_sent' });
+const lateStep = (f: B.Flow, t: string) => f.step === 'receipt_sent' ? B.nameAfterReceipt(f, t, now, 'Ben') : B.answer(f, t, now, 'Ben');
+
+Deno.test('after the request is sent, the same allow rule turns a full name into a correction', () => {
+  for (const f of [held('Ben', 'en'), sent('Ben')]) for (const [t, want] of LATE) {
+    const s = lateStep(f, t);
+    assertEquals([s.action, s.flow.name, s.flow.step], ['correct', want, f.step], t);
+    assert(s.reply!.includes(`👤 ${want}`), s.reply!);
+  }
+  assert(!lateStep(sent('Ben'), 'Ben Cruz').reply!.includes('⏳'), 'no payment-waiting line after the receipt');
+  for (const lang of LANGS) for (const f of [held('Ben', lang), sent('Ben', lang)]) {
+    const m = lateStep(f, 'Ben Cruz').reply!;
+    assertEquals(lintReply(m, 'Ben Cruz'), [], m);
+  }
+});
+
+Deno.test('after the request is sent, chatter, questions and a complete stored name behave as before', () => {
+  for (const f of [held('Ben', 'en'), sent('Ben')]) for (const t of [...CHATTER, ...CHATTER_TL_BIS, ...CHATTER_MORE, 'ok', 'Ben', 'Ben Cruz?', 'is it ok if my name is Ben Cruz?', 'sent na po']) {
+    const s = lateStep(f, t);
+    assert(s.flow.name === 'Ben' && s.action !== 'correct', `${f.step} ${t}: ${s.action} ${s.flow.name}`);
+  }
+  for (const f of [held('Ben Cruz', 'en'), sent('Ben Cruz')]) for (const t of ['Ben Reyes', 'my full name is Roberto Cruz', 'Ben']) {
+    const s = lateStep(f, t);
+    assertEquals([s.flow.name, s.action], ['Ben Cruz', 'passthrough'], t);
+  }
 });
 
 Deno.test('both submit paths send the message with the line (the live submit and the probe)', () => {
@@ -133,17 +189,64 @@ Deno.test('both submit paths send the message with the line (the live submit and
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
 const { handle, probeEffects } = await import('./index.ts');
 
-Deno.test('through handle(): a first name only submits on the details turn and the card ends on the full-name line', async () => {
-  const row = { psid: 'probe:n1', guest_name: 'Ben', human_until: null, bot_turns: 1, last_risk: null, last_mid: null, history: [], booking_flow: { ...base, name: 'Ben', phone: '09171234567', updated_at: now.toISOString() } };
+type Call = { fx: string; text?: string; detail?: unknown };
+/** One guest turn through the real handle(). `rowTaken` false: the amend finds no pending request. */
+async function turn(bf: B.Flow, text: string, rowTaken = true) {
+  const row = { psid: 'probe:n1', guest_name: 'Ben', human_until: null, bot_turns: 1, last_risk: null, last_mid: null, history: [], booking_flow: { ...bf, updated_at: now.toISOString() } };
+  // deno-lint-ignore no-explicit-any
+  const writes: any[] = [];
   // deno-lint-ignore no-explicit-any
   const q = (table: string): any => new Proxy({}, { get(_t, k) {
     if (k === 'then') return (res: (x: unknown) => void) => res({ data: [], error: null });
     if (k === 'maybeSingle' || k === 'single') return () => Promise.resolve({ data: table === 'concierge_threads' ? row : null, error: null });
+    // deno-lint-ignore no-explicit-any
+    if (k === 'upsert' || k === 'insert' || k === 'update') return (v: any) => { writes.push({ table, op: k, v }); return q(table); };
     return () => q(table);
   } });
-  const calls: Array<{ fx: string; text?: string }> = [];
+  const calls: Call[] = [];
   // deno-lint-ignore no-explicit-any
-  await handle({ from: q } as any, { sender: { id: 'probe:n1' }, recipient: { id: 'page' }, message: { mid: 'm-n1', text: 'ben@example.com' } }, 'auto', probeEffects(calls as any, 'Ben', now), now);
+  const fx = probeEffects(calls as any, 'Ben', now);
+  const taken = fx.amend;
+  if (!rowTaken) fx.amend = async (...a) => { await taken(...a); return false; };
+  // deno-lint-ignore no-explicit-any
+  await handle({ from: q } as any, { sender: { id: 'probe:n1' }, recipient: { id: 'page' }, message: { mid: 'm-' + Math.random(), text } }, 'auto', fx, now);
+  return { calls, flow: writes.find((w) => w.table === 'concierge_threads' && w.op === 'upsert')?.v.booking_flow as B.Flow, said: calls.filter((c) => c.fx === 'send').map((c) => c.text).join('\n\n') };
+}
+const amends = (calls: Call[]) => calls.filter((c) => c.fx === 'amend').map((c) => c.detail);
+const booked = (name: string, step: 'await_receipt' | 'receipt_sent' = 'await_receipt'): B.Flow => ({ ...held(name, 'en'), step, booking_id: 'b1', receipt_token: 't', receipt_expires_at: '2026-09-19T02:00:00Z' });
+
+Deno.test('through handle(): a first name only submits on the details turn and the card ends on the full-name line', async () => {
+  const { calls } = await turn({ ...base, name: 'Ben', phone: '09171234567' }, 'ben@example.com');
   assertEquals(calls.map((c) => c.fx), ['submit', 'send', 'qr', 'send']);
   assert(calls[1].text!.includes(`\n${P.fullNameAfter('en')}`), calls[1].text);
+});
+
+Deno.test('through handle(): a full name after the request is saved by a name-only amend, before and after the receipt', async () => {
+  for (const step of ['await_receipt', 'receipt_sent'] as const) {
+    const r = await turn(booked('Ben', step), 'Ben Cruz');
+    assertEquals(amends(r.calls), [{ booking: 'b1', guest_name: 'Ben Cruz' }], step);
+    assertEquals([r.flow.name, r.flow.step], ['Ben Cruz', step]);
+    assert(r.said.includes('👤 Ben Cruz'), r.said);
+    assertEquals(r.calls.map((c) => c.fx).filter((x) => x !== 'inbox'), ['amend', 'send'], step);
+  }
+  const both = await turn(booked('Ben'), 'Ben Cruz 09998887777');
+  assertEquals(amends(both.calls), [{ booking: 'b1', pax: 2, guest_phone: '09998887777', guest_email: 'ben@example.com', guest_name: 'Ben Cruz' }]);
+});
+
+Deno.test('through handle(): with no pending request the reply claims no save and the flow keeps the old name', async () => {
+  for (const step of ['await_receipt', 'receipt_sent'] as const) {
+    const r = await turn(booked('Ben', step), 'Ben Cruz', false);
+    assertEquals(amends(r.calls).length, 1);
+    assertEquals(r.flow.name, 'Ben', step);
+    assert(!/Ben Cruz|👤/.test(r.said), r.said);
+  }
+  const both = await turn(booked('Ben'), 'Ben Cruz 09998887777', false);
+  assertEquals(both.flow.name, 'Ben');
+  assert(both.said.includes('👤 Ben') && !both.said.includes('Ben Cruz'), both.said);
+});
+
+Deno.test('through handle(): "ok", a complete stored name and a contact-only correction write no name', async () => {
+  for (const [f, t] of [[booked('Ben'), 'ok'], [booked('Ben Cruz'), 'Ben Reyes'], [booked('Ben', 'receipt_sent'), 'ok'], [booked('Ben', 'receipt_sent'), '09998887777']] as const)
+    assertEquals(amends((await turn(f, t)).calls), [], t);
+  assertEquals(amends((await turn(booked('Ben'), '09998887777')).calls), [{ booking: 'b1', pax: 2, guest_phone: '09998887777', guest_email: 'ben@example.com' }]);
 });

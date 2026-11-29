@@ -330,7 +330,7 @@ const noContact = (t: string) => t.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A
 const bare = (t: string) => noContact(t).replace(/\b(po ba|po|lang)\b/gi, ' ').replace(/^\W*(full\s+)?name\s*:/i, ' ');
 /** The name when the text is nothing but a name: every word left belongs to the parsed name. */
 const onlyName = (t: string) => { const n = parseName(bare(t)); return n && nameWords(bare(t)).join(' ') === nameWords(n).join(' ') ? n : null; };
-const SELF_RE = /\b(?:my\s+(?:full\s+|complete\s+)?name\s+is|(?:pangalan|ngalan)\s+ko(?:\s+po)?(?:\s+(?:ay|is))?|akong\s+(?:full\s+)?(?:name|ngalan)(?:\s+(?:kay|is))?|ako(?:\s+po)?\s+si)\b[\s:,-]*/i;
+const SELF_RE = /\b(?:my\s+(?:full\s+|complete\s+)?name\s+is|(?:(?:full|complete|buong)\s+)?(?:name|pangalan|ngalan)\s+(?:ko|nako)(?:\s+po)?(?:\s+(?:ay|is|kay|si))?(?:\s+po)?|akong\s+(?:(?:full|complete|tibuok)\s+(?:nga\s+)?)?(?:name|ngalan)(?:\s+(?:kay|is))?|ako(?:\s+po)?\s+si)\b[\s:,-]*/i;
 const I_AM_RE = /\b(?:i\s+am|i['’]?m)\b\s*/i; // also opens "I am at work": its name must start like the stored one
 /** The words after a self-statement, up to the end of that clause ("Ma." does not end it). */
 const clause = (t: string) => noContact(t).split(/[,;!?\n]|\s(?:and|at|tapos|ug)\s|(?<=\p{L}{3})\.\s/iu)[0];
@@ -339,19 +339,46 @@ function startsAs(had: string, next: string): boolean {
   const a = nameWords(had), b = nameWords(next)[0] ?? '';
   return !!a[0] && (b === a[0] || (a.length === 1 && a[0].length >= 3 && b.startsWith(a[0])));
 }
+/** "Ben's wife": the clause is about somebody tied to a name, not the guest's own name. "O'Shea" is not one. */
+const POSSESSIVE_RE = /\p{L}['’]s(?!\p{L})/iu;
 /** The name this reply gives for the guest who is on file as `had`, or null. */
 function nameReply(had: string, text: string): string | null {
   const self = SELF_RE.exec(text);
-  if (self) { const c = clause(text.slice(self.index + self[0].length)); return /\b(not|hindi|dili)\b/i.test(c) ? null : onlyName(c); }
+  if (self) { const c = clause(text.slice(self.index + self[0].length)); return NEGATED_RE.test(c) || POSSESSIVE_RE.test(c) ? null : onlyName(c); }
   const am = I_AM_RE.exec(text);
-  const n = onlyName(am ? clause(text.slice(am.index + am[0].length)) : text);
+  const said = am ? clause(text.slice(am.index + am[0].length)) : text;
+  const n = POSSESSIVE_RE.test(said) ? null : onlyName(said);
   return n && startsAs(had, n) ? n : null;
+}
+// The first capture is parseName, except when what it read is the label itself ("full name: Ben Cruz" was read as "Full").
+const NEGATED_RE = /\b(not|hindi|dili)\b/i;
+const LABEL_WORD_RE = /^(full|complete|buong|tibuok|name|pangalan|ngalan)$/i;
+const LABEL_ONLY_RE = /^(full|complete|buong|tibuok|name|pangalan|ngalan|my|akong|ang|ko|nako|nga|po)$/i;
+/** A bare label opening a line or a clause: "Full name: ...", "buong pangalan ...". Group 1 is its separator. */
+const LABEL_RE = /(?:^|[\n,;])\W*(?:(?:my|ang|akong)\s+)?(?:(?:full|complete|buong|tibuok)\s+(?:name|pangalan|ngalan)|name)(?:\s+po)?(\s*[:=-]|\s+(?:is|ay|kay)\b)?[\s:,-]*/iu;
+function firstName(parsed: string | null, text: string): string | undefined {
+  const words = parsed?.split(' ') ?? [];
+  if (!words.some((w) => LABEL_WORD_RE.test(w))) return parsed ?? undefined;
+  const t = noContact(text);
+  const self = SELF_RE.exec(t), label = self ? null : LABEL_RE.exec(t), m = self ?? label;
+  if (!m) return words.every((w) => LABEL_ONLY_RE.test(w)) ? undefined : parsed!;
+  const c = bare(clause(t.slice(m.index + m[0].length)));
+  const n = NEGATED_RE.test(c) || POSSESSIVE_RE.test(c) ? null : parseName(c);
+  if (!n || n.split(' ').every((w) => LABEL_ONLY_RE.test(w))) return undefined;
+  // After a marker the words that are nothing but a name count; with no separator ("full name later") only a complete one does.
+  if ((self || label![1]) && onlyName(c)) return n;
+  return isCompleteName(n) && nameWords(c).join(' ').startsWith(nameWords(n).join(' ')) ? n : undefined;
 }
 /** A complete name replaces a partial one; nothing replaces a complete one, and a partial never replaces anything. */
 function keepName(had: string | undefined, parsed: string | null, text: string): string | undefined {
-  if (!had) return parsed ?? undefined;
+  if (!had) return firstName(parsed, text);
   const said = isCompleteName(had) ? null : nameReply(had, text);
   return said && isCompleteName(said) ? said : had;
+}
+/** The complete name this reply puts in place of the partial one on file (the same allow rule), or null. */
+function fullNameFor(had: string | undefined, text: string): string | null {
+  const n = had ? keepName(had, null, text) : undefined;
+  return n && n !== had ? n : null;
 }
 
 const dm = (d: string) => { const x = new Date(d + 'T00:00:00Z'); return `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][x.getUTCMonth()]} ${x.getUTCDate()}`; };
@@ -574,8 +601,19 @@ export function stayPayMessage(flow: Flow, name: string | null, now = new Date()
   }, flow.tone ?? 'warm', flow.lang);
   return thinPo(`${P.stayCard(cardFacts(flow, name, resume, now), flow.lang)}\n\n${nudge}`, flow.lang === 'bis' ? 0 : 2);
 }
+/** The card a correction after the hold shows again. */
+export const correctionCard = (flow: Flow, name: string | null, now = new Date(), lang = flow.lang): string => P.stayCard(cardFacts(flow, name, true, now), lang);
+/** After the receipt only the full name is still read from a message: the same allow rule, no question. The card drops the
+ *  hold line, which would still speak of a payment to come. */
+export function nameAfterReceipt(flow: Flow, text: string, now = new Date(), name: string | null = null): Step {
+  const full = text.includes('?') ? null : fullNameFor(flow.name, text);
+  if (!full) return { flow, reply: null, action: 'passthrough' };
+  const f: Flow = { ...flow, name: full, updated_at: now.toISOString() };
+  return { flow: f, reply: correctionCard(f, name, now).replace(/\n\u23f3[^\n]*/u, ''), action: 'correct' };
+}
 /** The reply to the turn that sends the request: the payment message, and under a partial name one line asking for the full
- *  one (owner 2026-11-29). Nothing reads a later name into the booking (await_receipt), so the line promises no update. */
+ *  one (owner 2026-11-29). An answer that passes the allow rule is saved on the pending request (nameAfterReceipt, await_receipt);
+ *  any other is not, so the line promises no update. */
 export function submitMessage(flow: Flow, name: string | null, now = new Date()): string {
   const m = stayPayMessage(flow, name, now);
   if (isCompleteName(flow.name)) return m;
@@ -786,11 +824,13 @@ function answerStep(flow: Flow, text: string, now = new Date(), name: string | n
       if (text.includes('?')) return { flow: f, reply: null, action: 'passthrough' };
       const who = P.first(f.name ?? name);
       const p = PAX_WORD_RE.test(text) ? parsePax(text) : null, ph = parsePhone(text), e = parseEmail(text);
-      if ((p && !overCapacity(text, p)) || ph || e) {
+      const full = fullNameFor(f.name, text); // the answer to the full-name line under the payment message
+      if (full) f.name = full;
+      if (full || (p && !overCapacity(text, p)) || ph || e) {
         if (p && !overCapacity(text, p)) { f.pax = p; f.children = kidsIn(text) || undefined; }
         if (ph) f.phone = ph;
         if (e) f.email = e;
-        return { flow: f, reply: P.stayCard(cardFacts(f, name, true, now), L), action: 'correct' };
+        return { flow: f, reply: correctionCard(f, name, now, L), action: 'correct' };
       }
       if (YES_RE.test(text)) return ask(P.qrAckLine(who, peso(f.deposit ?? f.total ?? 0), L));
       return { flow: f, reply: null, action: 'passthrough' };

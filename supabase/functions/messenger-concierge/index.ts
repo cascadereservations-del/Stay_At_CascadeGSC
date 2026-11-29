@@ -17,7 +17,7 @@ import { turnStats } from './stats.ts'; // D-285
 import { needsCalendarCheck } from './booking.ts';
 import { seedFlow } from './probe-seed.ts'; // SPEC-38 s8: Cassy's reply draft seeds the booking flow (probe path only)
 // Messenger book intent (booking PRD §A, session 27): code-driven slot filling, no model in the loop.
-import { AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
+import { AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
 import { addTurnoverNotice, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
 import { loadContact } from '../_shared/cascade-core/contact.ts';
 import { dropJunctionDays, fetchChains, stayContinues } from '../_shared/cascade-core/chains.ts'; // D-290
@@ -1183,7 +1183,8 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
     // s2: "paid na po?" is answered from what we hold, and the host gets one payment card per 24 h.
     flowReply = paidClaimReply(booked, booked.name ?? thread.guest_name, replyLang(text, booked.lang));
     card = { risk: 'payment', note: holdNote(booked, now), anyWording: true };
-  } else if (g.reply && text && !g.handoff && flow?.step === 'await_receipt' && (afterQr = answer(flow, text, now, thread.guest_name)).action !== 'passthrough') {
+  } else if (g.reply && text && !g.handoff && (flow?.step === 'await_receipt' || flow?.step === 'receipt_sent')
+      && (afterQr = (flow.step === 'await_receipt' ? answer : lateNameStep)(flow, text, now, thread.guest_name)).action !== 'passthrough') {
     // SPEC-39 3.6b (D-300.3): after the one-step card and QR - "ok" needs nothing more (s138: the QR already carries the full amount), a
     // correction re-shows the card and reaches the booking, new dates go to the host. A question falls through to the model.
     const s = afterQr, L = replyLang(text, flow.lang);
@@ -1192,8 +1193,15 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
       card = { risk: 'cancellation', note: holdNote(flow, now, 'change requested'), anyWording: false };
       flow = { ...flow, step: 'cancel_requested', updated_at: now.toISOString() };
     } else {
-      flow = s.flow; flowReply = s.reply;
-      if (s.action === 'correct' && !(await fx.amend(db, flow, { pax: flow.pax, guest_phone: flow.phone, guest_email: flow.email ?? '' }))) console.error('correction_after_hold_failed', JSON.stringify({ booking: flow.booking_id, ref: flow.ref }));
+      // A full name given for a partial one goes on the same pending request; alone, it is the only column written.
+      const renamed = s.flow.name !== flow.name, other = s.flow.pax !== flow.pax || s.flow.phone !== flow.phone || s.flow.email !== flow.email;
+      const saved = s.action !== 'correct' || await fx.amend(db, s.flow, {
+        ...(other || !renamed ? { pax: s.flow.pax, guest_phone: s.flow.phone, guest_email: s.flow.email ?? '' } : {}), ...(renamed ? { guest_name: s.flow.name } : {}) });
+      if (!saved) console.error('correction_after_hold_failed', JSON.stringify({ booking: flow.booking_id, ref: flow.ref }));
+      if (saved || !renamed) { flow = s.flow; flowReply = s.reply; }
+      // No row took the name: nothing says it was saved. With a contact change the card shows the old name; a name alone goes
+      // to the model with the flow as it was, as any other message does.
+      else if (other) { flow = { ...s.flow, name: flow.name }; flowReply = correctionCard(flow, thread.guest_name, now); }
     }
   } else if (g.reply && text && PAY_HOW_RE.test(text) && ['routine', 'payment'].includes(g.risk) && !(flow && ['await_receipt', 'receipt_sent'].includes(flow.step))
       && !(booked && ['await_receipt', 'receipt_sent', 'cancel_requested', 'receipt_declined', 'confirmed'].includes(booked.step))) {
