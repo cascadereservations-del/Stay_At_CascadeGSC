@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261128T174611Z",
-    "verified_at": "2026-11-28T17:50:42Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261129T003829Z",
+    "verified_at": "2026-11-29T00:42:58.509Z",
     "production_rule": "Adds public.booking_payments (RLS, owner/admin read, writes only through definer functions), guest_profile_details.home_city, twelve functions and two AFTER UPDATE triggers on booking_inquiries (confirm). No existing function body, grant or column is changed. Data written at apply time: one payment row per confirmed direct booking with a positive deposit_amount (read 2026-11-29: 2 bookings, neither with an approved review, so each takes deposit_amount). No transactions row is written.",
     "notes": "restore_point and verified_at name the rehearsal copy: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). From apply time a confirm also queues a call to guest-facebook-enrich; until that function is deployed the call finds nothing and changes nothing. After lane B is deployed, POST {booking_id} to it once for each already confirmed booking with a chat thread (plan G-P4, PSID and Facebook name back-fill); this migration does not do that part. The two back-filled bookings are old-rule rows, left as they are for the owner to decide after the apply: 92f94d0e (July stay, row 1 is the 50% reservation fee of the old rule) and bd296460 (row 1 is the full amount, no receipt on file). Peso amounts are kept out of this public repository; they are in the lane notes."
   },
