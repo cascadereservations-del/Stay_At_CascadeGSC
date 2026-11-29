@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "release_id": "drop_prior_receipt_use_20261217",
+  "phase": "contract",
+  "source": {
+    "branch": "phaseb/bq2-drop-prior-receipt",
+    "commit": "a052e623e116cfaa894013ff79b5f5e94070853b"
+  },
+  "migrations": [
+    "20261217000000_drop_prior_receipt_use.sql"
+  ],
+  "migration_sha256": {
+    "20261217000000_drop_prior_receipt_use.sql": "754e50273c45919cff841145510e3792567f5341bfe44c66586a3ad1fae205aa"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261129T051849Z",
+    "verified_at": "2026-11-29T05:23:36.142Z",
+    "production_rule": "Drops one read-only function, public.prior_receipt_use_v1(uuid), that no deployed code calls. No table, row, index, policy or other function changes. Guards stop the apply (55000) unless the replacement receipt_prior_use_v1 has its reviewed body and nothing in the database names the old one.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Plan gate G8 (phase-b-plan.md section 3.4, lane BQ2)."
+  },
+  "forward_verification": [
+    {
+      "name": "old_function_is_gone",
+      "query": "select to_regprocedure('public.prior_receipt_use_v1(uuid)') is null",
+      "expect": true
+    },
+    {
+      "name": "replacement_body_unchanged",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '26c67f9d2344bb59b5294022e6eebe7d' from pg_proc where oid = 'public.receipt_prior_use_v1(uuid, text, text, uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "both_indexes_kept",
+      "query": "select count(*) = 2 from pg_indexes where schemaname = 'public' and indexname in ('payment_evidence_property_hash_idx', 'payment_evidence_property_reference_idx')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; the function only reads and its body is restored byte for byte (md5 02747ee9c4296f41e44721421a758977)",
+    "steps": [
+      {
+        "name": "recreate_the_function",
+        "action": "apply supabase/rollbacks/20261217_drop_prior_receipt_use.sql with run-sql-on-host.sh"
+      },
+      {
+        "name": "old_caller_optional",
+        "action": "only if upload-booking-receipt must go back to the old check: release-phaseb-functions.ps1 -Batch B -Rollback (redeploys it from waves 3415c56). The recreated function must exist first."
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_caller_left",
+      "required_state": "No caller (2026-11-29): grep of the waves tree at b5ef5bc (every deployed function equals it except daily-digest, whose live download has 0 hits, and 2 never-deployed local functions), Cascade-Staff (pb-int-staff), admin-dashboard, guest-guide, manual, system-guide: 0 hits. Live database read-only: 0 pg_depend rows, 0 other function bodies, 0 views, 0 policies, 0 cron jobs name it. Execute is service_role only, so only server code could call it. API-log search was refused (MCP permission), so log evidence is not part of this."
+    }
+  ],
+  "compatibility": {
+    "mode": "contract",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "rehearsal": "Rehearsed 2026-11-29 on a disposable restore of production backup cascade-supabase-20261129T051849Z (prefix cascade-migration-rehearsal-f60e63cd2a19, 0 leftovers) with CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/bq2_pre_grants.sql (puts receipt_prior_use_v1 back to its production grants, which a --no-acl restore loses): migration 1 of 1 applied, forward verification 3/3, pgTAP receipt_prior_use.sql 28/28, and a rehearsal-only suite 6/6 (old function gone, both indexes kept, then the rollback body recreates it with md5 02747ee9..., service_role-only execute and the SPEC-10 comment, inside a rolled-back transaction). Public tables 149 before and after. A first run without the pre-SQL failed only receipt_prior_use.sql test 4 (anon+auth+service, the --no-acl artefact) and a ledger-row check the rehearsal never writes; that check was removed because apply-release-on-host.sh writes and checks the ledger row itself.",
+    "evidence": "upload-booking-receipt calls receipt_prior_use_v1 since BW1 (waves b5ef5bc, deployed 2026-11-29 09:02Z, drift in sync). The migration guard re-checks the database side at apply time."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000",
+    "upload-booking-receipt live differs from waves b5ef5bc (run check-deploy-drift.mjs --only upload-booking-receipt first)",
+    "the Opus 5.5 review of this SQL has not passed"
+  ],
+  "risks": [
+    "An n8n workflow or Apps Script holding the service_role key could in theory call the RPC; none is known and the API-log check could not be run. If one exists its call fails after the drop; the rollback restores the function in one step."
+  ]
+}
