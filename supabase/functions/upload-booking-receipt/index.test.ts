@@ -97,7 +97,8 @@ async function loadIndex(): Promise<any> {
   const realServe = Deno.serve;
   // deno-lint-ignore no-explicit-any
   (Deno as any).serve = () => ({});
-  try { return await import('./index.ts'); } finally { (Deno as any).serve = realServe; } // deno-lint-ignore no-explicit-any
+  // deno-lint-ignore no-explicit-any
+  try { return await import('./index.ts'); } finally { (Deno as any).serve = realServe; }
 }
 
 const PROP = '22222222-2222-4222-8222-222222222222';
@@ -155,18 +156,30 @@ Deno.test('notifyFinance still sends the Finance card when the rpc errors, and c
   const { notifyFinance } = await loadIndex();
   const realFetch = globalThis.fetch, realErr = console.error;
   const sent: string[] = [];
-  const env = Deno.env;
   Deno.env.set('TELEGRAM_BOT_TOKEN', 't'); Deno.env.set('TELEGRAM_FINANCE_CHAT_ID', '1');
   globalThis.fetch = ((_u: string, init: RequestInit) => { sent.push(String(init.body)); return Promise.resolve(new Response('{}')); }) as typeof fetch;
   console.error = () => {};
   try {
-    const calls: unknown[] = [];
+    const calls: { name: string; args: Record<string, unknown> }[] = [];
     await notifyFinance(fakeDb({ data: null, error: { message: 'boom' } }, calls), BOOKING_ID, 'a/b.jpg', ev());
     equal(calls.length, 1, 'rpc attempted');
+    equal(calls[0].args.p_property_id, PROP, 'booking property passed');
+    equal(calls[0].args.p_exclude_booking_id, BOOKING_ID, 'own booking excluded');
     equal(sent.length, 1, 'card sent despite rpc error');
     expect(sent[0].includes('Receipt uploaded'), 'card text present');
     await notifyFinance(fakeDb({ data: PRIOR, error: null }, []), BOOKING_ID, 'a/b.jpg', ev({ candidateId: null, comparisonId: null }));
     equal(sent.length, 2, 'second card sent');
     expect(sent[1].includes('was already used for DIR-33333333 (Prior,'), 'prior-use warning on the card');
-  } finally { globalThis.fetch = realFetch; console.error = realErr; void env; Deno.env.delete('TELEGRAM_BOT_TOKEN'); Deno.env.delete('TELEGRAM_FINANCE_CHAT_ID'); }
+  } finally { globalThis.fetch = realFetch; console.error = realErr; Deno.env.delete('TELEGRAM_BOT_TOKEN'); Deno.env.delete('TELEGRAM_FINANCE_CHAT_ID'); }
+});
+
+Deno.test('prior-use check is skipped (no rpc) when the booking has no property_id', async () => {
+  const { lookupPriorUse } = await loadIndex();
+  const realWarn = console.warn; console.warn = () => {};
+  try {
+    const calls: unknown[] = [];
+    const out = await lookupPriorUse(fakeDb({ data: PRIOR, error: null }, calls), null, BOOKING_ID, ev());
+    equal(calls.length, 0, 'no rpc without property');
+    equal(out.length, 0, 'empty');
+  } finally { console.warn = realWarn; }
 });

@@ -127,6 +127,7 @@ async function produceEvidence(db: any, bookingId: string, nonce: string, bytes:
 // deno-lint-ignore no-explicit-any
 export async function lookupPriorUse(db: any, propertyId: string | null, bookingId: string, ev: Evidence): Promise<PriorUse[]> {
   if (!ev.hash) return [];
+  if (!propertyId) { console.warn('[upload-booking-receipt] prior use skipped: booking has no property_id'); return []; }
   const { data, error } = await db.rpc('receipt_prior_use_v1', { p_property_id: propertyId, p_content_hash: ev.hash, p_reference: ev.read?.reference ?? null, p_exclude_booking_id: bookingId });
   if (error) { console.error('[upload-booking-receipt] prior use', error.message); return []; }
   return (data ?? []) as PriorUse[];
