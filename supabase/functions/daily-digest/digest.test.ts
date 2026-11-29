@@ -259,3 +259,47 @@ Deno.test('D-315: the Monday roll-up tells an overdue clean from a fee paid with
   assert(text.includes('🟡 1 clean unpaid for more than two weeks.'), text);
   assert(!/settled in the ledger|marked paid/.test(text), text);
 });
+
+// Cassy quality numbers (cassy_week_v1: flagged, flag_counts, takeovers, lessons_new). All numbers invented.
+const quality = (c: Record<string, unknown>) => weeklyFinanceReport({ ...quiet, cassy: { ...zero, turns: 21, ...c } }).lines;
+
+Deno.test('Cassy quality 1: the old RPC shape renders exactly as before', () => {
+  const old = { ...zero, linted: 2, rules: [{ rule: 'too_long', n: 2 }], misses: 1, teach: [{ words: 'iron', n: 1 }] };
+  const r = weeklyFinanceReport({ ...quiet, cassy: old });
+  assertEquals(renderReport(r), [
+    'Finance week of Mon 5 Oct: 0 receipts pending, 0 overdue payouts, 0 health warnings.', '',
+    '• 🗣 Cassy: 2 of 41 guest messages got a reply that broke a voice rule (too long 2)',
+    '• 📚 Cassy had no house answer 1 time. Asked about: iron. Teach with: cassy teach: ...', '',
+    'Do: Teach Cassy about iron with cassy teach: ...',
+  ].join('\n'));
+});
+
+Deno.test('Cassy quality 2: all zeros add no line', () => {
+  assertEquals(quality({ flagged: 0, flag_counts: [], takeovers: 0, lessons_new: 0 }), []);
+});
+
+Deno.test('Cassy quality 3: flagged alone, with plain words for every flag', () => {
+  assertEquals(quality({ flagged: 3, flag_counts: [{ flag: 'retry', n: 2 }, { flag: 'reask', n: 1 }, { flag: 'lang_flip', n: 1 }], takeovers: 0, lessons_new: 0 }),
+    ['🔎 Cassy: 3 of 21 replies flagged (asked again 2, re-asked contact 1, language switch 1).']);
+  assertEquals(quality({ flagged: 2, flag_counts: [{ flag: 'repeat', n: 2 }, { flag: 'dates_unread', n: 1 }, { flag: 'retry', n: 0 }] }),
+    ['🔎 Cassy: 2 of 21 replies flagged (repeated reply 2, dates not read 1).']);
+  // flagged by voice lint only: flag_counts reads the flags column, so there is nothing to put in brackets
+  assertEquals(quality({ flagged: 1, flag_counts: [] }), ['🔎 Cassy: 1 of 21 replies flagged.']);
+  assertEquals(quality({ turns: 1, flagged: 1 }), ['🔎 Cassy: 1 of 1 reply flagged.']);
+});
+
+Deno.test('Cassy quality 4: takeovers alone and waiting lessons alone, singular and plural', () => {
+  assertEquals(quality({ takeovers: 1 }), ['🔎 Cassy: Host stepped in 1 time.']);
+  assertEquals(quality({ takeovers: 4 }), ['🔎 Cassy: Host stepped in 4 times.']);
+  assertEquals(quality({ lessons_new: 1 }), ['🔎 Cassy: 1 lesson waiting.']);
+  assertEquals(quality({ lessons_new: 2 }), ['🔎 Cassy: 2 lessons waiting.']);
+});
+
+Deno.test('Cassy quality 5: all parts share one line, after the older Cassy lines, and the action is unchanged', () => {
+  const old = { ...zero, turns: 21, linted: 1, rules: [{ rule: 'too_long', n: 1 }] };
+  const r = weeklyFinanceReport({ ...quiet, cassy: { ...old, flagged: 3, flag_counts: [{ flag: 'reask', n: 2 }, { flag: 'lang_flip', n: 1 }], takeovers: 2, lessons_new: 2 } });
+  const before = weeklyFinanceReport({ ...quiet, cassy: old });
+  assertEquals(r.lines, [...before.lines, '🔎 Cassy: 3 of 21 replies flagged (re-asked contact 2, language switch 1). Host stepped in 2 times. 2 lessons waiting.']);
+  assertEquals(r.action, before.action);
+  assert(renderReport(r).includes('2 lessons waiting.'), 'inside the five-line group cap');
+});

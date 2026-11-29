@@ -219,11 +219,30 @@ export type WeeklyFinanceInput = {
   /** D-285: cassy_week_v1 (guest turns, probes excluded); null when the read failed. */
   cassy?: CassyWeek | null;
 };
-export type CassyWeek = { turns: number; linted: number; rules: Array<{ rule: string; n: number }>; misses: number; teach: Array<{ words: string; n: number }> };
+export type CassyWeek = {
+  turns: number; linted: number; rules: Array<{ rule: string; n: number }>; misses: number; teach: Array<{ words: string; n: number }>;
+  /** Quality numbers, optional: the function may run before the SQL release adds them to cassy_week_v1. */
+  flagged?: number; flag_counts?: Array<{ flag: string; n: number }>; takeovers?: number; lessons_new?: number;
+};
+const FLAG_WORDS: Record<string, string> = {
+  retry: 'asked again', reask: 're-asked contact', lang_flip: 'language switch', repeat: 'repeated reply', dates_unread: 'dates not read',
+};
 const RULE_WORDS: Record<string, string> = {
   too_long: 'too long', two_asks: 'two questions', too_dense: 'too dense', form_speak: 'form wording', robot_word: 'robot word',
   shouting: 'capitals', cold_opener: 'cold opener', command_tone: 'command tone', exclaim: 'exclamation', boilerplate: 'boilerplate', no_answer: 'did not answer',
 };
+/** One line for flagged replies, host takeovers and waiting lessons; '' when all are 0 or absent (D-160). */
+function qualityLine(c: CassyWeek): string {
+  const parts: string[] = [];
+  const flagged = c.flagged ?? 0, takeovers = c.takeovers ?? 0, lessons = c.lessons_new ?? 0;
+  if (flagged > 0) {
+    const why = (c.flag_counts ?? []).filter((f) => f.n > 0).map((f) => `${FLAG_WORDS[f.flag] ?? f.flag.replace(/_/g, ' ')} ${f.n}`).join(', ');
+    parts.push(`${flagged} of ${c.turns} ${c.turns === 1 ? 'reply' : 'replies'} flagged${why ? ` (${why})` : ''}.`);
+  }
+  if (takeovers > 0) parts.push(`Host stepped in ${plural(takeovers, 'time')}.`);
+  if (lessons > 0) parts.push(`${plural(lessons, 'lesson')} waiting.`);
+  return parts.length ? `🔎 Cassy: ${parts.join(' ')}` : '';
+}
 /** D-285: the voice line and the teach list; each only when its count is above 0 (D-160). */
 export function cassyLines(c: CassyWeek | null | undefined): string[] {
   if (!c) return [];
@@ -233,6 +252,8 @@ export function cassyLines(c: CassyWeek | null | undefined): string[] {
     const asked = c.teach.map((t) => t.n > 1 ? `${t.words} (${t.n})` : t.words).join(', ');
     out.push(`📚 Cassy had no house answer ${plural(c.misses, 'time')}.${asked ? ` Asked about: ${asked}.` : ''} Teach with: cassy teach: ...`);
   }
+  const quality = qualityLine(c);
+  if (quality) out.push(quality);
   return out;
 }
 
