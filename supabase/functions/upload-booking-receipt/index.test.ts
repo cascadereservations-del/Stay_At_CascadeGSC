@@ -89,3 +89,84 @@ Deno.test('verifies an unexpired signed upload token for the original booking on
   equal(claim.bookingId, BOOKING_ID, 'token booking ID');
   equal(claim.nonce, 'nonce-123', 'token nonce');
 });
+
+// ---- M4 (BW1): receipt_prior_use_v1 lookup ----------------------------------------------------------------
+// index.ts calls Deno.serve at import, so the tests stub it before a dynamic import.
+// deno-lint-ignore no-explicit-any
+async function loadIndex(): Promise<any> {
+  const realServe = Deno.serve;
+  // deno-lint-ignore no-explicit-any
+  (Deno as any).serve = () => ({});
+  try { return await import('./index.ts'); } finally { (Deno as any).serve = realServe; } // deno-lint-ignore no-explicit-any
+}
+
+const PROP = '22222222-2222-4222-8222-222222222222';
+const PRIOR = [{ booking_id: '33333333-3333-4333-8333-333333333333', guest_name: 'Prior Guest', seen_at: '2026-11-01T00:00:00Z', match: 'image' }];
+const read = { amount: 1000, reference: 'REF12345', date: null, sender_name: null, channel: 'GCash', confidence: 0.9 };
+const ev = (over: Record<string, unknown> = {}) => ({ read, candidateId: 'c1', comparisonId: 'm1', note: null, hash: 'abc123', ...over });
+
+// deno-lint-ignore no-explicit-any
+function fakeDb(rpcResult: any, calls: any[]): any {
+  const row = { property_id: PROP, guest_name: 'New Guest', checkin_date: '2026-12-01', checkout_date: '2026-12-03', deposit_amount: 1000, total_amount: 3000, status: 'pending' };
+  const q = { eq: () => q, maybeSingle: () => Promise.resolve({ data: row }) };
+  return {
+    rpc: (name: string, args: unknown) => { calls.push({ name, args }); return Promise.resolve(rpcResult); },
+    from: () => ({ select: () => q }),
+    storage: { from: () => ({ createSignedUrl: () => Promise.resolve({ data: { signedUrl: 'https://x/y.jpg' } }) }) },
+  };
+}
+
+Deno.test('prior-use check sends hash, reference, property and booking ids to receipt_prior_use_v1', async () => {
+  const { lookupPriorUse } = await loadIndex();
+  const calls: unknown[] = [];
+  const out = await lookupPriorUse(fakeDb({ data: PRIOR, error: null }, calls), PROP, BOOKING_ID, ev());
+  equal(calls.length, 1, 'one rpc call');
+  equal(JSON.stringify(calls[0]), JSON.stringify({ name: 'receipt_prior_use_v1', args: { p_property_id: PROP, p_content_hash: 'abc123', p_reference: 'REF12345', p_exclude_booking_id: BOOKING_ID } }), 'rpc name and args');
+  equal(out.length, 1, 'rows returned');
+});
+
+Deno.test('prior-use check still runs by hash when no evidence candidate was recorded, reference null when unread', async () => {
+  const { lookupPriorUse } = await loadIndex();
+  const calls: { args: Record<string, unknown> }[] = [];
+  await lookupPriorUse(fakeDb({ data: [], error: null }, calls), PROP, BOOKING_ID, ev({ candidateId: null, comparisonId: null, read: null }));
+  equal(calls.length, 1, 'checked without a candidate');
+  equal(calls[0].args.p_content_hash, 'abc123', 'hash sent');
+  equal(calls[0].args.p_reference, null, 'reference null');
+});
+
+Deno.test('prior-use check makes no call when the hash is null', async () => {
+  const { lookupPriorUse } = await loadIndex();
+  const calls: unknown[] = [];
+  const out = await lookupPriorUse(fakeDb({ data: PRIOR, error: null }, calls), PROP, BOOKING_ID, ev({ hash: null }));
+  equal(calls.length, 0, 'no rpc');
+  equal(out.length, 0, 'empty');
+});
+
+Deno.test('an rpc error yields no prior use and does not throw', async () => {
+  const { lookupPriorUse } = await loadIndex();
+  const realErr = console.error; console.error = () => {};
+  try {
+    const out = await lookupPriorUse(fakeDb({ data: null, error: { message: 'boom' } }, []), PROP, BOOKING_ID, ev());
+    equal(out.length, 0, 'empty on error');
+  } finally { console.error = realErr; }
+});
+
+Deno.test('notifyFinance still sends the Finance card when the rpc errors, and carries the warning when it hits', async () => {
+  const { notifyFinance } = await loadIndex();
+  const realFetch = globalThis.fetch, realErr = console.error;
+  const sent: string[] = [];
+  const env = Deno.env;
+  Deno.env.set('TELEGRAM_BOT_TOKEN', 't'); Deno.env.set('TELEGRAM_FINANCE_CHAT_ID', '1');
+  globalThis.fetch = ((_u: string, init: RequestInit) => { sent.push(String(init.body)); return Promise.resolve(new Response('{}')); }) as typeof fetch;
+  console.error = () => {};
+  try {
+    const calls: unknown[] = [];
+    await notifyFinance(fakeDb({ data: null, error: { message: 'boom' } }, calls), BOOKING_ID, 'a/b.jpg', ev());
+    equal(calls.length, 1, 'rpc attempted');
+    equal(sent.length, 1, 'card sent despite rpc error');
+    expect(sent[0].includes('Receipt uploaded'), 'card text present');
+    await notifyFinance(fakeDb({ data: PRIOR, error: null }, []), BOOKING_ID, 'a/b.jpg', ev({ candidateId: null, comparisonId: null }));
+    equal(sent.length, 2, 'second card sent');
+    expect(sent[1].includes('was already used for DIR-33333333 (Prior,'), 'prior-use warning on the card');
+  } finally { globalThis.fetch = realFetch; console.error = realErr; void env; Deno.env.delete('TELEGRAM_BOT_TOKEN'); Deno.env.delete('TELEGRAM_FINANCE_CHAT_ID'); }
+});

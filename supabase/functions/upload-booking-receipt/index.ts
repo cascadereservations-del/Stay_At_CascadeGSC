@@ -101,7 +101,7 @@ Deno.serve(async (request) => {
   return response({ ok: true });
 });
 
-type Evidence = { read: ReceiptRead | null; candidateId: string | null; comparisonId: string | null; note: string | null };
+type Evidence = { read: ReceiptRead | null; candidateId: string | null; comparisonId: string | null; note: string | null; hash: string | null };
 
 // deno-lint-ignore no-explicit-any
 async function produceEvidence(db: any, bookingId: string, nonce: string, bytes: Uint8Array, mime: string, objectPath: string): Promise<Evidence> {
@@ -109,22 +109,34 @@ async function produceEvidence(db: any, bookingId: string, nonce: string, bytes:
   const { read, note } = await readReceipt(bytes, mime, 'Cascade Guest Receipt', 'upload-booking-receipt');
   // SPEC-42 9a: keep who paid (first receipt wins) so /refund can be checked against it.
   await storePayer(db, bookingId, read);
+  const hash = await sha256Hex(bytes); // computed once: the candidate row and the prior-use check share it
   const { candidateId: candId } = await recordReceiptCandidate(db, {
     bookingId, artifactId: `receipt:${nonce}`, idempotencyKey: `receipt-ocr:${bookingId}:${nonce}`, parserVersion: 'receipt-ocr-v1',
-    hash: await sha256Hex(bytes), read, tag: 'upload-booking-receipt',
+    hash, read, tag: 'upload-booking-receipt',
   });
-  if (!candId) return { read, candidateId: null, comparisonId: null, note: note ?? 'evidence not recorded' };
+  if (!candId) return { read, candidateId: null, comparisonId: null, note: note ?? 'evidence not recorded', hash };
   const { data: cmpId, error: mErr } = await db.rpc('compare_booking_payment_evidence', { p_booking_id: bookingId, p_candidate_ids: [candId] });
-  if (mErr || !cmpId) { console.error('[upload-booking-receipt] compare', mErr?.message); return { read, candidateId: candId, comparisonId: null, note: note ?? 'comparison not recorded' }; }
+  if (mErr || !cmpId) { console.error('[upload-booking-receipt] compare', mErr?.message); return { read, candidateId: candId, comparisonId: null, note: note ?? 'comparison not recorded', hash }; }
   console.log(JSON.stringify({ event: 'payment_evidence_recorded', booking_id: bookingId, candidate_id: candId, comparison_id: cmpId, object: objectPath.length }));
-  return { read, candidateId: candId, comparisonId: cmpId, note };
+  return { read, candidateId: candId, comparisonId: cmpId, note, hash };
+}
+
+// M4: one RPC, receipt_prior_use_v1, by image hash and/or reference across every OTHER booking of the property.
+// Runs whenever the hash exists, even if no evidence candidate was recorded. Advisory: a missing hash or an RPC
+// error yields [] (logged), so the Finance card always goes out.
+// deno-lint-ignore no-explicit-any
+export async function lookupPriorUse(db: any, propertyId: string | null, bookingId: string, ev: Evidence): Promise<PriorUse[]> {
+  if (!ev.hash) return [];
+  const { data, error } = await db.rpc('receipt_prior_use_v1', { p_property_id: propertyId, p_content_hash: ev.hash, p_reference: ev.read?.reference ?? null, p_exclude_booking_id: bookingId });
+  if (error) { console.error('[upload-booking-receipt] prior use', error.message); return []; }
+  return (data ?? []) as PriorUse[];
 }
 
 // deno-lint-ignore no-explicit-any
-async function notifyFinance(db: any, bookingId: string, objectPath: string, ev: Evidence): Promise<void> {
+export async function notifyFinance(db: any, bookingId: string, objectPath: string, ev: Evidence): Promise<void> {
   const token = Deno.env.get('TELEGRAM_BOT_TOKEN'), chat = Deno.env.get('TELEGRAM_FINANCE_CHAT_ID');
   if (!token || !chat) return;
-  const { data: b } = await db.from('booking_inquiries').select('guest_name,checkin_date,checkout_date,deposit_amount,total_amount,status').eq('id', bookingId).maybeSingle() as { data: Record<string, unknown> | null };
+  const { data: b } = await db.from('booking_inquiries').select('property_id,guest_name,checkin_date,checkout_date,deposit_amount,total_amount,status').eq('id', bookingId).maybeSingle() as { data: Record<string, unknown> | null };
   if (!b) return;
   const ref = bookingId.slice(0, 8).toUpperCase();
   const peso = (n: unknown) => Number(n ?? 0).toLocaleString('en-PH');
@@ -141,12 +153,7 @@ async function notifyFinance(db: any, bookingId: string, objectPath: string, ev:
   // DIFFERENT booking here? record_payment_evidence_candidate only ever looked inside one booking,
   // so a screenshot resent under new dates was invisible. Advisory: if the read fails the card
   // still goes out, one warning poorer — it must never cost Finance the receipt itself.
-  let priorUse: PriorUse[] = [];
-  if (ev.candidateId) {
-    const { data: prior, error: pErr } = await db.rpc('prior_receipt_use_v1', { p_candidate_id: ev.candidateId });
-    if (pErr) console.error('[upload-booking-receipt] prior use', pErr.message);
-    else priorUse = (prior ?? []) as PriorUse[];
-  }
+  const priorUse = await lookupPriorUse(db, b.property_id == null ? null : String(b.property_id), bookingId, ev);
   const { data: th } = await db.from('concierge_threads').select('booking_flow').eq('booking_flow->>booking_id', bookingId).maybeSingle() as { data: { booking_flow?: { lang?: Lang } } | null };
   const sample = guestFollowUp(v, th?.booking_flow?.lang ?? 'en', String(b.guest_name ?? ''), expected, r?.amount ?? 0, legacyBalance({ total: b.total_amount, deposit: b.deposit_amount, nights: nightsBetween(b.checkin_date, b.checkout_date) }) ?? 0); // rule 8: an old-rule booking still owes its balance
   const verdict = verdictLine(v, r?.amount ?? null, expected, Number(b.total_amount)); // s138: stay paid / deposit still due, or both received
