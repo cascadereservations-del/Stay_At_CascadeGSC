@@ -1,14 +1,15 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { StaffAuthError } from '../_shared/staff-auth.ts';
-import { buildRows, maskGuestText, threadKey } from '../_shared/cascade-core/inbox-recent.ts';
+import { buildRows, loadRecentRows, maskGuestText, threadKey } from '../_shared/cascade-core/inbox-recent.ts';
 import { handleInboxRecent, type Deps } from './logic.ts';
 
 const NOW = new Date('2026-11-30T04:00:00Z');
 const turn = (id: string, from: string, text: string, min = 0) => ({ id, from, text, at: new Date(Date.UTC(2026, 10, 30, 1, min)).toISOString() });
-const raw = (n: number) => Array.from({ length: n }, (_, i) => ({
-  channel: 'messenger', psid: `psid-${i}`, first_name: `Guest${'ABCDEFG'[i]} Lastname`, stay: 'staying', checkin_date: '2026-11-28', checkout_date: '2026-12-02', has_booking: true,
-  turns: [turn('a', 'guest', 'Hi po, magkano po ang extra bed? Pay to 09171234567'), turn('b', 'guest', 'send to me@example.com PHP 1,500')],
-}));
+const th = (channel: string, thread_ref: string, turns: unknown[], more: Record<string, unknown> = {}) => ({ channel, thread_ref, last_host_at: null, last_guest_at: null, open_handoffs: 0, has_booking: true, turns, ...more });
+const stay = (i: number, threads: unknown, bucket: unknown = 1) => ({ stay_key: `b:${i}`, source: 'direct', bucket, first_name: `Guest${'ABCDEFG'[i]}`, checkin_date: '2026-11-28', checkout_date: '2026-12-02', has_booking: true, threads });
+const payload = (stays: unknown[]) => ({ ok: true, today: '2026-11-30', stays });
+const raw = (n: number) => payload(Array.from({ length: n }, (_, i) => stay(i, [th('messenger', `psid-${i}`, [
+  { ...turn('a', 'guest', 'Hi po, magkano po ang extra bed? Pay to 09171234567'), role: 'guest' }, { ...turn('b', 'guest', 'send to me@example.com PHP 1,500'), role: 'guest' }])])));
 const req = (m = 'POST') => new Request('https://x.test/staff-inbox-recent', { method: m, headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: m === 'POST' ? '{}' : undefined });
 function deps(o: { deny?: StaffAuthError; data?: unknown; fail?: boolean } = {}): Deps & { served: number } {
   const d = {
@@ -58,35 +59,85 @@ Deno.test('a failed read is 502 and never an empty inbox', async () => {
 
 Deno.test('500 characters a turn, 6 turns a row, newest kept', async () => {
   const turns = Array.from({ length: 8 }, (_, i) => turn(`t${i}`, i % 2 ? 'host' : 'guest', 'x'.repeat(900) + i, i));
-  const [row] = await buildRows([{ channel: 'messenger', psid: 'p', first_name: 'Ann', checkin_date: '2026-11-28', checkout_date: '2026-12-02', turns }], NOW);
+  const [row] = await buildRows(payload([stay(0, [th('messenger', 'p', turns)])]), NOW);
   assertEquals(row.turns.length, 6);
   assertEquals(row.turns.map((t) => t.id), ['t2', 't3', 't4', 't5', 't6', 't7']);
   assert(row.turns.every((t) => t.text.length <= 500));
 });
 
 Deno.test('Airbnb rows: guest turns only, need is ack or reply/question, key a:<reservation>', async () => {
-  const mk = (turns: unknown[]) => ({ channel: 'airbnb', reservation_id: '11111111-1111-1111-1111-111111111111', first_name: 'Mary', checkin_date: '2026-12-01', checkout_date: '2026-12-05', turns });
-  const [q] = await buildRows([mk([turn('1', 'host', 'we answered'), turn('2', 'guest', 'what time is check-in?')])], NOW);
+  const mk = (turns: unknown[]) => payload([{ ...stay(0, [th('airbnb', '11111111-1111-1111-1111-111111111111', turns)], 2), first_name: 'Mary', checkin_date: '2026-12-01', checkout_date: '2026-12-05' }]);
+  const [q] = await buildRows(mk([turn('1', 'host', 'we answered'), turn('2', 'guest', 'what time is check-in?')]), NOW);
   assertEquals(q.thread_key, 'a:11111111-1111-1111-1111-111111111111');
   assertEquals(q.turns.map((t) => t.from), ['guest']);
   assertEquals([q.need, q.reason, q.stay], ['reply', 'question', 'arriving']);
-  const [a] = await buildRows([mk([turn('1', 'guest', 'Thank you!')])], NOW);
+  const [a] = await buildRows(mk([turn('1', 'guest', 'Thank you!')]), NOW);
   assertEquals([a.need, a.reason], ['ack', 'thanks']);
-  const [w] = await buildRows([mk([turn('1', 'guest', 'wait po')])], NOW);
+  const [w] = await buildRows(mk([turn('1', 'guest', 'wait po')]), NOW);
   assertEquals(w.need, 'ack'); // never "none": no host state is known on Airbnb
 });
 
 Deno.test('last_host_at newer than the guest turn: none/host_last; open hand-off outranks it', async () => {
-  const base = { channel: 'messenger', psid: 'p', first_name: 'Ann', checkin_date: '2026-11-28', checkout_date: '2026-12-02', turns: [turn('1', 'guest', 'available po ba?', 0)] };
+  const one = (more: Record<string, unknown>) => payload([stay(0, [th('messenger', 'p', [turn('1', 'guest', 'available po ba?', 0)], more)])]);
   const answered = '2026-11-30T03:00:00Z';
-  assertEquals((await buildRows([{ ...base, last_host_at: answered }], NOW))[0].reason, 'host_last');
-  assertEquals((await buildRows([{ ...base, last_host_at: answered, open_handoffs: 1 }], NOW))[0].reason, 'open_handoff');
+  assertEquals((await buildRows(one({ last_host_at: answered }), NOW))[0].reason, 'host_last');
+  assertEquals((await buildRows(one({ last_host_at: answered, open_handoffs: 1 }), NOW))[0].reason, 'open_handoff');
 });
 
-Deno.test('bad rows are dropped, never thrown; stay is derived when missing', async () => {
-  const rows = await buildRows({ rows: [null, { channel: 'x' }, { channel: 'messenger' }, { channel: 'guide', thread_id: 'th1', first_name: 'Bo', checkin_date: '2026-11-20', checkout_date: '2026-11-25', turns: [] }] }, NOW);
+Deno.test('bad stays, threads and shapes are dropped, never thrown; the old flat shapes read as nothing', async () => {
+  const good = th('guide', 'th1', []);
+  const rows = await buildRows(payload([null, stay(0, [null, { channel: 'x', thread_ref: 'r' }, th('messenger', '', []), good], 3), stay(1, [good], 4), stay(2, 'nope', 1)]), NOW);
   assertEquals(rows.length, 1);
   assertEquals([rows[0].thread_key, rows[0].stay, rows[0].need], ['g:th1', 'left', 'none']);
+  assertEquals((await buildRows([{ channel: 'messenger', psid: 'p', turns: [turn('1', 'guest', 'hi')] }], NOW)).length, 0);
+  assertEquals((await buildRows({ rows: [{ channel: 'messenger', psid: 'p' }] }, NOW)).length, 0);
+  assertEquals((await buildRows({ ok: false, stays: [stay(0, [good])] }, NOW)).length, 0);
+  assertEquals((await buildRows(null, NOW)).length, 0);
+});
+
+Deno.test('a stay with 2 threads yields 2 rows under 1 guest, in SQL order, with the stay fields on both', async () => {
+  const rows = await buildRows(payload([stay(0, [th('guide', 'g-uuid', [turn('1', 'guest', 'hello po')]), th('messenger', 'psid-x', [turn('1', 'guest', 'hi po')])]), stay(1, [th('airbnb', 'res-1', [turn('1', 'guest', 'Hello?')])], 2)]), NOW);
+  assertEquals(rows.map((r) => r.thread_key), ['g:g-uuid', await threadKey('messenger', 'psid-x'), 'a:res-1']);
+  assertEquals(rows.map((r) => r.first_name), ['GuestA', 'GuestA', 'GuestB']);
+  assertEquals(rows.map((r) => r.stay), ['staying', 'staying', 'arriving']);
+  assertEquals(rows.map((r) => r.ref), ['g-uuid', 'psid-x', 'res-1']);
+});
+
+Deno.test('6 stays in the input: only the first 5 guests are used (the cap is guests, not rows)', async () => {
+  const stays = Array.from({ length: 6 }, (_, i) => stay(i, [th('guide', `g${i}a`, [turn('1', 'guest', 'hi')]), th('messenger', `p${i}`, [turn('1', 'guest', 'hi')])]));
+  const rows = await buildRows(payload(stays), NOW);
+  assertEquals(rows.length, 10);
+  assertEquals(new Set(rows.map((r) => r.first_name)).size, 5);
+  assert(!rows.some((r) => r.first_name === 'GuestF'));
+});
+
+Deno.test('bucket 1 / 2 / 3 map to staying / arriving / left (dates do not override the bucket)', async () => {
+  const rows = await buildRows(payload([1, 2, 3].map((b, i) => stay(i, [th('guide', `g${b}`, [turn('1', 'guest', 'hi')])], b))), NOW);
+  assertEquals(rows.map((r) => r.stay), ['staying', 'arriving', 'left']);
+});
+
+Deno.test('a thread with an unknown channel is dropped; its stay-mates stay', async () => {
+  const rows = await buildRows(payload([stay(0, [th('sms', 'x', [turn('1', 'guest', 'hi')]), th('guide', 'g1', [turn('1', 'guest', 'hi')])])]), NOW);
+  assertEquals(rows.map((r) => r.thread_key), ['g:g1']);
+});
+
+Deno.test('Messenger bot turns (from host, role assistant) read as host turns and keep the open guest turn', async () => {
+  const [row] = await buildRows(payload([stay(0, [th('messenger', 'p', [{ ...turn('m1', 'host', 'Hello, I am the assistant', 0), role: 'assistant' }, { ...turn('m2', 'guest', 'available po ba?', 1), role: 'guest' }])])]), NOW);
+  assertEquals(row.turns.map((t) => t.from), ['host', 'guest']);
+  assertEquals(row.open, ['m2']);
+});
+
+Deno.test('a sixth guest key is not in the read: the draft lookup (loadRecentRows, then find by key) finds nothing, so the draft answers 403', async () => {
+  const stays = Array.from({ length: 6 }, (_, i) => stay(i, [th('messenger', `psid-${i}`, [turn('1', 'guest', 'hi po')])]));
+  const calls: [string, Record<string, unknown>][] = [];
+  const db = { rpc: (fn: string, args: Record<string, unknown>) => { calls.push([fn, args]); return Promise.resolve({ data: payload(stays), error: null }); } };
+  const rows = await loadRecentRows(db, NOW);
+  assertEquals(calls[0][0], 's_inbox_recent_raw_v1');
+  assertEquals(rows.length, 5);
+  assertEquals(rows.find((r) => r.thread_key === 'm:nope-never-listed'), undefined);
+  const k5 = await threadKey('messenger', 'psid-5'), k4 = await threadKey('messenger', 'psid-4');
+  assertEquals(rows.find((r) => r.thread_key === k5), undefined);
+  assertEquals(rows.find((r) => r.thread_key === k4)?.first_name, 'GuestE');
 });
 
 Deno.test('maskGuestText keeps dates, hides numbers of 7+ digits, e-mails, links and money', () => {

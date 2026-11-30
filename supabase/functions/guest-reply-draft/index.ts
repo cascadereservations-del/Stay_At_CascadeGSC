@@ -59,7 +59,7 @@ function realDeps(): Deps | null {
       const { data: t } = await db.from('concierge_threads').select('psid, guest_name, booking_flow, history, last_host_at').eq('psid', psid).maybeSingle();
       if (!t?.psid) return null;
       const turns = (Array.isArray(t.history) ? t.history : []).slice(-8).map((h: { role?: string; text?: string; at?: string }, i: number) => ({ id: `h${i}`, from: h.role === 'guest' ? 'guest' : 'host', text: String(h.text ?? ''), at: String(h.at ?? '') }));
-      const row = await buildRow({ channel: 'messenger', psid: t.psid, first_name: t.guest_name, turns, last_host_at: t.last_host_at ?? null, has_booking: !!t.booking_flow?.booking_id }, new Date(), { mask: false });
+      const row = await buildRow({ channel: 'messenger', thread_ref: t.psid, turns, last_host_at: t.last_host_at ?? null, has_booking: !!t.booking_flow?.booking_id }, { first_name: t.guest_name }, new Date(), { mask: false });
       return row ? asRead(row, await guestOf(t.psid).catch(() => null)) : null;
     },
     async logDraft({ token, channel, need, label, waitSeconds }) {

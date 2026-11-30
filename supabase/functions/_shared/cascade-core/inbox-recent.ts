@@ -1,19 +1,22 @@
 // inbox-recent (Cassy inbox, 2026-11-30): Honey's limited "five recent guests" read, shared by staff-inbox-recent and guest-reply-draft so the
 // limited draft takes its turns from the SAME read (never over HTTP, never by name or id the caller picks). Contract: PLAN.md "Revision 2".
 //
-// The data comes from the service-role RPC s_inbox_recent_raw_v1(p_property_id) (lane L1). The shape this module reads (L1 owns it; anything
-// else is dropped, never guessed): a jsonb array, or { rows: [...] }, of
-//   { channel: 'messenger'|'guide'|'airbnb', psid? (messenger), thread_id? (guide), reservation_id? (airbnb), first_name? | guest_name?,
-//     stay?: 'staying'|'arriving'|'left', checkin_date, checkout_date, last_at?, last_host_at?, open_handoffs?, has_booking?,
-//     turns: [{ id?, from: 'guest'|'host'|'bot', text, at }] }   // <= 8 turns, oldest first
-// Everything leaving here is masked (e-mails, links, numbers of 7+ digits, money), cut to 500 chars a turn and 6 turns a row; the thread_key is
-// opaque ('m:' + sha256(psid) truncated, 'g:' + thread id, 'a:' + reservation id). At most 5 rows. Airbnb rows carry guest turns only.
+// The data comes from the service-role RPC s_inbox_recent_raw_v1(p_property_id) (lane L1: supabase/migrations/20261220000000_cassy_inbox.sql). The shape this
+// module reads (anything else is dropped, never guessed):
+//   { ok: true, today: 'YYYY-MM-DD', stays: [ {                 // already ordered and capped at 5 GUESTS by SQL
+//       stay_key, source, bucket: 1 (in-house) | 2 (arriving) | 3 (left), first_name, checkin_date, checkout_date, has_booking: true,
+//       threads: [ { channel: 'messenger'|'guide'|'airbnb', thread_ref (messenger psid | guide thread uuid | airbnb reservation uuid),
+//                    last_host_at, last_guest_at, open_handoffs, has_booking,
+//                    turns: [ { id, role, from: 'guest'|'host', text, at } ] } ] } ] }   // <= 8 turns, oldest first; Messenger bot turns arrive as from 'host'
+// Each stay's threads are flattened to one row per thread (a guest has up to 3), stay = bucket 1 'staying' / 2 'arriving' / 3 'left'. Everything leaving here
+// is masked (e-mails, links, numbers of 7+ digits, money), cut to 500 chars a turn and 6 turns a row; the thread_key is opaque ('m:' + sha256(psid)
+// truncated, 'g:' + thread id, 'a:' + reservation id). At most 5 guests (stays), first five in SQL order. Airbnb rows carry guest turns only.
 import { maskMoney } from '../ops-money.ts';
 import { redactForLog } from '../redaction.ts';
 import { replyNeed, type InTurn, type Need, type NeedReason } from './reply-need.ts';
 
 export const INBOX_PROPERTY_ID = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
-export const MAX_ROWS = 5;
+export const MAX_STAYS = 5;
 export const MAX_TURNS = 6;
 export const MAX_TURN_CHARS = 500;
 
@@ -60,44 +63,48 @@ const firstNameOf = (v: unknown): string => {
 };
 const dayOf = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
 const manilaToday = (now: Date) => new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
-function stayOf(raw: unknown, ci: string | null, co: string | null, now: Date): RecentRow['stay'] {
-  if (raw === 'staying' || raw === 'arriving' || raw === 'left') return raw;
-  const t = manilaToday(now);
+const BUCKET_STAY = { 1: 'staying', 2: 'arriving', 3: 'left' } as const;
+function stayOf(bucket: unknown, ci: string | null, co: string | null, now: Date): RecentRow['stay'] {
+  if (bucket === 1 || bucket === 2 || bucket === 3) return BUCKET_STAY[bucket];
+  const t = manilaToday(now); // no bucket (only the single-thread full-access draft path): derived from the dates
   return ci && ci > t ? 'arriving' : co && co <= t ? 'left' : 'staying';
 }
 
 // deno-lint-ignore no-explicit-any
 type Raw = any;
 
-/** One raw row -> the masked, bounded row (null when it has no usable id or channel). `need` is computed from the UNMASKED turns, then the text is masked. */
-export async function buildRow(r: Raw, now: Date, o: { mask?: boolean } = {}): Promise<RecentRow | null> {
+/** One thread of one stay -> the masked, bounded row (null when it has no usable ref or channel). `need` is computed from the UNMASKED turns, then the text is masked. */
+export async function buildRow(th: Raw, stay: Raw, now: Date, o: { mask?: boolean } = {}): Promise<RecentRow | null> {
   const mask = o.mask !== false; // false only for the full-access draft (owner/admin), which may see the thread as it is
-  const channel = r?.channel;
+  const channel = th?.channel;
   if (channel !== 'messenger' && channel !== 'guide' && channel !== 'airbnb') return null;
-  const id = String(channel === 'messenger' ? r.psid ?? '' : channel === 'guide' ? r.thread_id ?? '' : r.reservation_id ?? '').trim();
+  const id = typeof th.thread_ref === 'string' ? th.thread_ref.trim() : '';
   if (!id) return null;
-  const src: Raw[] = Array.isArray(r.turns) ? r.turns.slice(-8) : [];
+  const src: Raw[] = Array.isArray(th.turns) ? th.turns.slice(-8) : [];
   let turns: InTurn[] = src.map((t, i) => ({ id: String(t?.id ?? `t${i}`), from: t?.from === 'guest' ? 'guest' as const : 'host' as const, text: String(t?.text ?? ''), at: String(t?.at ?? '') }));
   if (channel === 'airbnb') turns = turns.filter((t) => t.from === 'guest'); // Airbnb e-mails carry guest turns only: no host state is known
-  let n = replyNeed(turns, { lastHostAt: channel === 'airbnb' ? null : r.last_host_at ?? null, openHandoffs: channel === 'airbnb' ? 0 : Number(r.open_handoffs) || 0, hasBooking: r.has_booking === true });
+  let n = replyNeed(turns, { lastHostAt: channel === 'airbnb' ? null : th.last_host_at ?? null, openHandoffs: channel === 'airbnb' ? 0 : Number(th.open_handoffs) || 0, hasBooking: th.has_booking === true });
   if (channel === 'airbnb') n = n.need === 'ack' || n.need === 'none' ? { need: 'ack', reason: n.reason === 'sticker' ? 'sticker' : 'thanks', open: [] } : { need: 'reply', reason: 'question', open: n.open }; // the app words it "Guest wrote"
   const out: RecentTurn[] = turns.filter((t) => t.text.trim()).slice(-MAX_TURNS).map((t) => ({ id: t.id, from: t.from, text: (mask ? maskGuestText(t.text) : t.text).slice(0, MAX_TURN_CHARS), at: t.at }));
-  const ci = dayOf(r.checkin_date), co = dayOf(r.checkout_date);
+  const ci = dayOf(stay?.checkin_date), co = dayOf(stay?.checkout_date);
   return {
-    thread_key: await threadKey(channel, id), channel, first_name: firstNameOf(r.first_name ?? r.guest_name), stay: stayOf(r.stay, ci, co, now),
-    checkin_date: ci, checkout_date: co, need: n.need, reason: n.reason, last_at: typeof r.last_at === 'string' ? r.last_at : (out.at(-1)?.at ?? null), turns: out, open: n.open.filter((x) => out.some((t) => t.id === x)), ref: id,
+    thread_key: await threadKey(channel, id), channel, first_name: firstNameOf(stay?.first_name), stay: stayOf(stay?.bucket, ci, co, now),
+    checkin_date: ci, checkout_date: co, need: n.need, reason: n.reason, last_at: out.at(-1)?.at ?? null, turns: out, open: n.open.filter((x) => out.some((t) => t.id === x)), ref: id,
   };
 }
 
-/** The rows of a raw RPC payload: an array or { rows }. At most 5; a bad row is dropped. */
+/** The rows of a raw RPC payload { ok:true, stays:[{ bucket, threads }] }: the first 5 stays (guests) in SQL order, one row per usable thread. A bad stay or thread is dropped. */
 export async function buildRows(raw: unknown, now: Date): Promise<RecentRow[]> {
   // deno-lint-ignore no-explicit-any
-  const list = Array.isArray(raw) ? raw : Array.isArray((raw as any)?.rows) ? (raw as any).rows : [];
+  const r = raw as any;
+  const stays: Raw[] = r && typeof r === 'object' && r.ok === true && Array.isArray(r.stays) ? r.stays.slice(0, MAX_STAYS) : [];
   const rows: RecentRow[] = [];
-  for (const r of list) {
-    if (rows.length >= MAX_ROWS) break;
-    const row = await buildRow(r, now).catch(() => null);
-    if (row) rows.push(row);
+  for (const stay of stays) {
+    if (!stay || typeof stay !== 'object' || (stay.bucket !== 1 && stay.bucket !== 2 && stay.bucket !== 3) || !Array.isArray(stay.threads)) continue;
+    for (const th of stay.threads) {
+      const row = await buildRow(th, stay, now).catch(() => null);
+      if (row) rows.push(row);
+    }
   }
   return rows;
 }
