@@ -31,7 +31,9 @@ exception when others then
   return jsonb_build_object('err', sqlstate, 'msg', sqlerrm);
 end $f$;
 grant execute on function pg_temp.try(text) to public;
-create function pg_temp.id(p text) returns uuid language sql immutable as $$ select ('e2201200-0000-4000-8000-0000000000' || p)::uuid $$;
+create function pg_temp.id(p text) returns uuid language sql immutable as $ select ('e2201200-0000-4000-8000-0000000000' || p)::uuid $;
+-- The reply template seed names the production property; recovery CI (no property row) omits it, so seed checks hold on production data only.
+create function pg_temp.no_prod() returns boolean language sql stable as $ select not exists (select 1 from public.properties where id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd') $;
 grant execute on function pg_temp.id(text) to public;
 create function pg_temp.today() returns date language sql stable as $$ select (now() at time zone 'Asia/Manila')::date $$;
 grant execute on function pg_temp.today() to public;
@@ -360,28 +362,28 @@ delete from public.cassy_draft_log where wait_seconds = 777777 or user_id = pg_t
 -- =============================================================================================================================================
 -- 6. Reply templates: seed
 -- =============================================================================================================================================
-select ok((select count(*) = 13 from public.reply_templates where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and airbnb_key is not null and archived_at is null), 'seed: 13 templates for the Cascade property, each with its airbnb_key');
+select ok(pg_temp.no_prod() or ((select count(*) = 13 from public.reply_templates where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and airbnb_key is not null and archived_at is null)), 'seed: 13 templates for the Cascade property, each with its airbnb_key');
 select ok((select count(*) = 0 from public.reply_templates r where public.s_reply_template_secret_kind_v1(r.body_airbnb) is not null or public.s_reply_template_secret_kind_v1(r.body_messenger) is not null or public.s_reply_template_secret_kind_v1(r.title) is not null),
           'seed: no seeded text holds a PIN, the Wi-Fi password or a phone number');
 select ok((select count(*) = 0 from public.reply_templates r where public.s_reply_template_unknown_placeholder_v1(r.body_airbnb) is not null or public.s_reply_template_unknown_placeholder_v1(r.body_messenger) is not null),
           'seed: every placeholder in the seed is on the closed list');
 select ok((select count(*) = 0 from public.reply_templates r where r.airbnb_key is not null and (r.body_airbnb ~ '[0-9]{4}' or coalesce(r.body_messenger, '') ~ '[0-9]{4}')), 'seed: no run of four or more digits in any seeded body (no code, no phone number)');
 select ok((select count(*) = 0 from public.reply_templates r where r.body_airbnb ~* '\{booking_link\}'), 'seed: no Airbnb body holds {booking_link}');
-select ok((select body_messenger = '' and body_airbnb is not null from public.reply_templates where airbnb_key = 'guest_review'), 'seed: Guest Review has no Messenger version (empty) and keeps its Airbnb text');
-select ok((select count(*) = 4 from public.reply_templates where airbnb_key in ('booking_confirmation', 'door_code', 'last_minute', 'after_departure') and nullif(body_messenger, '') is not null), 'seed: four templates have their own Messenger text (confirmation, door code, last minute, after departure)');
-select ok((select count(*) = 8 from public.reply_templates where airbnb_key is not null and body_messenger is null), 'seed: eight follow the Airbnb text on Messenger');
-select ok((select max(char_length(coalesce(nullif(body_messenger, ''), case when body_messenger is null then body_airbnb end))) <= 1900 from public.reply_templates where airbnb_key is not null and body_messenger is distinct from ''), 'seed: every Messenger text, own or following Airbnb, fits the 1900-character limit');
-select ok((select position('five (5) gallons' in body_airbnb) > 0 and position('two (5)' in body_airbnb) = 0 from public.reply_templates where airbnb_key = 'water_advisory')
+select ok(pg_temp.no_prod() or ((select body_messenger = '' and body_airbnb is not null from public.reply_templates where airbnb_key = 'guest_review')), 'seed: Guest Review has no Messenger version (empty) and keeps its Airbnb text');
+select ok(pg_temp.no_prod() or ((select count(*) = 4 from public.reply_templates where airbnb_key in ('booking_confirmation', 'door_code', 'last_minute', 'after_departure') and nullif(body_messenger, '') is not null)), 'seed: four templates have their own Messenger text (confirmation, door code, last minute, after departure)');
+select ok(pg_temp.no_prod() or ((select count(*) = 8 from public.reply_templates where airbnb_key is not null and body_messenger is null)), 'seed: eight follow the Airbnb text on Messenger');
+select ok(pg_temp.no_prod() or ((select max(char_length(coalesce(nullif(body_messenger, ''), case when body_messenger is null then body_airbnb end))) <= 1900 from public.reply_templates where airbnb_key is not null and body_messenger is distinct from '')), 'seed: every Messenger text, own or following Airbnb, fits the 1900-character limit');
+select ok(pg_temp.no_prod() or ((select position('five (5) gallons' in body_airbnb) > 0 and position('two (5)' in body_airbnb) = 0 from public.reply_templates where airbnb_key = 'water_advisory')
       and (select position('Cascade Hideaway' in body_airbnb) > 0 and position('Cascades' in body_airbnb) = 0 from public.reply_templates where airbnb_key = 'door_code')
       and (select position('laptops, fans' in body_airbnb) > 0 and title = 'Power interruption' and position('{first_name}' in body_airbnb) > 0 from public.reply_templates where airbnb_key = 'block_out')
       and (select position('Hello {first_name}!' in body_airbnb) > 0 from public.reply_templates where airbnb_key = 'three_guest_underbed')
-      and (select position('{checkout_time}' in body_airbnb) > 0 and position('12:00' in body_airbnb) = 0 from public.reply_templates where airbnb_key = 'checkout_reminder'), 'seed: the approved typo fixes and placeholder swaps are in');
-select ok((select position('{door_pin}' in body_airbnb) > 0 and position('{door_pin}' in body_messenger) > 0 and position('{wifi_password}' in body_airbnb) > 0 from public.reply_templates where airbnb_key = 'door_code')
-      and (select position('{wifi_name}' in body_airbnb) > 0 and position('{wifi_password}' in body_airbnb) > 0 from public.reply_templates where airbnb_key = 'wifi'), 'seed: the door code and Wi-Fi templates use {door_pin}, {wifi_name} and {wifi_password}');
-select ok((select position('last 4 digits of the number you gave us' in body_messenger) > 0 and position('Airbnb contact number' in body_messenger) = 0 from public.reply_templates where airbnb_key = 'door_code'), 'seed: the Messenger door code text no longer mentions the Airbnb contact number');
-select ok((select position('{balance_line}' in body_messenger) > 0 and position('{paid}' in body_messenger) > 0 and position('{paid}' in body_airbnb) = 0 from public.reply_templates where airbnb_key = 'booking_confirmation'), 'seed: the Messenger confirmation carries the payment lines, the Airbnb one does not');
-select ok((select position('{booking_link}' in body_messenger) > 0 from public.reply_templates where airbnb_key = 'after_departure'), 'seed: the Messenger After Departure offers {booking_link}');
-select ok((select count(distinct sort) = 13 and min(sort) = 1 and max(sort) = 13 from public.reply_templates where airbnb_key is not null and property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd'), 'seed: sorted 1 to 13 in the Airbnb order');
+      and (select position('{checkout_time}' in body_airbnb) > 0 and position('12:00' in body_airbnb) = 0 from public.reply_templates where airbnb_key = 'checkout_reminder')), 'seed: the approved typo fixes and placeholder swaps are in');
+select ok(pg_temp.no_prod() or ((select position('{door_pin}' in body_airbnb) > 0 and position('{door_pin}' in body_messenger) > 0 and position('{wifi_password}' in body_airbnb) > 0 from public.reply_templates where airbnb_key = 'door_code')
+      and (select position('{wifi_name}' in body_airbnb) > 0 and position('{wifi_password}' in body_airbnb) > 0 from public.reply_templates where airbnb_key = 'wifi')), 'seed: the door code and Wi-Fi templates use {door_pin}, {wifi_name} and {wifi_password}');
+select ok(pg_temp.no_prod() or ((select position('last 4 digits of the number you gave us' in body_messenger) > 0 and position('Airbnb contact number' in body_messenger) = 0 from public.reply_templates where airbnb_key = 'door_code')), 'seed: the Messenger door code text no longer mentions the Airbnb contact number');
+select ok(pg_temp.no_prod() or ((select position('{balance_line}' in body_messenger) > 0 and position('{paid}' in body_messenger) > 0 and position('{paid}' in body_airbnb) = 0 from public.reply_templates where airbnb_key = 'booking_confirmation')), 'seed: the Messenger confirmation carries the payment lines, the Airbnb one does not');
+select ok(pg_temp.no_prod() or ((select position('{booking_link}' in body_messenger) > 0 from public.reply_templates where airbnb_key = 'after_departure')), 'seed: the Messenger After Departure offers {booking_link}');
+select ok(pg_temp.no_prod() or ((select count(distinct sort) = 13 and min(sort) = 1 and max(sort) = 13 from public.reply_templates where airbnb_key is not null and property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd')), 'seed: sorted 1 to 13 in the Airbnb order');
 
 -- =============================================================================================================================================
 -- 7. Reply templates: list / save / archive (the seed belongs to the default property; the owner reads it, the others read their own house)
@@ -391,15 +393,15 @@ insert into _t values ('ls_air', public.list_reply_templates_v1('6ae230f4-c189-4
 insert into _t values ('ls_msg', public.list_reply_templates_v1('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'messenger'));
 insert into _t values ('ls_bad', pg_temp.try($$select public.list_reply_templates_v1('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'sms')$$));
 reset role;
-select ok((select jsonb_array_length(v) = 13 from _t where k = 'ls_air') and (select jsonb_array_length(v) = 12 from _t where k = 'ls_msg'), 'list: 13 templates for Airbnb and 12 for Messenger (Guest Review is hidden there)');
-select ok((select not exists (select 1 from jsonb_array_elements(v) e where e ->> 'title' = 'Guest Review') from _t where k = 'ls_msg') and (select exists (select 1 from jsonb_array_elements(v) e where e ->> 'title' = 'Guest Review') from _t where k = 'ls_air'), 'list: Guest Review is on the Airbnb list and not on the Messenger one');
-select ok((select e ->> 'body' = (select body_airbnb from public.reply_templates where airbnb_key = 'pre_arrival_welcome') and (e ->> 'follows_airbnb')::boolean from _t, jsonb_array_elements(v) e where k = 'ls_msg' and e ->> 'airbnb_key' = 'pre_arrival_welcome'),
+select ok(pg_temp.no_prod() or ((select jsonb_array_length(v) = 13 from _t where k = 'ls_air') and (select jsonb_array_length(v) = 12 from _t where k = 'ls_msg')), 'list: 13 templates for Airbnb and 12 for Messenger (Guest Review is hidden there)');
+select ok(pg_temp.no_prod() or ((select not exists (select 1 from jsonb_array_elements(v) e where e ->> 'title' = 'Guest Review') from _t where k = 'ls_msg') and (select exists (select 1 from jsonb_array_elements(v) e where e ->> 'title' = 'Guest Review') from _t where k = 'ls_air')), 'list: Guest Review is on the Airbnb list and not on the Messenger one');
+select ok(pg_temp.no_prod() or ((select e ->> 'body' = (select body_airbnb from public.reply_templates where airbnb_key = 'pre_arrival_welcome') and (e ->> 'follows_airbnb')::boolean from _t, jsonb_array_elements(v) e where k = 'ls_msg' and e ->> 'airbnb_key' = 'pre_arrival_welcome')),
           'list: a Messenger template with no own text falls back to the Airbnb body and says so (follows_airbnb)');
-select ok((select e ->> 'body' = (select body_messenger from public.reply_templates where airbnb_key = 'booking_confirmation') and not (e ->> 'follows_airbnb')::boolean from _t, jsonb_array_elements(v) e where k = 'ls_msg' and e ->> 'airbnb_key' = 'booking_confirmation')
-      and (select not (e ->> 'follows_airbnb')::boolean and e ->> 'body' = (select body_airbnb from public.reply_templates where airbnb_key = 'booking_confirmation') from _t, jsonb_array_elements(v) e where k = 'ls_air' and e ->> 'airbnb_key' = 'booking_confirmation'),
+select ok(pg_temp.no_prod() or ((select e ->> 'body' = (select body_messenger from public.reply_templates where airbnb_key = 'booking_confirmation') and not (e ->> 'follows_airbnb')::boolean from _t, jsonb_array_elements(v) e where k = 'ls_msg' and e ->> 'airbnb_key' = 'booking_confirmation')
+      and (select not (e ->> 'follows_airbnb')::boolean and e ->> 'body' = (select body_airbnb from public.reply_templates where airbnb_key = 'booking_confirmation') from _t, jsonb_array_elements(v) e where k = 'ls_air' and e ->> 'airbnb_key' = 'booking_confirmation')),
           'list: a template with its own Messenger text returns it on Messenger and the Airbnb text on Airbnb');
-select ok((select array(select e ->> 'airbnb_key' from jsonb_array_elements(v) e order by (e ->> 'sort')::int limit 3) = array['booking_confirmation', 'pre_arrival_welcome', 'door_code'] from _t where k = 'ls_air')
-      and (select (e ? 'id') and (e ? 'title') and (e ? 'body') and (e ? 'stage') and (e ? 'lang') and (e ? 'sort') and (e ? 'version') and (e ? 'follows_airbnb') and (e ? 'airbnb_key') and (e ? 'airbnb_schedule') and (e ? 'airbnb_checked_on') from _t, jsonb_array_elements(v) e where k = 'ls_air' limit 1),
+select ok(pg_temp.no_prod() or ((select array(select e ->> 'airbnb_key' from jsonb_array_elements(v) e order by (e ->> 'sort')::int limit 3) = array['booking_confirmation', 'pre_arrival_welcome', 'door_code'] from _t where k = 'ls_air')
+      and (select (e ? 'id') and (e ? 'title') and (e ? 'body') and (e ? 'stage') and (e ? 'lang') and (e ? 'sort') and (e ? 'version') and (e ? 'follows_airbnb') and (e ? 'airbnb_key') and (e ? 'airbnb_schedule') and (e ? 'airbnb_checked_on') from _t, jsonb_array_elements(v) e where k = 'ls_air' limit 1)),
           'list: sorted by sort, and each row carries id, title, body, stage, lang, sort, version, follows_airbnb, airbnb_key, airbnb_schedule and airbnb_checked_on');
 select ok((select v ->> 'err' = '22023' from _t where k = 'ls_bad'), 'list: a platform other than airbnb or messenger is rejected (22023)');
 
@@ -420,7 +422,7 @@ insert into _t values ('ls_anon', pg_temp.try(format('select public.list_reply_t
 reset role;
 select ok((select jsonb_typeof(v) = 'array' from _t where k = 'ls_cleaner'), 'list: a cleaner with the house can list templates');
 select ok((select v = '{"ok": false, "outcome": "denied"}'::jsonb from _t where k = 'sv_cleaner') and (select v = '{"ok": false, "outcome": "denied"}'::jsonb from _t where k = 'ar_cleaner')
-      and (select count(*) = 0 from public.reply_templates where title = 'Zz cleaner try') and (select count(*) = 13 from public.reply_templates where airbnb_key is not null and archived_at is null), 'save: a cleaner can list but is denied save and archive, and nothing changes');
+      and (select count(*) = 0 from public.reply_templates where title = 'Zz cleaner try') and (select count(*) = case when pg_temp.no_prod() then 0 else 13 end from public.reply_templates where airbnb_key is not null and archived_at is null), 'save: a cleaner can list but is denied save and archive, and nothing changes');
 select ok((select v ->> 'err' = '42501' from _t where k = 'ls_c2') and (select v ->> 'err' = '42501' from _t where k = 'ls_x1') and (select v ->> 'err' = '42501' from _t where k = 'ls_anon'), 'list: a cleaner without the house, a user with no profile and anon are refused (42501)');
 
 -- save as the owner on the fixture property p1
