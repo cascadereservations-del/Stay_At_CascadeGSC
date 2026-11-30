@@ -208,7 +208,8 @@ async function buildOpsMessage(db: any, today: string, tomorrow: string, chains:
 // ── D-290 stay cards: the chain heads-up and the guest-details reminder ──────────────────────────────
 // Each is sent ONCE per ref. system_task_open_v1 returns the task id whether the row is new or old, so it cannot tell
 // "already sent"; the sent refs live in app_settings.daily_digest_state (the power-watch pattern). A failed send is not
-// recorded, so tomorrow's run tries again. The Done / Saved taps (stc:done, crm:done) are handled in telegram-expense.
+// recorded, so tomorrow's run tries again (not for D-451 offer cards: the offer day passes, so a failed offer send is lost;
+// the admin still sees the clean-day Staff task). The Done / Saved taps (stc:done, crm:done) are handled in telegram-expense.
 const STATE_KEY = 'daily_digest_state', KEEP = 200, CHAIN_HORIZON_DAYS = 14;
 type SentState = { stc: string[]; crm: string[]; mso: string[] };
 

@@ -96,7 +96,7 @@ export function midStayOfferCard(o: MidStayClean, today: string): Card {
   const what = `Mid-stay clean offer: ${o.first}, clean ${o.n} of ${o.of} would be tomorrow (${clean}).`;
   const stay = `Stay ${friendlyDate(o.start)} to ${friendlyDate(o.end)}.`;
   const text = withHeader('guest', 'mid-stay clean offer', groups([what, stay],
-    ['Do: send it by hand if you want to offer it (Show as text, then long-press to copy).', 'If the guest says yes, the cleaners get a reminder task on the clean day.'])) +
+    ['Do: send it by hand if you want to offer it (Show as text, then long-press to copy).', 'The cleaners get a reminder task on the clean day (only go in if the guest said yes).'])) +
     `
 
 ${TEMPLATE_MARK.trim()} ⤵
