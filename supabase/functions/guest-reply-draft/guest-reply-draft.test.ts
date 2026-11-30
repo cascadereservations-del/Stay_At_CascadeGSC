@@ -2,11 +2,11 @@ import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { appHeader, handleGuestReplyDraft, MAX_IMAGE_BYTES, type Deps } from './logic.ts';
 import type { Line, Platform, Transcript } from '../telegram-cassy/draft.ts';
 
-type Call = { guestText: string; guestName: string | null; thread: { before?: Line[]; platform?: Platform } };
+type Call = { guestText: string; guestName: string | null; thread: { before?: Line[]; platform?: Platform; guestId?: string | null } };
 type Rec = { drafts: Call[]; transcribes: Array<[number, string]>; logs: string[]; errors: string[] };
 
 const GUEST = 'Hi po, magkano ang 2 nights sa Oct 10? SECRET-GUEST-WORDS';
-const OUT = ['header card', 'main reply', 'short reply'];
+const OUT = { header: 'header card', options: [{ label: 'Warm', text: 'main reply' }, { label: 'Short', text: 'short reply' }] };
 
 function fake(over: Partial<Deps> = {}): { deps: Deps; rec: Rec } {
   const rec: Rec = { drafts: [], transcribes: [], logs: [], errors: [] };
@@ -158,7 +158,7 @@ Deno.test('header: Telegram-only lines and phrases are removed, the rest stays',
   const tg = ['Guest reply - Airbnb', '1 is a drafted reply.', 'Source unclear, so this is the Airbnb-safe draft. For a Messenger chat: "cassy reply messenger: ..." or a screenshot.', 'Nothing was sent. Long-press an option to copy it. Site: https://example.test'].join('\n');
   assertEquals(appHeader(tg), ['Guest reply - Airbnb', '1 is a drafted reply.', 'Nothing was sent. Site: https://example.test'].join('\n'));
   assertEquals(appHeader('Nothing was sent. Long-press an option to copy it.'), 'Nothing was sent.');
-  const { deps } = fake({ draft: () => Promise.resolve([tg, 'main reply']) });
+  const { deps } = fake({ draft: () => Promise.resolve({ header: tg, options: [{ label: 'Warm', text: 'main reply' }] }) });
   const j = await (await handleGuestReplyDraft(post({ text: GUEST }), deps)).json();
   assert(!/long-press|cassy reply/i.test(j.header));
   assertEquals(j.replies, ['main reply']);
@@ -174,7 +174,7 @@ Deno.test('text: 200 with the contract shape, replies are everything after the h
 });
 
 Deno.test('text: unlabelled text drafts the Airbnb-safe register; an "airbnb:" marker is stripped from guest_text; one reply is fine', async () => {
-  const { deps, rec } = fake({ draft: () => Promise.resolve(['header', 'only reply']) });
+  const { deps, rec } = fake({ draft: () => Promise.resolve({ header: 'header', options: [{ label: 'Warm', text: 'only reply' }] }) });
   const res = await handleGuestReplyDraft(post({ text: 'airbnb: Is there parking?' }), deps);
   const j = await res.json();
   assertEquals(res.status, 200);
@@ -222,9 +222,9 @@ Deno.test('422 no_guest_message: a screenshot with no guest line, or only host l
 Deno.test('502 draft_failed: drafting throws, drafting returns nothing, or only a header, or the reader throws', async () => {
   const cases: Array<Partial<Deps>> = [
     { draft: () => Promise.reject(new TypeError(`model said: ${GUEST}`)) },
-    { draft: () => Promise.resolve([]) },
-    { draft: () => Promise.resolve(['header only']) },
-    { draft: () => Promise.resolve(['header', '   ']) },
+    { draft: () => Promise.resolve({ header: 'header', options: [] }) },
+    { draft: () => Promise.resolve({ header: 'header', options: [{ label: 'Warm', text: '   ' }] }) },
+    { draft: () => Promise.resolve({} as never) },
   ];
   for (const over of cases) {
     const { deps, rec } = fake(over);
@@ -255,4 +255,102 @@ Deno.test('logs: a failed draft logs the error class only, never its message', a
   assertEquals(JSON.parse(rec.errors[0]).error, 'TypeError');
   const all = [...rec.logs, ...rec.errors].join('\n');
   for (const secret of ['SECRET-GUEST-WORDS', 'Ana', 'Reyes']) assert(!all.includes(secret), secret);
+});
+
+// ---- Cassy inbox (2026-11-30): thread_key, answer_ids, need ------------------------------------------------------------------------------------
+import type { ThreadRead } from './logic.ts';
+const T = (id: string, from: 'guest' | 'host', text: string) => ({ id, from, text, at: '2026-11-30T01:00:00Z' });
+const read = (over: Partial<ThreadRead> = {}): ThreadRead => ({ channel: 'messenger', first_name: 'Ana', turns: [T('a', 'guest', 'available po ba Dec 3?'), T('b', 'guest', 'for 2 pax')], open: ['a', 'b'], need: 'reply', reason: 'question', guest_id: 'G-1', last_at: '2026-11-30T01:00:00Z', ...over });
+function threadFake(r: ThreadRead | null, over: Partial<Deps> = {}) {
+  const reads: unknown[] = [], logged: unknown[] = [];
+  const f = fake({ readThread: (a) => { reads.push(a); return Promise.resolve(r); }, logDraft: (a) => { logged.push(a); return Promise.resolve(); }, ...over });
+  return { ...f, reads, logged };
+}
+
+Deno.test('thread_key: needs no text or image; the turns come from the read, only the open ones are answered, the rest is the history', async () => {
+  const { deps, rec, reads, logged } = threadFake(read({ turns: [T('x', 'guest', 'hello'), T('h', 'host', 'Hi Ana'), T('a', 'guest', 'available po ba Dec 3?'), T('b', 'guest', 'for 2 pax')], open: ['a', 'b'] }), {});
+  const res = await handleGuestReplyDraft(post({ thread_key: 'm:abc', text: 'IGNORED-BODY-TEXT' }), { ...deps, authenticate: () => Promise.resolve({ ok: true as const, access: 'limited' as const }) });
+  const j = await res.json();
+  assertEquals(res.status, 200);
+  assertEquals(rec.drafts[0].guestText, 'available po ba Dec 3?\nfor 2 pax');
+  assertEquals(rec.drafts[0].thread.before, [{ from: 'guest', text: 'hello' }, { from: 'host', text: 'Hi Ana' }]);
+  assertEquals(rec.drafts[0].thread.platform, 'messenger');
+  assert(!JSON.stringify(rec.drafts).includes('IGNORED-BODY-TEXT'));
+  assert(!('guestId' in rec.drafts[0].thread), 'a limited caller never gets booking context');
+  assertEquals([j.need, j.answers, j.already_answered, j.thread_key], ['reply', ['a', 'b'], false, 'm:abc']);
+  assertEquals((reads[0] as { access: string; key: string }).key, 'm:abc');
+  assertEquals(logged.length, 1);
+  const l = logged[0] as { channel: string; need: string; label: string; waitSeconds: number | null };
+  assertEquals([l.channel, l.need, l.label], ['messenger', 'reply', 'Warm']);
+  assert(l.waitSeconds !== null && l.waitSeconds >= 0);
+});
+
+Deno.test('thread_key: an unknown key, no read function or a refused read is 403 thread_not_allowed and nothing is drafted', async () => {
+  const a = threadFake(null);
+  const r1 = await handleGuestReplyDraft(post({ thread_key: 'm:nope' }), a.deps);
+  assertEquals([r1.status, (await r1.json()).error], [403, 'thread_not_allowed']);
+  assertEquals(a.rec.drafts.length, 0);
+  const b = fake(); // no readThread at all: fail closed
+  const r2 = await handleGuestReplyDraft(post({ thread_key: 'm:abc' }), b.deps);
+  assertEquals(r2.status, 403);
+  assertEquals(b.rec.drafts.length, 0);
+});
+
+Deno.test('psid is full access only: a limited caller gets 403 without any read', async () => {
+  const f = threadFake(read());
+  const lim = { ...f.deps, authenticate: () => Promise.resolve({ ok: true as const, access: 'limited' as const }) };
+  const r = await handleGuestReplyDraft(post({ psid: 'PSID-1' }), lim);
+  assertEquals(r.status, 403);
+  assertEquals(f.reads.length, 0);
+  const ok = await handleGuestReplyDraft(post({ psid: 'PSID-1' }), f.deps);
+  assertEquals(ok.status, 200);
+  assertEquals((f.reads[0] as { psid: string }).psid, 'PSID-1');
+  assertEquals(f.rec.drafts[0].thread.guestId, 'G-1'); // full access: the booking's guest, from the thread
+});
+
+Deno.test('need none / ack: no model call, empty options; already_answered only for none; answer_ids drafts anyway', async () => {
+  for (const [need, reason, answered] of [['none', 'host_last', true], ['ack', 'thanks', false]] as const) {
+    const f = threadFake(read({ need, reason, open: [], turns: [T('a', 'guest', 'thank you po')] }));
+    const j = await (await handleGuestReplyDraft(post({ thread_key: 'm:abc' }), f.deps)).json();
+    assertEquals([j.ok, j.need, j.already_answered, j.options, j.replies, j.answers], [true, need, answered, [], [], []]);
+    assertEquals(f.rec.drafts.length, 0);
+    assertEquals(f.logged.length, 0);
+    const forced = await (await handleGuestReplyDraft(post({ thread_key: 'm:abc', answer_ids: ['a'] }), f.deps)).json();
+    assertEquals([forced.options.length > 0, forced.answers, forced.already_answered], [true, ['a'], false]);
+    assertEquals(f.rec.drafts[0].guestText, 'thank you po');
+  }
+});
+
+Deno.test('answer_ids that are not guest turns of the thread, or too many, are refused', async () => {
+  const f = threadFake(read());
+  assertEquals((await handleGuestReplyDraft(post({ thread_key: 'm:abc', answer_ids: ['zzz'] }), f.deps)).status, 400);
+  assertEquals((await handleGuestReplyDraft(post({ thread_key: 'm:abc', answer_ids: 'a' }), f.deps)).status, 400);
+  assertEquals((await handleGuestReplyDraft(post({ thread_key: 'm:abc', answer_ids: Array(9).fill('a') }), f.deps)).status, 400);
+  assertEquals((await handleGuestReplyDraft(post({ thread_key: 7 }), f.deps)).status, 400);
+  assertEquals(f.rec.drafts.length, 0);
+});
+
+Deno.test('a failing cost log never breaks the draft; the log line holds no guest text', async () => {
+  const f = threadFake(read(), { logDraft: () => Promise.reject(new Error('rpc down SECRET-GUEST-WORDS')) });
+  const r = await handleGuestReplyDraft(post({ thread_key: 'm:abc' }), f.deps);
+  assertEquals(r.status, 200);
+  assert(![...f.rec.logs, ...f.rec.errors].join('\n').includes('SECRET'));
+});
+
+Deno.test('the pasted-text and screenshot paths keep their response shape and still log the cost', async () => {
+  const f = threadFake(null);
+  const j = await (await handleGuestReplyDraft(post({ text: GUEST }), f.deps)).json();
+  assertEquals(Object.keys(j).sort(), ['guest_name', 'guest_text', 'header', 'ok', 'options', 'platform', 'replies']);
+  assertEquals((f.logged[0] as { need: string }).need, 'reply');
+  await handleGuestReplyDraft(post(img()), f.deps);
+  assertEquals(f.logged.length, 2);
+});
+
+Deno.test('fix2: a channel "other" skips the cost log (no 22023 from the RPC); a known channel still logs', async () => {
+  const f = threadFake(read({ channel: 'other' as unknown as 'messenger' }));
+  assertEquals((await handleGuestReplyDraft(post({ thread_key: 'm:abc' }), f.deps)).status, 200);
+  assertEquals(f.logged.length, 0);
+  const g = threadFake(read());
+  await handleGuestReplyDraft(post({ thread_key: 'm:abc' }), g.deps);
+  assertEquals(g.logged.length, 1);
 });

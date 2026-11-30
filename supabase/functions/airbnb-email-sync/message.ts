@@ -1,16 +1,20 @@
 // Session 72, SPEC-42 section 2 (D-290 item 5): Airbnb guest-message e-mails -> a phone number and companion names for the /guest review card.
-// Pure parts only (no I/O, unit-tested in message.test.ts); index.ts owns the calls. The guest's text is read in memory and NEVER stored or logged:
-// the event log keeps counts and a match flag. Nothing here replies to a guest.
+// Pure parts only (no I/O, unit-tested in message.test.ts); index.ts owns the calls. The event log keeps counts and a match flag, never the text.
+// Cassy inbox (2026-11-30): once a message is matched to one confirmed stay, a MASKED copy is stored for the staff inbox (maskedBody ->
+// airbnb_guest_message_store_v1; lines that carry a name list or a phone number are replaced, e-mails, links, numbers of 7+ digits and money are hidden;
+// deleted after 180 days). The raw text is never stored or logged. Nothing here replies to a guest.
 // ponytail: deterministic parser only. SPEC-42 allows one routine-tier model call when the lines do not parse; add it after a real e-mail shows a miss
 // (it would send the guest's text to a provider, so it needs Lloyd's yes first).
 import { withHeader } from '../_shared/cascade-core/format.ts';
 import { recordTopics, topicsFromText } from '../_shared/cascade-core/topics.ts'; // SPEC-47: topic KEYS only
+import { maskGuestText } from '../_shared/cascade-core/inbox-recent.ts'; // Cassy inbox: the one masker for guest text that is stored or shown to a limited reader
 import { maskMoney } from '../_shared/ops-money.ts'; // D-306: nothing in the OPS card is money; the masker is the backstop
 import { stayingSuggestion } from './staying-suggestion.ts'; // S119: a SUGGESTION of who stays; a person confirms it, Cassy never writes names
 import { type Candidate, cleanName, confirmBody, normalizePhone, type Plan, planFor } from '../telegram-expense/guest.ts';
+import { findNames, findPhone, fold, scrubLines } from '../_shared/cascade-core/guest-scrub.ts'; // moved there (Cassy inbox): one rule for the Airbnb store and the staff inbox
+export { findNames, findPhone, fold };
 
 export const MAX_TEXT = 2000;
-const MAX_NAMES = 6;
 
 /** The guest's own words: quoted history, "On ... wrote:" tails and signatures cut off, capped at MAX_TEXT. */
 export function stripQuoted(raw: unknown): string {
@@ -23,60 +27,6 @@ export function stripQuoted(raw: unknown): string {
   return out.join('\n').trim().slice(0, MAX_TEXT);
 }
 
-const PHONE = /(?<![\d+])(?:\+?63|0)[\s-]?9\d{2}[\s-]?\d{3}[\s-]?\d{4}(?!\d)/g;
-const PHONE_CUE = /\b(?:contact|cp|cell|mobile|phone|number|no\.?|viber|whatsapp|whats\s?app|call|text|reach)\b[^\n\d+]{0,25}$/i;
-const PAY_CUE = /\b(?:gcash|maya|account|acct)\b/i; // a payment account number is not the guest's contact, unless a contact cue sits beside it
-const HOST_PHONES = new Set(['09560115744']); // the property's payment number (the one ops-money.ts hides): a guest quoting it is not giving theirs
-
-/** The guest's Philippine mobile as 09XXXXXXXXX. Two different numbers: only one with a "my number" style cue before it counts, else none. */
-export function findPhone(text: string): string | null {
-  const found: Array<{ n: string; cued: boolean }> = [];
-  for (const m of text.matchAll(PHONE)) {
-    const n = normalizePhone(m[0]);
-    if (!n || HOST_PHONES.has(n)) continue;
-    const before = text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0), cued = PHONE_CUE.test(before);
-    if (PAY_CUE.test(before) && !cued) continue;
-    found.push({ n, cued });
-  }
-  const distinct = [...new Set(found.map((f) => f.n))];
-  if (distinct.length <= 1) return distinct[0] ?? null;
-  const cued = [...new Set(found.filter((f) => f.cued).map((f) => f.n))];
-  return cued.length === 1 ? cued[0] : null;
-}
-
-// A name list needs a cue: "companions: ...", "kasama ko si ...", "guests are ...", or two or more numbered / bulleted lines that each look like a name.
-const CUE = /\b(?:companions?|kasama(?:ng|n)?(?:\s+(?:ko|namin))?|kasamahan|names?(?:\s+of\s+(?:my\s+|the\s+)?(?:guests?|companions?|kasama))?|(?:other\s+)?guests?\s+(?:are|will\s+be|po\s+ay)|with\s+me(?:\s+(?:are|is))?|bisita)\b[\s:,-]*(?:(?:are|is|ay|si|sina|na\s+sina|ni)\b[\s:,-]*)?(.*)$/i;
-const SPLIT = /\s*(?:,|;|&|\/|\+|\band\b|\bat\b|\bsi\b|\bsina\b|\bni\b)\s*/i;
-const BULLET = /^\s*(?:\d{1,2}[.)]|[-•*])\s*(.+)$/;
-const STOP = new Set(['and', 'at', 'the', 'my', 'our', 'we', 'us', 'is', 'are', 'will', 'be', 'wife', 'husband', 'kids', 'kid', 'son', 'daughter', 'friends', 'friend', 'family', 'mom', 'dad', 'mother', 'father', 'adults', 'adult', 'children', 'child', 'baby', 'guests', 'guest', 'total', 'pax', 'persons', 'people', 'check', 'in', 'out', 'arrive', 'arrival', 'around', 'time', 'am', 'pm', 'her', 'his', 'their', 'sister', 'brother', 'cousin', 'partner', 'asawa', 'anak', 'lola', 'lolo', 'tita', 'tito', 'kuya', 'ate', 'ako', 'kami', 'sila', 'po', 'opo', 'thank', 'thanks', 'you', 'hello', 'hi', 'to', 'of', 'for', 'with', 'also', 'may', 'ang', 'ng', 'mga']);
-
-/** One person's name or null: 2-4 words of letters (. ' - allowed), none a stop word, via the same cleaner the /guest reader uses. */
-function asName(s: string): string | null {
-  const t = s.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().replace(/[.!?:]+$/, '');
-  if (!/^[\p{L}][\p{L}.'-]*(?: [\p{L}][\p{L}.'-]*){1,3}$/u.test(t)) return null;
-  const words = t.toLowerCase().split(' ');
-  if (words.some((w) => STOP.has(w.replace(/[.]/g, ''))) || words.filter((w) => w.replace(/[.]/g, '').length >= 2).length < 2) return null;
-  return cleanName(t);
-}
-
-export function findNames(text: string): string[] {
-  const names: string[] = [];
-  const add = (chunk: string) => { for (const p of chunk.replace(/\([^)]*\)/g, ' ').split(SPLIT)) { const n = asName(p); if (n) names.push(n); } };
-  const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const cue = CUE.exec(lines[i]);
-    if (cue) {
-      if (cue[1].trim()) add(cue[1].split(/[!?]|(?<=\p{L}{2})\.(?:\s|$)/u)[0]); // the list ends where the sentence does ("D." initials stay)
-      else for (let j = i + 1; j < lines.length; j++) { const b = BULLET.exec(lines[j]) ?? (lines[j].trim() && j === i + 1 ? [lines[j], lines[j]] : null); if (!b) break; add(b[1]); }
-    }
-  }
-  if (!names.length) { // no header cue: two or more bullet lines that are all names
-    const run = lines.map((l) => BULLET.exec(l)?.[1]).filter((x): x is string => !!x).map(asName);
-    if (run.length >= 2 && run.every(Boolean)) names.push(...(run as string[]));
-  }
-  return [...new Set(names)].slice(0, MAX_NAMES);
-}
-
 export function extract(text: string): { phone: string | null; names: string[] } {
   const t = stripQuoted(text);
   return { phone: findPhone(t), names: findNames(t) };
@@ -85,7 +35,6 @@ export function extract(text: string): { phone: string | null; names: string[] }
 // ---- matching ---------------------------------------------------------------------------------------------------------------------------------
 export type Stay = { id?: string | null; guest_id: string | null; guest_name: string | null; confirmation_code: string; checkin_date: string | null; checkout_date: string | null };
 
-export const fold = (s: unknown) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 const firstWord = (s: unknown) => fold(s).split(/\s+/)[0] ?? '';
 /** The booker's own name (folded first + last word): a guest listing themselves is not a companion. */
 const isOwn = (n: string, own: string) => { const a = fold(n).split(/\s+/), b = fold(own).split(/\s+/); return a[0] === b[0] && a[a.length - 1] === b[b.length - 1]; };
@@ -130,6 +79,23 @@ export function logRow(ev: MessageEvent, propertyId: string) {
     raw_payload: { guest_first_name: ev.guest_first_name ?? null, confirmation_code: ev.confirmation_code ?? null } };
 }
 
+/** The text kept for the staff inbox: the guest's own words (quoted history cut), every line that carries a name list, a companion's name or a phone number replaced by
+ *  "[details removed]" (the Save card is where those go), the rest masked (e-mails, links, numbers of 7+ digits, money). At most 2000 characters; '' when nothing is left. */
+export function maskedBody(raw: unknown): string {
+  const lines = scrubLines(stripQuoted(raw), maskGuestText);
+  return lines.replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
+}
+
+/** Store the masked copy (RPC airbnb_guest_message_store_v1, service role). A failure, a duplicate or a blocked text is dropped with a debug line that holds no guest text: it never breaks the sync. */
+async function storeMasked(d: MessageDeps, stay: Stay, ev: MessageEvent): Promise<void> {
+  try {
+    const body = maskedBody(ev.text), sentAt = new Date(ev.email_date);
+    if (!body || !stay.id || !ev.gmail_message_id || Number.isNaN(sentAt.getTime())) return;
+    const { error } = await d.db.rpc('airbnb_guest_message_store_v1', { p_property_id: d.propertyId, p_reservation_id: stay.id, p_gmail_message_id: ev.gmail_message_id, p_sent_at: sentAt.toISOString(), p_body_masked: body });
+    if (error) console.debug('airbnb-email-sync message_store skipped rpc_error');
+  } catch (_) { console.debug('airbnb-email-sync message_store failed'); }
+}
+
 const DAY = 86_400_000;
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const CARD_TTL_H = 72;
@@ -166,7 +132,9 @@ export async function handleMessage(d: MessageDeps, ev: MessageEvent): Promise<M
   const read = extract(ev.text ?? '');
   const log: MessageLog = { guest_first_name: ev.guest_first_name ?? null, confirmation_code: ev.confirmation_code ?? null, matched: false, has_phone: !!read.phone, names_count: read.names.length, carded: false };
   const topics = topicsFromText(stripQuoted(ev.text ?? '')); // SPEC-47: keys only, the words are dropped here
-  if (!read.phone && !read.names.length && !topics.length && !safeSuggestion(stripQuoted(ev.text ?? ''), ev.guest_first_name)) return log;
+  // Cassy inbox: a message with no phone, names or topics used to return here, before the stay match. The match now runs first so an ordinary question is stored too.
+  const signals = !!read.phone || read.names.length > 0 || topics.length > 0 || !!safeSuggestion(stripQuoted(ev.text ?? ''), ev.guest_first_name);
+  if (!signals && !stripQuoted(ev.text ?? '').trim()) return log; // nothing to read, nothing to store
 
   let q = d.db.from('airbnb_reservations').select('id,guest_id,guest_name,confirmation_code,checkin_date,checkout_date')
     .eq('property_id', d.propertyId).eq('status', 'confirmed');
@@ -175,6 +143,8 @@ export async function handleMessage(d: MessageDeps, ev: MessageEvent): Promise<M
   const stay = matchStay((stays ?? []) as Stay[], ev);
   if (!stay?.guest_id) return log;
   log.matched = true;
+  await storeMasked(d, stay, ev); // never throws; before the signals early return below
+  if (!signals) return log;
   // Attribution: only a stay matched by confirmation code, or by first name AND both dates, owns the topics. A first-name-only match could be another guest.
   if (ev.confirmation_code || (ev.checkin_date && ev.checkout_date)) await recordTopics(d.db, stay.guest_id, null, topics, 'airbnb'); // never throws
   if (ev.confirmation_code || (ev.checkin_date && ev.checkout_date)) await suggestStaying(d, stay, stripQuoted(ev.text ?? '')); // S119, same attribution rule; never throws

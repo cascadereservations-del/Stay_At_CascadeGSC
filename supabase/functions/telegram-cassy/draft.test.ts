@@ -479,3 +479,37 @@ Deno.test('3.1.1b: draftGuestReply default still makes the short rewrite (byte-f
   assertEquals(skip.out.length, 2);
   assertEquals(def.calls - skip.calls, 1);
 });
+
+// Cassy inbox (2026-11-30): ONE splitter (replaces guest-reply-draft's lastGuestRun), with the shared reply rule behind it.
+Deno.test('splitThread: waiting guest run, need from replyNeed; host last -> nothing waiting unless answerLast', async () => {
+  const { splitThread, DATES_ASKED } = await import('./draft.ts');
+  const w = splitThread([{ from: 'guest', text: 'Hi' }, { from: 'host', text: 'Hello' }, { from: 'guest', text: 'available po Dec 3?' }, { from: 'guest', text: 'for 2' }]);
+  assertEquals([w.latest, w.hostLast, w.need], ['available po Dec 3?\nfor 2', false, 'reply']);
+  assertEquals(w.before.length, 2);
+  const thanks = splitThread([{ from: 'host', text: 'See you' }, { from: 'guest', text: 'thank you po' }]);
+  assertEquals([thanks.latest, thanks.need], ['thank you po', 'ack']);
+  const hl = [{ from: 'guest' as const, text: 'Any parking?' }, { from: 'host' as const, text: 'Yes po.' }];
+  const none = splitThread(hl);
+  assertEquals([none.latest, none.hostLast, none.need], ['', false, 'none']);
+  const last = splitThread([{ from: 'guest', text: 'old' }, { from: 'host', text: 'a' }, { from: 'guest', text: 'Any parking?' }, { from: 'guest', text: 'and wifi?' }, { from: 'host', text: 'Yes po.' }], { answerLast: true });
+  assertEquals([last.latest, last.hostLast, last.before.map((l) => l.text)], ['Any parking?\nand wifi?', true, ['old', 'a', 'Yes po.']]);
+  assertEquals(splitThread([], { answerLast: true }).latest, '');
+  assertEquals(splitThread([{ from: 'host', text: 'x' }], { answerLast: true }).latest, '');
+  assertEquals([DATES_ASKED.test('available Oct 3?'), DATES_ASKED.test('hello')], [true, false]);
+});
+
+Deno.test('Cassy inbox H3: guest context is read only for the thread\'s own guest id, never by a display name', async () => {
+  Deno.env.set('CASCADE_OPENROUTER_BOT_KEY', 'test-openrouter');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ reply: 'Hi Ana, we will check and confirm here.' }) } }] }), { status: 200 }))) as typeof fetch;
+  const run = async (thread: Record<string, unknown>) => {
+    const ctxCalls: Array<Record<string, unknown>> = [];
+    const db = { rpc: (fn: string, a: Record<string, unknown>) => { if (fn === 'guest_context_v1') ctxCalls.push(a); return Promise.resolve({ data: null, error: { message: 'stub' } }); } };
+    try { await draftGuestReply(db, 'airbnb: what time can we check in?', 'Ana', { platform: 'airbnb', ...thread }); } catch { /* the draft itself is not under test */ } finally { globalThis.fetch = realFetch; }
+    return ctxCalls;
+  };
+  assertEquals(await run({}), [], 'a name alone reads nothing');
+  globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ reply: 'Hi Ana, we will check and confirm here.' }) } }] }), { status: 200 }))) as typeof fetch;
+  const withId = await run({ guestId: 'G-1' });
+  assertEquals(withId.map((c) => [c.p_guest_id, c.p_name]), [['G-1', null]]);
+});

@@ -234,13 +234,28 @@ Deno.test('s78 #5 (TASKS #8): "discount please, parking available" answers the d
 // ---- D-317 still holds: a host reply silences Cassy, whatever the new paths would say -----------------------------------------
 Deno.test('s78: D-317 - under a host hold none of the new paths sends anything to the guest', async () => {
   const until = new Date(now.getTime() + 29 * 86_400_000).toISOString();
-  for (const say of ['We will pay po the deposit pag nasa area na po', 'welcome te, ya', 'discount please, parking available', 'If its possible we would like to checkin early po']) {
+  for (const say of ['We will pay po the deposit pag nasa area na po', 'discount please, parking available', 'If its possible we would like to checkin early po']) {
     const m = stub('should not be used');
     try {
       const r = await turn(say, { flow: held(), human: until });
       assertEquals(r.calls.filter((c) => c.fx === 'send').length, 0, say);
       assertEquals(m.seen.length, 0, say);
       assert(r.calls.some((c) => c.fx === 'ops'), `the host hears it: ${say}`);
+    } finally { m.restore(); }
+  }
+});
+
+// Cassy inbox (H5): under a host hold a closer / thanks / emoji / "wait po" sends nothing to the guest AND pages nobody (it used to page the host: Hazel, John).
+Deno.test('Cassy inbox H5: under a host hold an ack sends nothing and pages nobody', async () => {
+  const until = new Date(now.getTime() + 29 * 86_400_000).toISOString();
+  for (const say of ['welcome te, ya', 'Thank you! We made it', 'daghang salamat', 'Okay wait po']) {
+    const m = stub('should not be used');
+    try {
+      const r = await turn(say, { flow: held(), human: until });
+      assertEquals(r.calls.filter((c) => c.fx === 'send').length, 0, say);
+      assertEquals(r.calls.filter((c) => c.fx === 'ops').length, 0, `no OPS page: ${say}`);
+      assertEquals(r.calls.filter((c) => c.fx === 'inbox').length, 0, `no inbox push: ${say}`);
+      assertEquals(m.seen.length, 0, say);
     } finally { m.restore(); }
   }
 });

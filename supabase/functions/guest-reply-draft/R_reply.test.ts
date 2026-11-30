@@ -17,7 +17,7 @@ function fake(reads: ReadResult[], over: Partial<Deps> = {}) {
   let clock = 1000, i = 0; // frozen-style clock: deterministic steps
   const deps: Deps = {
     authenticate: () => Promise.resolve({ ok: true, access: 'full' }),
-    draft: (t, _n, _th, a) => { drafts.push(t); access.push(a); return Promise.resolve(['header card', 'main reply', 'short reply']); },
+    draft: (t, _n, _th, a) => { drafts.push(t); access.push(a); return Promise.resolve({ header: 'header card', options: [{ label: 'Warm', text: 'main reply' }, { label: 'Short', text: 'short reply' }] }); },
     transcribe: (_b, _m, pass = 1) => { passes.push(pass); return Promise.resolve(reads[Math.min(i++, reads.length - 1)]); },
     now: () => (clock += 7), log: (l) => logs.push(l), logError: () => {},
     ...over,
@@ -183,7 +183,7 @@ Deno.test('a throw in the second reading pass keeps the 422 instead of a 502', a
 
 Deno.test('host spoke last: the host trailing message stays in the history given to the drafter', async () => {
   const seen: unknown[] = [];
-  const { deps } = fake([shot([{ from: 'guest', text: G }, { from: 'host', text: 'Check-in is at 2 PM po.' }])], { draft: (_t, _n, th) => { seen.push(th.before); return Promise.resolve(['h', 'm']); } });
+  const { deps } = fake([shot([{ from: 'guest', text: G }, { from: 'host', text: 'Check-in is at 2 PM po.' }])], { draft: (_t, _n, th) => { seen.push(th.before); return Promise.resolve({ header: 'h', options: [{ label: 'Warm', text: 'm' }] }); } });
   await handleGuestReplyDraft(post(img), deps);
   assertEquals(seen, [[{ from: 'host', text: 'Check-in is at 2 PM po.' }]]);
 });
@@ -276,4 +276,12 @@ ${mark} flagged line`, 'We are checking this and the host will confirm here.']),
     assert(performance.now() - t0 < 1000, 'must not wait for the 8 s budget');
     assertEquals(out.options.map((o) => o.label), ['Warm']);
   }
+});
+
+Deno.test('fix2: the limited header says "this guest\'s recent messages" in thread mode, "what you shared only" for a paste', async () => {
+  const thread = await draftOptions(NO_DB, { guestText: G, guestName: 'Ana', thread: { threadMode: true }, access: 'limited' }, impl());
+  assert(thread.header.includes("Drafted from this guest's recent messages."), thread.header);
+  assert(!thread.header.includes('what you shared only'), thread.header);
+  const paste = await draftOptions(NO_DB, { guestText: G, guestName: 'Ana', thread: {}, access: 'limited' }, impl());
+  assert(paste.header.includes('what you shared only'), paste.header);
 });

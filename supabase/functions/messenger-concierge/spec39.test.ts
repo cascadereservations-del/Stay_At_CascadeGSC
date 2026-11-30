@@ -7,7 +7,8 @@ import type { JevRoute } from './jev.ts';
 
 // index.ts serves on import; the tests only need its pure exports.
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
-const { anchorTotal, closingReply, intentHint, linkTurn, stayAnchor, THANKS_RE } = await import('./index.ts');
+const { anchorTotal, closingReply, intentHint, linkTurn, stayAnchor } = await import('./index.ts');
+const { closerKind } = await import('../_shared/cascade-core/reply-need.ts');
 
 const jev = (intent: string, confidence = 0.9): JevRoute => ({ intent, confidence, needsHost: 0.1, lang: 'en', langConfidence: 0.9, ms: 300 });
 const now = new Date('2026-10-04T03:00:00Z');
@@ -33,8 +34,8 @@ Deno.test('SPEC-39 4.3 intentHint: the sure intent is named; an unclear one asks
 });
 
 Deno.test('SPEC-39 3.8: "Thanks and God bless" is a closer, answered in code with no link', () => {
-  for (const t of ['Thanks and God bless', 'ok po salamat, ingat', 'thank you, good night', 'salamat po', 'thanks!']) assertEquals(THANKS_RE.test(t), true, t);
-  for (const t of ['thanks, is there parking?', 'thank you for the info, how about Oct 3?']) assertEquals(THANKS_RE.test(t), false, t);
+  for (const t of ['Thanks and God bless', 'ok po salamat, ingat', 'thank you, good night', 'salamat po', 'thanks!']) assertEquals(closerKind(t) === 'thanks', true, t);
+  for (const t of ['thanks, is there parking?', 'thank you for the info, how about Oct 3?']) assertEquals(closerKind(t), null, t);
   for (const lang of ['english', 'taglish', 'bisaya']) {
     const r = closingReply('Maria', lang, true, 'Earlier reply with no link.');
     assert(!r.includes(SITE_URL) && !/preferred dates|which dates/i.test(r), `${lang}: ${r}`);

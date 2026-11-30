@@ -20,6 +20,7 @@ import { seedFlow } from './probe-seed.ts'; // SPEC-38 s8: Cassy's reply draft s
 import { AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
 import { addTurnoverNotice, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
 import { loadContact } from '../_shared/cascade-core/contact.ts';
+import { attachmentMarker, closerKind, replyNeed, type InTurn } from '../_shared/cascade-core/reply-need.ts'; // Cassy inbox: the one "needs a reply" rule
 import { dropJunctionDays, fetchChains, stayContinues } from '../_shared/cascade-core/chains.ts'; // D-290
 import { houseBlock, loadHouse, matchHouse } from '../_shared/cascade-core/house.ts'; // D-282
 import { CONTACT_CHIP, contactHostChip, isStayingNow, postbackText, priorityAnswer, priorityEntry, stayIsCurrent, type PriorityEntry, type VerifyResult } from './priority.ts'; // session 59
@@ -75,10 +76,8 @@ const datesFirstReply = (name: string | null, text: string, followUp: boolean) =
 // Closers: thanks, okay, noted, goodbye. Answered in code, warmly. D-300.2 (Lloyd 2026-10-05): no link under a thanks - a
 // closer that ends on a link reads as a pitch.
 // SPEC-39 3.8 (live 2026-10-04: "Thanks and God bless" got the dates nudge from the model): a blessing or a farewell may follow.
-export const THANKS_RE = /^\s*(ok(ay)?|sige|noted|got it|great|nice)?( po)?[,.! ]*(thank(s| you)( so much| very much)?|salamat( po)?( ulit)?|maraming salamat( po)?|ty|tysm)[,.! ]*(po|talaga)?(?:,?\s*(?:and\s+)?(?:god bless|ingat|take care|good ?night)(?: po)?)?[,.! ]*$/i; // "sige po, salamat" went to the model (v57 check)
-// s78 G9 (Hazel, "welcome te, ya" after our thanks re-sent the whole offer): a "you're welcome" back, Bisaya/Tagalog address
-// words and a trailing "ya" included, is a closer too. "ya" alone is not (it may answer a hold question).
-const CLOSER_ONLY_RE = /^\s*(?:(?:ok(?:ay)?|sige|noted|got it|alright|copy|bye|good ?bye|ingat|see you|talk (?:to you )?later|ttyl|good night|goodnight|(?:you'?re |your |ur )?(?:most )?welcome(?: (?:te|ate|day|dong|ma'?am|maam|sir|kaayo))?(?:[,.! ]+(?:ya|yah|yeah))?)(?: po)?(?: na)?[,.! ]*){1,3}$/i;
+// Closers (thanks, ok, noted, welcome, goodbye): THANKS_RE and CLOSER_ONLY_RE moved to _shared/cascade-core/reply-need.ts (closerKind), the one rule
+// for "does this need a reply" (Cassy inbox 2026-11-30). s78 G9 (Hazel, "welcome te, ya" after our thanks re-sent the whole offer) is covered there too.
 const BOT_RE = /\b(are you a (bot|robot|an? ai)|is this a bot|bot (ka|po|ba)|ai (po )?ba|robot (ka|po) ba|chatbot|real person|human ba|tao (po )?ba|automated)\b/i;
 const pick = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
 // Voice close-out (protocol 10): three registers, no exclamation words, one or two "po", and the open door offers both
@@ -234,7 +233,7 @@ function stayFrom(guestTexts: string[], now: Date): { checkin: string; checkout:
 }
 
 type Turn = { role: 'guest' | 'bot'; text: string; at: string; route?: Record<string, unknown> }; // D-271: route = regex vs Jev, per guest turn (shadow log)
-type Thread = { psid: string; guest_name: string | null; human_until: string | null; bot_turns: number; history: Turn[]; last_risk: string | null; booking_flow?: Flow | null; last_mid?: string | null; verified_until?: string | null };
+type Thread = { psid: string; guest_name: string | null; human_until: string | null; bot_turns: number; history: Turn[]; last_risk: string | null; booking_flow?: Flow | null; last_mid?: string | null; verified_until?: string | null; last_host_at?: string | null };
 // deno-lint-ignore no-explicit-any
 type Db = SupabaseClient<any, 'public', any>;
 
@@ -723,7 +722,8 @@ export async function sendHostReply(db: Db, short: string, text: string, from: a
   }
   const { data: t } = await db.from('concierge_threads').select('history, human_until').eq('psid', h.psid).maybeSingle();
   // D-317: a person just replied from the Telegram card - Cassy stays quiet on this chat from now on.
-  await db.from('concierge_threads').upsert({ psid: h.psid, history: [...(t?.history ?? []), { role: 'bot', text: final, at: now }].slice(-HISTORY_KEEP * 2), human_until: laterOf(t?.human_until, Date.parse(now) + HOST_HOLD_MS), updated_at: now });
+  const cardRow = { psid: h.psid, history: [...(t?.history ?? []), { role: 'bot', text: final, at: now }].slice(-HISTORY_KEEP * 2), human_until: laterOf(t?.human_until, Date.parse(now) + HOST_HOLD_MS), updated_at: now };
+  { const r = await db.from('concierge_threads').upsert({ ...cardRow, last_host_at: now }); if (r.error) await db.from('concierge_threads').upsert(cardRow); } // Cassy inbox (H1): same fallback as the echo branch
   if (cbId) await tgCall('answerCallbackQuery', { callback_query_id: cbId, text: `Sent as ${name}` });
   if (h.tg_message_id) await tgCall('editMessageText', { chat_id: env('TELEGRAM_CHAT_ID'), message_id: h.tg_message_id, text: maskMoney(`✅ ${name} replied to ${h.guest_name ?? h.psid}:\n${text.trim().slice(0, 600)}\n\nGuest wrote:\n> ${String(h.guest_text).slice(0, 300)}`) });
 }
@@ -1003,7 +1003,9 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
     }
     console.log('echo_hold', JSON.stringify({ psid: String(ev.recipient.id).slice(-6), app_id: msg.app_id ?? null, text: !!msg.text })); // D-317 review: a wrong echo source shows up here
     const { data: held } = await db.from('concierge_threads').select('human_until').eq('psid', ev.recipient.id).maybeSingle();
-    await db.from('concierge_threads').upsert({ psid: ev.recipient.id, human_until: laterOf(held?.human_until, now.getTime() + ECHO_HOLD_MS), updated_at: now.toISOString() });
+    // Cassy inbox (H1): last_host_at says a person answered in the Page inbox (no turn is written for it). A database without the column yet retries without it, so the hold is never lost.
+    const echoRow = { psid: ev.recipient.id, human_until: laterOf(held?.human_until, now.getTime() + ECHO_HOLD_MS), updated_at: now.toISOString() };
+    { const r = await db.from('concierge_threads').upsert({ ...echoRow, last_host_at: now.toISOString() }); if (r.error) await db.from('concierge_threads').upsert(echoRow); }
     // Session 58 (live 2026-09-28): the host answered the lockout from the page inbox, and the handoff stayed 'open' - only
     // a Telegram card send closed one. With D-274 an open access handoff turns the guest's next question into a follow-up,
     // so a typed staff reply now closes this guest's open handoffs.
@@ -1121,7 +1123,8 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
   const ANSWERABLE = ['availability', 'amenity', 'directions', 'policy_info', 'price', 'house_rule'];
   const answerable = g.risk === 'routine' && !!jev && ANSWERABLE.includes(jev.intent) && jev.confidence >= 0.8;
   const sameMatter = g.risk === 'routine' || g.risk === 'access' || g.risk === 'complaint';
-  const urgentOpen = sameMatter && !answerable && !isActive(thread.booking_flow, now) && !THANKS_RE.test(text) && !CLOSER_ONLY_RE.test(text)
+  const closer = closerKind(text); // 'thanks' | 'closer' | null (reply-need.ts)
+  const urgentOpen = sameMatter && !answerable && !isActive(thread.booking_flow, now) && !closer
     ? hostOpen.find((h) => (h.risk === 'access' || h.risk === 'safety' || h.risk === 'priority') && now.getTime() - h.at < 12 * 3_600_000)?.risk ?? null : null;
   let risk: RiskCode = text ? (urgentOpen ?? g.risk) : 'uncertain';
   let handoff = (g.handoff && !negotiate) || !text || !!urgentOpen;   // the bot steps aside: handoff line to the guest, 24 h hold
@@ -1306,8 +1309,12 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
       // A receipt photo still reaches Finance (the Angel incident): stored and carded, no line to the guest. A sticker is not a receipt.
       if (uploadOpen && attachment && !attachment.payload?.sticker_id) { const r = await fx.receipt(flow!, String(attachment.payload.url), thread.guest_name); if (r.sent) { flow = { ...flow!, step: 'receipt_sent', updated_at: now.toISOString() }; thread.booking_flow = flow; } }
       const sticker = !text && !!attachment?.payload?.sticker_id; // a sticker or a like: nothing to tell the host
+      // Cassy inbox (H5): the shared rule decides. A thanks, a closer, an emoji or "wait po" under a host hold sends nothing to the guest AND pages nobody; the host is told only when the guest needs an answer.
+      const holdNeed = replyNeed([...thread.history.map((h, i): InTurn => ({ id: 'h' + i, from: h.role === 'guest' ? 'guest' : 'host', text: String(h.text ?? ''), at: h.at })),
+        { id: 'now', from: 'guest', text: text || attachmentMarker(msg.attachments), at: now.toISOString() }], { lastHostAt: thread.last_host_at ?? null, openHandoffs: hostOpen.length, hasBooking: !!thread.booking_flow?.ref }).need;
+      const quietUnderHold = holdNeed === 'ack' || holdNeed === 'none';
       if (g.handoff) await fx.handoff(db, thread, text || '[attachment]', g.risk, link); // an emergency or the door: card + urgent alert
-      else if (!sticker && !idCaught) { fx.inbox('guest_wrote', thread.psid); await fx.ops(withHeader('guest', 'host handling', `💬 ${thread.guest_name ?? 'A guest'} wrote on Messenger. You are handling this chat, so Cassy stays quiet.\n> ${maskMoney(text || (attachment ? '[photo]' : '[attachment]')).slice(0, 300)}${uploadOpen && attachment && !attachment.payload?.sticker_id ? '\nThe photo went to Finance as a receipt.' : ''}\n\nReply in Messenger: ${link}`)); }
+      else if (!sticker && !idCaught && !quietUnderHold) { fx.inbox('guest_wrote', thread.psid); await fx.ops(withHeader('guest', 'host handling', `💬 ${thread.guest_name ?? 'A guest'} wrote on Messenger. You are handling this chat, so Cassy stays quiet.\n> ${maskMoney(text || (attachment ? '[photo]' : '[attachment]')).slice(0, 300)}${uploadOpen && attachment && !attachment.payload?.sticker_id ? '\nThe photo went to Finance as a receipt.' : ''}\n\nReply in Messenger: ${link}`)); }
     } else if (mode !== 'off' && safetyHeld && !(!text && attachment?.payload?.sticker_id)) {
       // Opus re-review: a follow-up during an open safety report (a phone number, "where are you?") must reach someone.
       await fx.ops(withHeader('alert', 'after safety report', `🚨 ${thread.guest_name ?? 'A guest'} wrote again after a safety report. Cassy is holding routine replies until someone answers.
@@ -1323,7 +1330,7 @@ Reply in Messenger: ${link}`));
   // Session 58 live probe: "salamat" alone reads as Taglish, so a settled Bisaya thread got "It's our pleasure po". A
   // Taglish-reading closer keeps Bislish when the last two guest turns were Bisaya (D-172's own two-turn rule).
   // D-311.8: a thanks from a Bisaya thread is closed in English ("salamat" alone reads as Taglish, so the thread decides).
-  else if (THANKS_RE.test(text) || CLOSER_ONLY_RE.test(text)) reply = closingReply(thread.guest_name, thisLang === 'taglish' && thread.history.filter((h) => h.role === 'guest').slice(-2).some((h) => guestLang(h.text) === 'bisaya') ? 'english' : turnLang, THANKS_RE.test(text), thread.history.filter((h) => h.role === 'bot').slice(-2).map((h) => h.text).join('\n'));
+  else if (closer) reply = closingReply(thread.guest_name, thisLang === 'taglish' && thread.history.filter((h) => h.role === 'guest').slice(-2).some((h) => guestLang(h.text) === 'bisaya') ? 'english' : turnLang, closer === 'thanks', thread.history.filter((h) => h.role === 'bot').slice(-2).map((h) => h.text).join('\n'));
   else if (BOT_RE.test(text)) reply = botReply(thread.guest_name, turnLang);
   else if (houseLocked) { reply = houseVerifyAsk(l3Of(turnLang)); houseAskSent = true; } // D-282: never says what the fact is
   // s74 G1: a past stay told about and a price asked ("last time we stayed Sep 5 to 7, how much now?") - no quote, no hold, ask the new dates.
@@ -1611,7 +1618,7 @@ Reply in Messenger: ${link}`));
     }
   }
 
-  const turns: Turn[] = [{ role: 'guest', text: said || '[attachment]', at: now.toISOString(), ...(jev ? { route: { re: g0.risk, jev: jev.intent, c: +jev.confidence.toFixed(2), h: +jev.needsHost.toFixed(2), l: jev.lang, rl: guestLang(text), up: jevRisk !== g0.risk } } : {}) }];
+  const turns: Turn[] = [{ role: 'guest', text: said || attachmentMarker(msg.attachments), at: now.toISOString(), ...(jev ? { route: { re: g0.risk, jev: jev.intent, c: +jev.confidence.toFixed(2), h: +jev.needsHost.toFixed(2), l: jev.lang, rl: guestLang(text), up: jevRisk !== g0.risk } } : {}) }];
   if (sentToGuest) turns.push({ role: 'bot', text: reply, at: now.toISOString(), ...(hostChip ? { route: { chip: hostChip.payload } } : houseAskSent ? { route: { house: 1, q: text } } : {}) });
   await db.from('concierge_threads').upsert({
     psid, guest_name: thread.guest_name, human_until: thread.human_until,

@@ -406,6 +406,9 @@ verify_jwt = false
 [functions.guest-reply-draft]
 verify_jwt = true
 
+[functions.staff-inbox-recent]
+verify_jwt = true
+
 [functions.staff-guest-details]
 verify_jwt = true
 

@@ -66,7 +66,12 @@ export async function deliverToGuest(io: SendIO, view: InquiryView, text: string
       const at = new Date(io.now()).toISOString();
       // The sendHostReply precedent: Cassy reads this thread next, so she must know what was said.
       // D-317: a person sent this from the Telegram card - Cassy stays quiet on this chat from now on.
-      try { await io.db.from('concierge_threads').update({ history: [...(t.history ?? []), { role: 'bot', text, at }].slice(-40), human_until: laterOf((t as { human_until?: string | null }).human_until, Date.parse(at) + HOST_HOLD_MS), updated_at: at }).eq('psid', t.psid); } catch (e) { console.error('inquiry_history', String(e).slice(0, 120)); } // supabase-js builders have no .catch
+      try {
+        const row = { history: [...(t.history ?? []), { role: 'bot', text, at }].slice(-40), human_until: laterOf((t as { human_until?: string | null }).human_until, Date.parse(at) + HOST_HOLD_MS), updated_at: at };
+        // Cassy inbox (H1): last_host_at = a person answered. A database without the column yet retries without it (the history write is never lost).
+        const r = await io.db.from('concierge_threads').update({ ...row, last_host_at: at }).eq('psid', t.psid);
+        if (r?.error) await io.db.from('concierge_threads').update(row).eq('psid', t.psid);
+      } catch (e) { console.error('inquiry_history', String(e).slice(0, 120)); } // supabase-js builders have no .catch
       out = { channel: 'messenger', delivered: true, detail: plan.humanAgent ? 'human agent tag' : 'response' };
     } else if (view.guest_email) {
       out = { channel: 'email', delivered: false, detail: '' }; // Messenger refused: the e-mail below is the fallback (the guest-messages rule)

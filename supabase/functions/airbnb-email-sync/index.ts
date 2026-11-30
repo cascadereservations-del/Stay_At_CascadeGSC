@@ -137,7 +137,7 @@ interface EmailEvent {
   cancelled_dates?:  string;
   guest_first_name?: string;
   refund_type?:      string;
-  text?:             string; // message events only: the guest's words. Read in memory, never stored or logged.
+  text?:             string; // message events only: the guest's words. Stored only as a masked copy (message.ts maskedBody -> airbnb_guest_message_store_v1); the raw text is never stored or logged.
 }
 interface PayoutDetail {
   guest_name:        string;
@@ -185,7 +185,7 @@ async function processEvent(
   event: EmailEvent,
   results: { inserted: number; skipped: number; errors: string[] }
 ): Promise<void> {
-  // Session 72: a message event logs only who it names (first name, code); the counts are added after it is read. The text is never stored.
+  // Session 72: a message event logs only who it names (first name, code); the counts are added after it is read. The raw text is never stored (a masked copy goes to airbnb_guest_messages).
   const row = event.email_type === 'message' ? logRow(event as MessageEvent, PROPERTY_ID) : {
     property_id:      PROPERTY_ID,
     gmail_message_id: event.gmail_message_id,

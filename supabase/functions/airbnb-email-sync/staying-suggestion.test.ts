@@ -107,8 +107,9 @@ function fake(o: { rpc?: (a: any) => Promise<any>; ce?: any[] } = {}) {
     };
     return api;
   };
-  const rpc = async (name: string, args: any) => { calls.push({ name, args }); return o.rpc ? o.rpc(args) : { data: { ok: true, unchanged: false, version: 1 }, error: null }; };
-  return { db: { from, rpc }, calls, pending };
+  const stored: any[] = [];
+  const rpc = async (name: string, args: any) => { if (name === 'airbnb_guest_message_store_v1') { stored.push(args); return { data: true, error: null }; } calls.push({ name, args }); return o.rpc ? o.rpc(args) : { data: { ok: true, unchanged: false, version: 1 }, error: null }; };
+  return { db: { from, rpc }, calls, pending, stored };
 }
 const mk = (f: ReturnType<typeof fake>) => {
   const posts: string[] = [];
