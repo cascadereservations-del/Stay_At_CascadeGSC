@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/PLACEHOLDER-restamp-at-apply",
-    "verified_at": "2026-11-30T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261130T154338Z",
+    "verified_at": "2026-11-30T15:48:58.604Z",
     "production_rule": "Replaces the body of one read-only function, public.due_guest_messages_v1(timestamptz): only the mid_stay branch changes (D-450). Signature, security definer, search_path and service_role-only execute are unchanged. No table, row, index or policy changes.",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). base_commit is the stay-site origin/main the branch was cut from (c2cf53e); restamp source.commit with the branch tip at apply time."
   },
@@ -83,6 +83,7 @@
     "guest_messages_3_6.sql pgTAP has not passed in a rehearsal"
   ],
   "risks": [
-    "Cut-over skip: a confirmed direct 7+ night stay between day 3 15:00 and day 4 15:00 (Manila) at apply time, with no mid_stay log row, was due on day 4 under the old rule and is never due under the new one; no apply time avoids this 24-hour gap. The release script runs supabase/releases/support/midstay_cutover_check.sql (read-only) first and stops if it returns any row; such a guest gets the message by hand.", "Greeting: apply the SQL and deploy the guest-messages template in the same run, between 21:00 and 08:30 Manila, so a 09:05 send says Good morning and no 15:00-21:00 send under the old rule says it."
+    "Cut-over skip: a confirmed direct 7+ night stay between day 3 15:00 and day 4 15:00 (Manila) at apply time, with no mid_stay log row, was due on day 4 under the old rule and is never due under the new one; no apply time avoids this 24-hour gap. The release script runs supabase/releases/support/midstay_cutover_check.sql (read-only) first and stops if it returns any row; such a guest gets the message by hand.",
+    "Greeting: apply the SQL and deploy the guest-messages template in the same run, between 21:00 and 08:30 Manila, so a 09:05 send says Good morning and no 15:00-21:00 send under the old rule says it."
   ]
 }
