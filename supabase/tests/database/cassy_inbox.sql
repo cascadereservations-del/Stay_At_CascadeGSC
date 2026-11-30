@@ -31,9 +31,9 @@ exception when others then
   return jsonb_build_object('err', sqlstate, 'msg', sqlerrm);
 end $f$;
 grant execute on function pg_temp.try(text) to public;
-create function pg_temp.id(p text) returns uuid language sql immutable as $ select ('e2201200-0000-4000-8000-0000000000' || p)::uuid $;
+create function pg_temp.id(p text) returns uuid language sql immutable as $$ select ('e2201200-0000-4000-8000-0000000000' || p)::uuid $$;
 -- The reply template seed names the production property; recovery CI (no property row) omits it, so seed checks hold on production data only.
-create function pg_temp.no_prod() returns boolean language sql stable as $ select not exists (select 1 from public.properties where id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd') $;
+create function pg_temp.no_prod() returns boolean language sql stable as $$ select not exists (select 1 from public.properties where id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd') $$;
 grant execute on function pg_temp.id(text) to public;
 create function pg_temp.today() returns date language sql stable as $$ select (now() at time zone 'Asia/Manila')::date $$;
 grant execute on function pg_temp.today() to public;
