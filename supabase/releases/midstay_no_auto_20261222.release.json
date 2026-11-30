@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "release_id": "midstay_no_auto_20261222",
+  "phase": "expand",
+  "source": {
+    "branch": "feat/midstay-day3-9am",
+    "commit": "688bb7725b43e1ccf2372a7e9442347c90289dca"
+  },
+  "migrations": [
+    "20261222000000_midstay_no_auto.sql"
+  ],
+  "migration_sha256": {
+    "20261222000000_midstay_no_auto.sql": "6c69091bef248d2bce2b4119204d0378710605c57cc4fb514b503a7ae0265743"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/PLACEHOLDER-restamp-at-apply",
+    "verified_at": "1970-01-01T00:00:00.000Z",
+    "production_rule": "Replaces the bodies of two functions and adds one: due_guest_messages_v1(timestamptz) loses its mid_stay branch (D-451); system_tasks_sweep_v1() gains the midstay_clean kind; new service_role-only midstay_clean_task_v1(uuid,text,text,text,date). Signatures, security definer, search_path and grants of the two existing functions are unchanged. No table, row, index, policy or cron change.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Restamp source.commit with the branch tip at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "due_function_exists",
+      "query": "select to_regprocedure('public.due_guest_messages_v1(timestamptz)') is not null",
+      "expect": true
+    },
+    {
+      "name": "due_body_is_the_reviewed_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '50b14b2c37847095fb33678ea1b81268' from pg_proc where oid = 'public.due_guest_messages_v1(timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "mid_stay_is_never_due",
+      "query": "select position('mid_stay' in prosrc) = 0 and position('pre_arrival' in prosrc) > 0 and position('checkout_reminder' in prosrc) > 0 and position('after_departure' in prosrc) > 0 from pg_proc where oid = 'public.due_guest_messages_v1(timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "due_read_only_call_works",
+      "query": "select count(*) >= 0 from public.due_guest_messages_v1(now())",
+      "expect": true
+    },
+    {
+      "name": "due_execute_is_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.due_guest_messages_v1(timestamptz)', 'execute') and not has_function_privilege('anon', 'public.due_guest_messages_v1(timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.due_guest_messages_v1(timestamptz)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "task_rpc_is_the_reviewed_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'ce344b01c9af61c8ff0f68e463144d66' from pg_proc where oid = 'public.midstay_clean_task_v1(uuid,text,text,text,date)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "task_rpc_is_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.midstay_clean_task_v1(uuid,text,text,text,date)', 'execute') and not has_function_privilege('anon', 'public.midstay_clean_task_v1(uuid,text,text,text,date)', 'execute') and not has_function_privilege('authenticated', 'public.midstay_clean_task_v1(uuid,text,text,text,date)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "sweep_is_the_reviewed_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '9e006acc6b6e75083d20cbd9279e8b8a' and position('midstay_clean' in prosrc) > 0 from pg_proc where oid = 'public.system_tasks_sweep_v1()'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "sweep_has_no_api_grants",
+      "query": "select not has_function_privilege('anon', 'public.system_tasks_sweep_v1()', 'execute') and not has_function_privilege('authenticated', 'public.system_tasks_sweep_v1()', 'execute') and not has_function_privilege('service_role', 'public.system_tasks_sweep_v1()', 'execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; the rollback restores the D-450 due_guest_messages_v1 body (md5 7fc86fadd90e77b82e75e667347ad4f6) and the s104 sweep body (md5 0fdd80d252523c39cc30003475fb21bb), cancels open midstay_clean tasks and drops the RPC. Restoring the due function re-enables the automatic mid-stay message on the next guest-messages run.",
+    "steps": [
+      {
+        "name": "restore_d450_due_body_and_s104_sweep",
+        "action": "apply supabase/rollbacks/20261222_midstay_no_auto.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "none",
+      "required_state": "No flag. The guest-messages edge function asks due_guest_messages_v1 each run; mid_stay stops being returned on the next run after apply. Deploy the waves daily-digest (offer card + clean task) in the same window; if the SQL is applied before the daily-digest deploy, the admin simply gets no mid-stay card that day."
+    }
+  ],
+  "compatibility": {
+    "mode": "expand",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "rehearsal": "Not yet rehearsed on a restore of production; pgTAP guest_messages_3_6.sql (mid_stay never due) and midstay_clean_task.sql (the RPC and its sweep) pin the new rules; s102/s104 sweep suites must still pass unchanged.",
+    "evidence": "due_guest_messages_v1 keeps its signature and return shape, so guest-messages is unaffected. system_tasks_sweep_v1 keeps its return keys (midstay closures count under info). The new RPC is additive and only called by the waves daily-digest."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the Opus 5.5 review of this SQL has not passed",
+    "guest_messages_3_6.sql, midstay_clean_task.sql, s102_task_sweep.sql or s104_close_gaps.sql pgTAP has not passed in a rehearsal"
+  ],
+  "risks": [
+    "No automatic mid-stay message after apply: a guest on day 3 of a stay with no manual send simply gets nothing; the admin card (daily-digest 07:00) is now the only trigger.",
+    "One Follow-ups row per active cleaner (single assignee column): a cleaner added after the clean day's 07:00 digest run does not get that day's row. With no active cleaner one unassigned row is filed for the admin."
+  ]
+}
