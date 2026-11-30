@@ -83,6 +83,6 @@
     "guest_messages_3_6.sql pgTAP has not passed in a rehearsal"
   ],
   "risks": [
-    "A stay already past day 3 09:00 when the migration applies and before 15:00 becomes due at once; a 7+ night stay whose day 4 slot was pending is now due on day 3 only, so one already past day 3 15:00 never gets the message. Apply outside 09:00-15:00 Manila or accept one early send."
+    "Cut-over skip: a confirmed direct 7+ night stay between day 3 15:00 and day 4 15:00 (Manila) at apply time, with no mid_stay log row, was due on day 4 under the old rule and is never due under the new one; no apply time avoids this 24-hour gap. The release script runs supabase/releases/support/midstay_cutover_check.sql (read-only) first and stops if it returns any row; such a guest gets the message by hand.", "Greeting: apply the SQL and deploy the guest-messages template in the same run, between 21:00 and 08:30 Manila, so a 09:05 send says Good morning and no 15:00-21:00 send under the old rule says it."
   ]
 }
