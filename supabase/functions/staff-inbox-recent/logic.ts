@@ -36,7 +36,7 @@ export async function handleInboxRecent(req: Request, deps: Deps): Promise<Respo
   }
   try {
     const rows = await deps.rows(deps.now());
-    return json({ ok: true, rows: rows.slice(0, 5).map(publicRow) });
+    return json({ ok: true, rows: rows.map(publicRow) });
   } catch (e) {
     // The error class only: a message can carry guest text.
     deps.logError(JSON.stringify({ fn: 'staff_inbox_recent_failed', error: e instanceof Error ? e.name : typeof e }));

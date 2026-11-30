@@ -2,6 +2,7 @@
 // current_staff_authorized('read_guest_inbox_limited') with the caller's own token (requireStaffAccess), BEFORE the service-role read of
 // s_inbox_recent_raw_v1. Rules and tests: logic.ts and _shared/cascade-core/inbox-recent.ts. It BUNDLES _shared/cascade-core/{inbox-recent,reply-need}.ts
 // and messenger-concierge/policy.ts: a change to any of them redeploys this function too (check-deploy-drift.mjs). Read-only; nothing is sent or written.
+// No cooldown, on purpose: the function is staff-gated (read_guest_inbox_limited) and Honey-only, and an in-memory cooldown does not survive edge isolates, so none is built.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { requireStaffAccess } from '../_shared/staff-auth.ts';

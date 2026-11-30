@@ -13,6 +13,7 @@
 // truncated, 'g:' + thread id, 'a:' + reservation id). At most 5 guests (stays), first five in SQL order. Airbnb rows carry guest turns only.
 import { maskMoney } from '../ops-money.ts';
 import { redactForLog } from '../redaction.ts';
+import { hideOtherNameTokens, scrubLines } from './guest-scrub.ts';
 import { replyNeed, type InTurn, type Need, type NeedReason } from './reply-need.ts';
 
 export const INBOX_PROPERTY_ID = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
@@ -57,10 +58,18 @@ export async function threadKey(channel: RecentChannel, id: string): Promise<str
   return (channel === 'guide' ? 'g:' : 'a:') + id;
 }
 
-const firstNameOf = (v: unknown): string => {
-  const w = String(v ?? '').trim().split(/\s+/)[0] ?? '';
+/** The first name of a stay's guest. "SURNAME, Given" (an Airbnb-style name) takes the part after the comma; an empty result is "Guest". */
+export const firstNameOf = (v: unknown): string => {
+  const raw = String(v ?? '').trim();
+  const given = raw.includes(',') ? raw.split(',').slice(1).join(' ').trim() : raw;
+  const w = given.split(/\s+/)[0] ?? '';
   return w.replace(/[^\p{L}'’.-]/gu, '').slice(0, 30) || 'Guest';
 };
+/** A turn id that survives the SQL window moving (the RPC's own ids count turns from the start of the trimmed history): the time of the turn plus a short hash of its raw text. The text is never in the id. */
+async function stableTurnId(at: string, text: string): Promise<string> {
+  const ms = Date.parse(at);
+  return `${Number.isFinite(ms) ? ms.toString(36) : '0'}-${(await sha256Hex(text)).slice(0, 6)}`;
+}
 const dayOf = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
 const manilaToday = (now: Date) => new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
 const BUCKET_STAY = { 1: 'staying', 2: 'arriving', 3: 'left' } as const;
@@ -73,6 +82,11 @@ function stayOf(bucket: unknown, ci: string | null, co: string | null, now: Date
 // deno-lint-ignore no-explicit-any
 type Raw = any;
 
+/** A limited reader's copy of one turn (every channel, both sides): lines that carry a phone number or a name list are replaced, the rest masked, and any other word of the stay's guest name hidden. */
+function maskTurn(text: string, stay: Raw, first: string): string {
+  return hideOtherNameTokens(scrubLines(text, maskGuestText), stay?.first_name, first);
+}
+
 /** One thread of one stay -> the masked, bounded row (null when it has no usable ref or channel). `need` is computed from the UNMASKED turns, then the text is masked. */
 export async function buildRow(th: Raw, stay: Raw, now: Date, o: { mask?: boolean } = {}): Promise<RecentRow | null> {
   const mask = o.mask !== false; // false only for the full-access draft (owner/admin), which may see the thread as it is
@@ -81,14 +95,22 @@ export async function buildRow(th: Raw, stay: Raw, now: Date, o: { mask?: boolea
   const id = typeof th.thread_ref === 'string' ? th.thread_ref.trim() : '';
   if (!id) return null;
   const src: Raw[] = Array.isArray(th.turns) ? th.turns.slice(-8) : [];
-  let turns: InTurn[] = src.map((t, i) => ({ id: String(t?.id ?? `t${i}`), from: t?.from === 'guest' ? 'guest' as const : 'host' as const, text: String(t?.text ?? ''), at: String(t?.at ?? '') }));
+  const seen = new Map<string, number>();
+  let turns: InTurn[] = [];
+  for (const t of src) {
+    const text = String(t?.text ?? ''), at = String(t?.at ?? '');
+    const base = await stableTurnId(at, text); // from the RAW text, before any masking
+    const k = (seen.get(base) ?? 0) + 1; seen.set(base, k);
+    turns.push({ id: k > 1 ? `${base}-${k}` : base, from: t?.from === 'guest' ? 'guest' as const : 'host' as const, text, at });
+  }
   if (channel === 'airbnb') turns = turns.filter((t) => t.from === 'guest'); // Airbnb e-mails carry guest turns only: no host state is known
   let n = replyNeed(turns, { lastHostAt: channel === 'airbnb' ? null : th.last_host_at ?? null, openHandoffs: channel === 'airbnb' ? 0 : Number(th.open_handoffs) || 0, hasBooking: th.has_booking === true });
   if (channel === 'airbnb') n = n.need === 'ack' || n.need === 'none' ? { need: 'ack', reason: n.reason === 'sticker' ? 'sticker' : 'thanks', open: [] } : { need: 'reply', reason: 'question', open: n.open }; // the app words it "Guest wrote"
-  const out: RecentTurn[] = turns.filter((t) => t.text.trim()).slice(-MAX_TURNS).map((t) => ({ id: t.id, from: t.from, text: (mask ? maskGuestText(t.text) : t.text).slice(0, MAX_TURN_CHARS), at: t.at }));
+  const first = firstNameOf(stay?.first_name);
+  const out: RecentTurn[] = turns.filter((t) => t.text.trim()).slice(-MAX_TURNS).map((t) => ({ id: t.id, from: t.from, text: (mask ? maskTurn(t.text, stay, first) : t.text).slice(0, MAX_TURN_CHARS), at: t.at }));
   const ci = dayOf(stay?.checkin_date), co = dayOf(stay?.checkout_date);
   return {
-    thread_key: await threadKey(channel, id), channel, first_name: firstNameOf(stay?.first_name), stay: stayOf(stay?.bucket, ci, co, now),
+    thread_key: await threadKey(channel, id), channel, first_name: first, stay: stayOf(stay?.bucket, ci, co, now),
     checkin_date: ci, checkout_date: co, need: n.need, reason: n.reason, last_at: out.at(-1)?.at ?? null, turns: out, open: n.open.filter((x) => out.some((t) => t.id === x)), ref: id,
   };
 }

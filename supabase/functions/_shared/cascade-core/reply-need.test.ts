@@ -96,3 +96,41 @@ Deno.test('closerKind keeps the concierge behaviour: thanks vs closer, emoji / w
   assertEquals(closerKind('wait po'), null);
   assertEquals(lineKind('[sticker]'), 'sticker');
 });
+
+Deno.test('fix2: thanks that carries a problem is never an ack (the five probe lines)', () => {
+  for (const t of ['thanks, wala pang tubig', 'salamat, nawala ang kuryente', 'Thank you! We made it, nasira yung lock', 'thank you, the aircon is not working', 'thanks we arrived but the door wont open']) {
+    assertEquals(lineKind(t), 'text', t);
+    const r = replyNeed(g(t));
+    assertEquals(r.need === 'ack' || r.need === 'none', false, t);
+  }
+});
+
+Deno.test('fix2: "Thank you! We made it" with an emoji stays an ack; the courtesy allowlist', () => {
+  assertEquals(replyNeed(g('Thank you! We made it 🙏')).need, 'ack');
+  for (const t of ['thanks, ingat po', 'salamat po, god bless', 'thank you, safe na kami', 'thank you, balik po kami']) assertEquals(replyNeed(g(t)).need, 'ack', t);
+});
+
+Deno.test('fix2: an ack or a wait line with a risk word goes urgent / reply (classify runs on those paths)', () => {
+  const r = replyNeed(g('thanks, emergency may sunog dito'));
+  assertEquals(r.need === 'ack' || r.need === 'none', false);
+});
+
+Deno.test('fix2: closerKind is strict only; a bare sige is a closer again', () => {
+  assertEquals(closerKind('sige'), 'closer');
+  assertEquals(closerKind('sige po'), 'closer');
+  assertEquals(closerKind('thanks, wala pang tubig'), null);
+  assertEquals(closerKind('Thank you! We made it'), null);
+  assertEquals(closerKind('thank you 🙏'), null); // as before: an emoji is no strict closer
+  assertEquals(closerKind('salamat po'), 'thanks');
+  assertEquals(closerKind('ok po'), 'closer');
+});
+
+Deno.test('fix2: a host reply with no turn (last_host_at) answers the earlier guest turns; a later thanks is an ack', () => {
+  const at = (m: number) => new Date(Date.UTC(2026, 10, 30, 2, m)).toISOString();
+  const turns: InTurn[] = [{ id: 'a', from: 'guest', text: 'What time is check-in?', at: at(0) }, { id: 'b', from: 'guest', text: 'salamat po', at: at(10) }];
+  assertEquals(replyNeed(turns, { lastHostAt: at(5) }), { need: 'ack', reason: 'thanks', open: [] });
+  assertEquals(replyNeed(turns, { lastHostAt: at(15) }).reason, 'host_last');
+  assertEquals(replyNeed(turns).need, 'reply'); // without the column the question is still open
+  const later: InTurn[] = [...turns, { id: 'c', from: 'guest', text: 'and is there parking?', at: at(12) }];
+  assertEquals(replyNeed(later, { lastHostAt: at(5) }).open, ['c']);
+});

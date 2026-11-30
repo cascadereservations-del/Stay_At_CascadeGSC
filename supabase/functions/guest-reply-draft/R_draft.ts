@@ -17,7 +17,7 @@ import { parseModelJson } from '../_shared/cascade-core/vision.ts';
 export type Access = 'full' | 'limited';
 export type Option = { label: string; text: string };
 export type DraftOut = { header: string; options: Option[] };
-export type Thread = { before?: Line[]; platform?: Platform; /** Full access only: the guest of the thread's own booking (booking_flow.booking_id -> booking_inquiries.guest_id). The ONLY source of guest context. */ guestId?: string | null };
+export type Thread = { before?: Line[]; platform?: Platform; /** True when the turns come from the guest's own thread (thread_key / psid): the header says so. */ threadMode?: boolean; /** Full access only: the guest of the thread's own booking (booking_flow.booking_id -> booking_inquiries.guest_id). The ONLY source of guest context. */ guestId?: string | null };
 type Variants = { short?: unknown; details?: unknown };
 
 export interface Impl {
@@ -126,7 +126,7 @@ export async function draftOptions(db: unknown, a: { guestText: string; guestNam
   if (limited) {
     const r = await impl.modelAll(db, src.text, guestName, calm, thread.before ?? [], lang);
     main = r.main; vp = Promise.resolve(r.variants);
-    header = [`✍️ Guest reply${guestName ? ` · ${guestName}` : ''}`, 'These are drafted from what you shared only: dates, rates and bookings were not checked.', 'Nothing was sent.'].join('\n');
+    header = [`✍️ Guest reply${guestName ? ` · ${guestName}` : ''}`, (thread.threadMode ? "Drafted from this guest's recent messages." : 'These are drafted from what you shared only: dates, rates and bookings were not checked.'), 'Nothing was sent.'].join('\n');
   } else {
     vp = impl.variants(db, { text: src.text, name: guestName, airbnb, calm, before: thread.before ?? [], full: true, guestId: thread.guestId ?? null });
     vp.catch(() => {}); // a failure is handled where it is awaited; never an unhandled rejection if Warm fails first

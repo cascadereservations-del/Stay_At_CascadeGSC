@@ -277,3 +277,11 @@ ${mark} flagged line`, 'We are checking this and the host will confirm here.']),
     assertEquals(out.options.map((o) => o.label), ['Warm']);
   }
 });
+
+Deno.test('fix2: the limited header says "this guest\'s recent messages" in thread mode, "what you shared only" for a paste', async () => {
+  const thread = await draftOptions(NO_DB, { guestText: G, guestName: 'Ana', thread: { threadMode: true }, access: 'limited' }, impl());
+  assert(thread.header.includes("Drafted from this guest's recent messages."), thread.header);
+  assert(!thread.header.includes('what you shared only'), thread.header);
+  const paste = await draftOptions(NO_DB, { guestText: G, guestName: 'Ana', thread: {}, access: 'limited' }, impl());
+  assert(paste.header.includes('what you shared only'), paste.header);
+});

@@ -11,9 +11,10 @@ import { maskGuestText } from '../_shared/cascade-core/inbox-recent.ts'; // Cass
 import { maskMoney } from '../_shared/ops-money.ts'; // D-306: nothing in the OPS card is money; the masker is the backstop
 import { stayingSuggestion } from './staying-suggestion.ts'; // S119: a SUGGESTION of who stays; a person confirms it, Cassy never writes names
 import { type Candidate, cleanName, confirmBody, normalizePhone, type Plan, planFor } from '../telegram-expense/guest.ts';
+import { findNames, findPhone, fold, scrubLines } from '../_shared/cascade-core/guest-scrub.ts'; // moved there (Cassy inbox): one rule for the Airbnb store and the staff inbox
+export { findNames, findPhone, fold };
 
 export const MAX_TEXT = 2000;
-const MAX_NAMES = 6;
 
 /** The guest's own words: quoted history, "On ... wrote:" tails and signatures cut off, capped at MAX_TEXT. */
 export function stripQuoted(raw: unknown): string {
@@ -26,60 +27,6 @@ export function stripQuoted(raw: unknown): string {
   return out.join('\n').trim().slice(0, MAX_TEXT);
 }
 
-const PHONE = /(?<![\d+])(?:\+?63|0)[\s-]?9\d{2}[\s-]?\d{3}[\s-]?\d{4}(?!\d)/g;
-const PHONE_CUE = /\b(?:contact|cp|cell|mobile|phone|number|no\.?|viber|whatsapp|whats\s?app|call|text|reach)\b[^\n\d+]{0,25}$/i;
-const PAY_CUE = /\b(?:gcash|maya|account|acct)\b/i; // a payment account number is not the guest's contact, unless a contact cue sits beside it
-const HOST_PHONES = new Set(['09560115744']); // the property's payment number (the one ops-money.ts hides): a guest quoting it is not giving theirs
-
-/** The guest's Philippine mobile as 09XXXXXXXXX. Two different numbers: only one with a "my number" style cue before it counts, else none. */
-export function findPhone(text: string): string | null {
-  const found: Array<{ n: string; cued: boolean }> = [];
-  for (const m of text.matchAll(PHONE)) {
-    const n = normalizePhone(m[0]);
-    if (!n || HOST_PHONES.has(n)) continue;
-    const before = text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0), cued = PHONE_CUE.test(before);
-    if (PAY_CUE.test(before) && !cued) continue;
-    found.push({ n, cued });
-  }
-  const distinct = [...new Set(found.map((f) => f.n))];
-  if (distinct.length <= 1) return distinct[0] ?? null;
-  const cued = [...new Set(found.filter((f) => f.cued).map((f) => f.n))];
-  return cued.length === 1 ? cued[0] : null;
-}
-
-// A name list needs a cue: "companions: ...", "kasama ko si ...", "guests are ...", or two or more numbered / bulleted lines that each look like a name.
-const CUE = /\b(?:companions?|kasama(?:ng|n)?(?:\s+(?:ko|namin))?|kasamahan|names?(?:\s+of\s+(?:my\s+|the\s+)?(?:guests?|companions?|kasama))?|(?:other\s+)?guests?\s+(?:are|will\s+be|po\s+ay)|with\s+me(?:\s+(?:are|is))?|bisita)\b[\s:,-]*(?:(?:are|is|ay|si|sina|na\s+sina|ni)\b[\s:,-]*)?(.*)$/i;
-const SPLIT = /\s*(?:,|;|&|\/|\+|\band\b|\bat\b|\bsi\b|\bsina\b|\bni\b)\s*/i;
-const BULLET = /^\s*(?:\d{1,2}[.)]|[-•*])\s*(.+)$/;
-const STOP = new Set(['and', 'at', 'the', 'my', 'our', 'we', 'us', 'is', 'are', 'will', 'be', 'wife', 'husband', 'kids', 'kid', 'son', 'daughter', 'friends', 'friend', 'family', 'mom', 'dad', 'mother', 'father', 'adults', 'adult', 'children', 'child', 'baby', 'guests', 'guest', 'total', 'pax', 'persons', 'people', 'check', 'in', 'out', 'arrive', 'arrival', 'around', 'time', 'am', 'pm', 'her', 'his', 'their', 'sister', 'brother', 'cousin', 'partner', 'asawa', 'anak', 'lola', 'lolo', 'tita', 'tito', 'kuya', 'ate', 'ako', 'kami', 'sila', 'po', 'opo', 'thank', 'thanks', 'you', 'hello', 'hi', 'to', 'of', 'for', 'with', 'also', 'may', 'ang', 'ng', 'mga']);
-
-/** One person's name or null: 2-4 words of letters (. ' - allowed), none a stop word, via the same cleaner the /guest reader uses. */
-function asName(s: string): string | null {
-  const t = s.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().replace(/[.!?:]+$/, '');
-  if (!/^[\p{L}][\p{L}.'-]*(?: [\p{L}][\p{L}.'-]*){1,3}$/u.test(t)) return null;
-  const words = t.toLowerCase().split(' ');
-  if (words.some((w) => STOP.has(w.replace(/[.]/g, ''))) || words.filter((w) => w.replace(/[.]/g, '').length >= 2).length < 2) return null;
-  return cleanName(t);
-}
-
-export function findNames(text: string): string[] {
-  const names: string[] = [];
-  const add = (chunk: string) => { for (const p of chunk.replace(/\([^)]*\)/g, ' ').split(SPLIT)) { const n = asName(p); if (n) names.push(n); } };
-  const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const cue = CUE.exec(lines[i]);
-    if (cue) {
-      if (cue[1].trim()) add(cue[1].split(/[!?]|(?<=\p{L}{2})\.(?:\s|$)/u)[0]); // the list ends where the sentence does ("D." initials stay)
-      else for (let j = i + 1; j < lines.length; j++) { const b = BULLET.exec(lines[j]) ?? (lines[j].trim() && j === i + 1 ? [lines[j], lines[j]] : null); if (!b) break; add(b[1]); }
-    }
-  }
-  if (!names.length) { // no header cue: two or more bullet lines that are all names
-    const run = lines.map((l) => BULLET.exec(l)?.[1]).filter((x): x is string => !!x).map(asName);
-    if (run.length >= 2 && run.every(Boolean)) names.push(...(run as string[]));
-  }
-  return [...new Set(names)].slice(0, MAX_NAMES);
-}
-
 export function extract(text: string): { phone: string | null; names: string[] } {
   const t = stripQuoted(text);
   return { phone: findPhone(t), names: findNames(t) };
@@ -88,7 +35,6 @@ export function extract(text: string): { phone: string | null; names: string[] }
 // ---- matching ---------------------------------------------------------------------------------------------------------------------------------
 export type Stay = { id?: string | null; guest_id: string | null; guest_name: string | null; confirmation_code: string; checkin_date: string | null; checkout_date: string | null };
 
-export const fold = (s: unknown) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 const firstWord = (s: unknown) => fold(s).split(/\s+/)[0] ?? '';
 /** The booker's own name (folded first + last word): a guest listing themselves is not a companion. */
 const isOwn = (n: string, own: string) => { const a = fold(n).split(/\s+/), b = fold(own).split(/\s+/); return a[0] === b[0] && a[a.length - 1] === b[b.length - 1]; };
@@ -136,13 +82,8 @@ export function logRow(ev: MessageEvent, propertyId: string) {
 /** The text kept for the staff inbox: the guest's own words (quoted history cut), every line that carries a name list, a companion's name or a phone number replaced by
  *  "[details removed]" (the Save card is where those go), the rest masked (e-mails, links, numbers of 7+ digits, money). At most 2000 characters; '' when nothing is left. */
 export function maskedBody(raw: unknown): string {
-  const text = stripQuoted(raw);
-  const names = findNames(text).map(fold);
-  const lines = text.split(/\r?\n/).map((l) => {
-    if (!l.trim()) return '';
-    return findPhone(l) !== null || findNames(l).length > 0 || names.some((n) => n && fold(l).includes(n)) ? '[details removed]' : maskGuestText(l);
-  });
-  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
+  const lines = scrubLines(stripQuoted(raw), maskGuestText);
+  return lines.replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
 }
 
 /** Store the masked copy (RPC airbnb_guest_message_store_v1, service role). A failure, a duplicate or a blocked text is dropped with a debug line that holds no guest text: it never breaks the sync. */

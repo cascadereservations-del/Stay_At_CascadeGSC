@@ -345,3 +345,12 @@ Deno.test('the pasted-text and screenshot paths keep their response shape and st
   await handleGuestReplyDraft(post(img()), f.deps);
   assertEquals(f.logged.length, 2);
 });
+
+Deno.test('fix2: a channel "other" skips the cost log (no 22023 from the RPC); a known channel still logs', async () => {
+  const f = threadFake(read({ channel: 'other' as unknown as 'messenger' }));
+  assertEquals((await handleGuestReplyDraft(post({ thread_key: 'm:abc' }), f.deps)).status, 200);
+  assertEquals(f.logged.length, 0);
+  const g = threadFake(read());
+  await handleGuestReplyDraft(post({ thread_key: 'm:abc' }), g.deps);
+  assertEquals(g.logged.length, 1);
+});

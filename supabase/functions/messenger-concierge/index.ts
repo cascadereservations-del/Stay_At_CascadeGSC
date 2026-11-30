@@ -1311,7 +1311,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
       const sticker = !text && !!attachment?.payload?.sticker_id; // a sticker or a like: nothing to tell the host
       // Cassy inbox (H5): the shared rule decides. A thanks, a closer, an emoji or "wait po" under a host hold sends nothing to the guest AND pages nobody; the host is told only when the guest needs an answer.
       const holdNeed = replyNeed([...thread.history.map((h, i): InTurn => ({ id: 'h' + i, from: h.role === 'guest' ? 'guest' : 'host', text: String(h.text ?? ''), at: h.at })),
-        { id: 'now', from: 'guest', text: text || attachmentMarker(msg.attachments), at: now.toISOString() }], { openHandoffs: hostOpen.length, hasBooking: !!thread.booking_flow?.ref }).need;
+        { id: 'now', from: 'guest', text: text || attachmentMarker(msg.attachments), at: now.toISOString() }], { lastHostAt: thread.last_host_at ?? null, openHandoffs: hostOpen.length, hasBooking: !!thread.booking_flow?.ref }).need;
       const quietUnderHold = holdNeed === 'ack' || holdNeed === 'none';
       if (g.handoff) await fx.handoff(db, thread, text || '[attachment]', g.risk, link); // an emergency or the door: card + urgent alert
       else if (!sticker && !idCaught && !quietUnderHold) { fx.inbox('guest_wrote', thread.psid); await fx.ops(withHeader('guest', 'host handling', `💬 ${thread.guest_name ?? 'A guest'} wrote on Messenger. You are handling this chat, so Cassy stays quiet.\n> ${maskMoney(text || (attachment ? '[photo]' : '[attachment]')).slice(0, 300)}${uploadOpen && attachment && !attachment.payload?.sticker_id ? '\nThe photo went to Finance as a receipt.' : ''}\n\nReply in Messenger: ${link}`)); }

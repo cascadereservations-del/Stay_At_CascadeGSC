@@ -24,7 +24,7 @@ export interface Deps {
   /** The caller's session -> an active staff member (`access` absent = 'limited', fail closed), or the HTTP status to refuse with. */
   authenticate(token: string): Promise<{ ok: true; access?: Access } | { ok: false; status: number; error: string }>;
   /** { header, options } (R_draft.draftOptions). `guestId` (full access only) is the guest of the thread's own booking: the only source of booking context. */
-  draft(guestText: string, guestName: string | null, thread: { before?: Line[]; platform?: Platform; guestId?: string | null }, access: Access): Promise<DraftOut>;
+  draft(guestText: string, guestName: string | null, thread: { before?: Line[]; platform?: Platform; guestId?: string | null; threadMode?: boolean }, access: Access): Promise<DraftOut>;
   /** The turns of one thread. Limited access: only a row of the caller's own five-recent read, and only when the caller holds read_guest_inbox_limited; null = not allowed
    *  (also: unknown key, or the read failed). Full access: the same read, or any Messenger thread by psid. Absent = every thread request is refused. */
   readThread?(a: { token: string; key?: string; psid?: string; access: Access }): Promise<ThreadRead | null>;
@@ -127,7 +127,7 @@ export async function handleGuestReplyDraft(req: Request, deps: Deps): Promise<R
   const role = access === 'full' ? 'owner_or_admin' : 'staff_limited';
   try {
     let guestText = text, guestName = nameIn; // no "guest: Name" caption parsing: the page sends guest_name
-    let thread: { before?: Line[]; platform?: Platform; guestId?: string | null } = label ? { platform: label } : {};
+    let thread: { before?: Line[]; platform?: Platform; guestId?: string | null; threadMode?: boolean } = label ? { platform: label } : {};
     let hostLast = false;
     let need: Need = 'reply', waitSeconds: number | null = null;
     let answers: string[] = [], threadKey: string | null = null, channel: string | null = null, threadReason: NeedReason | null = null;
@@ -155,7 +155,7 @@ export async function handleGuestReplyDraft(req: Request, deps: Deps): Promise<R
       answers = picked.map((t) => t.id);
       guestText = picked.map((t) => t.text).join('\n');
       guestName = nameIn ?? read.first_name;
-      thread = { before: read.turns.filter((t) => !answers.includes(t.id) && t.text.trim()).map((t) => ({ from: t.from, text: t.text })), platform: label ?? (read.channel === 'messenger' ? 'messenger' : 'airbnb'), ...(access === 'full' && read.guest_id ? { guestId: read.guest_id } : {}) };
+      thread = { before: read.turns.filter((t) => !answers.includes(t.id) && t.text.trim()).map((t) => ({ from: t.from, text: t.text })), platform: label ?? (read.channel === 'messenger' ? 'messenger' : 'airbnb'), threadMode: true, ...(access === 'full' && read.guest_id ? { guestId: read.guest_id } : {}) };
       const at = Date.parse(read.last_at ?? '');
       waitSeconds = Number.isFinite(at) ? Math.max(0, Math.round((deps.now() - at) / 1000)) : null;
     } else if (bytes) {
@@ -176,7 +176,11 @@ export async function handleGuestReplyDraft(req: Request, deps: Deps): Promise<R
     if (typeof header !== 'string' || !options.length) throw new Error('no_replies');
     deps.log(JSON.stringify({ fn: 'guest_reply_draft', role, input, platform: src.platform, replies: options.length, ms: deps.now() - t0 }));
     // The cost log is best effort: a failure here never costs the host her draft.
-    try { await deps.logDraft?.({ token, channel: channel ?? src.platform, need, label: options[0].label, waitSeconds }); } catch { /* never breaks the draft */ }
+    // log_cassy_draft_v1 knows messenger / guide / airbnb only: a channel 'other' (an unclear paste or screenshot) skips the call instead of drawing a 22023 error.
+    const logChannel = channel ?? src.platform;
+    if (logChannel === 'messenger' || logChannel === 'guide' || logChannel === 'airbnb') {
+      try { await deps.logDraft?.({ token, channel: logChannel, need, label: options[0].label, waitSeconds }); } catch { /* never breaks the draft */ }
+    }
     const head = appHeader(header) + (hostLast ? `\n${NOTE_HOST_LAST}` : '');
     const extra = threadMode ? { thread_key: threadKey, need, reason: threadReason, already_answered: false, answers } : {};
     return json({ ok: true, guest_name: guestName, platform: src.platform, guest_text: src.text.trim(), header: head, replies: options.map((o) => o.text), options, ...extra });

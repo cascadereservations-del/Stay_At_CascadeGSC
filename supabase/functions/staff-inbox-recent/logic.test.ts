@@ -46,7 +46,7 @@ Deno.test('at most five rows, first name only, masked turns, opaque keys', async
   assert(!JSON.stringify(j).includes('psid-0'), 'the psid never leaves');
   const all = row.turns.map((t: { text: string }) => t.text).join(' ');
   assert(!/0917|example\.com|1,500/.test(all), all);
-  assert(all.includes('[number hidden]') && all.includes('[email hidden]') && all.includes('[amount hidden]'), all);
+  assert(all.includes('[details removed]') && all.includes('[email hidden]') && all.includes('[amount hidden]'), all); // the phone line is scrubbed whole
   assertEquals(Object.keys(row).sort(), ['channel', 'checkin_date', 'checkout_date', 'first_name', 'last_at', 'need', 'reason', 'stay', 'thread_key', 'turns']);
   assertEquals([row.need, row.reason], ['reply', 'question']);
 });
@@ -61,7 +61,8 @@ Deno.test('500 characters a turn, 6 turns a row, newest kept', async () => {
   const turns = Array.from({ length: 8 }, (_, i) => turn(`t${i}`, i % 2 ? 'host' : 'guest', 'x'.repeat(900) + i, i));
   const [row] = await buildRows(payload([stay(0, [th('messenger', 'p', turns)])]), NOW);
   assertEquals(row.turns.length, 6);
-  assertEquals(row.turns.map((t) => t.id), ['t2', 't3', 't4', 't5', 't6', 't7']);
+  assertEquals(new Set(row.turns.map((t) => t.id)).size, 6);
+  assertEquals(row.turns.map((t) => t.at), turns.slice(2).map((t) => t.at));
   assert(row.turns.every((t) => t.text.length <= 500));
 });
 
@@ -124,7 +125,7 @@ Deno.test('a thread with an unknown channel is dropped; its stay-mates stay', as
 Deno.test('Messenger bot turns (from host, role assistant) read as host turns and keep the open guest turn', async () => {
   const [row] = await buildRows(payload([stay(0, [th('messenger', 'p', [{ ...turn('m1', 'host', 'Hello, I am the assistant', 0), role: 'assistant' }, { ...turn('m2', 'guest', 'available po ba?', 1), role: 'guest' }])])]), NOW);
   assertEquals(row.turns.map((t) => t.from), ['host', 'guest']);
-  assertEquals(row.open, ['m2']);
+  assertEquals(row.open, [row.turns[1].id]);
 });
 
 Deno.test('a sixth guest key is not in the read: the draft lookup (loadRecentRows, then find by key) finds nothing, so the draft answers 403', async () => {
@@ -144,4 +145,44 @@ Deno.test('maskGuestText keeps dates, hides numbers of 7+ digits, e-mails, links
   const m = maskGuestText('Nov 29 to 2026-12-03, call +63 917 123 4567 or 0917-123-4567, a@b.co, https://x.test/a?b=1, PHP 2,500, 5 pax');
   assert(m.includes('Nov 29') && m.includes('2026-12-03') && m.includes('5 pax'), m);
   assert(!/917|a@b\.co|x\.test|2,500/.test(m), m);
+});
+
+Deno.test('fix2: the handler does not cap rows (the 5-guest cap is in buildRows): 5 guests x 2 threads = 10 rows, a 6th guest absent', async () => {
+  const stays = Array.from({ length: 6 }, (_, i) => stay(i, [th('guide', `g${i}`, [turn('1', 'guest', 'hi po')]), th('messenger', `p${i}`, [turn('1', 'guest', 'hello po')])]));
+  const j = await (await handleInboxRecent(req(), deps({ data: payload(stays) }))).json();
+  assertEquals(j.rows.length, 10);
+  assertEquals(new Set(j.rows.map((r: { first_name: string }) => r.first_name)).size, 5);
+  assert(!j.rows.some((r: { first_name: string }) => r.first_name === 'GuestF'));
+});
+
+Deno.test('fix2: a limited read hides a guest surname and a companion on EVERY channel (Messenger, guide, Airbnb)', async () => {
+  const said = 'My name is Maria Santos, with my husband Juan Dela Cruz';
+  for (const ch of ['messenger', 'guide', 'airbnb']) {
+    const [row] = await buildRows(payload([{ ...stay(0, [th(ch, 'ref-1', [turn('1', 'guest', said)])]), first_name: 'Maria Santos' }]), NOW);
+    const all = row.turns.map((t) => t.text).join(' ');
+    assert(!/Santos|Juan|Cruz/i.test(all), `${ch}: ${all}`);
+    assertEquals(row.first_name, 'Maria');
+  }
+  // the surname alone, on a line with no list cue, is hidden through the stay's own name
+  const [r2] = await buildRows(payload([{ ...stay(0, [th('messenger', 'p', [turn('1', 'guest', 'This is Mrs. Santos, is the pool open?')])]), first_name: 'Maria Santos' }]), NOW);
+  assert(!/Santos/.test(r2.turns[0].text) && r2.turns[0].text.includes('pool'), r2.turns[0].text);
+});
+
+Deno.test('fix2: a turn id is stable when an older turn is dropped, and carries no text', async () => {
+  const all = Array.from({ length: 5 }, (_, i) => turn(`m${i + 1}`, i % 2 ? 'host' : 'guest', `line number ${i}`, i));
+  const [full] = await buildRows(payload([stay(0, [th('messenger', 'p', all)])]), NOW);
+  const [trim] = await buildRows(payload([stay(0, [th('messenger', 'p', all.slice(1).map((t, i) => ({ ...t, id: `m${i + 1}` })))])]), NOW); // the SQL ids shifted
+  const byAt = (r: typeof full) => Object.fromEntries(r.turns.map((t) => [t.at, t.id]));
+  const a = byAt(full), b = byAt(trim);
+  for (const at of Object.keys(b)) assertEquals(b[at], a[at]);
+  assert(!full.turns.some((t) => /line|number/.test(t.id)));
+});
+
+Deno.test('fix2: firstNameOf takes the given name of "SURNAME, Given"; empty falls back to Guest', async () => {
+  const { firstNameOf } = await import('../_shared/cascade-core/inbox-recent.ts');
+  assertEquals(firstNameOf('SANTOS, Maria Luz'), 'Maria');
+  assertEquals(firstNameOf('Maria Santos'), 'Maria');
+  assertEquals(firstNameOf('SANTOS,'), 'Guest');
+  assertEquals(firstNameOf(''), 'Guest');
+  assertEquals(firstNameOf(null), 'Guest');
 });
