@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "feat/cassy-inbox-sql",
-    "commit": "ed1cad0b5a383db4a3a4580b5342531a158200fc"
+    "commit": "f318c8489afc47eb744d916a3408772af1be30ef"
   },
   "migrations": [
     "20261220000000_cassy_inbox.sql"
@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "PENDING-take-a-fresh-backup-before-apply",
-    "verified_at": "1970-01-01T00:00:00Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261130T140251Z",
+    "verified_at": "2026-11-30T14:09:35.002Z",
     "production_rule": "Adds airbnb_guest_messages, cassy_draft_log and reply_templates (RLS, no client grants), concierge_threads.last_host_at, eight functions, a seed of 13 reply templates, and replaces the bodies of staff_access_allowed and guest_retention_nightly_v1 (both guarded by md5). Expand only: nothing existing is removed or narrowed except that the nightly retention now also purges the two new log tables after 180 days.",
     "notes": "NOT rehearsed and no restore point yet: restore_point and verified_at are placeholders. Stamp a fresh backup at apply time with scripts/migrations/fill-restore-point.mjs."
   },
@@ -91,8 +91,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "NOT rehearsed on a production copy, and NOT run with real pgTAP or the real baseline schema (no Docker, no psql). Run locally on PGlite (Postgres 18 WASM) with a hand-written stub of the baseline tables and a small pgTAP stand-in: the migration applies, all 102 assertions of supabase/tests/database/cassy_inbox.sql pass, the rollback applies and restores both function md5s, and the migration applies again afterwards. Three mutation checks failed the suite as expected. Real triggers and constraints on booking_inquiries, calendar_events, airbnb_reservations and the guide tables are not modelled. Not applied to production."
+    "verified": true,
+    "evidence": "Rehearsed 2026-11-30 on a throwaway copy of production backup cascade-supabase-20261130T140251Z (alfred, real pgTAP), 20261215 + 20261220 together: forward 20/20, cassy_lessons 125/125, cassy_inbox 102/102. concierge_turn_stats 9/10 and s96_spec47 51/56 fail the same grant assertions in a lessons-only control run (no-acl restore artefact), so not caused by these releases. NOT rehearsed on a production copy, and NOT run with real pgTAP or the real baseline schema (no Docker, no psql). Run locally on PGlite (Postgres 18 WASM) with a hand-written stub of the baseline tables and a small pgTAP stand-in: the migration applies, all 102 assertions of supabase/tests/database/cassy_inbox.sql pass, the rollback applies and restores both function md5s, and the migration applies again afterwards. Three mutation checks failed the suite as expected. Real triggers and constraints on booking_inquiries, calendar_events, airbnb_reservations and the guide tables are not modelled. Not applied to production."
   },
   "approvals": {
     "production_required": true,

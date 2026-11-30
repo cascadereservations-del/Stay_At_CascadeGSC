@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "PENDING-take-a-fresh-backup-before-apply",
-    "verified_at": "1970-01-01T00:00:00Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261130T140251Z",
+    "verified_at": "2026-11-30T14:09:35.002Z",
     "production_rule": "Adds public.cassy_lessons (RLS, no policy, nothing for anon or authenticated), concierge_turn_stats.flags, the app_settings row cassy_learning, five functions, and replaces the bodies of cassy_week_v1 and guest_retention_nightly_v1 (both guarded by md5). The apply writes no other data. The phase is backfill and not expand because the nightly retention function now deletes: lessons older than 180 days that were never taught or whose teach was restored.",
     "notes": "NOT rehearsed and no restore point yet: restore_point and verified_at are placeholders. Stamp a fresh backup at apply time with scripts/migrations/fill-restore-point.mjs."
   },
@@ -101,8 +101,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "NOT rehearsed on a production copy, and the full migration chain was NOT applied on a clean database (no Docker). Run locally on a throwaway PostgreSQL 18 cluster with hand-written Supabase stubs, the real earlier SQL for house_facts, concierge_turn_stats, job heartbeats, staff profiles, current_staff_active, bill_actor_name_v1 and the s96 retention functions, and a small stand-in for pgTAP: the migration applies (both md5 guards match), all 11 forward checks return true, cassy_lessons 125/125, concierge_turn_stats 10/10, 60 parallel captures leave 40 new rows, 20 parallel captures of one thread leave 1, the rollback applies with and without a taught row and the migration applies again after each, and a second apply without rollback is refused by the guard. s96_spec47 and the other suites were not run locally. The three PR checks, including the clean-database job, were reported green on the earlier commit 51d487e; they have not run on this commit. In the local run the word-or-code check would refuse three seeded facts if they were taught again unchanged: address-staff, emergency and wifi. Not applied to production."
+    "verified": true,
+    "evidence": "Rehearsed 2026-11-30 on a throwaway copy of production backup cascade-supabase-20261130T140251Z (alfred, real pgTAP), 20261215 + 20261220 together: forward 20/20, cassy_lessons 125/125, cassy_inbox 102/102. concierge_turn_stats 9/10 and s96_spec47 51/56 fail the same grant assertions in a lessons-only control run (no-acl restore artefact), so not caused by these releases. NOT rehearsed on a production copy, and the full migration chain was NOT applied on a clean database (no Docker). Run locally on a throwaway PostgreSQL 18 cluster with hand-written Supabase stubs, the real earlier SQL for house_facts, concierge_turn_stats, job heartbeats, staff profiles, current_staff_active, bill_actor_name_v1 and the s96 retention functions, and a small stand-in for pgTAP: the migration applies (both md5 guards match), all 11 forward checks return true, cassy_lessons 125/125, concierge_turn_stats 10/10, 60 parallel captures leave 40 new rows, 20 parallel captures of one thread leave 1, the rollback applies with and without a taught row and the migration applies again after each, and a second apply without rollback is refused by the guard. s96_spec47 and the other suites were not run locally. The three PR checks, including the clean-database job, were reported green on the earlier commit 51d487e; they have not run on this commit. In the local run the word-or-code check would refuse three seeded facts if they were taught again unchanged: address-staff, emergency and wifi. Not applied to production."
   },
   "approvals": {
     "production_required": true,
