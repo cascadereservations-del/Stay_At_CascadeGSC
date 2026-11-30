@@ -160,7 +160,7 @@ Hotel Comfort. Home Warmth. 🌿`;
 }
 
 function midStay(f: Fields): string {
-  return `Good afternoon, ${firstName(f.guest_name)} 🌿
+  return `Good morning, ${firstName(f.guest_name)} 🌿
 
 We hope you're settling in comfortably and enjoying your time at Cascade Hideaway.
 
