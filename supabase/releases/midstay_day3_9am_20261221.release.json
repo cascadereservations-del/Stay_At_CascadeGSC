@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "release_id": "midstay_day3_9am_20261221",
+  "phase": "expand",
+  "source": {
+    "branch": "feat/midstay-day3-9am",
+    "commit": "c2cf53ede8290a0b23d326f69d4531be60bbce58"
+  },
+  "migrations": [
+    "20261221000000_midstay_day3_9am.sql"
+  ],
+  "migration_sha256": {
+    "20261221000000_midstay_day3_9am.sql": "5483f31d29a04acbabae46aca9e09c67d6cc6cd7aefcc81a489ad629391ce26b"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261130T154338Z",
+    "verified_at": "2026-11-30T15:48:58.604Z",
+    "production_rule": "Replaces the body of one read-only function, public.due_guest_messages_v1(timestamptz): only the mid_stay branch changes (D-450). Signature, security definer, search_path and service_role-only execute are unchanged. No table, row, index or policy changes.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). base_commit is the stay-site origin/main the branch was cut from (c2cf53e); restamp source.commit with the branch tip at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "function_exists",
+      "query": "select to_regprocedure('public.due_guest_messages_v1(timestamptz)') is not null",
+      "expect": true
+    },
+    {
+      "name": "body_is_the_reviewed_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '7fc86fadd90e77b82e75e667347ad4f6' from pg_proc where oid = 'public.due_guest_messages_v1(timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "mid_stay_is_day3_0900_with_guard",
+      "query": "select position('(b.checkin_date + 3) + time ''09:00''' in prosrc) > 0 and position('b.checkin_date + 3 < b.checkout_date' in prosrc) > 0 and position('case when b.nights <= 6 then 3 else 4 end' in prosrc) = 0 from pg_proc where oid = 'public.due_guest_messages_v1(timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "read_only_call_works",
+      "query": "select count(*) >= 0 from public.due_guest_messages_v1(now())",
+      "expect": true
+    },
+    {
+      "name": "execute_is_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.due_guest_messages_v1(timestamptz)', 'execute') and not has_function_privilege('anon', 'public.due_guest_messages_v1(timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.due_guest_messages_v1(timestamptz)', 'execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; the function only reads and the rollback restores the stay_chains body (md5 4a76dbbf75e67783df2c616d803b1893)",
+    "steps": [
+      {
+        "name": "restore_stay_chains_body",
+        "action": "apply supabase/rollbacks/20261221_midstay_day3_9am.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "none",
+      "required_state": "No flag. The guest-messages edge function asks due_guest_messages_v1 each run; the new timing takes effect on the next run after apply. Deploy the waves template change (Good morning) in the same window."
+    }
+  ],
+  "compatibility": {
+    "mode": "expand",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "rehearsal": "Not yet rehearsed on a restore of production; pgTAP guest_messages_3_6.sql pins the new rule (25 assertions).",
+    "evidence": "Function body replace only; same signature and return shape, so every caller (guest-messages) is unaffected."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the Opus 5.5 review of this SQL has not passed",
+    "guest_messages_3_6.sql pgTAP has not passed in a rehearsal"
+  ],
+  "risks": [
+    "Cut-over skip: a confirmed direct 7+ night stay between day 3 15:00 and day 4 15:00 (Manila) at apply time, with no mid_stay log row, was due on day 4 under the old rule and is never due under the new one; no apply time avoids this 24-hour gap. The release script runs supabase/releases/support/midstay_cutover_check.sql (read-only) first and stops if it returns any row; such a guest gets the message by hand.",
+    "Greeting: apply the SQL and deploy the guest-messages template in the same run, between 21:00 and 08:30 Manila, so a 09:05 send says Good morning and no 15:00-21:00 send under the old rule says it."
+  ]
+}
