@@ -2,7 +2,7 @@
 // The copy is DESIGN-direct-booking-scheduled-messages section 7 verbatim, with D-257's two changes: message 1's
 // payment bullet reads "Due a day before check-in" (D-251) and message 2 gains the "Before You Arrive" paragraph.
 // Session 56 adds messages 3-6 (section 7 verbatim): door_code is never sent - it is the Finance card's text with
-// {{door_pin}} left literal for the host to type; mid_stay (D-249 timing), checkout_reminder, after_departure.
+// {{door_pin}} left literal for the host to type; mid_stay (D-450: day 3, 09:00), checkout_reminder, after_departure.
 // A missing on-ground contact drops that paragraph; a missing review URL drops its bullet, all three drop the list.
 
 import { withHeader, groups } from '../_shared/cascade-core/format.ts';
