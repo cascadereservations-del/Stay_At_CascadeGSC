@@ -1,6 +1,9 @@
 -- Rollback of 20261222000000_midstay_no_auto.sql (D-451): restores due_guest_messages_v1 exactly as 20261221000000_midstay_day3_9am.sql defined it
 -- (md5 7fc86fadd90e77b82e75e667347ad4f6, mid_stay at day + 3 09:00), restores system_tasks_sweep_v1 exactly as 20261107000000_s104_close_gaps.sql defined it (md5 0fdd80d252523c39cc30003475fb21bb),
 -- cancels any open midstay_clean reminder tasks (nothing would close them once the sweep is restored) and drops midstay_clean_task_v1.
+-- One transaction (run-sql-on-host.sh runs under ON_ERROR_STOP and wants the file to wrap itself).
+
+begin;
 
 
 create or replace function public.due_guest_messages_v1(p_now timestamp with time zone DEFAULT now())
@@ -193,3 +196,4 @@ begin
   if to_regprocedure('public.midstay_clean_task_v1(uuid,text,text,text,date)') is not null then raise exception 'd451 rollback: midstay_clean_task_v1 still exists'; end if;
 end $v$;
 
+commit;
