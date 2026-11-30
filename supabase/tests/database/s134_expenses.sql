@@ -1451,7 +1451,7 @@ insert into _t select 'mb_apr', public.expenses_screen_v1(pg_temp.id('b3'), date
 insert into _t select 'mb_mar', public.expenses_screen_v1(pg_temp.id('b3'), date '2026-03-01');
 reset role;
 select ok((select not exists (select 1 from jsonb_array_elements(v -> 'rows') r where (r ->> 'id')::uuid = pg_temp.id('86'))
-                  and (v -> 'pending_all' ->> 'count')::int > (v -> 'pending' ->> 'count')::int from _t where k = 'mb_apr'),
+                  and (v -> 'pending_all' ->> 'count')::int = (select count(*) from public.transactions t where t.property_id = pg_temp.id('b3') and t.txn_type = 'expense' and t.status = 'pending_review' and t.source not in ('airbnb', 'airbnb_email')) from _t where k = 'mb_apr'),
   'T-month: on the April screen a 31 March pending row is not listed or in the month count, but pending_all still counts it');
 select ok((select exists (select 1 from jsonb_array_elements(v -> 'rows') r where (r ->> 'id')::uuid = pg_temp.id('86') and r ->> 'status' = 'pending_review')
                   and (v -> 'pending' ->> 'count')::int = 1 and (v -> 'pending' ->> 'total')::numeric = 19 from _t where k = 'mb_mar'),
