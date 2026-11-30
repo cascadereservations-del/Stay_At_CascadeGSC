@@ -61,7 +61,10 @@ function realDeps(): Deps | null {
       try {
         const { data: t } = await db.from('concierge_threads').select('history, human_until').eq('psid', psid).maybeSingle();
         // D-317: a person replied from the admin - Cassy stays quiet on this chat from now on (our app id, so no echo hold).
-        const { error } = await db.from('concierge_threads').update({ history: appendHostTurn((t?.history ?? []) as Turn[], final, nowIso), human_until: laterOf(t?.human_until, Date.parse(nowIso) + HOST_HOLD_MS), updated_at: nowIso }).eq('psid', psid);
+        const row = { history: appendHostTurn((t?.history ?? []) as Turn[], final, nowIso), human_until: laterOf(t?.human_until, Date.parse(nowIso) + HOST_HOLD_MS), updated_at: nowIso };
+        // Cassy inbox (H1): last_host_at = when a person last answered; the Inbox reply rule reads it. A database without the column yet (migration not applied) retries without it, so the history write is never lost.
+        let { error } = await db.from('concierge_threads').update({ ...row, last_host_at: nowIso }).eq('psid', psid);
+        if (error) ({ error } = await db.from('concierge_threads').update(row).eq('psid', psid));
         thread = !error;
       } catch (e) { console.error('host_reply_history_failed', String(e).slice(0, 120)); }
       console.log('host_reply_sent', JSON.stringify({ thread }));

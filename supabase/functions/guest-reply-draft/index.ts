@@ -6,7 +6,11 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { draftOptions } from './R_draft.ts';
 import { readChat } from './R_transcribe.ts';
-import { handleGuestReplyDraft, json, type Deps } from './logic.ts';
+import { handleGuestReplyDraft, json, type Deps, type ThreadRead } from './logic.ts';
+import { buildRow, INBOX_PROPERTY_ID, loadRecentRows, type RecentRow } from '../_shared/cascade-core/inbox-recent.ts';
+
+/** A RecentRow as the draft reads it. */
+const asRead = (r: RecentRow, guestId: string | null): ThreadRead => ({ channel: r.channel, first_name: r.first_name, turns: r.turns, open: r.open, need: r.need, reason: r.reason, guest_id: guestId, last_at: r.last_at });
 
 function realDeps(): Deps | null {
   const url = Deno.env.get('SUPABASE_URL');
@@ -31,6 +35,37 @@ function realDeps(): Deps | null {
       return { ok: true, access: 'limited' };
     },
     draft: (guestText, guestName, thread, access) => draftOptions(db, { guestText, guestName, thread, access }, undefined, { log: (l) => console.warn(l) }),
+    async readThread({ token, key, psid, access }) {
+      const caller = createClient(url, anon, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+      if (access !== 'full') { // limited: the caller must hold the inbox action, and sees only her own five-recent read (masked)
+        const { data, error } = await caller.rpc('current_staff_authorized', { p_action: 'read_guest_inbox_limited', p_property_id: INBOX_PROPERTY_ID });
+        if (error || data !== true) return null;
+      }
+      // Booking context (full access only): the thread's own booking id -> booking_inquiries.guest_id. Never a display name.
+      const guestOf = async (thePsid: string): Promise<string | null> => {
+        const { data: t } = await db.from('concierge_threads').select('booking_flow').eq('psid', thePsid).maybeSingle();
+        const bookingId = t?.booking_flow?.booking_id;
+        if (typeof bookingId !== 'string' || !bookingId) return null;
+        const { data: b } = await db.from('booking_inquiries').select('guest_id').eq('id', bookingId).maybeSingle();
+        return typeof b?.guest_id === 'string' ? b.guest_id : null;
+      };
+      if (key) {
+        const rows = await loadRecentRows(db).catch(() => null);
+        const row = rows?.find((r) => r.thread_key === key);
+        if (!row) return null;
+        return asRead(row, access === 'full' && row.channel === 'messenger' ? await guestOf(row.ref).catch(() => null) : null);
+      }
+      if (access !== 'full' || !psid) return null;
+      const { data: t } = await db.from('concierge_threads').select('psid, guest_name, booking_flow, history, last_host_at').eq('psid', psid).maybeSingle();
+      if (!t?.psid) return null;
+      const turns = (Array.isArray(t.history) ? t.history : []).slice(-8).map((h: { role?: string; text?: string; at?: string }, i: number) => ({ id: `h${i}`, from: h.role === 'guest' ? 'guest' : 'host', text: String(h.text ?? ''), at: String(h.at ?? '') }));
+      const row = await buildRow({ channel: 'messenger', psid: t.psid, first_name: t.guest_name, turns, last_host_at: t.last_host_at ?? null, has_booking: !!t.booking_flow?.booking_id }, new Date(), { mask: false });
+      return row ? asRead(row, await guestOf(t.psid).catch(() => null)) : null;
+    },
+    async logDraft({ token, channel, need, label, waitSeconds }) {
+      const caller = createClient(url, anon, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+      await caller.rpc('log_cassy_draft_v1', { p_channel: channel, p_need: need, p_label: label, p_action: 'drafted', p_edited: false, p_wait_seconds: waitSeconds });
+    },
     transcribe: readChat,
     now: () => Date.now(),
     log: (line) => console.log(line),

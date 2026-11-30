@@ -14,6 +14,7 @@ import { CASSY_INTRO, detectLang } from '../messenger-concierge/booking.ts';
 import { SIGNATURE } from '../messenger-concierge/persona.ts';
 import { leafAtClose, lintReply, thinPo, toneRules } from '../messenger-concierge/voice.ts';
 import { chatJson } from '../_shared/cascade-core/providers.ts';
+import { newestGuestRun, replyNeed, type InTurn, type Need } from '../_shared/cascade-core/reply-need.ts';
 import { visionExtractText, parseModelJson, hasVisionKey } from '../_shared/cascade-core/vision.ts';
 import { guestContext, guestContextLines } from '../_shared/cascade-core/tools.ts';
 import { threadForBooking } from '../_shared/cascade-core/messenger.ts'; // SPEC-38: the Messenger thread a request came from
@@ -41,12 +42,26 @@ export async function transcribeChat(bytes: Uint8Array, mime: string): Promise<T
   return { guest_name: t.guest_name ?? null, platform: t.platform === 'airbnb' || t.platform === 'messenger' ? t.platform : 'other', messages };
 }
 
-/** The guest's newest messages (everything after the host's last line) and the thread before them. */
-export function splitThread(lines: Line[]): { latest: string; before: Line[] } {
+/** The ONE thread splitter (Cassy inbox, 2026-11-30; replaces draft.ts splitThread, guest-reply-draft lastGuestRun and the concierge's own run logic).
+ *  `latest` = the guest's newest run (every guest line after the host's last line) and `before` = the thread behind it. When the host spoke last
+ *  there is nothing waiting: `latest` is '' and `need` says none/host_last, unless `answerLast` (the host asks to answer the last run anyway), which
+ *  returns the last guest run wherever it sits, `hostLast: true` and the thread without that run. `need` comes from replyNeed, the shared rule. */
+export function splitThread(lines: Line[], o: { answerLast?: boolean } = {}): { latest: string; before: Line[]; hostLast: boolean; need: Need; open: string[] } {
+  const turns: InTurn[] = lines.map((l, i) => ({ id: `l${i}`, from: l.from, text: l.text, at: '' }));
+  const n = replyNeed(turns);
   const lastHost = lines.map((l) => l.from).lastIndexOf('host');
-  const latest = lines.slice(lastHost + 1).filter((l) => l.from === 'guest').map((l) => l.text).join('\n');
-  return { latest, before: lines.slice(0, lastHost + 1) };
+  const waiting = lines.slice(lastHost + 1).filter((l) => l.from === 'guest');
+  if (waiting.length) return { latest: waiting.map((l) => l.text).join('\n'), before: lines.slice(0, lastHost + 1), hostLast: false, need: n.need, open: n.open };
+  if (!o.answerLast) return { latest: '', before: lines.slice(0, lastHost + 1), hostLast: false, need: n.need, open: [] };
+  const run = newestGuestRun(turns);
+  if (!run.length) return { latest: '', before: lines, hostLast: false, need: n.need, open: [] };
+  const first = Number(run[0].id.slice(1)), last = Number(run[run.length - 1].id.slice(1));
+  return { latest: run.map((t) => t.text).join('\n'), before: [...lines.slice(0, first), ...lines.slice(last + 1)], hostLast: true, need: n.need, open: [] };
 }
+
+/** The date guard shared by every model draft (guest-reply-draft imports these): the draft cannot see the calendar or the guest's stay. */
+export const DATES_ASKED = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*\d{1,2}|\d{1,2}[\/-]\d{1,2}|\b(?:available|avail|vacant|bakante|free)\b|\bcheck-?\s?(?:in|out)\b|\b(?:today|tomorrow|tonight|extend|another night)\b/i;
+export const DATES_HINT = "[The guest mentions dates, availability or their stay. You cannot see the calendar or this guest's reservation: never say dates are available or taken, and never state or confirm which day or date their own stay starts or ends; say you will check the booking and confirm here. The house check-in and check-out times in FACTS may be stated.] ";
 
 const FLAG: Partial<Record<RiskCode, string>> = {
   payment: 'a payment claim - check Finance before you confirm anything',
@@ -250,9 +265,9 @@ export function historyBlock(before: Line[] = []): string {
 export async function modelDraft(db: any, guestText: string, guestName: string | null, ctx: string[], airbnb: boolean, hint = '', calm = false, before: Line[] = []): Promise<string> {
   const card = await loadCard(db); await loadContact(db);
   const system = draftSystem(card, airbnb, calm);
-  const datesAsked = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*\d{1,2}|\d{1,2}[\/-]\d{1,2}|\b(?:available|avail|vacant|bakante|free)\b|\bcheck-?\s?(?:in|out)\b|\b(?:today|tomorrow|tonight|extend|another night)\b/i.test(guestText);
+  const datesAsked = DATES_ASKED.test(guestText);
   // s74 (Fable): "I don't have to check out today do I" got "your check-out is today" / an invented "October 27th".
-  const datesHint = datesAsked && !hint ? "[The guest mentions dates, availability or their stay. You cannot see the calendar or this guest's reservation: never say dates are available or taken, and never state or confirm which day or date their own stay starts or ends; say you will check the booking and confirm here. The house check-in and check-out times in FACTS may be stated.] " : '';
+  const datesHint = datesAsked && !hint ? DATES_HINT : '';
   const q = `${hint}${datesHint}${airbnb ? historyBlock(before) : ''}${guestName ? `Guest name: ${guestName}\n` : ''}${ctx.length ? `What we know about this guest:\n${ctx.join('\n')}\n` : ''}Guest wrote:\n"""${guestText.slice(0, 1500)}"""`;
   const once = async (strict: boolean) => {
     const raw = await chatJson({ system, history: [], question: (strict ? AIRBNB_STRICT : '') + q, title: 'Cascade Cassy draft', temperature: 0.5, maxTokens: 500, timeoutMs: 30_000 });
@@ -278,13 +293,14 @@ export const HEADER_HANDOFF = '🛎';
 /** Messages for the host, in order: a header card, then each option alone so a long-press copies only the reply. */
 // deno-lint-ignore no-explicit-any
 /** `opts.skipShort` (guest-reply-draft only): the caller writes Short itself, so the internal short rewrite (a model call) is not made. Default = today's behaviour. */
-export async function draftGuestReply(db: any, guestText: string, guestName: string | null, thread: { before?: Line[]; platform?: Platform } = {}, opts: { skipShort?: boolean } = {}): Promise<string[]> {
+export async function draftGuestReply(db: any, guestText: string, guestName: string | null, thread: { before?: Line[]; platform?: Platform; guestId?: string | null } = {}, opts: { skipShort?: boolean } = {}): Promise<string[]> {
   const src = draftPlatform(guestText, thread.platform), platform = src.platform;
   guestText = src.text;
   // A bare "messenger" / "airbnb:" marker carries no guest message: ask for it, never draft from nothing.
   if (!guestText.trim()) return ['✍️ Please paste the guest message after the marker, for example "messenger: Hi po, available ba Oct 3?", or send a screenshot of the chat.'];
   // deno-lint-ignore no-explicit-any
-  const ctx = guestName ? guestContextLines(await guestContext(db, { name: guestName }).catch(() => ({} as any))) : [];
+  // Cassy inbox H3: the booking comes from the thread's own booking id (thread.guestId), never from a display name that two guests can share.
+  const ctx = thread.guestId ? guestContextLines(await guestContext(db, { guestId: thread.guestId }).catch(() => ({} as any))) : [];
   const brain = platform === 'airbnb' ? null : await conciergeDraft(thread.before ?? [], guestText, guestName).catch(() => null);
   // SPEC-32 s2: the host drafts for a known guest, so the booked-guest regex is the floor. D-271: the concierge's own routing
   // (Jev-primary) already ran inside the probe - no second Jev call; Airbnb and the fallback route here.

@@ -1,10 +1,13 @@
 // Session 72, SPEC-42 section 2 (D-290 item 5): Airbnb guest-message e-mails -> a phone number and companion names for the /guest review card.
-// Pure parts only (no I/O, unit-tested in message.test.ts); index.ts owns the calls. The guest's text is read in memory and NEVER stored or logged:
-// the event log keeps counts and a match flag. Nothing here replies to a guest.
+// Pure parts only (no I/O, unit-tested in message.test.ts); index.ts owns the calls. The event log keeps counts and a match flag, never the text.
+// Cassy inbox (2026-11-30): once a message is matched to one confirmed stay, a MASKED copy is stored for the staff inbox (maskedBody ->
+// airbnb_guest_message_store_v1; lines that carry a name list or a phone number are replaced, e-mails, links, numbers of 7+ digits and money are hidden;
+// deleted after 180 days). The raw text is never stored or logged. Nothing here replies to a guest.
 // ponytail: deterministic parser only. SPEC-42 allows one routine-tier model call when the lines do not parse; add it after a real e-mail shows a miss
 // (it would send the guest's text to a provider, so it needs Lloyd's yes first).
 import { withHeader } from '../_shared/cascade-core/format.ts';
 import { recordTopics, topicsFromText } from '../_shared/cascade-core/topics.ts'; // SPEC-47: topic KEYS only
+import { maskGuestText } from '../_shared/cascade-core/inbox-recent.ts'; // Cassy inbox: the one masker for guest text that is stored or shown to a limited reader
 import { maskMoney } from '../_shared/ops-money.ts'; // D-306: nothing in the OPS card is money; the masker is the backstop
 import { stayingSuggestion } from './staying-suggestion.ts'; // S119: a SUGGESTION of who stays; a person confirms it, Cassy never writes names
 import { type Candidate, cleanName, confirmBody, normalizePhone, type Plan, planFor } from '../telegram-expense/guest.ts';
@@ -130,6 +133,28 @@ export function logRow(ev: MessageEvent, propertyId: string) {
     raw_payload: { guest_first_name: ev.guest_first_name ?? null, confirmation_code: ev.confirmation_code ?? null } };
 }
 
+/** The text kept for the staff inbox: the guest's own words (quoted history cut), every line that carries a name list, a companion's name or a phone number replaced by
+ *  "[details removed]" (the Save card is where those go), the rest masked (e-mails, links, numbers of 7+ digits, money). At most 2000 characters; '' when nothing is left. */
+export function maskedBody(raw: unknown): string {
+  const text = stripQuoted(raw);
+  const names = findNames(text).map(fold);
+  const lines = text.split(/\r?\n/).map((l) => {
+    if (!l.trim()) return '';
+    return findPhone(l) !== null || findNames(l).length > 0 || names.some((n) => n && fold(l).includes(n)) ? '[details removed]' : maskGuestText(l);
+  });
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
+}
+
+/** Store the masked copy (RPC airbnb_guest_message_store_v1, service role). A failure, a duplicate or a blocked text is dropped with a debug line that holds no guest text: it never breaks the sync. */
+async function storeMasked(d: MessageDeps, stay: Stay, ev: MessageEvent): Promise<void> {
+  try {
+    const body = maskedBody(ev.text), sentAt = new Date(ev.email_date);
+    if (!body || !stay.id || !ev.gmail_message_id || Number.isNaN(sentAt.getTime())) return;
+    const { error } = await d.db.rpc('airbnb_guest_message_store_v1', { p_property_id: d.propertyId, p_reservation_id: stay.id, p_gmail_message_id: ev.gmail_message_id, p_sent_at: sentAt.toISOString(), p_body_masked: body });
+    if (error) console.debug('airbnb-email-sync message_store skipped rpc_error');
+  } catch (_) { console.debug('airbnb-email-sync message_store failed'); }
+}
+
 const DAY = 86_400_000;
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const CARD_TTL_H = 72;
@@ -166,7 +191,9 @@ export async function handleMessage(d: MessageDeps, ev: MessageEvent): Promise<M
   const read = extract(ev.text ?? '');
   const log: MessageLog = { guest_first_name: ev.guest_first_name ?? null, confirmation_code: ev.confirmation_code ?? null, matched: false, has_phone: !!read.phone, names_count: read.names.length, carded: false };
   const topics = topicsFromText(stripQuoted(ev.text ?? '')); // SPEC-47: keys only, the words are dropped here
-  if (!read.phone && !read.names.length && !topics.length && !safeSuggestion(stripQuoted(ev.text ?? ''), ev.guest_first_name)) return log;
+  // Cassy inbox: a message with no phone, names or topics used to return here, before the stay match. The match now runs first so an ordinary question is stored too.
+  const signals = !!read.phone || read.names.length > 0 || topics.length > 0 || !!safeSuggestion(stripQuoted(ev.text ?? ''), ev.guest_first_name);
+  if (!signals && !stripQuoted(ev.text ?? '').trim()) return log; // nothing to read, nothing to store
 
   let q = d.db.from('airbnb_reservations').select('id,guest_id,guest_name,confirmation_code,checkin_date,checkout_date')
     .eq('property_id', d.propertyId).eq('status', 'confirmed');
@@ -175,6 +202,8 @@ export async function handleMessage(d: MessageDeps, ev: MessageEvent): Promise<M
   const stay = matchStay((stays ?? []) as Stay[], ev);
   if (!stay?.guest_id) return log;
   log.matched = true;
+  await storeMasked(d, stay, ev); // never throws; before the signals early return below
+  if (!signals) return log;
   // Attribution: only a stay matched by confirmation code, or by first name AND both dates, owns the topics. A first-name-only match could be another guest.
   if (ev.confirmation_code || (ev.checkin_date && ev.checkout_date)) await recordTopics(d.db, stay.guest_id, null, topics, 'airbnb'); // never throws
   if (ev.confirmation_code || (ev.checkin_date && ev.checkout_date)) await suggestStaying(d, stay, stripQuoted(ev.text ?? '')); // S119, same attribution rule; never throws

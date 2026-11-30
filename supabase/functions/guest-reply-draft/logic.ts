@@ -1,9 +1,12 @@
 // guest-reply-draft (s76): the admin dashboard and the staff app send a guest's message (text or a chat screenshot) and get Cassy's
 // draft replies back. Drafting is telegram-cassy/draft.ts, not a copy: the wiring below is telegram-cassy's draft() for a screenshot
 // (transcribeChat -> splitThread -> draftGuestReply with the thread behind it) and for pasted text. Nothing is ever sent to a guest.
+// Cassy inbox (2026-11-30): a thread can be named by `thread_key` (opaque, from staff-inbox-recent): the turns then come from the caller's own five-recent
+// read, never from the request body, and the draft answers only the turns still waiting. `psid` (full access only) names any Messenger thread.
 // s82: every active staff role may draft; owner/admin get the full draft (booking context, rates), everyone else a context-free one (R_draft.ts). All I/O comes in through Deps so the rules are tested without a network.
 import { bearerToken, StaffAuthError } from '../_shared/staff-auth.ts';
 import { draftPlatform, splitThread, type Line, type Platform, type Transcript } from '../telegram-cassy/draft.ts';
+import { replyNeed, type Need, type NeedReason } from '../_shared/cascade-core/reply-need.ts';
 import type { Access, DraftOut, Option } from './R_draft.ts';
 import type { ReadResult } from './R_transcribe.ts';
 
@@ -20,14 +23,23 @@ const MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 export interface Deps {
   /** The caller's session -> an active staff member (`access` absent = 'limited', fail closed), or the HTTP status to refuse with. */
   authenticate(token: string): Promise<{ ok: true; access?: Access } | { ok: false; status: number; error: string }>;
-  /** Either the legacy [header card, main reply, optional short reply] or { header, options } (R_draft.draftOptions). */
-  draft(guestText: string, guestName: string | null, thread: { before?: Line[]; platform?: Platform }, access: Access): Promise<string[] | DraftOut>;
+  /** { header, options } (R_draft.draftOptions). `guestId` (full access only) is the guest of the thread's own booking: the only source of booking context. */
+  draft(guestText: string, guestName: string | null, thread: { before?: Line[]; platform?: Platform; guestId?: string | null }, access: Access): Promise<DraftOut>;
+  /** The turns of one thread. Limited access: only a row of the caller's own five-recent read, and only when the caller holds read_guest_inbox_limited; null = not allowed
+   *  (also: unknown key, or the read failed). Full access: the same read, or any Messenger thread by psid. Absent = every thread request is refused. */
+  readThread?(a: { token: string; key?: string; psid?: string; access: Access }): Promise<ThreadRead | null>;
+  /** log_cassy_draft_v1 with the caller's own token. A failure never breaks the draft. */
+  logDraft?(a: { token: string; channel: string; need: string; label: string; waitSeconds: number | null }): Promise<void>;
   /** The screenshot reader. pass 2 = the stronger prompt; `malformed` = the model's JSON could not be read. */
   transcribe(bytes: Uint8Array, mime: string, pass?: 1 | 2): Promise<ReadResult>;
   now(): number;
   log(line: string): void;
   logError(line: string): void;
 }
+
+export type ThreadTurn = { id: string; from: 'guest' | 'host'; text: string; at: string };
+export type ThreadRead = { channel: 'messenger' | 'guide' | 'airbnb'; first_name: string | null; turns: ThreadTurn[]; open: string[]; need: Need; reason: NeedReason; guest_id?: string | null; last_at: string | null };
+const MAX_ANSWER_IDS = 8;
 
 export function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
@@ -48,16 +60,6 @@ function decodeBase64(b64: string): Uint8Array | null {
 
 const hasGuest = (t: Transcript) => t.messages.some((m) => m.from === 'guest' && m.text.trim());
 const NOTE_HOST_LAST = "The last message in the screenshot is yours; this answers the guest's last message.";
-
-/** The newest run of guest messages and the thread before it, wherever the host spoke last. */
-export function lastGuestRun(lines: Line[]): { latest: string; before: Line[] } {
-  let end = lines.length - 1;
-  while (end >= 0 && lines[end].from !== 'guest') end--;
-  if (end < 0) return { latest: '', before: lines };
-  let start = end;
-  while (start > 0 && lines[start - 1].from === 'guest') start--;
-  return { latest: lines.slice(start, end + 1).map((l) => l.text).join('\n'), before: [...lines.slice(0, start), ...lines.slice(end + 1)] };
-}
 
 /** One read, one retry when the model's JSON was unreadable, then ONE stronger second pass when there is still no guest message. */
 async function readScreenshot(deps: Deps, bytes: Uint8Array, mime: string): Promise<ReadResult> {
@@ -85,9 +87,17 @@ export async function handleGuestReplyDraft(req: Request, deps: Deps): Promise<R
   try { body = await req.json(); } catch { return fail('bad_json', 400); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('bad_json', 400);
 
-  const hasText = body.text != null, hasImage = body.image != null;
+  const key = typeof body.thread_key === 'string' ? body.thread_key.trim() : '', psid = typeof body.psid === 'string' ? body.psid.trim() : '';
+  if ((body.thread_key != null && (typeof body.thread_key !== 'string' || !key || key.length > 80)) || (body.psid != null && (typeof body.psid !== 'string' || !psid || psid.length > 200))) return fail('bad_json', 400);
+  let answerIds: string[] | null = null;
+  if (body.answer_ids != null) {
+    if (!Array.isArray(body.answer_ids) || body.answer_ids.length > MAX_ANSWER_IDS || body.answer_ids.some((x) => typeof x !== 'string' || !x || x.length > 80)) return fail('bad_json', 400);
+    answerIds = body.answer_ids as string[];
+  }
+  const threadMode = !!(key || psid); // a key or psid names the thread: text and image are not needed and, with a key, are ignored
+  const hasText = !threadMode && body.text != null, hasImage = !threadMode && body.image != null;
   if (hasText && hasImage) return fail('both', 400);
-  if (!hasText && !hasImage) return fail('empty', 400);
+  if (!threadMode && !hasText && !hasImage) return fail('empty', 400);
   if (body.platform != null && body.platform !== 'messenger' && body.platform !== 'airbnb') return fail('bad_json', 400);
   if (body.guest_name != null && typeof body.guest_name !== 'string') return fail('bad_json', 400);
   const label = body.platform as Platform | undefined;
@@ -101,7 +111,7 @@ export async function handleGuestReplyDraft(req: Request, deps: Deps): Promise<R
     // A bare "airbnb:" marker carries no guest message either.
     if (!draftPlatform(text, label).text.trim()) return fail('empty', 400);
     if (text.length > MAX_TEXT) return fail('too_long', 400);
-  } else {
+  } else if (hasImage) {
     const im = body.image as Record<string, unknown>;
     if (typeof im !== 'object' || Array.isArray(im) || typeof im.base64 !== 'string' || typeof im.mime !== 'string' || !MIMES.includes(im.mime)) return fail('bad_image', 400);
     // A data: URL prefix and any whitespace are what a browser FileReader hands over; neither counts toward the size or the decode.
@@ -113,34 +123,66 @@ export async function handleGuestReplyDraft(req: Request, deps: Deps): Promise<R
     mime = im.mime;
   }
 
-  const input = hasText ? 'text' : 'image';
+  const input = threadMode ? 'thread' : hasText ? 'text' : 'image';
+  const role = access === 'full' ? 'owner_or_admin' : 'staff_limited';
   try {
     let guestText = text, guestName = nameIn; // no "guest: Name" caption parsing: the page sends guest_name
-    let thread: { before?: Line[]; platform?: Platform } = label ? { platform: label } : {};
+    let thread: { before?: Line[]; platform?: Platform; guestId?: string | null } = label ? { platform: label } : {};
     let hostLast = false;
-    if (bytes) {
+    let need: Need = 'reply', waitSeconds: number | null = null;
+    let answers: string[] = [], threadKey: string | null = null, channel: string | null = null, threadReason: NeedReason | null = null;
+    if (threadMode) {
+      // Limited access can only name a thread of its own five-recent read; a psid is full access only.
+      if (psid && access !== 'full') return fail('thread_not_allowed', 403);
+      const read = deps.readThread ? await deps.readThread({ token, key: key || undefined, psid: psid || undefined, access }) : null;
+      if (!read) return fail('thread_not_allowed', 403);
+      threadKey = key || null; channel = read.channel; need = read.need; threadReason = read.reason;
+      const guests = read.turns.filter((t) => t.from === 'guest' && t.text.trim());
+      if (answerIds && !answerIds.every((id) => guests.some((t) => t.id === id))) return fail('bad_answer_ids', 400);
+      const forced = !!answerIds && answerIds.length > 0;
+      if ((need === 'none' || need === 'ack') && !forced) {
+        // Nothing is waiting for a reply (or only a thank-you): no model call and no options. "Draft anyway" sends answer_ids.
+        deps.log(JSON.stringify({ fn: 'guest_reply_draft', role, input, platform: channel, replies: 0, ms: deps.now() - t0 }));
+        return json({ ok: true, thread_key: threadKey, guest_name: read.first_name, platform: channel, need, reason: threadReason, already_answered: need === 'none', answers: [], guest_text: '', header: '', replies: [], options: [] });
+      }
+      let ids = forced ? answerIds! : read.open;
+      if (!ids.length) { // nothing flagged open (e.g. a forced draft on an old thread): answer the guest turns after the last host turn
+        const lastHost = read.turns.map((t) => t.from).lastIndexOf('host');
+        ids = read.turns.slice(lastHost + 1).filter((t) => t.from === 'guest' && t.text.trim()).map((t) => t.id);
+      }
+      const picked = read.turns.filter((t) => ids.includes(t.id) && t.from === 'guest' && t.text.trim());
+      if (!picked.length) return fail('no_guest_message', 422);
+      answers = picked.map((t) => t.id);
+      guestText = picked.map((t) => t.text).join('\n');
+      guestName = nameIn ?? read.first_name;
+      thread = { before: read.turns.filter((t) => !answers.includes(t.id) && t.text.trim()).map((t) => ({ from: t.from, text: t.text })), platform: label ?? (read.channel === 'messenger' ? 'messenger' : 'airbnb'), ...(access === 'full' && read.guest_id ? { guestId: read.guest_id } : {}) };
+      const at = Date.parse(read.last_at ?? '');
+      waitSeconds = Number.isFinite(at) ? Math.max(0, Math.round((deps.now() - at) / 1000)) : null;
+    } else if (bytes) {
       // D-269: the whole visible thread, so the draft answers the newest guest messages with the conversation behind them.
       const t = await readScreenshot(deps, bytes, mime);
-      let s = splitThread(t.messages);
-      if (!s.latest) { s = lastGuestRun(t.messages); hostLast = !!s.latest; } // the host spoke last: answer the guest's last message, and say so
+      const s = splitThread(t.messages, { answerLast: true }); // the host spoke last: answer the guest's last message, and say so
+      hostLast = s.hostLast;
       if (!s.latest) return fail('no_guest_message', 422);
-      guestText = s.latest; guestName = nameIn ?? t.guest_name; thread = { before: s.before, platform: label ?? t.platform };
+      need = s.need; guestText = s.latest; guestName = nameIn ?? t.guest_name; thread = { before: s.before, platform: label ?? t.platform };
+    } else {
+      need = replyNeed([{ id: 'p', from: 'guest', text: draftPlatform(text, label).text, at: '' }]).need;
     }
     const src = draftPlatform(guestText, thread.platform);
     if (!src.text.trim()) return fail(bytes ? 'no_guest_message' : 'empty', bytes ? 422 : 400);
     const out = await deps.draft(guestText, guestName, thread, access);
-    let header: unknown, options: Option[];
-    if (Array.isArray(out)) { // legacy shape: [header, main, short?]
-      header = out[0];
-      options = out.slice(1).filter((r) => typeof r === 'string' && r.trim()).slice(0, 2).map((text, i) => ({ label: i ? 'Short' : 'Warm', text }));
-    } else { header = out?.header; options = (out?.options ?? []).filter((o) => o && typeof o.text === 'string' && o.text.trim()).slice(0, 3); }
+    const header = out?.header;
+    const options: Option[] = (out?.options ?? []).filter((o) => o && typeof o.text === 'string' && o.text.trim()).slice(0, 3);
     if (typeof header !== 'string' || !options.length) throw new Error('no_replies');
-    deps.log(JSON.stringify({ fn: 'guest_reply_draft', role: access === 'full' ? 'owner_or_admin' : 'staff_limited', input, platform: src.platform, replies: options.length, ms: deps.now() - t0 }));
+    deps.log(JSON.stringify({ fn: 'guest_reply_draft', role, input, platform: src.platform, replies: options.length, ms: deps.now() - t0 }));
+    // The cost log is best effort: a failure here never costs the host her draft.
+    try { await deps.logDraft?.({ token, channel: channel ?? src.platform, need, label: options[0].label, waitSeconds }); } catch { /* never breaks the draft */ }
     const head = appHeader(header) + (hostLast ? `\n${NOTE_HOST_LAST}` : '');
-    return json({ ok: true, guest_name: guestName, platform: src.platform, guest_text: src.text.trim(), header: head, replies: options.map((o) => o.text), options });
+    const extra = threadMode ? { thread_key: threadKey, need, reason: threadReason, already_answered: false, answers } : {};
+    return json({ ok: true, guest_name: guestName, platform: src.platform, guest_text: src.text.trim(), header: head, replies: options.map((o) => o.text), options, ...extra });
   } catch (e) {
     // The error class only: a message can quote the guest.
-    deps.logError(JSON.stringify({ fn: 'guest_reply_draft_failed', role: access === 'full' ? 'owner_or_admin' : 'staff_limited', input, error: e instanceof Error ? e.name : typeof e, ms: deps.now() - t0 }));
+    deps.logError(JSON.stringify({ fn: 'guest_reply_draft_failed', role, input, error: e instanceof Error ? e.name : typeof e, ms: deps.now() - t0 }));
     return fail('draft_failed', 502);
   }
 }

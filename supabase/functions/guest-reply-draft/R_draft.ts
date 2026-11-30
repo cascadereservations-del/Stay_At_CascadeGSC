@@ -5,7 +5,7 @@
 // draftGuestReply entirely (that reads guestContext = booking, balance, contact, and calls the concierge probe) and uses only
 // modelDraft with ctx = [] in the Airbnb-safe register (no rates, no links, no payment details), then drops any option that carries
 // a phone, e-mail or amount that was not in the text or screenshot she supplied.
-import { airbnbFallback, airbnbFinish, airbnbGuard, airbnbTone, calmMoment, draftGuestReply, draftPlatform, draftSystem, guestReg, HEADER_HANDOFF, HEADER_RISK, historyBlock, type Line, type Platform } from '../telegram-cassy/draft.ts';
+import { DATES_ASKED, DATES_HINT, airbnbFallback, airbnbFinish, airbnbGuard, airbnbTone, calmMoment, draftGuestReply, draftPlatform, draftSystem, guestReg, HEADER_HANDOFF, HEADER_RISK, historyBlock, type Line, type Platform } from '../telegram-cassy/draft.ts';
 import { guestContext, guestContextLines } from '../_shared/cascade-core/tools.ts';
 import { loadContact } from '../_shared/cascade-core/contact.ts';
 import { classify } from '../messenger-concierge/policy.ts';
@@ -17,19 +17,16 @@ import { parseModelJson } from '../_shared/cascade-core/vision.ts';
 export type Access = 'full' | 'limited';
 export type Option = { label: string; text: string };
 export type DraftOut = { header: string; options: Option[] };
-export type Thread = { before?: Line[]; platform?: Platform };
+export type Thread = { before?: Line[]; platform?: Platform; /** Full access only: the guest of the thread's own booking (booking_flow.booking_id -> booking_inquiries.guest_id). The ONLY source of guest context. */ guestId?: string | null };
 type Variants = { short?: unknown; details?: unknown };
 
 export interface Impl {
   guestReply(db: unknown, text: string, name: string | null, thread: Thread): Promise<string[]>;
   /** Limited path: Warm, Short and With details in ONE model call (no guest context; Airbnb-safe register). */
   modelAll(db: unknown, text: string, name: string | null, calm: boolean, before: Line[], lang: string): Promise<{ main: string; variants: Variants }>;
-  variants(db: unknown, a: { text: string; name: string | null; airbnb: boolean; calm: boolean; before: Line[]; full: boolean }): Promise<Variants>;
+  variants(db: unknown, a: { text: string; name: string | null; airbnb: boolean; calm: boolean; before: Line[]; full: boolean; guestId?: string | null }): Promise<Variants>;
 }
 
-/** Mirrors modelDraft's date guard (telegram-cassy/draft.ts): the limited path cannot see the calendar or any reservation. */
-const DATES_ASKED = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*\d{1,2}|\d{1,2}[/-]\d{1,2}|\b(?:available|avail|vacant|bakante|free)\b|\bcheck-?\s?(?:in|out)\b|\b(?:today|tomorrow|tonight|extend|another night)\b/i;
-const DATES_HINT = "[The guest mentions dates, availability or their stay. You cannot see the calendar or this guest's reservation: never say dates are available or taken, and never state or confirm which day or date their own stay starts or ends; say you will check the booking and confirm here. The house check-in and check-out times in FACTS may be stated.] ";
 const STRICT = '[AIRBNB RULE - the last draft broke it: no link or URL, no phone, no e-mail, no GCash or QR, no peso, PHP or percentage figure, and never "book directly", "direct rate" or "our site". For a price or discount question, say you will check and confirm here on the listing, with no number. If dates are asked, say you will check and confirm.] ';
 const ALL_FORMAT = `\nThis answer format replaces the {"reply"} one: return ONLY JSON {"reply": string, "short": string, "details": string|null}. "reply": the warm reply. "short": a real two-sentence reply (the answer, then one warm closing sentence), not a cut-down copy; keep the greeting line and the two sign-off lines. "details": only when the guest asked something that has a factual answer in FACTS worth spelling out (times, how something works, what is included): the same reply with that answer expanded, five sentences at most; otherwise null. Same language and register in all three; nothing new that is not in FACTS.`;
 
@@ -55,7 +52,7 @@ export const REAL: Impl = {
   async variants(db, a) {
     const [card, ctx] = await Promise.all([
       loadCard(db as never),
-      a.full && a.name ? guestContext(db, { name: a.name }).then(guestContextLines).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+      a.full && a.guestId ? guestContext(db, { guestId: a.guestId }).then(guestContextLines).catch(() => [] as string[]) : Promise.resolve([] as string[]),
       loadContact(db as never),
     ]);
     const question = `${DATES_ASKED.test(a.text) ? DATES_HINT : ''}${a.airbnb ? historyBlock(a.before) : ''}${a.name ? `Guest name: ${a.name}\n` : ''}${ctx.length ? `What we know about this guest:\n${ctx.join('\n')}\n` : ''}Guest wrote:\n"""${a.text.slice(0, 1500)}"""\n` +
@@ -131,7 +128,7 @@ export async function draftOptions(db: unknown, a: { guestText: string; guestNam
     main = r.main; vp = Promise.resolve(r.variants);
     header = [`✍️ Guest reply${guestName ? ` · ${guestName}` : ''}`, 'These are drafted from what you shared only: dates, rates and bookings were not checked.', 'Nothing was sent.'].join('\n');
   } else {
-    vp = impl.variants(db, { text: src.text, name: guestName, airbnb, calm, before: thread.before ?? [], full: true });
+    vp = impl.variants(db, { text: src.text, name: guestName, airbnb, calm, before: thread.before ?? [], full: true, guestId: thread.guestId ?? null });
     vp.catch(() => {}); // a failure is handled where it is awaited; never an unhandled rejection if Warm fails first
     const out = await impl.guestReply(db, guestText, guestName, thread);
     header = String(out[0] ?? ''); main = String(out[1] ?? '');

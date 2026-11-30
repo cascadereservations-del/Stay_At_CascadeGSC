@@ -2,7 +2,7 @@
 // Airbnb guest-message e-mail parsing (session 72, SPEC-42 section 2). Synthetic names, numbers and e-mails only (public repo).
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { parseGuestTap } from '../telegram-expense/guest.ts';
-import { buildPlan, cardText, extract, findNames, findPhone, handleMessage, logRow, matchStay, type MessageDeps, stripQuoted, type Stay } from './message.ts';
+import { buildPlan, cardText, extract, findNames, findPhone, handleMessage, logRow, maskedBody, matchStay, type MessageDeps, stripQuoted, type Stay } from './message.ts';
 
 const GID = 'e2000000-0000-4000-8000-0000000000c1';
 const cand = { guest_id: GID, name: 'Jonas Example', checkin: '2026-10-10', checkout: '2026-10-13', last_stay: null, id_on_file: false, has_contact: false, companions: [] as string[] };
@@ -133,7 +133,7 @@ Deno.test('plan: the phone on file in any format is not offered again; a differe
 function fakeDb(o: { stays?: any[]; contact?: string | null; companions?: string[]; pending?: any[] } = {}) {
   const pending: any[] = o.pending ?? [];
   const tables: Record<string, any[]> = {
-    airbnb_reservations: (o.stays ?? [{ guest_id: GID, guest_name: 'Jonas Example', confirmation_code: 'HMSYNTH001', checkin_date: '2026-10-10', checkout_date: '2026-10-13', status: 'confirmed', property_id: 'P' }]),
+    airbnb_reservations: (o.stays ?? [{ id: 'R-1', guest_id: GID, guest_name: 'Jonas Example', confirmation_code: 'HMSYNTH001', checkin_date: '2026-10-10', checkout_date: '2026-10-13', status: 'confirmed', property_id: 'P' }]),
     guests: [{ id: GID, name: 'Jonas Example' }],
     guest_profile_details: o.contact === undefined ? [] : [{ guest_id: GID, contact_number: o.contact }],
     guest_companions: (o.companions ?? []).map((name) => ({ guest_id: GID, name })),
@@ -201,7 +201,7 @@ Deno.test('handler: matched by name and dates when the e-mail carries no confirm
 Deno.test('handler: nothing new, no match, an ambiguous match, no ops chat or nothing parsed - no card, no pending row', async () => {
   const cases: Array<[string, ReturnType<typeof fakeDb>, Record<string, unknown>, Partial<MessageDeps>, boolean]> = [
     ['same phone already on file', fakeDb({ contact: '+63 917 123 4567' }), {}, {}, true],
-    ['nothing parsed', fakeDb({ contact: null }), { text: 'See you on the 10th, thank you!' }, {}, false],
+    ['nothing parsed', fakeDb({ contact: null }), { text: 'See you on the 10th, thank you!' }, {}, true], // matched to a stay now: the masked text is stored, no card
     ['unknown code', fakeDb({ contact: null }), { confirmation_code: 'HMNOPE' }, {}, false],
     ['no ops chat', fakeDb({ contact: null }), {}, { opsChatId: null }, true],
   ];
@@ -271,7 +271,7 @@ Deno.test('the log payload for a message never has a text field, even when the h
 // ---- SPEC-47: notable topics ------------------------------------------------------------------------------------------------------------------
 Deno.test('topics: a matched message records topic KEYS through the rpc, and the log still has no text', async () => {
   const f = fakeDb({ contact: null }); const calls: any[] = [];
-  (f.db as any).rpc = (fn: string, a: unknown) => { calls.push([fn, a]); return Promise.resolve({ error: null }); };
+  (f.db as any).rpc = (fn: string, a: unknown) => { if (fn !== 'airbnb_guest_message_store_v1') calls.push([fn, a]); return Promise.resolve({ error: null }); };
   const { d, posts } = deps(f);
   const log = await handleMessage(d, ev('Hello, what is the exact location? Also is there parking?'));
   assertEquals(calls.map((c) => c[1]), [
@@ -295,10 +295,49 @@ Deno.test('topics: unmatched stay records nothing; a failing rpc never changes t
 
 Deno.test('topics: a first-name-only match records nothing, the card is unchanged; first name plus both dates records', async () => {
   const f = fakeDb({ contact: null }); const calls: any[] = [];
-  (f.db as any).rpc = (_fn: string, a: unknown) => { calls.push(a); return Promise.resolve({ error: null }); };
+  (f.db as any).rpc = (fn: string, a: unknown) => { if (fn !== 'airbnb_guest_message_store_v1') calls.push(a); return Promise.resolve({ error: null }); };
   const { d, posts } = deps(f);
   const log = await handleMessage(d, ev('wifi? My number is 0917 123 4567', { confirmation_code: undefined }));
   assertEquals([log.matched, log.carded, posts.length, calls.length], [true, true, 1, 0]);
   await handleMessage(deps(f).d, ev('wifi?', { confirmation_code: undefined, checkin_date: '2026-10-10', checkout_date: '2026-10-13' }));
   assertEquals(calls.map((c) => c.p_topic), ['wifi']);
+});
+
+// ---- masked storage (Cassy inbox, 2026-11-30) ------------------------------------------------------------------------------------------------
+Deno.test('maskedBody: name and phone lines are removed, links, e-mails and money masked, quoted history dropped', () => {
+  const m = maskedBody('Hi, what time is check-in?\nMy number is 0917 123 4567\nmail me at a@b.co or see https://x.test/a, I paid PHP 2,500\nCompanions: Ana Cruz');
+  assert(m.includes('what time is check-in?'), m);
+  assert(!/0917|a@b\.co|x\.test|2,500|Ana Cruz/.test(m), m);
+  assert(m.includes('[details removed]'), m);
+  assertEquals(maskedBody(''), '');
+  assertEquals(maskedBody(null), '');
+  assert(maskedBody('x'.repeat(5000)).length <= 2000);
+});
+
+Deno.test('store: a matched ordinary question (no signals) is stored masked through the RPC with the stay id; the log has no text', async () => {
+  const f = fakeDb({ contact: null }); const calls: any[] = [];
+  (f.db as any).rpc = (fn: string, a: any) => { calls.push([fn, a]); return Promise.resolve({ data: true, error: null }); };
+  const { d, posts } = deps(f);
+  const log = await handleMessage(d, ev('What time is check-in? Call 0917 123 4567 please'));
+  assertEquals(posts.length >= 0, true);
+  const store = calls.filter(([fn]) => fn === 'airbnb_guest_message_store_v1');
+  assertEquals(store.length, 1);
+  const a = store[0][1];
+  assertEquals([a.p_property_id, a.p_gmail_message_id, a.p_sent_at], ['P', 'SYNTH-1', '2026-10-06T03:00:00.000Z']);
+  assertEquals(a.p_reservation_id, 'R-1');
+  assert(!/0917/.test(a.p_body_masked), a.p_body_masked);
+  assert(!JSON.stringify(log).includes('check-in'), 'the log row holds no guest text');
+});
+
+Deno.test('store: an unmatched message is not stored; an RPC that errors or throws never breaks the sync', async () => {
+  const f = fakeDb({ contact: null }); const calls: any[] = [];
+  (f.db as any).rpc = (fn: string) => { calls.push(fn); return Promise.resolve({ data: null, error: null }); };
+  await handleMessage(deps(f).d, ev('hello', { confirmation_code: 'HMNOPE' }));
+  assertEquals(calls.filter((c) => c === 'airbnb_guest_message_store_v1').length, 0);
+  for (const rpc of [() => Promise.resolve({ data: null, error: { message: 'down' } }), () => { throw new Error('down'); }]) {
+    const g = fakeDb({ contact: null }); (g.db as any).rpc = rpc;
+    const { d, posts } = deps(g);
+    const log = await handleMessage(d, ev('wifi? My number is 0917 123 4567', { confirmation_code: undefined, checkin_date: '2026-10-10', checkout_date: '2026-10-13' }));
+    assertEquals([log.matched, log.carded, posts.length], [true, true, 1]);
+  }
 });
