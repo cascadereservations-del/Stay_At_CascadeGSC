@@ -2,12 +2,13 @@
 // The copy is DESIGN-direct-booking-scheduled-messages section 7 verbatim, with D-257's two changes: message 1's
 // payment bullet reads "Due a day before check-in" (D-251) and message 2 gains the "Before You Arrive" paragraph.
 // Session 56 adds messages 3-6 (section 7 verbatim): door_code is never sent - it is the Finance card's text with
-// {{door_pin}} left literal for the host to type; mid_stay (D-450: day 3, 09:00), checkout_reminder, after_departure.
+// {{door_pin}} left literal for the host to type; mid_stay (D-451: no longer sent by the scheduler, the admin sends it from a daily-digest card; text in cascade-core/midstay.ts), checkout_reminder, after_departure.
 // A missing on-ground contact drops that paragraph; a missing review URL drops its bullet, all three drop the list.
 
 import { withHeader, groups } from '../_shared/cascade-core/format.ts';
 import { hasMoney, maskMoney } from '../_shared/ops-money.ts';
 import { SITE_URL } from '../_shared/cascade-core/facts.ts';
+import { midStayText } from '../_shared/cascade-core/midstay.ts';
 import { SECURITY_DEPOSIT_PHP, legacyBalance, nightsBetween } from '../_shared/cascade-core/pricing.ts';
 
 export type Key = 'confirmation' | 'pre_arrival' | 'door_code' | 'mid_stay' | 'checkout_reminder' | 'after_departure' | 'declined';
@@ -160,20 +161,7 @@ Hotel Comfort. Home Warmth. 🌿`;
 }
 
 function midStay(f: Fields): string {
-  return `Good morning, ${firstName(f.guest_name)} 🌿
-
-We hope you're settling in comfortably and enjoying your time at Cascade Hideaway.
-
-As part of our complimentary service for long-stay guests, we're glad to offer a free mid-stay refresh tomorrow. This is completely optional and free of charge. You're welcome to avail of it, or simply let us know if you'd prefer to continue enjoying your privacy.
-
-If you'd like the refresh, we can arrange a convenient time for you. It includes light housekeeping, fresh towels and linens, and replenished toiletries to keep your stay comfortable and refreshed. ✨
-
-If you won't be around during the cleaning, we recommend securing any valuables and personal belongings beforehand, simply for your peace of mind.
-
-Please let us know what works best for you. We're always just a message away, and we hope you enjoy the rest of your stay. 💚
-
-Marifel & The Cascade Team
-Hotel Comfort. Home Warmth. 🌿`;
+  return midStayText(firstName(f.guest_name)); // D-451: the text lives in cascade-core/midstay.ts (the admin card uses it too)
 }
 
 function checkoutReminder(f: Fields): string {

@@ -1,7 +1,8 @@
 // daily-digest stay cards (D-290 chains, guest-details reminder). Pure: data in, card text out, so digest.test.ts runs it.
 // Both cards go to OPS and never show guest money. The tap handlers (stc:done, crm:done) live in telegram-expense.
-import { DASH_URL, groups, withHeader, type Btn } from '../_shared/cascade-core/format.ts';
+import { DASH_URL, TEMPLATE_MARK, groups, withHeader, type Btn } from '../_shared/cascade-core/format.ts';
 import { chainSpan, type Chain } from '../_shared/cascade-core/chains.ts';
+import { midStayText, midstaySchedule } from '../_shared/cascade-core/midstay.ts';
 import { friendlyDate, type MidStay } from './report.ts';
 
 export type Card = { text: string; buttons: Btn[]; kind: string; ref: string; title: string; detail: string };
@@ -62,4 +63,68 @@ export function detailsCard(s: DetailsStay, today: string): Card {
     kind: 'guest_details', ref: `${s.checkin}:${s.guestId}`,
     title: `Save guest details: ${s.guest}, ${friendlyDate(s.checkin)}`.slice(0, 200), detail: line,
   };
+}
+
+// ── D-451: the free mid-stay clean ──────────────────────────────────────────────────────────────────────────────
+// The mid-stay guest message is no longer sent automatically. On an offer day (stay start + 3, +8, +13 ...) the admin gets one OPS card with the
+// message to send by hand; on each clean day (offer day + 1) the cleaners get a Staff task. A chained stay is one stay (chainSpan).
+export type StayRow = { uid?: string | null; guest_name?: string | null; raw_summary?: string | null; checkin_date: string; checkout_date: string };
+export type MidStayClean = { start: string; end: string; n: number; of: number; first: string; name: string };
+const addDays = (d: string, n: number) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+
+/** Offers and cleans due `today`, one per STAY (rows of a chain share a start, so they count once). Rows whose stay includes today, check-in and check-out day too. */
+export function midStayPlan(rows: StayRow[], today: string, chains: Chain[]): { offers: MidStayClean[]; cleans: MidStayClean[] } {
+  const offers: MidStayClean[] = [], cleans: MidStayClean[] = [], seen = new Set<string>();
+  for (const r of rows) {
+    const checkin = String(r.checkin_date), checkout = String(r.checkout_date);
+    const span = r.uid ? chainSpan(String(r.uid), checkin, checkout, chains) : null;
+    const start = span?.start ?? checkin, end = span?.end ?? checkout;
+    if (seen.has(start)) continue;
+    seen.add(start);
+    const s = midstaySchedule({ start, end, today });
+    if (!s.offer && !s.clean) continue;
+    const raw = String(r.guest_name ?? '').trim() || (String(r.raw_summary ?? '').trim().toLowerCase() !== 'reserved' ? String(r.raw_summary ?? '').trim() : '');
+    const item: MidStayClean = { start, end, n: s.n, of: s.of, first: raw ? raw.split(/\s+/)[0] : 'the guest', name: raw };
+    (s.offer ? offers : cleans).push(item);
+  }
+  return { offers, cleans };
+}
+
+/** The OPS card for an offer day. The full message sits under a 📨 ⤵ block (last), so Show as text and Revise appear. No money, phone or e-mail. */
+export function midStayOfferCard(o: MidStayClean, today: string): Card {
+  const clean = friendlyDate(addDays(today, 1));
+  const what = `Mid-stay clean offer: ${o.first}, clean ${o.n} of ${o.of} would be tomorrow (${clean}).`;
+  const stay = `Stay ${friendlyDate(o.start)} to ${friendlyDate(o.end)}.`;
+  const text = withHeader('guest', 'mid-stay clean offer', groups([what, stay],
+    ['Do: send it by hand if you want to offer it (Show as text, then long-press to copy).', 'If the guest says yes, the cleaners get a reminder task on the clean day.'])) +
+    `
+
+${TEMPLATE_MARK.trim()} ⤵
+${midStayText(o.name ? o.first : 'there')}`;
+  return { text, buttons: [], kind: 'midstay_offer', ref: `${o.start}:${o.n}`, title: what.slice(0, 200), detail: what };
+}
+
+/** The Staff task for a clean day: first name only, no phone, PIN or money. `due` is the clean day. */
+export function midStayCleanTask(o: MidStayClean, today: string): { ref: string; title: string; detail: string; due: string } {
+  return {
+    ref: `${o.start}:${o.n}`,
+    title: `Mid-stay clean today: ${o.first} (only if the guest said yes - check with Marifel)`,
+    detail: `Clean ${o.n} of ${o.of} of ${o.first}'s stay (${friendlyDate(o.start)} to ${friendlyDate(o.end)}). Only go in if the guest said yes; Marifel knows.`,
+    due: today,
+  };
+}
+
+/** Files one Staff task per clean via midstay_clean_task_v1 (idempotent per stay and clean, so reruns never duplicate). A failure is logged, never thrown. Returns how many calls succeeded. */
+export async function openMidStayCleanTasks(db: { rpc: (name: string, args: Record<string, unknown>) => PromiseLike<{ error?: { message?: string } | null }> },
+  propertyId: string, cleans: MidStayClean[], today: string): Promise<number> {
+  let ok = 0;
+  for (const o of cleans) {
+    const t = midStayCleanTask(o, today);
+    try {
+      const { error } = await db.rpc('midstay_clean_task_v1', { p_property_id: propertyId, p_source_ref: t.ref, p_title: t.title, p_detail: t.detail, p_due: t.due });
+      if (error) console.warn(`midstay_clean_task_v1 ${t.ref}: ${String(error.message).slice(0, 160)}`);
+      else ok++;
+    } catch (e) { console.warn(`midstay_clean_task_v1 ${t.ref} threw: ${String(e).slice(0, 160)}`); }
+  }
+  return ok;
 }

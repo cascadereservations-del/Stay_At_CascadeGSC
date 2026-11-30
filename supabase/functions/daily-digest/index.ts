@@ -1,3 +1,5 @@
+// daily-digest v17 — D-451: the free mid-stay clean. On an offer day (stay start + 3, +8, +13) one OPS card carries the mid-stay message for the admin to
+//   send by hand (the scheduler no longer does); on each clean day a Staff task goes to the cleaners (midstay_clean_task_v1). Chains count as one stay.
 // daily-digest v16 — D-290: same-guest chained stays are ONE stay (no turnover line, nights from the chain start), a once-per-chain
 //   OPS card with Marifel's Airbnb steps, and a once-per-stay guest-details reminder (cards.ts; sent refs in app_settings.daily_digest_state).
 // daily-digest v15 — report shape (phase 4, D-106 #4, 2026-09-13)
@@ -17,7 +19,7 @@ import { renderReport, withHeader, autoKeyboard, BTN } from '../_shared/cascade-
 import { friendlyDate, lastUnitNames, opsReport, weeklyFinanceReport, weeklyOpsReport, type CassyWeek, type MidStay, type Weather } from './report.ts';
 import { overdue } from '../finance-watch/watch.ts';
 import { fetchChains, type Chain } from '../_shared/cascade-core/chains.ts';
-import { chainCard, detailsCard, midStayFor, stayOnFor, type Card, type DetailsStay } from './cards.ts';
+import { chainCard, detailsCard, midStayFor, midStayOfferCard, midStayPlan, openMidStayCleanTasks, stayOnFor, type Card, type DetailsStay } from './cards.ts';
 import { budgetRows, parseCaps, usageRows, usageWeekLine } from '../system-verifier/governor.ts';
 
 const SUPABASE_URL  = Deno.env.get('SUPABASE_URL')!;
@@ -208,7 +210,7 @@ async function buildOpsMessage(db: any, today: string, tomorrow: string, chains:
 // "already sent"; the sent refs live in app_settings.daily_digest_state (the power-watch pattern). A failed send is not
 // recorded, so tomorrow's run tries again. The Done / Saved taps (stc:done, crm:done) are handled in telegram-expense.
 const STATE_KEY = 'daily_digest_state', KEEP = 200, CHAIN_HORIZON_DAYS = 14;
-type SentState = { stc: string[]; crm: string[] };
+type SentState = { stc: string[]; crm: string[]; mso: string[] };
 
 async function sendCard(db: any, card: Card): Promise<boolean> {
   const ok = await tgSend(OPS_CHAT, card.text, autoKeyboard(card.text, card.buttons));
@@ -249,7 +251,7 @@ async function detailsStays(db: any, today: string, chains: Chain[]): Promise<De
 
 async function stayCards(db: any, today: string, chains: Chain[]): Promise<void> {
   const { data: st } = await db.from('app_settings').select('value').eq('key', STATE_KEY).maybeSingle();
-  const state: SentState = { stc: [...(st?.value?.stc ?? [])], crm: [...(st?.value?.crm ?? [])] };
+  const state: SentState = { stc: [...(st?.value?.stc ?? [])], crm: [...(st?.value?.crm ?? [])], mso: [...(st?.value?.mso ?? [])] };
   let changed = false;
   const once = async (list: string[], card: Card) => {
     if (list.includes(card.ref) || !(await sendCard(db, card))) return;
@@ -258,7 +260,22 @@ async function stayCards(db: any, today: string, chains: Chain[]): Promise<void>
   const horizon = addDays(today, CHAIN_HORIZON_DAYS);
   for (const c of chains.filter((x) => x.junction_date >= today && x.junction_date <= horizon)) await once(state.stc, chainCard(c));
   for (const s of await detailsStays(db, today, chains)) await once(state.crm, detailsCard(s, today));
-  if (changed) await db.from('app_settings').upsert({ key: STATE_KEY, value: { stc: state.stc.slice(-KEEP), crm: state.crm.slice(-KEEP) }, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+  // D-451: the free mid-stay clean. One offer card per stay and clean (sent once, ref in state.mso), one Staff task per clean day (idempotent in SQL).
+  try {
+    const { data: stayRows, error: stayErr } = await db.from('calendar_events').select('uid,guest_name,raw_summary,checkin_date,checkout_date')
+      .eq('property_id', PROPERTY_ID).eq('status', 'confirmed').lte('checkin_date', today).gte('checkout_date', today);
+    if (stayErr) console.warn('midstay calendar read:', String(stayErr.message).slice(0, 160));
+    else {
+      const plan = midStayPlan((stayRows ?? []) as any[], today, chains);
+      for (const o of plan.offers) {
+        const card = midStayOfferCard(o, today);
+        if (state.mso.includes(card.ref) || !(await tgSend(OPS_CHAT, card.text, autoKeyboard(card.text)))) continue;
+        state.mso.push(card.ref); changed = true;
+      }
+      await openMidStayCleanTasks(db, PROPERTY_ID, plan.cleans, today);
+    }
+  } catch (e) { console.warn('midstay cards failed:', String(e).slice(0, 200)); }
+  if (changed) await db.from('app_settings').upsert({ key: STATE_KEY, value: { stc: state.stc.slice(-KEEP), crm: state.crm.slice(-KEEP), mso: state.mso.slice(-KEEP) }, updated_at: new Date().toISOString() }, { onConflict: 'key' });
 }
 
 // ── Weekly OPS roll-up (Mondays, Telegram plan §4): low stock, work orders, handoffs, the week ahead ──
