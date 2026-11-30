@@ -45,12 +45,12 @@ test('a listed omission, an excluded file and a pre-baseline file are not violat
   assert.equal(check([{ name: NAME, sql }], { recovery_statement_omissions: { [NAME]: [{ first_line: 'insert into public.other', sha256: 'x' }] } }).length, 1);
 });
 
-test('the real migrations pass, and without the manifest omissions only the two rate card seeds fail', () => {
+test('the real migrations pass, and without the manifest omissions only the two rate card seeds and the reply template seed fail', () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'supabase');
   const real = JSON.parse(readFileSync(path.join(root, 'recovery', 'baseline.json'), 'utf8'));
   const files = loadMigrationFiles(root);
   assert.deepEqual(checkProdSeedGuards(files, real), []);
   const bare = { ...real };
   delete bare.recovery_statement_omissions;
-  assert.deepEqual(checkProdSeedGuards(files, bare).map(v => v.file), ['20260926020000_rate_card.sql', '20260926020000_rate_card.sql']);
+  assert.deepEqual(checkProdSeedGuards(files, bare).map(v => v.file), ['20260926020000_rate_card.sql', '20260926020000_rate_card.sql', '20261220000000_cassy_inbox.sql']);
 });
