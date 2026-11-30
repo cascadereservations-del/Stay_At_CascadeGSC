@@ -3,6 +3,7 @@
 // (transcribeChat -> splitThread -> draftGuestReply with the thread behind it) and for pasted text. Nothing is ever sent to a guest.
 // Cassy inbox (2026-11-30): a thread can be named by `thread_key` (opaque, from staff-inbox-recent): the turns then come from the caller's own five-recent
 // read, never from the request body, and the draft answers only the turns still waiting. `psid` (full access only) names any Messenger thread.
+// Owner Airbnb tab (3.4.68): for full access an 'a:<reservation uuid>' key names any stored Airbnb stay (inbox-airbnb-owner.ts), still never from the request body.
 // s82: every active staff role may draft; owner/admin get the full draft (booking context, rates), everyone else a context-free one (R_draft.ts). All I/O comes in through Deps so the rules are tested without a network.
 import { bearerToken, StaffAuthError } from '../_shared/staff-auth.ts';
 import { draftPlatform, splitThread, type Line, type Platform, type Transcript } from '../telegram-cassy/draft.ts';
@@ -26,7 +27,8 @@ export interface Deps {
   /** { header, options } (R_draft.draftOptions). `guestId` (full access only) is the guest of the thread's own booking: the only source of booking context. */
   draft(guestText: string, guestName: string | null, thread: { before?: Line[]; platform?: Platform; guestId?: string | null; threadMode?: boolean }, access: Access): Promise<DraftOut>;
   /** The turns of one thread. Limited access: only a row of the caller's own five-recent read, and only when the caller holds read_guest_inbox_limited; null = not allowed
-   *  (also: unknown key, or the read failed). Full access: the same read, or any Messenger thread by psid. Absent = every thread request is refused. */
+   *  (also: unknown key, or the read failed). Full access: the same read, any Messenger thread by psid, or any stored Airbnb stay by its 'a:' key (that read throws
+   *  when it fails). Absent = every thread request is refused. */
   readThread?(a: { token: string; key?: string; psid?: string; access: Access }): Promise<ThreadRead | null>;
   /** log_cassy_draft_v1 with the caller's own token. A failure never breaks the draft. */
   logDraft?(a: { token: string; channel: string; need: string; label: string; waitSeconds: number | null }): Promise<void>;

@@ -16,6 +16,8 @@ function deps(o: { deny?: StaffAuthError; data?: unknown; fail?: boolean } = {})
     served: 0,
     authorize: (_r: Request) => o.deny ? Promise.reject(o.deny) : Promise.resolve(),
     rows: async (now: Date) => { d.served++; if (o.fail) throw new Error('boom Maria 0917'); return buildRows(o.data ?? raw(7), now); },
+    authorizeOwner: () => Promise.reject(new Error('the five-recent request never asks for owner')),
+    airbnbRows: () => Promise.reject(new Error('the five-recent request never reads the owner rows')),
     now: () => NOW, logError: () => {},
   };
   return d;
