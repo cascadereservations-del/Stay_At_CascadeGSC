@@ -2,8 +2,10 @@
 -- Synthetic fixtures only (uuids e1340000-..., names "Zz S134 ..."); everything rolls back. Fixture rows and the reads run as the owner role (a --no-acl restore gives authenticated no table grants);
 -- only the RPC calls run as the staff roles. Every case that relies on the deferred stock trigger issues "set constraints all immediate;" after the write (one uncommitted transaction never fires it otherwise).
 -- T12 does not exist (dropped from the plan). T16 runs a verbatim copy of supabase/sql/s134_backfill.sql (between the BACKFILL markers; the lane's gate compares the two).
+-- Dates: every purchase RPC call below passes public.manila_today(), as the Staff app does. A null date falls back to current_date (UTC) in record_inventory_receipt_v1,
+-- which is the previous day from 00:00 to 08:00 Manila, and on the 1st the previous MONTH: the month-scoped screen and KPI checks then miss the row.
 begin;
-select plan(151);
+select plan(154);
 
 -- baseline grants for a --no-acl rehearsal restore (idempotent, rolled back with the suite)
 grant usage on schema public, auth to anon, authenticated, service_role;
@@ -139,13 +141,13 @@ insert into public.transactions(id, property_id, txn_type, category, status, sou
   (pg_temp.id('ca'), pg_temp.id('b1'), 'expense', 'supplies', 'confirmed', 'manual', public.manila_today(), 77, 'Zz S134 nearby supplies');
 select pg_temp.as_user(pg_temp.id('01'));
 set constraints all deferred;
-insert into _t select 'adm1', public.record_inventory_receipt_v1(pg_temp.id('e1'), 3, 20, 'Zz S134 Shop', null, null, null, 'zz-s134-adm-key-00001');
+insert into _t select 'adm1', public.record_inventory_receipt_v1(pg_temp.id('e1'), 3, 20, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-adm-key-00001');
 set constraints all immediate;
 set constraints all deferred;
-insert into _t select 'adm1b', public.record_inventory_receipt_v1(pg_temp.id('e1'), 3, 20, 'Zz S134 Shop', null, null, null, 'zz-s134-adm-key-00001');
+insert into _t select 'adm1b', public.record_inventory_receipt_v1(pg_temp.id('e1'), 3, 20, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-adm-key-00001');
 set constraints all immediate;
 set constraints all deferred;
-insert into _t select 'adm2', public.record_inventory_receipt_v1(pg_temp.id('a1'), 1, 40, 'Zz S134 Shop', null, null, null, 'zz-s134-adm-key-00002');
+insert into _t select 'adm2', public.record_inventory_receipt_v1(pg_temp.id('a1'), 1, 40, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-adm-key-00002');
 set constraints all immediate;
 reset role;
 select ok(pg_temp.nrows('rcpt:zz-s134-adm-key-00001') = 1 and (select t.status = 'confirmed' and t.source = 'inventory' and t.category = 'supplies' and t.gross_amount = 60 and t.ocr_raw ->> 's134_auto' = 'true' and t.logged_by = 'system'
@@ -209,8 +211,8 @@ select ok((select (v ->> 'ok')::boolean from _t where k = 'g4b') is not distinct
 -- =============================================================================================================================================
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('04'));
-insert into _t select 'm1', public.inventory_receipt_manual_v1(jsonb_build_array(jsonb_build_object('item_id', pg_temp.id('a2'), 'qty_units', 3)), null, 'Zz S134 Vendor', 'zz-s134-manual-key-001', 450.5, null, 'zz note');
-insert into _t select 'm2', public.inventory_receipt_manual_v1(jsonb_build_array(jsonb_build_object('item_id', pg_temp.id('a3'), 'qty_units', 2)), null, 'Zz S134 Vendor', 'zz-s134-manual-key-002', 90, null, null);
+insert into _t select 'm1', public.inventory_receipt_manual_v1(jsonb_build_array(jsonb_build_object('item_id', pg_temp.id('a2'), 'qty_units', 3)), public.manila_today(), 'Zz S134 Vendor', 'zz-s134-manual-key-001', 450.5, null, 'zz note');
+insert into _t select 'm2', public.inventory_receipt_manual_v1(jsonb_build_array(jsonb_build_object('item_id', pg_temp.id('a3'), 'qty_units', 2)), public.manila_today(), 'Zz S134 Vendor', 'zz-s134-manual-key-002', 90, null, null);
 set constraints all immediate;
 reset role;
 select ok((select (v ->> 'ok')::boolean from _t where k = 'm1') and pg_temp.nrows('draft:' || (select v ->> 'draft_id' from _t where k = 'm1')) = 1
@@ -239,7 +241,7 @@ values (pg_temp.id('d9'), pg_temp.id('b2'), pg_temp.id('01'), 'Zz S134 Vendor', 
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
 reset role;
-insert into _t select 'ocr', public.s_inventory_receipt_confirm_core_v1(pg_temp.id('d9'), '[{"line_no":1,"item_id":"e1340000-0000-4000-8000-0000000000e5","qty_units":2}]'::jsonb, null, null, false);
+insert into _t select 'ocr', public.s_inventory_receipt_confirm_core_v1(pg_temp.id('d9'), '[{"line_no":1,"item_id":"e1340000-0000-4000-8000-0000000000e5","qty_units":2}]'::jsonb, public.manila_today(), null, false);
 set constraints all immediate;
 select ok((select (v ->> 'ok')::boolean from _t where k = 'ocr') and (select count(*) = 1 from public.transactions t where t.ocr_raw ->> 'draft_id' = pg_temp.id('d9')::text and t.status <> 'void')
       and (select count(*) = 0 from public.transactions t where t.external_ref like 'stock:draft:' || pg_temp.id('d9')::text || '%')
@@ -252,7 +254,7 @@ select ok((select (v ->> 'ok')::boolean from _t where k = 'ocr') and (select cou
 insert into public.transactions(id, property_id, txn_type, category, status, source, transaction_date, gross_amount, notes)
 values (pg_temp.id('cb'), pg_temp.id('b2'), 'expense', 'other', 'pending_review', 'ocr', public.manila_today(), 20, 'Zz S134 telegram ocr row');
 set constraints all deferred;
-insert into _t select 'apply', public.apply_inventory_purchase(pg_temp.id('e5'), 2, 10, 'Zz S134 Shop', null, pg_temp.id('cb'), null);
+insert into _t select 'apply', public.apply_inventory_purchase(pg_temp.id('e5'), 2, 10, 'Zz S134 Shop', public.manila_today(), pg_temp.id('cb'), null);
 insert into public.inventory_purchases(id, item_id, qty, unit_cost, notes) values (pg_temp.id('f1'), pg_temp.id('e5'), 1, 10, 'Zz S134 odd (txn not-a-uuid)');
 set constraints all immediate;
 select ok((select (v ->> 'ok')::boolean from _t where k = 'apply') and (select count(*) = 1 and bool_and(p.transaction_id = pg_temp.id('cb') and p.expense_group = 'txn:' || pg_temp.id('cb')::text) from public.inventory_purchases p where p.notes like '%(txn ' || pg_temp.id('cb')::text || ')%')
@@ -266,7 +268,7 @@ select ok((select p.expense_group = 'p:' || pg_temp.id('f1')::text and p.transac
 -- =============================================================================================================================================
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t select 'u1', public.record_inventory_receipt_v1(pg_temp.id('e1'), 2, 15, 'Zz S134 Shop', null, null, null, 'zz-s134-adm-key-00008');
+insert into _t select 'u1', public.record_inventory_receipt_v1(pg_temp.id('e1'), 2, 15, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-adm-key-00008');
 insert into _t select 'u3', public.inventory_receipt_lines_v1(pg_temp.id('e2'), jsonb_build_array(jsonb_build_object('packs', 1), jsonb_build_object('packs', 1), jsonb_build_object('packs', 1)), 120, public.manila_today(), null, 'zz-s134-rcpt-key-008b');
 set constraints all immediate;
 reset role;
@@ -320,7 +322,7 @@ select ok((select t.gross_amount = 40 and t.status = 'confirmed' from public.tra
 -- (7) an auto-confirmed row; then a second, unpriced line joins the same receipt
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t select 'fx7', public.record_inventory_receipt_v1(pg_temp.id('e4'), 1, 10, 'Zz S134 Shop', null, null, null, 'zz-s134-adm-key-00031');
+insert into _t select 'fx7', public.record_inventory_receipt_v1(pg_temp.id('e4'), 1, 10, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-adm-key-00031');
 reset role;
 set constraints all immediate;
 insert into _t select 'fx7a', jsonb_build_object('auto', (select t.status = 'confirmed' and t.ocr_raw ->> 's134_auto' = 'true' from public.transactions t where t.id = pg_temp.tid('rcpt:zz-s134-adm-key-00031')));
@@ -354,7 +356,7 @@ select ok((select not (r ->> 's134_incomplete')::boolean from _t x, jsonb_array_
 -- (13) a second auto row: the person edits category and note; date and payee are refused; the purchases still move the amount and the note is kept
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t select 'fx13', public.record_inventory_receipt_v1(pg_temp.id('e5'), 2, 10, 'Zz S134 Shop', null, null, null, 'zz-s134-adm-key-00032');
+insert into _t select 'fx13', public.record_inventory_receipt_v1(pg_temp.id('e5'), 2, 10, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-adm-key-00032');
 reset role;
 set constraints all immediate;
 insert into _t select 'fx13id', jsonb_build_object('id', pg_temp.tid('rcpt:zz-s134-adm-key-00032'));
@@ -394,8 +396,8 @@ select ok((with g as (
 -- (5, 9) the ownership rule inside the write. A pending stock row in the other house; then a person approves and edits it; the next sync is made to read it as still owned (a stale read), and its UPDATE refuses.
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t select 'fx5', public.record_inventory_receipt_v1(pg_temp.id('a3'), 1, 8, 'Zz S134 Shop', null, null, null, 'zz-s134-adm-key-00033');
-insert into _t select 'fx5b', public.record_inventory_receipt_v1(pg_temp.id('a1'), 1, 9, 'Zz S134 Shop', null, null, null, 'zz-s134-adm-key-00034');
+insert into _t select 'fx5', public.record_inventory_receipt_v1(pg_temp.id('a3'), 1, 8, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-adm-key-00033');
+insert into _t select 'fx5b', public.record_inventory_receipt_v1(pg_temp.id('a1'), 1, 9, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-adm-key-00034');
 reset role;
 set constraints all immediate;
 insert into _t select 'owned_def', to_jsonb(pg_get_functiondef('public.s_stock_expense_owned_v1(uuid)'::regprocedure));
@@ -581,7 +583,7 @@ create function public.zz_s134_boom() returns trigger language plpgsql as $$ beg
 create trigger zz_s134_boom_txn before insert on public.transactions for each row when (new.source = 'inventory') execute function public.zz_s134_boom();
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t select 'f1', pg_temp.try(format('select public.record_inventory_receipt_v1(%L::uuid, 1, 10, %L, null, null, null, %L)', pg_temp.id('e4'), 'Zz S134 Shop', 'zz-s134-adm-key-00017'));
+insert into _t select 'f1', pg_temp.try(format('select public.record_inventory_receipt_v1(%L::uuid, 1, 10, %L, public.manila_today(), null, null, %L)', pg_temp.id('e4'), 'Zz S134 Shop', 'zz-s134-adm-key-00017'));
 set constraints all immediate;
 reset role;
 select ok((select (v ->> 'ok')::boolean from _t where k = 'f1') and exists (select 1 from public.inventory_purchases p where p.expense_group = 'rcpt:zz-s134-adm-key-00017') and pg_temp.nrows('rcpt:zz-s134-adm-key-00017') = 0
@@ -589,7 +591,7 @@ select ok((select (v ->> 'ok')::boolean from _t where k = 'f1') and exists (sele
 create trigger zz_s134_boom_task before insert on public.follow_up_tasks for each row when (new.source_kind = 'stock_expense_sync') execute function public.zz_s134_boom();
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t select 'f2', pg_temp.try(format('select public.record_inventory_receipt_v1(%L::uuid, 1, 10, %L, null, null, null, %L)', pg_temp.id('e4'), 'Zz S134 Shop', 'zz-s134-adm-key-00018'));
+insert into _t select 'f2', pg_temp.try(format('select public.record_inventory_receipt_v1(%L::uuid, 1, 10, %L, public.manila_today(), null, null, %L)', pg_temp.id('e4'), 'Zz S134 Shop', 'zz-s134-adm-key-00018'));
 set constraints all immediate;
 reset role;
 select ok((select (v ->> 'ok')::boolean from _t where k = 'f2') and exists (select 1 from public.inventory_purchases p where p.expense_group = 'rcpt:zz-s134-adm-key-00018') and pg_temp.nrows('rcpt:zz-s134-adm-key-00018') = 0
@@ -1179,7 +1181,7 @@ grant execute on function pg_temp.sid(text) to public;
 -- (1) price -> nothing (the sync voids its own row) -> priced again: ONE live row again, reopened as pending_review at the new amount
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t select 'r3a', public.record_inventory_receipt_v1(pg_temp.id('81'), 2, 10, 'Zz S134 Shop', null, null, null, 'zz-s134-r3-key-0001');
+insert into _t select 'r3a', public.record_inventory_receipt_v1(pg_temp.id('81'), 2, 10, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-r3-key-0001');
 reset role;
 set constraints all immediate;
 set constraints all deferred;
@@ -1201,7 +1203,7 @@ select ok(pg_temp.nrows('rcpt:zz-s134-r3-key-0001') = 1 and (select count(*) = 1
 -- (2) a person voids a stock row; the group is priced again: the row stays void, one follow-up task names it
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t select 'r3b', public.record_inventory_receipt_v1(pg_temp.id('82'), 1, 7, 'Zz S134 Shop', null, null, null, 'zz-s134-r3-key-0002');
+insert into _t select 'r3b', public.record_inventory_receipt_v1(pg_temp.id('82'), 1, 7, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-r3-key-0002');
 reset role;
 set constraints all immediate;
 select pg_temp.as_user(pg_temp.id('01'));
@@ -1219,7 +1221,7 @@ select ok(pg_temp.inv_ok(), 'fix r3 item 1: the per-group invariant passes after
 -- (3) approve refusals. An incomplete stock row (a priced and an unpriced line)
 set constraints all deferred;
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t select 'r3c', public.record_inventory_receipt_v1(pg_temp.id('83'), 1, 10, 'Zz S134 Shop', null, null, null, 'zz-s134-r3-key-0003');
+insert into _t select 'r3c', public.record_inventory_receipt_v1(pg_temp.id('83'), 1, 10, 'Zz S134 Shop', public.manila_today(), null, null, 'zz-s134-r3-key-0003');
 reset role;
 insert into public.inventory_purchases(item_id, qty, unit_cost, notes) values (pg_temp.id('82'), 1, null, 'Admin receipt [key:zz-s134-r3-key-0003:g2] extra line with no price');
 set constraints all immediate;
@@ -1434,6 +1436,29 @@ select ok((select (r -> 'lookalike' ->> 'id')::uuid = pg_temp.id('84') and r -> 
              from _t, jsonb_array_elements(v -> 'rows') r where k = 'r3s' and (r ->> 'id')::uuid = pg_temp.tid('rcpt:zz-s134-r3-key-0001'))
       and (select jsonb_typeof(r -> 'lookalike') = 'null' and r ->> 'lookalike_id' is null from _t, jsonb_array_elements(v -> 'rows') r where k = 'r3s' and (r ->> 'id')::uuid = pg_temp.id('85')),
   'fix r3 item 5: expenses_screen_v1 rows carry lookalike {id, date, amount, chip} next to lookalike_id; null when there is none');
+
+-- =============================================================================================================================================
+-- T-month (pinned dates, same result on any day): the 1st of April 2026. A row still pending from 31 March is not in April's list or April's count, stays in pending_all
+-- (the Staff app's Expenses card and its "waiting in earlier months" line), and is listed under March. A purchase dated 1 April lands in April.
+-- =============================================================================================================================================
+insert into public.transactions(id, property_id, txn_type, category, status, source, transaction_date, gross_amount, notes) values
+  (pg_temp.id('86'), pg_temp.id('b3'), 'expense', 'other', 'pending_review', 'manual', date '2026-03-31', 19, 'Zz S134 month-end pending');
+set constraints all deferred;
+select pg_temp.as_user(pg_temp.id('01'));
+insert into _t select 'mb_buy', public.record_inventory_receipt_v1(pg_temp.id('83'), 1, 11, 'Zz S134 Shop', date '2026-04-01', null, null, 'zz-s134-month-key-0001');
+set constraints all immediate;
+insert into _t select 'mb_apr', public.expenses_screen_v1(pg_temp.id('b3'), date '2026-04-01');
+insert into _t select 'mb_mar', public.expenses_screen_v1(pg_temp.id('b3'), date '2026-03-01');
+reset role;
+select ok((select not exists (select 1 from jsonb_array_elements(v -> 'rows') r where (r ->> 'id')::uuid = pg_temp.id('86'))
+                  and (v -> 'pending_all' ->> 'count')::int = (select count(*) from public.transactions t where t.property_id = pg_temp.id('b3') and t.txn_type = 'expense' and t.status = 'pending_review' and t.source not in ('airbnb', 'airbnb_email')) from _t where k = 'mb_apr'),
+  'T-month: on the April screen a 31 March pending row is not listed or in the month count, but pending_all still counts it');
+select ok((select exists (select 1 from jsonb_array_elements(v -> 'rows') r where (r ->> 'id')::uuid = pg_temp.id('86') and r ->> 'status' = 'pending_review')
+                  and (v -> 'pending' ->> 'count')::int = 1 and (v -> 'pending' ->> 'total')::numeric = 19 from _t where k = 'mb_mar'),
+  'T-month: the March screen lists it and counts it as pending');
+select ok((select t.transaction_date = date '2026-04-01' from public.transactions t where t.id = pg_temp.tid('rcpt:zz-s134-month-key-0001'))
+      and (select exists (select 1 from jsonb_array_elements(v -> 'rows') r where (r ->> 'id')::uuid = pg_temp.tid('rcpt:zz-s134-month-key-0001')) from _t where k = 'mb_apr'),
+  'T-month: a purchase dated 1 April gives an April ledger row on the April screen');
 
 select * from finish();
 rollback;

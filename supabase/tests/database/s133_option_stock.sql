@@ -88,7 +88,7 @@ select ok((select count(*) = 1 from pg_trigger t where t.tgrelid = 'public.inven
   'the clamp trigger is on and enabled');
 select ok((select count(*) = 10 and bool_and(md5(replace(p.prosrc, chr(13), '')) = e.m)
              from (values ('public.reconcile_inventory_baseline_v1(uuid,numeric,text,text)'::regprocedure, 'fdeaf212bebc578ee82f9240e6c05417'), ('public.record_inventory_usage(uuid,date,text,text,jsonb)'::regprocedure, '365f7c6d50258a611612465e4ad3624b'),
-                          ('public.record_inventory_receipt_v1(uuid,numeric,numeric,text,date,text,uuid,text,uuid,text)'::regprocedure, 'd190f6b6051be034e9e9babb99cbbf56'),
+                          ('public.record_inventory_receipt_v1(uuid,numeric,numeric,text,date,text,uuid,text,uuid,text)'::regprocedure, '9a56518afa5535a60e2943846b06da0e'),  -- s144 body
                           ('public.inventory_receipt_manual_v1(jsonb,date,text,text,numeric,text,text)'::regprocedure, '8c407320edbbc9d944a86461bef23adf'),
                           ('public.record_inventory_damage_v1(uuid,jsonb,text,uuid,boolean,text,text,text)'::regprocedure, '5e8e9bb09ce488f86566236d32620a01'),
                           ('public.undo_inventory_damage_v1(uuid)'::regprocedure, 'bbb566116e036671a30fa15f1c2ba1e7'), ('public.undo_inventory_usage_v1(text)'::regprocedure, '77de62aa768dc56b9c711beb9c10e49f'),

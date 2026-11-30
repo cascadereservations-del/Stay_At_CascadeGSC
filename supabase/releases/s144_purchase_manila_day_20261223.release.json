@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "release_id": "s144_purchase_manila_day_20261223",
+  "phase": "expand",
+  "source": {
+    "branch": "fix/purchase-date-manila",
+    "commit": "7bcb33771f6df62f6fdb5de7e5dcd0dd7b4cebaf"
+  },
+  "migrations": [
+    "20261223000000_s144_purchase_manila_day.sql"
+  ],
+  "migration_sha256": {
+    "20261223000000_s144_purchase_manila_day.sql": "7ec487f45695bc072f6958a707c303d602b5d45f6675ac8a1bcdb5500f90cdc3"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261130T163303Z",
+    "verified_at": "2026-11-30T16:33:03.000Z",
+    "production_rule": "Replaces the bodies of record_inventory_receipt_v1 and apply_inventory_purchase (both guarded by md5): a null purchase date now takes public.manila_today() instead of current_date (UTC). Same signatures and grants; no table or row changes.",
+    "notes": "NOT applied. restore_point is the set used for the rehearsal; take a fresh backup and stamp it with scripts/migrations/fill-restore-point.mjs at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "md5_record_inventory_receipt_v1",
+      "query": "select md5(replace(p.prosrc, chr(13), '')) = '9a56518afa5535a60e2943846b06da0e' from pg_proc p where p.oid = 'public.record_inventory_receipt_v1(uuid,numeric,numeric,text,date,text,uuid,text,uuid,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "md5_apply_inventory_purchase",
+      "query": "select md5(replace(p.prosrc, chr(13), '')) = 'ddbc3068bc74617c9a3b06dcacf0a4c2' from pg_proc p where p.oid = 'public.apply_inventory_purchase(uuid,numeric,numeric,text,date,uuid,uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "still_security_definer_empty_search_path",
+      "query": "select count(*) = 2 and bool_and(p.prosecdef and exists (select 1 from unnest(p.proconfig) c where c in ('search_path=\"\"', 'search_path='))) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('record_inventory_receipt_v1', 'apply_inventory_purchase')",
+      "expect": true
+    },
+    {
+      "name": "admin_receipt_authenticated_not_anon",
+      "query": "select has_function_privilege('authenticated', 'public.record_inventory_receipt_v1(uuid,numeric,numeric,text,date,text,uuid,text,uuid,text)', 'execute') and not has_function_privilege('anon', 'public.record_inventory_receipt_v1(uuid,numeric,numeric,text,date,text,uuid,text,uuid,text)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "ocr_restock_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.apply_inventory_purchase(uuid,numeric,numeric,text,date,uuid,uuid)', 'execute') and not has_function_privilege('authenticated', 'public.apply_inventory_purchase(uuid,numeric,numeric,text,date,uuid,uuid)', 'execute') and not has_function_privilege('anon', 'public.apply_inventory_purchase(uuid,numeric,numeric,text,date,uuid,uuid)', 'execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "Any time, losing nothing: the rollback restores both earlier bodies and writes no data; purchases dated while the fix was live keep their dates.",
+    "steps": [
+      {
+        "name": "run_compensating_script",
+        "action": "apply supabase/rollbacks/20261223_s144_purchase_manila_day.sql with run-sql-on-host.sh; record_inventory_receipt_v1 must read md5 d190f6b6051be034e9e9babb99cbbf56 and apply_inventory_purchase md5 d8b04844b3f9c654c6355a1958694402."
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. Same signatures and result shapes; only an undated purchase is dated differently, between 00:00 and 08:00 Manila."
+    }
+  ],
+  "compatibility": {
+    "mode": "widening",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-01 01:1x-01:3x Manila (a real month boundary) on a disposable copy of cascade-supabase-20261130T163303Z on the Docker host: migration applied, forward verification 5/5, pgTAP s144_purchase_manila_day 7/7. s134_expenses: without s144 10 failures (5,6,7,36,42,44,64,75,143,151), with s144 6 (36,42,44,151 fixed); with s144 and the s134 cut-over set to now() as a fresh CI database has it, 146/151, the 5 left (5,6,7,64,143) being table-grant checks a --no-acl restore cannot pass. s120_usage_learning (3) and s132_inventory_update (5) fail the same grant checks with and without s144. Rollback rehearsed on the same set (the first version always aborted and was fixed after the Opus audit): apply, roll back, roll back again leaves both earlier bodies (d190f6b6, d8b04844), checks 5/5; apply, roll back, re-apply leaves the s144 bodies, checks 5/5."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour at apply time",
+    "the migration guard raises 55000 (a live body is neither the pinned body nor this release)",
+    "the pgTAP suite s144_purchase_manila_day has not passed on this commit",
+    "the Opus 5.5 review of this SQL change has not passed"
+  ]
+}
