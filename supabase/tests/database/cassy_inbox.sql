@@ -2,9 +2,9 @@
 -- Synthetic, invented data only (public repo). Rows and the writes run as the owner role; only the RPC and table-privilege checks run as anon / authenticated / service_role.
 -- Everything rolls back. The CI database is row-less: nothing here depends on existing rows (the seed is counted by its own airbnb_key).
 --   staff  o1 owner  a1 admin (p1)  c1 cleaner (p1)  c2 cleaner (no property)  f1 finance (p1)  i1 inspector (p1)  l1 laundry (p1)  m1 maintenance (p1)  d1 disabled cleaner (p1)  x1 signed in, no profile
---   properties  p1 main fixture, p2 range edges, p3 guide-only stay
+--   properties  p1 main fixture, p2 range edges, p3 guide-only stay, p4 a direct booking with its DIRECT: mirror row in airbnb_reservations
 begin;
-select plan(98);
+select plan(102);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -40,7 +40,7 @@ grant execute on function pg_temp.today() to public;
 -- Fixtures
 -- =============================================================================================================================================
 insert into auth.users(id) values (pg_temp.id('01')), (pg_temp.id('02')), (pg_temp.id('03')), (pg_temp.id('04')), (pg_temp.id('05')), (pg_temp.id('06')), (pg_temp.id('07')), (pg_temp.id('08')), (pg_temp.id('09')), (pg_temp.id('0a'));
-insert into public.properties(id, name, is_active) values (pg_temp.id('f1'), 'Zz Inbox One', true), (pg_temp.id('f2'), 'Zz Inbox Two', true), (pg_temp.id('f3'), 'Zz Inbox Three', true);
+insert into public.properties(id, name, is_active) values (pg_temp.id('f1'), 'Zz Inbox One', true), (pg_temp.id('f2'), 'Zz Inbox Two', true), (pg_temp.id('f3'), 'Zz Inbox Three', true), (pg_temp.id('f4'), 'Zz Inbox Four', true);
 insert into public.staff_access_profiles(user_id, role, disabled_at) values
   (pg_temp.id('01'), 'owner', null), (pg_temp.id('02'), 'admin', null), (pg_temp.id('03'), 'cleaner', null), (pg_temp.id('04'), 'cleaner', null), (pg_temp.id('05'), 'finance', null),
   (pg_temp.id('06'), 'inspector', null), (pg_temp.id('07'), 'laundry', null), (pg_temp.id('08'), 'maintenance', null), (pg_temp.id('09'), 'cleaner', now());
@@ -105,6 +105,18 @@ values (pg_temp.id('c3'), pg_temp.id('f3'), 'zz-guide-only', 'airbnb', pg_temp.t
 insert into public.guide_threads(id, property_id, calendar_event_id, checkin_date, checkout_date, guest_label, last_guest_at)
 values (pg_temp.id('d3'), pg_temp.id('f3'), pg_temp.id('c3'), pg_temp.today(), pg_temp.today() + 2, 'Zz Gwen', now());
 insert into public.guide_messages(thread_id, sender, body, client_msg_id) values (pg_temp.id('d3'), 'guest', 'solo hello', 'zz-inbox-msg-04');
+-- p4: a confirmed direct booking and the mirror row apply_direct_booking_transition writes into airbnb_reservations (source 'direct', code DIRECT:<id>), with its calendar row linked to the mirror
+insert into public.booking_inquiries(id, property_id, guest_name, checkin_date, checkout_date, status, source)
+values (pg_temp.id('b6'), pg_temp.id('f4'), 'Zz Hana Mirror', pg_temp.today() + 1, pg_temp.today() + 3, 'confirmed', 'direct');
+insert into public.airbnb_reservations(id, property_id, confirmation_code, source, status, guest_name, checkin_date, checkout_date)
+values (pg_temp.id('a5'), pg_temp.id('f4'), 'DIRECT:' || pg_temp.id('b6'), 'direct', 'confirmed', 'Zz Hana Mirror', pg_temp.today() + 1, pg_temp.today() + 3);
+insert into public.calendar_events(id, property_id, uid, source, checkin_date, checkout_date, guest_name, status, linked_reservation_id)
+values (pg_temp.id('c4'), pg_temp.id('f4'), 'cascade-direct-' || pg_temp.id('b6'), 'direct', pg_temp.today() + 1, pg_temp.today() + 3, 'Zz Hana Mirror', 'confirmed', pg_temp.id('a5'));
+insert into public.guide_threads(id, property_id, calendar_event_id, checkin_date, checkout_date, guest_label, last_guest_at)
+values (pg_temp.id('d4'), pg_temp.id('f4'), pg_temp.id('c4'), pg_temp.today() + 1, pg_temp.today() + 3, 'Zz Hana', now());
+insert into public.guide_messages(thread_id, sender, body, client_msg_id) values (pg_temp.id('d4'), 'guest', 'mirror guide hello', 'zz-inbox-msg-05');
+insert into public.concierge_threads(psid, guest_name, booking_flow, history)
+values ('zz-p-d6', 'Zz Hana Mirror', jsonb_build_object('booking_id', pg_temp.id('b6')), '[{"role":"guest","text":"mirror messenger hello","at":"2026-11-29T01:00:00Z"}]');
 
 -- =============================================================================================================================================
 -- 1. Shape and grants
@@ -151,11 +163,11 @@ select ok(has_function_privilege('authenticated', 'public.log_cassy_draft_v1(tex
 select ok(not has_function_privilege('authenticated', 'public.s_reply_template_secret_kind_v1(text)', 'execute') and not has_function_privilege('anon', 'public.s_reply_template_secret_kind_v1(text)', 'execute')
       and not has_function_privilege('authenticated', 'public.s_reply_template_unknown_placeholder_v1(text)', 'execute') and not has_function_privilege('anon', 'public.s_reply_template_unknown_placeholder_v1(text)', 'execute')
       and not has_function_privilege('authenticated', 'public.guest_retention_nightly_v1()', 'execute'), 'grants: the two template checks and the nightly job are closed to clients');
-select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']) and count(*) = 6 from pg_proc p
+select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']) and count(*) = 7 from pg_proc p
             where p.oid in ('public.airbnb_guest_message_store_v1(uuid,uuid,text,timestamptz,text)'::regprocedure, 'public.s_inbox_recent_raw_v1(uuid)'::regprocedure,
                             'public.log_cassy_draft_v1(text,text,text,text,boolean,integer)'::regprocedure, 'public.list_reply_templates_v1(uuid,text)'::regprocedure,
-                            'public.save_reply_template_v1(uuid,uuid,text,text,text,text,text,integer,integer)'::regprocedure, 'public.archive_reply_template_v1(uuid,integer)'::regprocedure)),
-          'shape: the six RPCs are security definer with search_path = public, pg_temp');
+                            'public.save_reply_template_v1(uuid,uuid,text,text,text,text,text,integer,integer)'::regprocedure, 'public.archive_reply_template_v1(uuid,integer)'::regprocedure, 'public.s_reply_template_secret_kind_v1(text)'::regprocedure)),
+          'shape: the six RPCs and the secret-kind check are security definer with search_path = public, pg_temp');
 select ok((select p.prosecdef and p.proconfig = array['search_path=""'] from pg_proc p where p.oid = 'public.guest_retention_nightly_v1()'::regprocedure), 'shape: the nightly job keeps its empty search_path');
 select ok(exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'concierge_threads' and column_name = 'last_host_at' and data_type = 'timestamp with time zone' and is_nullable = 'YES' and column_default is null),
           'shape: concierge_threads.last_host_at is a nullable timestamptz with no default');
@@ -204,6 +216,7 @@ insert into _t values ('st_dup', to_jsonb(public.airbnb_guest_message_store_v1(p
 insert into _t values ('st_pin', to_jsonb(public.airbnb_guest_message_store_v1(pg_temp.id('f1'), pg_temp.id('a4'), 'zz-store-2', now(), 'the pin is 4815 thanks')));
 insert into _t values ('st_code', to_jsonb(public.airbnb_guest_message_store_v1(pg_temp.id('f1'), pg_temp.id('a4'), 'zz-store-3', now(), 'our door code is 2468')));
 insert into _t values ('st_pass', to_jsonb(public.airbnb_guest_message_store_v1(pg_temp.id('f1'), pg_temp.id('a4'), 'zz-store-4', now(), 'what is the wifi password')));
+insert into _t values ('st_pinword', to_jsonb(public.airbnb_guest_message_store_v1(pg_temp.id('f1'), pg_temp.id('a4'), 'zz-store-10', now(), 'PIN 1234')));
 insert into _t values ('st_blank', to_jsonb(public.airbnb_guest_message_store_v1(pg_temp.id('f1'), pg_temp.id('a4'), 'zz-store-5', now(), E'  \n ')));
 insert into _t values ('st_nores', to_jsonb(public.airbnb_guest_message_store_v1(pg_temp.id('f1'), pg_temp.id('fe'), 'zz-store-6', now(), 'no such reservation')));
 insert into _t values ('st_wrongprop', to_jsonb(public.airbnb_guest_message_store_v1(pg_temp.id('f2'), pg_temp.id('a4'), 'zz-store-7', now(), 'reservation of another property')));
@@ -213,8 +226,10 @@ insert into _t values ('st_price', to_jsonb(public.airbnb_guest_message_store_v1
 reset role;
 select ok((select v = 'true'::jsonb from _t where k = 'st_ok') and (select count(*) = 1 from public.airbnb_guest_messages where gmail_message_id = 'zz-store-1' and body_masked = 'Hello, what time can we check in?'), 'store: a clean message is stored once and answers true');
 select ok((select v = 'false'::jsonb from _t where k = 'st_dup') and (select count(*) = 1 from public.airbnb_guest_messages where gmail_message_id = 'zz-store-1' and body_masked like 'Hello%'), 'store: a duplicate gmail_message_id answers false and keeps the first body');
-select ok((select bool_and(v = 'false'::jsonb) from _t where k in ('st_pin', 'st_code', 'st_pass')) and (select count(*) = 0 from public.airbnb_guest_messages where gmail_message_id in ('zz-store-2', 'zz-store-3', 'zz-store-4')),
-          'store: a text with a pin, a door code or the word password is refused and not stored');
+select ok((select bool_and(v = 'false'::jsonb) from _t where k in ('st_pin', 'st_code', 'st_pinword')) and (select count(*) = 0 from public.airbnb_guest_messages where gmail_message_id in ('zz-store-2', 'zz-store-3', 'zz-store-10')),
+          'store: a text with a pin number, a door code or "PIN 1234" is refused and not stored');
+select ok((select v = 'true'::jsonb from _t where k = 'st_pass') and (select count(*) = 1 from public.airbnb_guest_messages where gmail_message_id = 'zz-store-4' and body_masked = 'what is the wifi password'),
+          'store: a guest question holding only the word password is stored, so it reaches Honey');
 select ok((select bool_and(v = 'false'::jsonb) from _t where k in ('st_blank', 'st_nores', 'st_wrongprop', 'st_null')) and (select count(*) = 0 from public.airbnb_guest_messages where gmail_message_id in ('zz-store-5', 'zz-store-6', 'zz-store-7')),
           'store: a blank text, an unknown reservation, another property''s reservation and a null id all answer false and store nothing');
 select ok((select v = 'true'::jsonb from _t where k = 'st_long') and (select char_length(body_masked) = 2000 from public.airbnb_guest_messages where gmail_message_id = 'zz-store-8'), 'store: a text over 2000 characters is cut to 2000');
@@ -262,6 +277,18 @@ select ok((select jsonb_array_length(v -> 'stays') = 3 from _t where k = 'raw_p2
           'five-recent: in-house, arriving in 14 days and left 7 days ago are kept; arriving in 15 days and left 8 days ago are not');
 select ok((select jsonb_array_length(v -> 'stays') = 1 and v -> 'stays' -> 0 ->> 'source' = 'guide' and v -> 'stays' -> 0 ->> 'stay_key' = 'g:' || pg_temp.id('c3') and v -> 'stays' -> 0 -> 'threads' -> 0 -> 'turns' -> 0 ->> 'text' = 'solo hello'
              from _t where k = 'raw_p3'), 'five-recent: a guide-only stay (no booking behind it) is its own stay, with dates from its calendar row');
+select ok((select (v -> 'stays' -> 0 ->> 'has_booking')::boolean = false and (v -> 'stays' -> 0 -> 'threads' -> 0 ->> 'has_booking')::boolean = false from _t where k = 'raw_p3')
+      and (select bool_and((s ->> 'has_booking')::boolean and (t ->> 'has_booking')::boolean) from _t, jsonb_array_elements(v -> 'stays') s, jsonb_array_elements(s -> 'threads') t where k = 'raw_p1'),
+          'five-recent: has_booking is false on a guide-only stay and its thread, true on every stay and thread that has a booking');
+-- the DIRECT: mirror row of a direct booking is not a second (Airbnb) stay: one stay holds that guest's Messenger and guide threads
+select pg_temp.as_service();
+insert into _t select 'raw_p4', public.s_inbox_recent_raw_v1(pg_temp.id('f4'));
+reset role;
+select ok((select jsonb_array_length(v -> 'stays') = 1 and v -> 'stays' -> 0 ->> 'stay_key' = 'b:' || pg_temp.id('b6') and v -> 'stays' -> 0 ->> 'source' = 'direct'
+                  and jsonb_array_length(v -> 'stays' -> 0 -> 'threads') = 2
+                  and (select array_agg(t ->> 'channel' order by t ->> 'channel') from jsonb_array_elements(v -> 'stays' -> 0 -> 'threads') t) = array['guide', 'messenger']
+                  and not (v::text like '%' || pg_temp.id('a5')::text || '%')
+             from _t where k = 'raw_p4'), 'five-recent: a confirmed direct booking and its DIRECT: mirror reservation are one stay holding its Messenger and guide threads');
 select pg_temp.as_service();
 insert into _t select 'raw_none', public.s_inbox_recent_raw_v1(pg_temp.id('fd'));
 insert into _t select 'raw_null', public.s_inbox_recent_raw_v1(null);
@@ -315,6 +342,20 @@ select ok((select char_length(label) = 40 and wait_seconds = 604800 from public.
 select ok((select v ->> 'err' = '42501' from _t where k = 'lg_nostaff') and (select v ->> 'err' = '42501' from _t where k = 'lg_disabled') and (select v ->> 'err' = '42501' from _t where k = 'lg_anon'),
           'log: a signed-in user with no staff profile, a disabled profile and anon are refused (42501)');
 select ok(not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'cassy_draft_log' and column_name ~* '(text|body|psid|thread|message|guest)'), 'log: the table has no column for guest text or a thread id');
+
+-- per-user cap: 200 rows an hour per signed-in user; past it the call is dropped (no error, no row) and another user is not affected
+insert into public.cassy_draft_log(user_id, staff_role, channel, need, action, wait_seconds)
+select pg_temp.id('03'), 'cleaner', 'guide', 'ack', 'drafted', 777777 from generate_series(1, 200 - (select count(*) from public.cassy_draft_log where user_id = pg_temp.id('03')));
+select pg_temp.as_user(pg_temp.id('03'));
+insert into _t values ('lg_cap_03', pg_temp.try($$select to_jsonb(public.log_cassy_draft_v1('messenger', 'reply', null, 'drafted', null, null)::text)$$));
+reset role;
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t values ('lg_cap_02', pg_temp.try($$select to_jsonb(public.log_cassy_draft_v1('messenger', 'reply', null, 'drafted', null, null)::text)$$));
+reset role;
+select ok((select v = '""'::jsonb from _t where k = 'lg_cap_03') and (select count(*) = 200 from public.cassy_draft_log where user_id = pg_temp.id('03'))
+      and (select v = '""'::jsonb from _t where k = 'lg_cap_02') and (select count(*) = 1 from public.cassy_draft_log where user_id = pg_temp.id('02')),
+          'log: past 200 rows an hour a user''s next call is dropped without error, and another user still logs');
+delete from public.cassy_draft_log where wait_seconds = 777777 or user_id = pg_temp.id('02');
 
 -- =============================================================================================================================================
 -- 6. Reply templates: seed
@@ -408,6 +449,7 @@ insert into _t values ('sv_unknown', public.save_reply_template_v1(null, pg_temp
 insert into _t values ('sv_unknown2', public.save_reply_template_v1(null, pg_temp.id('f1'), 'Zz unknown2', 'Hello', 'Dear {Guest_Name}', 'booked', 'en', 1, null));
 insert into _t values ('sv_empty', public.save_reply_template_v1(null, pg_temp.id('f1'), '   ', 'Hello', null, 'booked', 'en', 1, null));
 insert into _t values ('sv_nobody', public.save_reply_template_v1(null, pg_temp.id('f1'), 'Zz nobody', '  ', null, 'booked', 'en', 1, null));
+insert into _t values ('sv_msg_empty', public.save_reply_template_v1(null, pg_temp.id('f1'), 'Zz msg empty', null, '', 'booked', 'en', 1, null));
 insert into _t values ('sv_stage', public.save_reply_template_v1(null, pg_temp.id('f1'), 'Zz stage', 'Hello', null, 'sleeping', 'en', 1, null));
 insert into _t values ('sv_lang', public.save_reply_template_v1(null, pg_temp.id('f1'), 'Zz lang', 'Hello', null, 'booked', 'fr', 1, null));
 insert into _t values ('sv_long_msg', public.save_reply_template_v1(null, pg_temp.id('f1'), 'Zz long', null, repeat('m', 1901), 'booked', 'en', 1, null));
@@ -419,9 +461,9 @@ select ok((select v ->> 'outcome' = 'secret_in_text' and v ->> 'kind' = 'wifi_pa
 select ok((select v ->> 'outcome' = 'secret_in_text' and v ->> 'kind' = 'account_number' from _t where k = 'sv_phone') and (select v ->> 'outcome' = 'secret_in_text' and v ->> 'kind' = 'account_number' from _t where k = 'sv_phone2'), 'save: a Philippine mobile or GCash number is refused (account_number)');
 select ok((select v ->> 'outcome' = 'airbnb_forbidden_placeholder' and v ->> 'name' = 'booking_link' from _t where k = 'sv_link') and (select (v ->> 'ok')::boolean from _t where k = 'sv_link_ok'), 'save: {booking_link} in the Airbnb body is refused; in the Messenger body it saves');
 select ok((select v ->> 'outcome' = 'unknown_placeholder' and v ->> 'name' = 'room_number' from _t where k = 'sv_unknown') and (select v ->> 'outcome' = 'unknown_placeholder' and v ->> 'name' = 'Guest_Name' from _t where k = 'sv_unknown2'), 'save: a placeholder off the closed list is refused with its name');
-select ok((select bool_and(v ->> 'outcome' = 'invalid_input' and not (v ->> 'ok')::boolean) from _t where k in ('sv_empty', 'sv_nobody', 'sv_stage', 'sv_lang', 'sv_long_msg', 'sv_no_id')), 'save: an empty title, no body, a bad stage or language, a Messenger body over 1900 and an unknown id are invalid_input');
+select ok((select bool_and(v ->> 'outcome' = 'invalid_input' and not (v ->> 'ok')::boolean) from _t where k in ('sv_empty', 'sv_nobody', 'sv_msg_empty', 'sv_stage', 'sv_lang', 'sv_long_msg', 'sv_no_id')), 'save: an empty title, no body (or an empty Messenger body alone), a bad stage or language, a Messenger body over 1900 and an unknown id are invalid_input');
 select ok((select (v ->> 'ok')::boolean and v ->> 'outcome' = 'saved' from _t where k = 'sv_pin_ph'), 'save: the {door_pin}, {wifi_name} and {wifi_password} placeholders are allowed (the PIN is typed at send time)');
-select ok((select count(*) = 0 from public.reply_templates where title in ('Zz pin', 'Zz pin2', 'Zz wifi', 'Zz phone', 'Zz phone2', 'Zz link', 'Zz unknown', 'Zz unknown2', 'Zz stage', 'Zz lang', 'Zz long', 'Zz ghost')), 'save: no refused save wrote a row');
+select ok((select count(*) = 0 from public.reply_templates where title in ('Zz pin', 'Zz pin2', 'Zz wifi', 'Zz phone', 'Zz phone2', 'Zz link', 'Zz unknown', 'Zz unknown2', 'Zz stage', 'Zz lang', 'Zz long', 'Zz ghost', 'Zz msg empty')), 'save: no refused save wrote a row');
 select pg_temp.as_user(pg_temp.id('02'));
 insert into _t values ('sv_admin', public.save_reply_template_v1(null, pg_temp.id('f1'), 'Zz admin', 'Hello {first_name}', null, 'staying', 'tl', 3, null));
 insert into _t values ('sv_admin_p2', public.save_reply_template_v1(null, pg_temp.id('f2'), 'Zz admin elsewhere', 'Hello', null, 'staying', 'en', 3, null));

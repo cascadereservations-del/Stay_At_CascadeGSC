@@ -30,8 +30,8 @@ begin
     raise exception 'cassy inbox: a table this release reads is missing (cassy_lessons 20261215000000 applied?)' using errcode = '55000';
   end if;
   if to_regprocedure('public.s_cassy_text_blocked_v1(text,boolean)') is null or to_regprocedure('public.current_staff_authorized(text,uuid)') is null
-     or to_regprocedure('public.current_staff_active(text[])') is null then
-    raise exception 'cassy inbox: s_cassy_text_blocked_v1, current_staff_authorized or current_staff_active is missing' using errcode = '55000';
+     or to_regprocedure('public.current_staff_active(text[])') is null or to_regprocedure('public.manila_today()') is null then
+    raise exception 'cassy inbox: s_cassy_text_blocked_v1, current_staff_authorized, current_staff_active or manila_today is missing' using errcode = '55000';
   end if;
   select md5(replace(p.prosrc, chr(13), '')) into v_got from pg_proc p where p.oid = to_regprocedure('public.staff_access_allowed(text,text,timestamptz,text)');
   if v_got is distinct from 'bebb2297c587d0f2b7298f023cff2f5d' then
@@ -70,14 +70,19 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
-declare v_body text; v_n integer;
+declare v_body text; v_plain text; v_n integer;
 begin
   v_body := btrim(coalesce(p_body_masked, ''), E' \t\r\n');
   if p_property_id is null or p_reservation_id is null or nullif(btrim(coalesce(p_gmail_message_id, '')), '') is null or p_sent_at is null or v_body = '' then
     return false;
   end if;
   -- backstop behind the caller's masking, judged on the whole text before it is cut (the same rule as the guest side of a Cassy lesson)
-  if public.s_cassy_text_blocked_v1(v_body, true) then
+  -- guest text: the words pin / password alone do not block it (a guest asks "what is the wifi password?"; guests do not know our codes). The words are set
+  -- aside (shared function untouched), then the text is refused when a code-shaped run sits next to "code", or when one of those words comes with a number
+  -- of 4+ digits ("PIN 1234").
+  v_plain := regexp_replace(v_body, '\y(pins?|pin[[:space:]-]?codes?|p\.[[:space:]]?i\.[[:space:]]?n|pass[[:space:]-]?codes?|pass[[:space:]-]?words?|passwd)\y', 'x', 'gi');
+  if public.s_cassy_text_blocked_v1(v_plain, true)
+     or (v_plain is distinct from v_body and public.s_cassy_text_blocked_v1(v_plain, false)) then
     return false;
   end if;
   if not exists (select 1 from public.airbnb_reservations r where r.id = p_reservation_id and r.property_id = p_property_id) then
@@ -95,6 +100,7 @@ $$;
 create table public.cassy_draft_log (
   id           uuid primary key default gen_random_uuid(),
   at           timestamptz not null default now(),
+  user_id      uuid,
   staff_role   text not null,
   channel      text not null check (channel in ('messenger', 'guide', 'airbnb')),
   need         text not null,
@@ -104,7 +110,8 @@ create table public.cassy_draft_log (
   wait_seconds integer
 );
 create index cassy_draft_log_at_idx on public.cassy_draft_log (at);
-comment on table public.cassy_draft_log is 'One row per Cassy draft drafted / copied / sent. No guest text, no thread id. Written by log_cassy_draft_v1; deleted after 180 days. No anon or authenticated access.';
+create index cassy_draft_log_user_at_idx on public.cassy_draft_log (user_id, at);
+comment on table public.cassy_draft_log is 'One row per Cassy draft drafted / copied / sent. No guest text, no thread id; user_id is the signed-in staff member (only for the per-user hourly cap). Written by log_cassy_draft_v1; deleted after 180 days. No anon or authenticated access.';
 alter table public.cassy_draft_log enable row level security;
 revoke all on table public.cassy_draft_log from public, anon, authenticated;
 grant select, insert, delete on table public.cassy_draft_log to service_role;
@@ -133,12 +140,16 @@ begin
   if v_role is null then
     raise exception 'staff access denied' using errcode = '42501';
   end if;
+  -- per-user hourly cap (200 per signed-in user), then the global one: past either the call is dropped, not refused
+  if (select count(*) from public.cassy_draft_log l where l.user_id = auth.uid() and l.at > now() - interval '1 hour') >= 200 then
+    return;
+  end if;
   -- global hourly cap (abuse and size): past it the call is dropped, not refused, so a draft is never blocked by the log
   if (select count(*) from public.cassy_draft_log l where l.at > now() - interval '1 hour') >= 2000 then
     return;
   end if;
-  insert into public.cassy_draft_log (staff_role, channel, need, label, action, edited, wait_seconds)
-  values (v_role, p_channel, p_need,
+  insert into public.cassy_draft_log (user_id, staff_role, channel, need, label, action, edited, wait_seconds)
+  values (auth.uid(), v_role, p_channel, p_need,
           case when nullif(btrim(coalesce(p_label, '')), '') is null or public.s_cassy_text_blocked_v1(p_label) then null else left(btrim(p_label), 40) end,
           p_action, p_edited,
           case when p_wait_seconds is null or p_wait_seconds < 0 then null else least(p_wait_seconds, 604800) end);
@@ -153,7 +164,7 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
-  with t as (select (now() at time zone 'Asia/Manila')::date as d),
+  with t as (select public.manila_today() as d),
   direct_stays as (
     select 'b:' || b.id::text as stay_key, 'direct'::text as source, b.id as ref_id, b.checkin_date, b.checkout_date, b.guest_name
       from public.booking_inquiries b
@@ -162,7 +173,7 @@ as $$
   airbnb_stays as (
     select 'a:' || r.id::text as stay_key, 'airbnb'::text as source, r.id as ref_id, r.checkin_date, r.checkout_date, r.guest_name
       from public.airbnb_reservations r
-     where r.property_id = p_property_id and r.status in ('confirmed', 'completed') and r.checkin_date is not null and r.checkout_date is not null
+     where r.property_id = p_property_id and r.source is distinct from 'direct' and r.status in ('confirmed', 'completed') and r.checkin_date is not null and r.checkout_date is not null
   ),
   guide_bound as (
     select gt.id as guide_thread_id, gt.last_staff_at, gt.last_guest_at, ce.id as ce_id, ce.guest_name, ce.checkin_date, ce.checkout_date,
@@ -242,12 +253,12 @@ as $$
       select jsonb_agg(jsonb_build_object(
                'stay_key', tp.stay_key, 'source', tp.source, 'bucket', tp.bucket,
                'first_name', nullif(split_part(btrim(coalesce(tp.guest_name, '')), ' ', 1), ''),
-               'checkin_date', tp.checkin_date, 'checkout_date', tp.checkout_date, 'has_booking', true,
+               'checkin_date', tp.checkin_date, 'checkout_date', tp.checkout_date, 'has_booking', tp.source <> 'guide',
                'threads', th.arr) order by tp.rk)
         from top5 tp
         cross join lateral (select jsonb_agg(jsonb_build_object(
                                      'channel', k.channel, 'thread_ref', k.thread_ref, 'last_host_at', k.last_host_at, 'last_guest_at', k.last_guest_at,
-                                     'open_handoffs', k.open_handoffs, 'has_booking', true, 'turns', k.turns) order by k.channel, k.thread_ref) as arr
+                                     'open_handoffs', k.open_handoffs, 'has_booking', tp.source <> 'guide', 'turns', k.turns) order by k.channel, k.thread_ref) as arr
                               from threads_ok k where k.stay_key = tp.stay_key) th
        where th.arr is not null), '[]'::jsonb));
 $$;
@@ -374,7 +385,7 @@ begin
   v_msg := case when p_body_messenger is null then null else btrim(p_body_messenger, E' \t\r\n') end;
   v_lang := coalesce(p_lang, 'en');
   if char_length(v_title) not between 1 and 80
-     or (v_air is null and v_msg is null)
+     or (v_air is null and coalesce(v_msg, '') = '')
      or char_length(coalesce(v_air, '')) > 4000 or char_length(coalesce(v_msg, '')) > 1900
      or (p_stage is not null and p_stage not in ('asking', 'awaiting_payment', 'booked', 'staying', 'checked_out'))
      or v_lang not in ('en', 'tl', 'bis') then

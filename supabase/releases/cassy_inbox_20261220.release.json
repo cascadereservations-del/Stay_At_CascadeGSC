@@ -10,7 +10,7 @@
     "20261220000000_cassy_inbox.sql"
   ],
   "migration_sha256": {
-    "20261220000000_cassy_inbox.sql": "50cae5ab6d5b6eedeff9d6376e82ceeb4d666bc5e562b515b2b14dd715cdd513"
+    "20261220000000_cassy_inbox.sql": "c304f6dd09696e8b1d4e5c935caf647a1ba5d2efccf2ea974f511be5eb9e4746"
   },
   "backup": {
     "required": true,
@@ -38,7 +38,7 @@
     },
     {
       "name": "definers_use_fixed_search_path",
-      "query": "select bool_and(prosecdef and proconfig::text like '%search_path=public, pg_temp%') and count(*) = 6 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('airbnb_guest_message_store_v1', 'log_cassy_draft_v1', 's_inbox_recent_raw_v1', 'list_reply_templates_v1', 'save_reply_template_v1', 'archive_reply_template_v1')",
+      "query": "select bool_and(prosecdef and proconfig::text like '%search_path=public, pg_temp%') and count(*) = 7 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('airbnb_guest_message_store_v1', 'log_cassy_draft_v1', 's_inbox_recent_raw_v1', 'list_reply_templates_v1', 'save_reply_template_v1', 'archive_reply_template_v1', 's_reply_template_secret_kind_v1')",
       "expect": true
     },
     {
@@ -58,7 +58,7 @@
     },
     {
       "name": "role_map_truth",
-      "query": "select public.staff_access_allowed('cleaner', 'read_guest_inbox_limited') and not public.staff_access_allowed('cleaner', 'manage_operations') and not public.staff_access_allowed('cleaner', 'manage_guest_inbox')",
+      "query": "select public.staff_access_allowed('cleaner', 'read_guest_inbox_limited', null, null) and not public.staff_access_allowed('cleaner', 'manage_operations', null, null) and not public.staff_access_allowed('cleaner', 'manage_guest_inbox', null, null)",
       "expect": true
     },
     {
@@ -92,7 +92,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": false,
-    "evidence": "NOT rehearsed on a production copy, and NOT run with real pgTAP or the real baseline schema (no Docker, no psql). Run locally on PGlite (Postgres 18 WASM) with a hand-written stub of the baseline tables and a small pgTAP stand-in: the migration applies, all 98 assertions of supabase/tests/database/cassy_inbox.sql pass, the rollback applies and restores both function md5s, and the migration applies again afterwards. Three mutation checks failed the suite as expected. Real triggers and constraints on booking_inquiries, calendar_events, airbnb_reservations and the guide tables are not modelled. Not applied to production."
+    "evidence": "NOT rehearsed on a production copy, and NOT run with real pgTAP or the real baseline schema (no Docker, no psql). Run locally on PGlite (Postgres 18 WASM) with a hand-written stub of the baseline tables and a small pgTAP stand-in: the migration applies, all 102 assertions of supabase/tests/database/cassy_inbox.sql pass, the rollback applies and restores both function md5s, and the migration applies again afterwards. Three mutation checks failed the suite as expected. Real triggers and constraints on booking_inquiries, calendar_events, airbnb_reservations and the guide tables are not modelled. Not applied to production."
   },
   "approvals": {
     "production_required": true,
@@ -112,6 +112,6 @@
     "body_messenger null means the Messenger text follows the Airbnb text; an empty string means no Messenger version (Guest Review).",
     "s_inbox_recent_raw_v1 omits a stay with no bound threads, and binds only by booking id, calendar event id or reservation id, never by name.",
     "Messenger turns whose role is not guest are returned as from=host with the raw role kept, so bot turns read as host.",
-    "log_cassy_draft_v1 silently drops rows past 2000 per hour, globally."
+    "log_cassy_draft_v1 silently drops rows past 200 per hour per signed-in user and past 2000 per hour globally; cassy_draft_log now holds the staff user_id (no guest data) for that cap."
   ]
 }
