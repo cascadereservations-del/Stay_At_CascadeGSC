@@ -149,8 +149,7 @@ drop policy if exists app_settings_booking_policy_closed_anon on public.app_sett
 create policy app_settings_booking_policy_closed_anon on public.app_settings as restrictive for select to anon using (key <> 'booking_policy');
 drop policy if exists app_settings_booking_policy_closed_staff on public.app_settings;
 create policy app_settings_booking_policy_closed_staff on public.app_settings as restrictive for select to authenticated
-  using (key <> 'booking_policy' or coalesce(public.current_staff_authorized('manage_booking'), false) or exists (
-           select 1 from public.staff_access_profiles p where p.user_id = auth.uid() and p.role in ('owner', 'admin') and p.disabled_at is null));
+  using (key <> 'booking_policy' or coalesce(public.current_staff_authorized('manage_booking'), false));  -- definer check only: authenticated cannot read staff_access_profiles, so a subquery here failed every staff read of app_settings
 -- app_settings_admin_write lets manage_staff write any key: the policy row changes only through booking_policy_set_v1
 drop policy if exists app_settings_booking_policy_closed_ins on public.app_settings;
 create policy app_settings_booking_policy_closed_ins on public.app_settings as restrictive for insert to authenticated with check (key <> 'booking_policy');
