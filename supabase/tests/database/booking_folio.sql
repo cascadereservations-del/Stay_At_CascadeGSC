@@ -353,7 +353,7 @@ insert into fr values ('recH', pg_temp.rec('bf-key-booking-H001', 3, '0999000020
 select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-H001'), 'host', false, null, null, null, null, null) -> 'cancel' ->> 'kept_stay')::numeric, 0::numeric, 'a host cancel keeps nothing');
 select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-H001'), 'calamity', false, null, null, null, null, null) -> 'cancel' ->> 'kept_stay')::numeric, 0::numeric, 'a calamity cancel keeps nothing');
 -- no-show: too early, then due (dates set back by a trigger-free update, as only the session owner can)
-insert into fr values ('recN', pg_temp.rec('bf-key-booking-N001', 4, '09990000208', 1000));
+insert into fr values ('recN', pg_temp.rec('bf-key-booking-N001', 12, '09990000208', 1000));
 select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-N001'), 'no_show', false, null, null, null, null, null) ->> 'reason'), 'no_show_too_early', 'no-show before the cut-off is refused');
 insert into public.booking_inquiries(id, property_id, source, status, guest_name, guest_phone, checkin_date, checkout_date, pax, total_amount)
 values ('ab2f0001-0000-4000-8000-000000000004', 'ab2f0000-0000-4000-8000-0000000000a1', 'direct', 'confirmed', 'Synthetic Past Stay', '09990000214',
