@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "PLACEHOLDER: stamp a fresh backup at apply time with scripts/migrations/fill-restore-point.mjs",
-    "verified_at": "2026-12-01T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261201T073546Z",
+    "verified_at": "2026-12-01T07:40:33.808Z",
     "production_rule": "Adds one read-only function, public.system_status_v1() (security definer, stable, authenticated only). No table, column, row, policy, grant on an existing object, cron or heartbeat change. Expand only: nothing existing is removed or narrowed.",
     "notes": "NOT rehearsed and no restore point yet: restore_point and verified_at are placeholders. Apply after the 20261225 message_controls release (the gate helpers it uses); the migration stops with 55000 if they are missing."
   },

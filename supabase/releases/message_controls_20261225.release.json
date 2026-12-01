@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "release_id": "message_controls_20261225",
-  "phase": "expand",
+  "phase": "backfill",
   "source": {
     "branch": "feat/message-controls-3470",
     "commit": "523534daa987de50f25cccb17268ad5094ff0811"
@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "PLACEHOLDER: stamp a fresh backup at apply time with scripts/migrations/fill-restore-point.mjs",
-    "verified_at": "2026-12-01T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261201T073546Z",
+    "verified_at": "2026-12-01T07:40:33.808Z",
     "production_rule": "Adds four tables (RLS on, service_role only), sixteen functions, widens guest_message_log_message_key_check to accept tpl:<uuid> keys, and replaces due_guest_messages_v1 with a body that returns the same rows for built-in auto messages. Expand only: nothing existing is removed or narrowed.",
     "notes": "Restore point is a placeholder until apply (fill-restore-point.mjs). Apply before deploying the 3.4.70 guest-messages function and before 20261226 system_status (it uses message_caller_property_v1)."
   },
