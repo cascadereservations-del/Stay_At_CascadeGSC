@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "release_id": "templates_real_details_20261228",
+  "phase": "expand",
+  "source": {
+    "branch": "feat/templates-real-details-sqlb",
+    "commit": "672ad8c4e9d41461b13aae0be31d87fa08aa6a31"
+  },
+  "migrations": [
+    "20261228000000_templates_real_details.sql"
+  ],
+  "migration_sha256": {
+    "20261228000000_templates_real_details.sql": "1125ff21367c93820c58f9703dfa450f7e68d7f5302b798eb0650cbf83dc42d5"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "NOT TAKEN: restamp with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs)",
+    "verified_at": "2026-12-01T00:00:00.000Z",
+    "production_rule": "Adds one function, public.set_house_details_v1 (security definer, owner and admin only, upserts four app_settings keys). Updates four reply_templates rows (3.1 Door Code both bodies, 3.2 Last Minute both bodies, 2. Pre-Arrival Welcome Airbnb body) only where the current body equals the expected old text by md5; each updated row gets version + 1. No table, column or policy changes.",
+    "notes": "This lane had no database: restore_point and verified_at are placeholders and must be restamped. The md5 of every old and new body was read from production on 2026-12-01 in a read-only transaction. Run supabase/tests/database/templates_real_details.sql (27 assertions) in the rehearsal after the apply."
+  },
+  "forward_verification": [
+    {
+      "name": "house_details_rpc_is_definer_empty_path_and_authenticated_only",
+      "query": "select p.prosecdef and p.proconfig = array['search_path=\"\"'] and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('public', p.oid, 'execute') from pg_proc p where p.oid = 'public.set_house_details_v1(uuid, text, text, text, text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "door_code_both_bodies_carry_the_wifi_lines",
+      "query": "select count(*) = 1 from public.reply_templates t where t.id = 'a4629737-4381-4bf8-bf35-25ba36f51ad6' and md5(t.body_airbnb) = '2df3590974bb251287a2bacbd454915a' and md5(t.body_messenger) = '7acb02f76ad586205504d4c3a10a526d'",
+      "expect": true
+    },
+    {
+      "name": "last_minute_both_bodies_carry_the_wifi_lines",
+      "query": "select count(*) = 1 from public.reply_templates t where t.id = 'af62ca62-f3a9-49e5-9de1-00aa74cde7cf' and md5(t.body_airbnb) = '62bbd76225934ac446610885cd3de84e' and md5(t.body_messenger) = 'ffe6f5688b8bbcad6bd9a49a19a96bac'",
+      "expect": true
+    },
+    {
+      "name": "pre_arrival_says_after_time_on_date",
+      "query": "select count(*) = 1 from public.reply_templates t where t.id = '3c9f9eb6-652c-4104-9aad-709b73ab234f' and md5(t.body_airbnb) = '13936129bb9d9e3cad0e5d940891abd3'",
+      "expect": true
+    },
+    {
+      "name": "no_fixed_template_has_an_unknown_placeholder_or_a_secret",
+      "query": "select count(*) = 0 from public.reply_templates t where t.id in ('a4629737-4381-4bf8-bf35-25ba36f51ad6', 'af62ca62-f3a9-49e5-9de1-00aa74cde7cf', '3c9f9eb6-652c-4104-9aad-709b73ab234f') and (public.s_reply_template_unknown_placeholder_v1(t.body_airbnb) is not null or public.s_reply_template_unknown_placeholder_v1(t.body_messenger) is not null or public.s_reply_template_secret_kind_v1(t.body_airbnb) is not null or public.s_reply_template_secret_kind_v1(t.body_messenger) is not null)",
+      "expect": true
+    },
+    {
+      "name": "the_four_house_details_keys_are_strings",
+      "query": "select count(*) = 4 and bool_and(jsonb_typeof(value) = 'string') from public.app_settings where key in ('wifi_ssid', 'wifi_password', 'onground_name', 'onground_phone')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. Apply supabase/rollbacks/20261228_templates_real_details.sql with run-sql-on-host.sh. The function is dropped; each text goes back only where the body still equals what the migration wrote; the four app_settings values stay.",
+    "steps": [
+      {
+        "name": "take_the_callers_down_first",
+        "action": "Staff 3.4.73 Templates (House details) stops calling set_house_details_v1"
+      },
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20261228_templates_real_details.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_callers_ship_after",
+      "required_state": "Apply before Staff 3.4.73 ships and before guest-messages is redeployed."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Not rehearsed by this lane (no database on the build machine). Static only: libpg-query-compatible parser (pglast) parsed the migration, the rollback, the suite and every plpgsql body; the old texts, the new md5s, the round-trip of the rollback replaces and both helper checks (placeholder, secret) were run on production in a read-only transaction. Old Staff keeps working: it never calls the new function. Old guest-messages keeps working: the template text keeps {wifi_name} and {wifi_password}, which it leaves as a card."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "a NOTICE says a template differs from the expected old text: read that row, decide with the owner, and edit it in Templates by hand",
+    "the pgTAP suite templates_real_details has not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed"
+  ],
+  "risks": [
+    "A template someone edited since 2026-12-01 is skipped by the guarded update (NOTICE), so its Wi-Fi lines stay as they were and a forward verification fails until it is hand-edited.",
+    "set_house_details_v1 changes the Wi-Fi password that guest-messages (after its redeploy) and Staff Templates put into guest messages: a typo goes to guests at once. Staff shows the saved value only through Show.",
+    "20261225 message_controls still marks a template holding {wifi_password} as secret_placeholder (never auto-sent in the owner settings); the edge function now fills it, so only {door_pin} templates are a hard card. The SQL function is left as it is.",
+    "The function has no per-call rate limit: it is owner/admin only and a repeated identical save returns unchanged without a write."
+  ]
+}
