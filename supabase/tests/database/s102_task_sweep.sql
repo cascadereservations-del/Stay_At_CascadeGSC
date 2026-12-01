@@ -12,7 +12,7 @@
 -- P2 missed_cleaning (P3 holds a session for 2026-11-03 that must not count for P2):
 --   T6 ref 2026-11-01 a session of P2 checked out that day                                   -> CLOSED (report on file)
 --   T7 ref 2026-11-02 only a blocked event checks out                                        -> CLOSED (no confirmed stay)
---   T8 ref today-30   a confirmed stay checked out, no report, 30 days old                   -> stays OPEN (a real aged-out problem)
+--   T8 ref today-30 (or -40, see s102_t8_day)  a confirmed stay checked out, no report, 30 days old                   -> stays OPEN (a real aged-out problem)
 --   T9 ref 2026-11-03 a confirmed stay checked out, the only session is on P3                -> stays OPEN
 --   T10 ref 2026-11-04 already done with the note 'kept as is' (no confirmed stay, would close if it were open) -> unchanged
 -- P4 meter tasks: reading flags typed_accepted (S1) / estimate_pending (S2, S3) / estimated (S4):
@@ -71,10 +71,14 @@ insert into public.calendar_events(property_id, uid, source, status, checkin_dat
  ('e5000000-0000-4000-8000-000000000001', 's102-p1-c', 'airbnb', 'cancelled', '2026-11-12', '2026-11-14');
 
 -- P2 / P3
+-- T8's day: today-30, or today-40 while today-30 is one of the fixed days of T6/T7/T9/T10/T11 (the shared key made T8 fail on 2026-12-01)
+create function pg_temp.s102_t8_day() returns date language sql stable as $f$
+  select current_date - case when current_date - 30 between date '2026-11-01' and date '2026-11-05' then 40 else 30 end
+$f$;
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date) values
  ('e5000000-0000-4000-8000-000000000002', 's102-p2-a', 'airbnb', 'confirmed', '2026-10-30', '2026-11-01'),
  ('e5000000-0000-4000-8000-000000000002', 's102-p2-b', 'airbnb', 'blocked',   '2026-11-01', '2026-11-02'),
- ('e5000000-0000-4000-8000-000000000002', 's102-p2-c', 'airbnb', 'confirmed', current_date - 32, current_date - 30),
+ ('e5000000-0000-4000-8000-000000000002', 's102-p2-c', 'airbnb', 'confirmed', pg_temp.s102_t8_day() - 2, pg_temp.s102_t8_day()),
  ('e5000000-0000-4000-8000-000000000002', 's102-p2-d', 'airbnb', 'confirmed', '2026-11-01', '2026-11-03'),
  ('e5000000-0000-4000-8000-000000000002', 's102-p2-e', 'airbnb', 'confirmed', '2026-11-03', '2026-11-05');
 insert into public.cleaning_sessions(id, submission_id, cleaner_name, property_id, cleaning_type, submitted_by_user_id, nights_stayed, checkout_date, cleaned_at) values
@@ -132,7 +136,7 @@ begin
   perform public.system_task_open_v1('e5000000-0000-4000-8000-000000000001', 'guest_details', '2026-13-45:e7000000-0000-4000-8000-000000000002', 'Guest details T5', null, 'low');
   perform public.system_task_open_v1('e5000000-0000-4000-8000-000000000002', 'missed_cleaning', '2026-11-01', 'Missed cleaning T6', null, 'low');
   perform public.system_task_open_v1('e5000000-0000-4000-8000-000000000002', 'missed_cleaning', '2026-11-02', 'Missed cleaning T7', null, 'low');
-  perform public.system_task_open_v1('e5000000-0000-4000-8000-000000000002', 'missed_cleaning', (current_date - 30)::text, 'Missed cleaning T8', null, 'low');
+  perform public.system_task_open_v1('e5000000-0000-4000-8000-000000000002', 'missed_cleaning', pg_temp.s102_t8_day()::text, 'Missed cleaning T8', null, 'low');
   perform public.system_task_open_v1('e5000000-0000-4000-8000-000000000002', 'missed_cleaning', '2026-11-03', 'Missed cleaning T9', null, 'low');
   perform public.system_task_open_v1('e5000000-0000-4000-8000-000000000002', 'missed_cleaning', '2026-11-04', 'Missed cleaning T10', null, 'low');
   perform public.system_task_open_v1('e5000000-0000-4000-8000-000000000002', 'missed_cleaning', '2026-11-05', 'Missed cleaning T11', null, 'low');
@@ -173,7 +177,7 @@ select ok((select status = 'done' and completed_at is not null and completion_no
              from public.follow_up_tasks where idempotency_key = 'system:missed_cleaning:2026-11-01'), 'T6: a session of the property with that checkout date -> closed');
 select ok((select status = 'done' and completed_at is not null and completion_note = 'Closed automatically: no confirmed stay checks out on this day any more.'
              from public.follow_up_tasks where idempotency_key = 'system:missed_cleaning:2026-11-02'), 'T7: only a blocked event -> closed as no confirmed stay');
-select is((select status from public.follow_up_tasks where idempotency_key = 'system:missed_cleaning:' || (current_date - 30)::text), 'open', 'T8: a confirmed stay with no report stays open even when 30 days old');
+select is((select status from public.follow_up_tasks where idempotency_key = 'system:missed_cleaning:' || pg_temp.s102_t8_day()::text), 'open', 'T8: a confirmed stay with no report stays open even when 30 days old');
 select is((select status from public.follow_up_tasks where idempotency_key = 'system:missed_cleaning:2026-11-03'), 'open', 'T9: a session of another property does not close it');
 select is((select status from public.follow_up_tasks where idempotency_key = 'system:missed_cleaning:2026-11-05'), 'open', 'T11: a mid-stay clean on the checkout date is not the report');
 select ok((select status = 'done' and completion_note = 'kept as is' and completed_at = '2026-01-01 00:00+00' from public.follow_up_tasks where idempotency_key = 'system:missed_cleaning:2026-11-04'), 'T10: an already-done task is not touched');
