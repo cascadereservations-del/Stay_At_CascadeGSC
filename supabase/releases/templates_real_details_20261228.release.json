@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "NOT TAKEN: restamp with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs)",
-    "verified_at": "2026-12-01T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261201T225151Z",
+    "verified_at": "2026-12-01T22:56:44.094Z",
     "production_rule": "Adds one function, public.set_house_details_v1 (security definer, owner and admin only, upserts four app_settings keys). Updates four reply_templates rows (3.1 Door Code both bodies, 3.2 Last Minute both bodies, 2. Pre-Arrival Welcome Airbnb body) only where the current body equals the expected old text by md5; each updated row gets version + 1. No table, column or policy changes.",
     "notes": "This lane had no database: restore_point and verified_at are placeholders and must be restamped. The md5 of every old and new body was read from production on 2026-12-01 in a read-only transaction. Run supabase/tests/database/templates_real_details.sql (28 assertions) in the rehearsal after the apply."
   },
