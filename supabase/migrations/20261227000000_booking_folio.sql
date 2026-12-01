@@ -4,8 +4,8 @@
 --   3. booking_inquiries     folio_version (bumped by every folio write) and security_deposit_required (null on old rows).
 --   4. app_settings          row booking_policy (closed to anon and to staff without manage_booking), read by _booking_policy_v1(), changed by booking_policy_set_v1.
 --   5. Triggers              base quote at insert, soft guard for writers outside the sheet, Telegram /refund guard, payment rules, append-only, version bump.
---   6. Replaced bodies       _booking_payment_totals_v1, staff_guest_ledger_v1 (one anchored replace), guard_direct_booking_lifecycle_transition
---                            (one predicate), each under an md5 guard on the live body (plan P6).
+--   6. Replaced bodies       _booking_payment_totals_v1, staff_guest_ledger_v1 (two anchored replaces: the deposit figure and the payment count), guard_direct_booking_lifecycle_transition
+--                            (one predicate), kpi_recompute_v1 (one anchored replace: the direct leg of its revenue leaves the extras out, A1 item 8), each under an md5 guard on the live body (plan P6).
 --   7. RPCs                  staff_booking_folio_v1, booking_change_v1, booking_cancel_v1, booking_reopen_v1, booking_charge_add_v1,
 --                            booking_charge_reverse_v1, booking_deposit_apply_v1, booking_refund_record_v1, booking_policy_set_v1.
 --   8. Backfill              section 9 of the plan: a base_quote for every direct booking with a total; a release for closed bookings with no live payment.
@@ -35,6 +35,10 @@ begin
   select md5(replace(p.prosrc, chr(13), '')) into v from pg_proc p where p.oid = to_regprocedure('public.booking_payment_void_v1(uuid,text)');
   if v is distinct from 'dae7f1d064f84dd7a08626679ad03a4f' then
     raise exception using errcode = '55000', message = 'booking_folio: booking_payment_void_v1 is not the body this release was cut from (md5 ' || coalesce(v, 'missing') || '): the void rule below is a trigger and does not replace it, but the rules were written against that body; nothing was changed';
+  end if;
+  select md5(replace(p.prosrc, chr(13), '')) into v from pg_proc p where p.oid = to_regprocedure('public.kpi_recompute_v1(uuid,date,date)');
+  if v is distinct from '9a3b117e1aeed18cbbbc9d5503998b38' then
+    raise exception using errcode = '55000', message = 'booking_folio: kpi_recompute_v1 is not the s117 body this release was cut from (md5 ' || coalesce(v, 'missing') || '): nothing was changed; re-cut from the live body';
   end if;
   if to_regprocedure('public.record_booking_lifecycle_action(uuid,text,text,text,date,date)') is null
      or to_regprocedure('public.system_task_open_v1(uuid,text,text,text,text,text)') is null
@@ -176,7 +180,8 @@ revoke all on function public._booking_policy_v1() from public, anon, authentica
 
 -- 6. Money helpers (internal, no client grants) ------------------------------------------------------------------------------------------------------
 
--- 6.1 The invariants of plan 3.2 for one booking. adjustments = how many lines it has (0 = an old or non-direct booking: total_amount rules).
+-- 6.1 The invariants of plan 3.2 for one booking. adjustments = how many lines it has (0 = an old or non-direct booking: total_amount rules,
+--     so such a booking reads booked = due = stay = total_amount, never 0; with no lines and no total it reads 0 and every write refuses it).
 create or replace function public._folio_money_v1(p_booking_id uuid)
 returns jsonb language sql stable security definer set search_path = '' as $$
   with a as (
@@ -195,13 +200,18 @@ returns jsonb language sql stable security definer set search_path = '' as $$
            coalesce(sum(y.amount) filter (where y.direction = 'out' and y.kind = 'deposit_applied'), 0) as applied,
            coalesce(sum(y.amount) filter (where y.direction = 'out' and y.kind = 'deposit_return'), 0) as returned
       from public.booking_payments y where y.booking_id = p_booking_id and y.voided_at is null),
-  b as (select i.security_deposit_required as req from public.booking_inquiries i where i.id = p_booking_id)
+  b as (select i.security_deposit_required as req, round(i.total_amount, 2) as tot from public.booking_inquiries i where i.id = p_booking_id),
+  z as (select a.n, a.extras,
+               case when a.n = 0 and b.tot is not null then b.tot else a.booked end as booked,
+               case when a.n = 0 and b.tot is not null then b.tot else a.due end as due,
+               case when a.n = 0 and b.tot is not null then b.tot else a.stay end as stay
+          from a left join b on true)
   select jsonb_build_object(
-    'adjustments', a.n, 'booked_total', a.booked, 'total_due', a.due, 'stay_total', a.stay, 'extras_total', a.extras,
-    'received', p.received, 'owed', greatest(a.due - p.received, 0), 'credit', greatest(p.received - a.due, 0),
+    'adjustments', z.n, 'booked_total', z.booked, 'total_due', z.due, 'stay_total', z.stay, 'extras_total', z.extras,
+    'received', p.received, 'owed', greatest(z.due - p.received, 0), 'credit', greatest(p.received - z.due, 0),
     'deposit_held', p.held, 'deposit_applied', p.applied, 'deposit_returned', p.returned, 'deposit_required', b.req,
     'deposit_ok', (b.req is null or p.held >= b.req))
-  from a, p left join b on true;
+  from z, p left join b on true;
 $$;
 revoke all on function public._folio_money_v1(uuid) from public, anon, authenticated, service_role;
 
@@ -231,7 +241,7 @@ revoke all on function public._folio_role_v1(uuid, text) from public, anon, auth
 
 -- 6.4 Whole pesos down (the guest's favour).
 create or replace function public._folio_floor_v1(p_amount numeric)
-returns numeric language sql immutable set search_path = '' as $$ select floor(coalesce(p_amount, 0))::numeric; $$;
+returns numeric language sql immutable security definer set search_path = '' as $$ select floor(coalesce(p_amount, 0))::numeric; $$;
 revoke all on function public._folio_floor_v1(numeric) from public, anon, authenticated, service_role;
 
 -- 6.5 One adjustment line. The key of a line is the call's key plus a suffix, so one call can write several.
@@ -253,6 +263,25 @@ begin
 end $$;
 revoke all on function public._folio_adj_v1(uuid, uuid, text, numeric, integer, date, date, date, date, jsonb, text, text, uuid, uuid, text, uuid) from public, anon, authenticated, service_role;
 
+-- 6.5b Every write needs the base quote first: a booking with no line at all gets its base_quote from total_amount now (the lines then add up to the
+--      total the guest was quoted). Returns false when there is nothing to build it from (no total): the write answers invalid_state(total_unknown).
+create or replace function public._folio_ensure_base_v1(p_booking_id uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare b public.booking_inquiries%rowtype;
+begin
+  if exists (select 1 from public.booking_adjustments a where a.booking_id = p_booking_id and a.kind = 'base_quote') then return true; end if;
+  select * into b from public.booking_inquiries where id = p_booking_id;
+  if not found or b.total_amount is null then return false; end if;
+  if exists (select 1 from public.booking_adjustments a where a.booking_id = p_booking_id) then return false; end if;
+  insert into public.booking_adjustments (property_id, booking_id, change_id, kind, amount_delta, nights_delta, checkin_after, checkout_after,
+                                          policy_clause, reason, actor, idempotency_key)
+  values (b.property_id, b.id, gen_random_uuid(), 'base_quote', round(b.total_amount, 2), (b.checkout_date - b.checkin_date), b.checkin_date, b.checkout_date,
+          'policy:pre', 'Booked price (written when first edited)', auth.uid(), 'base:' || b.id::text)
+  on conflict (idempotency_key) do nothing;
+  return true;
+end $$;
+revoke all on function public._folio_ensure_base_v1(uuid) from public, anon, authenticated, service_role;
+
 -- 6.6 After lines are written: the booking's total follows booked_total, the version moves, and the income rows follow the lines
 --     (stay row = stay_total, left confirmed even at 0; extras rows guest_fee / damage_recovery, source booking_adjustment). The audit trigger on
 --     transactions records each change with the reason set here.
@@ -264,10 +293,16 @@ declare
   v_fee numeric(12,2);
   v_dmg numeric(12,2);
   v_row uuid;
+  v_status text;
   v_today date := (now() at time zone 'Asia/Manila')::date;
 begin
   select * into b from public.booking_inquiries where id = p_booking_id;
   if not found then return; end if;
+  -- no base quote: the lines cannot add up to the total, so the total and the income rows are left alone (only the version moves)
+  if not exists (select 1 from public.booking_adjustments a where a.booking_id = p_booking_id and a.kind = 'base_quote') then
+    update public.booking_inquiries set folio_version = folio_version + 1 where id = p_booking_id;
+    return;
+  end if;
   m := public._folio_money_v1(p_booking_id);
   perform set_config('cascade.audit_reason', coalesce(left(p_reason, 500), 'booking folio'), true);
   update public.booking_inquiries
@@ -280,9 +315,16 @@ begin
   select coalesce(sum(x.amount_delta) filter (where x.kind <> 'damage_charge'), 0), coalesce(sum(x.amount_delta) filter (where x.kind = 'damage_charge'), 0)
     into v_fee, v_dmg from public.booking_adjustments x where x.booking_id = p_booking_id and x.is_extra;
   -- fee row
-  select t.id into v_row from public.transactions t where t.external_ref = p_booking_id::text || ':fee';
-  if v_row is not null then
-    update public.transactions t set gross_amount = greatest(v_fee, 0) where t.id = v_row and t.gross_amount is distinct from greatest(v_fee, 0);
+  select t.id, t.status into v_row, v_status from public.transactions t where t.external_ref = p_booking_id::text || ':fee';
+  if v_row is not null and v_status = 'void' and v_fee > 0 then
+    -- someone voided the fee row while fee lines still stand: the lines rule (I2), so the row is opened again (the unique external_ref cannot take a second
+    -- row) and a task says so
+    update public.transactions t set status = 'confirmed', gross_amount = v_fee where t.id = v_row;
+    perform public.system_task_open_v1(b.property_id, 'booking_folio', b.id::text || ':fee_reopened:' || to_char(now() at time zone 'Asia/Manila', 'YYYYMMDDHH24MISS'),
+      'Booking ' || upper(left(b.id::text, 8)) || ': a voided fee row was opened again',
+      'The guest fee income row of booking ' || upper(left(b.id::text, 8)) || ' was voided while fee lines still stand. It was opened again at the fee total (P' || v_fee::text || ').', 'normal');
+  elsif v_row is not null then
+    update public.transactions t set gross_amount = greatest(v_fee, 0) where t.id = v_row and t.status <> 'void' and t.gross_amount is distinct from greatest(v_fee, 0);
   elsif v_fee > 0 then
     insert into public.transactions (property_id, txn_type, category, source, status, transaction_date, gross_amount, currency, payee_name, booking_id,
                                      external_ref, notes, tax_treatment, logged_by)
@@ -290,10 +332,15 @@ begin
             b.id::text || ':fee', 'Guest fees on booking ' || upper(left(b.id::text, 8)), 'vat_exempt', 'booking_folio');
   end if;
   -- damage row
-  v_row := null;
-  select t.id into v_row from public.transactions t where t.external_ref = p_booking_id::text || ':damage';
-  if v_row is not null then
-    update public.transactions t set gross_amount = greatest(v_dmg, 0) where t.id = v_row and t.gross_amount is distinct from greatest(v_dmg, 0);
+  v_row := null; v_status := null;
+  select t.id, t.status into v_row, v_status from public.transactions t where t.external_ref = p_booking_id::text || ':damage';
+  if v_row is not null and v_status = 'void' and v_dmg > 0 then
+    update public.transactions t set status = 'confirmed', gross_amount = v_dmg where t.id = v_row;
+    perform public.system_task_open_v1(b.property_id, 'booking_folio', b.id::text || ':damage_reopened:' || to_char(now() at time zone 'Asia/Manila', 'YYYYMMDDHH24MISS'),
+      'Booking ' || upper(left(b.id::text, 8)) || ': a voided damage row was opened again',
+      'The damage income row of booking ' || upper(left(b.id::text, 8)) || ' was voided while a damage charge still stands. It was opened again at the damage total (P' || v_dmg::text || ').', 'normal');
+  elsif v_row is not null then
+    update public.transactions t set gross_amount = greatest(v_dmg, 0) where t.id = v_row and t.status <> 'void' and t.gross_amount is distinct from greatest(v_dmg, 0);
   elsif v_dmg > 0 then
     insert into public.transactions (property_id, txn_type, category, source, status, transaction_date, gross_amount, currency, payee_name, booking_id,
                                      external_ref, notes, tax_treatment, logged_by)
@@ -305,7 +352,7 @@ revoke all on function public._folio_sync_v1(uuid, text) from public, anon, auth
 
 -- 6.7 Marks a transaction as written by a folio function (the soft guard stays quiet) and clears the mark.
 create or replace function public._folio_mark_v1(p_change uuid)
-returns void language sql volatile set search_path = '' as $$
+returns void language sql volatile security definer set search_path = '' as $$
   select set_config('cascade.folio_change_id', coalesce(p_change::text, ''), true);
 $$;
 revoke all on function public._folio_mark_v1(uuid) from public, anon, authenticated, service_role;
@@ -358,7 +405,9 @@ begin
        and ce.checkin_date < p_checkout and ce.checkout_date > p_checkin
     union all
     select 2, case when o.checkin_date = b.checkout_date
-                        and ((o.guest_id is not null and o.guest_id = b.guest_id) or (o.guest_phone is not null and o.guest_phone = b.guest_phone))
+                        and ((o.guest_id is not null and o.guest_id = b.guest_id)
+              or (o.guest_phone is not null and o.guest_phone = b.guest_phone and nullif(lower(btrim(coalesce(o.guest_email, ''))), '') is not null
+                  and lower(btrim(o.guest_email)) = lower(btrim(coalesce(b.guest_email, '')))))
                    then 'own_chain_next' else 'direct_booking' end,
            'direct:' || o.id::text, o.checkin_date, o.checkout_date
       from public.booking_inquiries o
@@ -623,12 +672,18 @@ declare
   v_def text; v_new text;
   v_old constant text := $a$coalesce(sum(p.amount) filter (where p.kind = 'security_deposit'), 0)::numeric(12,2) as deposit$a$;
   v_to constant text := $a$coalesce(sum(case when p.direction = 'in' then p.amount else -p.amount end) filter (where p.kind in ('security_deposit', 'deposit_return', 'deposit_applied')), 0)::numeric(12,2) as deposit$a$;
+  -- the payment count: only real money in (a deposit transfer and a refund are not payments the guest made)
+  v_old2 constant text := $a$count(*) filter (where p.kind = 'stay')::int as pays$a$;
+  v_to2 constant text := $a$count(*) filter (where p.kind = 'stay' and p.direction = 'in' and p.method is distinct from 'deposit')::int as pays$a$;
 begin
   v_def := pg_get_functiondef(to_regprocedure('public.staff_guest_ledger_v1(uuid,uuid,uuid)'));
   if v_def is null or (length(v_def) - length(replace(v_def, v_old, ''))) / length(v_old) <> 1 then
     raise exception 'booking_folio: staff_guest_ledger_v1 deposit anchor not found exactly once; re-cut from the live body' using errcode = '55000';
   end if;
-  v_new := replace(v_def, v_old, v_to);
+  if (length(v_def) - length(replace(v_def, v_old2, ''))) / length(v_old2) <> 1 then
+    raise exception 'booking_folio: staff_guest_ledger_v1 payment-count anchor not found exactly once; re-cut from the live body' using errcode = '55000';
+  end if;
+  v_new := replace(replace(v_def, v_old, v_to), v_old2, v_to2);
   execute v_new;
 end $r$;
 
@@ -666,6 +721,23 @@ end;
 $$;
 revoke all on function public.guard_direct_booking_lifecycle_transition() from public, anon, authenticated, service_role;
 
+-- 8.4 The KPI revenue of a direct stay is the stay price alone: the extras (fees, damage, the discounts that waive them) are guest-fee and damage
+--     income, counted in their own rows (A1 item 8). One anchored replace of the s117 body (md5 guarded above); the grants are restated in full.
+do $k$
+declare
+  v_def text; v_new text;
+  v_old constant text := $a$i.checkout_date - i.checkin_date, i.total_amount$a$;
+  v_to constant text := $a$i.checkout_date - i.checkin_date, i.total_amount - coalesce((select sum(ad.amount_delta) from public.booking_adjustments ad where ad.booking_id = i.id and ad.is_extra), 0)$a$;
+begin
+  v_def := pg_get_functiondef(to_regprocedure('public.kpi_recompute_v1(uuid,date,date)'));
+  if v_def is null or (length(v_def) - length(replace(v_def, v_old, ''))) / length(v_old) <> 1 then
+    raise exception 'booking_folio: kpi_recompute_v1 direct-leg anchor not found exactly once; re-cut from the live body' using errcode = '55000';
+  end if;
+  v_new := replace(v_def, v_old, v_to);
+  execute v_new;
+end $k$;
+revoke all on function public.kpi_recompute_v1(uuid, date, date) from public, anon, authenticated, service_role;
+
 -- 9. RPCs --------------------------------------------------------------------------------------------------------------------------------------------
 
 -- 9.1 The folio: everything the Edit booking sheet shows for one stay. Needs manage_operations; money, lines, payments and contact only with
@@ -685,6 +757,7 @@ declare
   v_phase text;
   v_closed boolean;
   v_cin time; v_cout time;
+  v_uid text; v_sc bigint; v_sv bigint; v_prior text;
   v_before int; v_after int;
   v_rel public.booking_adjustments%rowtype;
   v_noshow timestamp;
@@ -719,19 +792,22 @@ begin
      where c.property_id = p_property_id and c.uid = p_uid and c.source = 'airbnb' and c.status in ('confirmed', 'blocked') limit 1;
     if ce.id is null then return jsonb_build_object('ok', false, 'outcome', 'not_found'); end if;
     v_phase := public.stay_phase_v1(ce.checkin_date, ce.checkout_date, ce.checkin_time, ce.checkout_time, null);
+    select s.guest_count, s.version into v_sc, v_sv from public.stay_staying s where s.property_id = p_property_id and s.stay_uid = ce.uid;
     return jsonb_build_object('ok', true, 'outcome', 'folio', 'kind', 'airbnb', 'money', false, 'folio_version', 0,
       'booking', jsonb_build_object('id', ce.id, 'ref', upper(left(ce.uid, 8)), 'uid', ce.uid, 'status', ce.status, 'channel', 'Airbnb',
                   'checkin', ce.checkin_date, 'checkout', ce.checkout_date, 'nights', ce.checkout_date - ce.checkin_date, 'phase', v_phase,
-                  'pax', null, 'staying', v_phase = 'inside' and ce.status = 'confirmed', 'guest_id', null, 'guest_name', ce.guest_name, 'chain', null),
+                  'pax', null, 'staying', v_phase = 'inside' and ce.status = 'confirmed', 'staying_count', v_sc, 'staying_version', v_sv, 'guest_id', null, 'guest_name', ce.guest_name, 'chain', null),
       'can', jsonb_build_object('change_dates', false, 'extend', false, 'shorten', false, 'cancel', false, 'no_show', false, 'no_show_from', null,
                   'reopen', false, 'reopen_until', null, 'add_charge', false, 'add_discount', false, 'discount_limit', 0, 'apply_deposit', false,
                   'return_deposit', false, 'record_refund', false, 'confirm', false, 'decline', false),
       'flags', jsonb_build_object('needs_review', false, 'changed_outside', false, 'airbnb_nights_uncovered', '[]'::jsonb));
   end if;
 
-  select ce2.checkin_time, ce2.checkout_time into v_cin, v_cout from public.calendar_events ce2
+  select ce2.uid, ce2.checkin_time, ce2.checkout_time into v_uid, v_cin, v_cout from public.calendar_events ce2
    where ce2.property_id = b.property_id and ce2.uid in ('direct:' || b.id::text, 'cascade-direct-' || b.id::text)
    order by (ce2.status = 'confirmed') desc, (ce2.uid like 'cascade-direct-%') desc limit 1;
+  v_uid := coalesce(v_uid, 'direct:' || b.id::text);
+  select s.guest_count, s.version into v_sc, v_sv from public.stay_staying s where s.property_id = b.property_id and s.stay_uid = v_uid;
   v_phase := public.stay_phase_v1(b.checkin_date, b.checkout_date, v_cin, v_cout, null);
   v_closed := b.status in ('cancelled', 'declined', 'expired', 'no_show');
   m := public._folio_money_v1(b.id);
@@ -742,14 +818,18 @@ begin
       union all
       select o.id, o.checkin_date from public.booking_inquiries o join pv on o.checkout_date = pv.checkin_date
        where o.property_id = b.property_id and o.source = 'direct' and o.status = 'confirmed'
-         and ((o.guest_id is not null and o.guest_id = b.guest_id) or (o.guest_phone is not null and o.guest_phone = b.guest_phone)))
+         and ((o.guest_id is not null and o.guest_id = b.guest_id)
+              or (o.guest_phone is not null and o.guest_phone = b.guest_phone and nullif(lower(btrim(coalesce(o.guest_email, ''))), '') is not null
+                  and lower(btrim(o.guest_email)) = lower(btrim(coalesce(b.guest_email, ''))))))
     select 1 from pv) q;
   select count(*) - 1 into v_after from (with recursive nx as (
       select o.id, o.checkout_date from public.booking_inquiries o where o.id = b.id
       union all
       select o.id, o.checkout_date from public.booking_inquiries o join nx on o.checkin_date = nx.checkout_date
        where o.property_id = b.property_id and o.source = 'direct' and o.status = 'confirmed'
-         and ((o.guest_id is not null and o.guest_id = b.guest_id) or (o.guest_phone is not null and o.guest_phone = b.guest_phone)))
+         and ((o.guest_id is not null and o.guest_id = b.guest_id)
+              or (o.guest_phone is not null and o.guest_phone = b.guest_phone and nullif(lower(btrim(coalesce(o.guest_email, ''))), '') is not null
+                  and lower(btrim(o.guest_email)) = lower(btrim(coalesce(b.guest_email, ''))))))
     select 1 from nx) q;
 
   select coalesce(jsonb_agg(g.n order by g.n), '[]'::jsonb) into v_unc
@@ -763,6 +843,8 @@ begin
    where a.booking_id = b.id and a.kind = 'cancellation_release' and a.policy_clause is distinct from 'outside_sheet'
      and not exists (select 1 from public.booking_adjustments r where r.reverses_id = a.id)
    order by a.created_at desc limit 1;
+  -- a cancel is undone only when the booking was confirmed before it (a pending request that was cancelled is not brought back as confirmed)
+  select e.before_state ->> 'status' into v_prior from public.booking_lifecycle_events e where e.id = v_rel.lifecycle_event_id;
 
   v_refund_ok := v_money and coalesce(public.current_staff_authorized('approve_refund', b.property_id), false);
   select g.tier into v_tier from public.guests g where g.id = b.guest_id;
@@ -782,7 +864,7 @@ begin
     'cancel', v_money and b.status in ('pending', 'confirmed'),
     'no_show', v_money and b.status = 'confirmed' and v_now >= v_noshow,
     'no_show_from', v_noshow,
-    'reopen', v_money and b.status = 'cancelled' and v_rel.id is not null
+    'reopen', v_money and b.status = 'cancelled' and v_rel.id is not null and v_prior = 'confirmed'
               and now() < v_rel.created_at + make_interval(hours => coalesce((v_pol ->> 'reopen_window_hours')::int, 24))
               and not exists (select 1 from public.booking_payments p where p.booking_id = b.id and p.direction = 'out'
                                  and p.kind in ('refund', 'deposit_return') and p.voided_at is null and p.created_at >= v_rel.created_at),
@@ -803,9 +885,9 @@ begin
     'airbnb_nights_uncovered', v_unc);
 
   v_out := jsonb_build_object('ok', true, 'outcome', 'folio', 'kind', 'direct', 'money', v_money, 'folio_version', b.folio_version,
-    'booking', jsonb_build_object('id', b.id, 'ref', upper(left(b.id::text, 8)), 'uid', 'direct:' || b.id::text, 'status', b.status,
+    'booking', jsonb_build_object('id', b.id, 'ref', upper(left(b.id::text, 8)), 'uid', v_uid, 'status', b.status,
                 'channel', coalesce(b.channel, 'Direct'), 'checkin', b.checkin_date, 'checkout', b.checkout_date, 'nights', b.checkout_date - b.checkin_date,
-                'phase', v_phase, 'pax', b.pax, 'staying', v_phase = 'inside' and b.status = 'confirmed', 'guest_id', b.guest_id, 'guest_name', b.guest_name,
+                'phase', v_phase, 'pax', b.pax, 'staying', v_phase = 'inside' and b.status = 'confirmed', 'staying_count', v_sc, 'staying_version', v_sv, 'guest_id', b.guest_id, 'guest_name', b.guest_name,
                 'chain', case when v_before + v_after > 0 then jsonb_build_object('part', v_before + 1, 'of', v_before + v_after + 1) end),
     'can', v_can, 'flags', v_flags);
   if not v_money then return v_out; end if;
@@ -836,7 +918,7 @@ end $$;
 revoke all on function public.staff_booking_folio_v1(uuid, uuid, text) from public, anon, authenticated, service_role;
 grant execute on function public.staff_booking_folio_v1(uuid, uuid, text) to authenticated;
 
--- 9.2 Change the policy: owner or admin, typed validation per key, a short history kept in the row.  Outcomes: saved | denied | invalid_input(field)
+-- 9.2 Change the policy: owner only (an admin is told no), typed validation per key, a short history kept in the row.  Outcomes: saved | denied | invalid_input(field)
 create or replace function public.booking_policy_set_v1(p_key text, p_value jsonb, p_reason text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -848,7 +930,7 @@ declare
 begin
   if auth.uid() is null or not exists (
        select 1 from public.staff_access_profiles p
-        where p.user_id = auth.uid() and p.role in ('owner', 'admin') and p.disabled_at is null
+        where p.user_id = auth.uid() and p.role = 'owner' and p.disabled_at is null
           and public.staff_access_allowed(p.role, 'manage_booking', p.disabled_at, auth.jwt() ->> 'aal')) then
     return jsonb_build_object('ok', false, 'outcome', 'denied');
   end if;
@@ -889,7 +971,11 @@ begin
               v_hist || jsonb_build_array(jsonb_build_object('key', p_key, 'old', v_defaults -> p_key, 'new', p_value, 'reason', left(btrim(p_reason), 300),
                                                               'by', auth.uid(), 'at', now())))
               with ordinality e(value, ord) where e.ord > jsonb_array_length(v_hist) + 1 - 20);
-  update public.app_settings set value = jsonb_set(jsonb_set(v_old, array[p_key], p_value), '{_history}', v_hist), updated_at = now() where key = 'booking_policy';
+  begin
+    update public.app_settings set value = jsonb_set(jsonb_set(v_old, array[p_key], p_value), '{_history}', v_hist), updated_at = now() where key = 'booking_policy';
+  exception when others then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'write_refused', 'detail', sqlerrm);
+  end;
   return jsonb_build_object('ok', true, 'outcome', 'saved', 'key', p_key, 'value', p_value);
 end $$;
 revoke all on function public.booking_policy_set_v1(text, jsonb, text) from public, anon, authenticated, service_role;
@@ -898,9 +984,11 @@ grant execute on function public.booking_policy_set_v1(text, jsonb, text) to aut
 -- 9.3 Change the dates of a stay: extend, shorten or move. p_commit false answers a quote and writes nothing.
 --     Outcomes: quote | changed | no_change | denied | invalid_input(field) | invalid_state(reason) | conflict(reason, blocks, first_taken_night)
 --               | needs_reason(why) | stale(folio_version) | calendar_rows_duplicate
+--     p_reverts_change_id (A1 item 3): the one-tap undo of the latest change inside reopen_window_hours; the dates must be the change's own "before" dates.
+--     A reused idempotency key must carry the same request (booking, dates, price, reason, overrides, undo target) or the answer is invalid_input(idempotency_key).
 create or replace function public.booking_change_v1(
   p_booking_id uuid, p_checkin date, p_checkout date, p_commit boolean, p_expected_version integer, p_quoted_delta numeric,
-  p_price_override numeric, p_override_uids text[], p_reason text, p_idempotency_key text
+  p_price_override numeric, p_override_uids text[], p_reason text, p_idempotency_key text, p_reverts_change_id uuid default null
 ) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_today date := (now() at time zone 'Asia/Manila')::date;
@@ -932,6 +1020,9 @@ declare
   v_stay numeric;
   v_ans jsonb;
   v_undo boolean := false;
+  v_tgt public.booking_adjustments%rowtype;
+  v_params text;
+  v_label text := case when p_reverts_change_id is not null then 'Change undone in Edit booking' else 'Dates changed in Edit booking' end;
 begin
   select * into b from public.booking_inquiries where id = p_booking_id and source = 'direct';
   if b.id is null then return jsonb_build_object('ok', false, 'outcome', 'denied'); end if;
@@ -947,9 +1038,14 @@ begin
   if v_commit then
     select * into b from public.booking_inquiries where id = p_booking_id for update;
     perform pg_advisory_xact_lock(hashtextextended('cascade-booking-property:' || b.property_id::text, 0));
+    v_params := md5(concat_ws('|', b.id::text, p_checkin::text, p_checkout::text, coalesce(round(p_price_override, 2)::text, ''),
+                              coalesce(lower(btrim(v_reason)), ''),
+                              (select coalesce(string_agg(u, ',' order by u), '') from unnest(coalesce(p_override_uids, '{}'::text[])) u),
+                              coalesce(p_reverts_change_id::text, '')));
     select * into v_exist from public.booking_adjustments where idempotency_key = p_idempotency_key;
     if found then
-      if v_exist.booking_id is distinct from b.id or v_exist.checkin_after is distinct from p_checkin or v_exist.checkout_after is distinct from p_checkout then
+      if v_exist.booking_id is distinct from b.id or v_exist.checkin_after is distinct from p_checkin or v_exist.checkout_after is distinct from p_checkout
+         or v_exist.rate_source ->> 'params' is distinct from v_params then
         return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'idempotency_key');
       end if;
       return jsonb_build_object('ok', true, 'outcome', 'changed', 'already_processed', true, 'change_id', v_exist.change_id) || public._folio_totals_json_v1(b.id);
@@ -980,6 +1076,20 @@ begin
   if b.status = 'pending' and v_kind <> 'date_change' then
     return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'pending_move_only');
   end if;
+  if p_reverts_change_id is not null then
+    -- the one-tap undo: the latest change line, not yet reversed, inside the window, going back to exactly its own "before" dates
+    select * into v_tgt from public.booking_adjustments a
+     where a.booking_id = b.id and a.change_id = p_reverts_change_id and a.kind in ('extend', 'shorten', 'date_change') limit 1;
+    if v_tgt.id is null or v_tgt.reverses_id is not null
+       or exists (select 1 from public.booking_adjustments r where r.reverses_id = v_tgt.id)
+       or exists (select 1 from public.booking_adjustments u where u.booking_id = b.id and u.kind in ('extend', 'shorten', 'date_change')
+                     and (u.created_at, u.id) > (v_tgt.created_at, v_tgt.id))
+       or now() >= v_tgt.created_at + make_interval(hours => coalesce((v_pol ->> 'reopen_window_hours')::int, 24))
+       or v_tgt.checkin_before is distinct from p_checkin or v_tgt.checkout_before is distinct from p_checkout
+       or v_tgt.checkin_after is distinct from b.checkin_date or v_tgt.checkout_after is distinct from b.checkout_date then
+      return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'not_reversible');
+    end if;
+  end if;
   if v_phase = 'inside' then
     if p_checkin <> b.checkin_date then return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'checkin_fixed'); end if;
     if p_checkout < v_today then return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'night_slept'); end if;
@@ -989,7 +1099,7 @@ begin
   if v_new_n > coalesce((v_pol ->> 'max_stay_nights')::int, 90) then
     return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'max_nights');
   end if;
-  if p_price_override is not null and (p_price_override < 0 or p_price_override > 9999999 or v_kind = 'date_change') then
+  if p_price_override is not null and (p_price_override < 0 or p_price_override > 9999999 or v_kind = 'date_change' or p_reverts_change_id is not null) then
     return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'price_override');
   end if;
 
@@ -1003,8 +1113,15 @@ begin
   end if;
 
   m := public._folio_money_v1(b.id);
+  if (m ->> 'adjustments')::int = 0 and b.total_amount is null then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'total_unknown');
+  end if;
   -- price
-  if v_kind = 'extend' then
+  if p_reverts_change_id is not null then
+    v_delta := -v_tgt.amount_delta;
+    v_items := (select coalesce(jsonb_agg(t.i || jsonb_build_object('source', 'release') order by t.ord), '[]'::jsonb)
+                  from jsonb_array_elements(coalesce(v_tgt.rate_source -> 'nights', '[]'::jsonb)) with ordinality t(i, ord));
+  elsif v_kind = 'extend' then
     for v_n in select g::date from generate_series(b.checkout_date, p_checkout - 1, interval '1 day') g loop
       v_price := public._folio_night_price_v1(b.property_id, v_n);
       if (v_price ->> 'price') is null then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'rate'); end if;
@@ -1020,18 +1137,18 @@ begin
                     from jsonb_array_elements(v_items) i);
     end if;
   elsif v_kind = 'shorten' then
-    v_avg := public._folio_floor_v1(coalesce((m ->> 'stay_total')::numeric, 0) / greatest(v_old_n, 1));
+    v_avg := coalesce((m ->> 'stay_total')::numeric, 0) / greatest(v_old_n, 1);
     for v_n in select g::date from generate_series(p_checkout, b.checkout_date - 1, interval '1 day') g loop
       v_pct := case when v_n - v_today >= coalesce((v_pol ->> 'free_cancel_days')::int, 5)
                     then (v_pol ->> 'unused_night_refund_pct_early')::numeric else (v_pol ->> 'unused_night_refund_pct_late')::numeric end;
-      v_amt := public._folio_floor_v1(v_avg * v_pct / 100);
+      v_amt := ceil(v_avg * v_pct / 100);
       v_items := v_items || jsonb_build_array(jsonb_build_object('night', v_n, 'price', v_amt, 'source', 'release', 'pct', v_pct));
       v_delta := v_delta - v_amt;
     end loop;
     if p_price_override is not null then
       if not coalesce((v_pol ->> 'price_override_allowed')::boolean, true) then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'price_override'); end if;
       if v_commit and (v_reason is null or char_length(v_reason) < 3) then return jsonb_build_object('ok', false, 'outcome', 'needs_reason', 'why', 'price_override'); end if;
-      v_delta := -public._folio_floor_v1(least(p_price_override, v_avg * (b.checkout_date - p_checkout)));
+      v_delta := -ceil(least(p_price_override, v_avg * (b.checkout_date - p_checkout)));
     end if;
   else
     -- a move: the free change counts only when the check-in moves; an exact undo of the last move gives it back
@@ -1055,6 +1172,9 @@ begin
     when 'date_change' then case when v_undo then 'free_change_undo' when v_state = 'free' then 'free_change' else 'change_with_reason' end
     when 'extend' then case when p_price_override is not null then 'price_override' else 'rate_card' end
     else case when p_price_override is not null then 'price_override' else 'unused_night_release' end end;
+  if p_reverts_change_id is not null then
+    v_clause := case when v_tgt.policy_clause = 'free_change' then 'free_change_undo' else 'change_reverted' end;
+  end if;
 
   v_ref := upper(left(b.id::text, 8));
   select coalesce(jsonb_agg(g.n order by g.n), '[]'::jsonb) into v_unc
@@ -1076,7 +1196,7 @@ begin
       'total_after', (case when (m ->> 'adjustments')::int > 0 then (m ->> 'booked_total')::numeric else coalesce(b.total_amount, 0) end) + v_delta,
       'owed_after', greatest((m ->> 'total_due')::numeric + v_delta - (m ->> 'received')::numeric, 0),
       'credit_after', greatest((m ->> 'received')::numeric - ((m ->> 'total_due')::numeric + v_delta), 0),
-      'free_change', jsonb_build_object('counts', v_kind = 'date_change', 'state', v_state),
+      'free_change', jsonb_build_object('counts', v_kind = 'date_change' and p_reverts_change_id is null, 'state', v_state),
       'policy_clause', v_clause, 'airbnb_nights_uncovered', v_unc, 'airbnb_nights_to_unblock', v_unb, 'messages_sent_with_old_dates', v_msgs,
       'folio_version', b.folio_version, 'change_id', v_change);
 
@@ -1088,13 +1208,16 @@ begin
   if p_expected_version is distinct from b.folio_version or p_quoted_delta is distinct from v_delta then
     return jsonb_build_object('ok', false, 'outcome', 'stale', 'folio_version', b.folio_version, 'delta', v_delta);
   end if;
-  if v_kind = 'date_change' and v_state <> 'free' and (v_reason is null or char_length(v_reason) < 3) then
+  if v_kind = 'date_change' and v_state <> 'free' and p_reverts_change_id is null and (v_reason is null or char_length(v_reason) < 3) then
     return jsonb_build_object('ok', false, 'outcome', 'needs_reason', 'why', case when v_state = 'used' then 'free_change_used' else 'free_change_late' end);
   end if;
   if (m ->> 'total_due')::numeric + v_delta < 0 then
     return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'price_override');
   end if;
 
+  if not public._folio_ensure_base_v1(b.id) then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'total_unknown');
+  end if;
   perform public._folio_mark_v1(v_change);
   begin
     -- unlabelled, assumed or overridden Airbnb blocks over the new nights become this stay's own
@@ -1112,15 +1235,15 @@ begin
 
     select to_jsonb(x) into v_after from public.booking_inquiries x where x.id = b.id;
     insert into public.booking_lifecycle_events (property_id, booking_id, event_type, actor_user_id, reason, idempotency_key, before_state, after_state)
-    values (b.property_id, b.id, 'amended', auth.uid(), coalesce(v_reason, 'Dates changed in Edit booking'), p_idempotency_key, to_jsonb(b),
+    values (b.property_id, b.id, 'amended', auth.uid(), coalesce(v_reason, v_label), p_idempotency_key, to_jsonb(b),
             v_after || jsonb_build_object('change_id', v_change, 'folio_kind', v_kind))
     returning id into v_event;
 
     perform public._folio_adj_v1(b.id, v_change, v_kind, v_delta, v_new_n - v_old_n, b.checkin_date, b.checkout_date, p_checkin, p_checkout,
-                                 jsonb_build_object('nights', v_items, 'free_change_state', v_state), v_clause,
-                                 coalesce(v_reason, 'Dates changed in Edit booking'), null, v_event, p_idempotency_key,
+                                 jsonb_build_object('nights', v_items, 'free_change_state', v_state, 'params', v_params, 'reverts_change_id', p_reverts_change_id), v_clause,
+                                 coalesce(v_reason, v_label), v_tgt.id, v_event, p_idempotency_key,
                                  case when p_price_override is not null then auth.uid() end);
-    perform public._folio_sync_v1(b.id, coalesce(v_reason, 'Dates changed in Edit booking'));
+    perform public._folio_sync_v1(b.id, coalesce(v_reason, v_label));
     select (public._folio_money_v1(b.id) ->> 'stay_total')::numeric into v_stay;
 
     update public.airbnb_reservations set checkin_date = p_checkin, checkout_date = p_checkout, guest_paid = v_stay
@@ -1144,8 +1267,8 @@ begin
   perform public._folio_mark_v1(null);
   return jsonb_build_object('ok', true, 'outcome', 'changed', 'already_processed', false, 'change_id', v_change, 'change', v_ans) || public._folio_totals_json_v1(b.id);
 end $$;
-revoke all on function public.booking_change_v1(uuid, date, date, boolean, integer, numeric, numeric, text[], text, text) from public, anon, authenticated, service_role;
-grant execute on function public.booking_change_v1(uuid, date, date, boolean, integer, numeric, numeric, text[], text, text) to authenticated;
+revoke all on function public.booking_change_v1(uuid, date, date, boolean, integer, numeric, numeric, text[], text, text, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.booking_change_v1(uuid, date, date, boolean, integer, numeric, numeric, text[], text, text, uuid) to authenticated;
 
 -- 9.4 Cancel (or no-show) a stay. Reason codes guest | host | calamity | no_show. p_commit false answers a quote and writes nothing.
 --     Write order: lifecycle cancel -> adjustments (release, then fee) -> stay income row = what is kept (left confirmed, even at 0) -> audit.
@@ -1177,9 +1300,13 @@ declare
   v_method text;
   v_until timestamptz;
   v_n integer;
+  v_role text;
+  v_params text;
+  v_extras_due numeric;
 begin
   select * into b from public.booking_inquiries where id = p_booking_id and source = 'direct';
-  if b.id is null or auth.uid() is null or public._folio_role_v1(b.property_id, 'manage_booking') is null then
+  v_role := case when b.id is not null and auth.uid() is not null then public._folio_role_v1(b.property_id, 'manage_booking') end;
+  if b.id is null or auth.uid() is null or v_role is null then
     return jsonb_build_object('ok', false, 'outcome', 'denied');
   end if;
   if p_reason_code is null or p_reason_code not in ('guest', 'host', 'calamity', 'no_show') then
@@ -1195,9 +1322,10 @@ begin
   if v_commit then
     select * into b from public.booking_inquiries where id = p_booking_id for update;
     perform pg_advisory_xact_lock(hashtextextended('cascade-booking-property:' || b.property_id::text, 0));
+    v_params := md5(concat_ws('|', b.id::text, p_reason_code, coalesce(round(p_override_kept, 2)::text, ''), coalesce(lower(btrim(v_note)), '')));
     select * into v_exist from public.booking_adjustments where idempotency_key = p_idempotency_key || ':rel';
     if found then
-      if v_exist.booking_id is distinct from b.id then
+      if v_exist.booking_id is distinct from b.id or v_exist.rate_source ->> 'params' is distinct from v_params then
         return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'idempotency_key');
       end if;
       return jsonb_build_object('ok', true, 'outcome', 'cancelled', 'already_processed', true, 'change_id', v_exist.change_id) || public._folio_totals_json_v1(b.id);
@@ -1216,7 +1344,10 @@ begin
   if v_live > 1 then return jsonb_build_object('ok', false, 'outcome', 'calendar_rows_duplicate'); end if;
 
   m := public._folio_money_v1(b.id);
-  v_stay := case when (m ->> 'adjustments')::int > 0 then (m ->> 'stay_total')::numeric else coalesce(b.total_amount, 0) end;
+  if (m ->> 'adjustments')::int = 0 and b.total_amount is null then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'total_unknown');
+  end if;
+  v_stay := (m ->> 'stay_total')::numeric;
   v_extras := (m ->> 'extras_total')::numeric;
   v_received := (m ->> 'received')::numeric;
   v_held := (m ->> 'deposit_held')::numeric;
@@ -1247,9 +1378,12 @@ begin
   v_share := public._folio_floor_v1(v_stay * v_pct / 100);
   v_kept := least(v_share, greatest(v_received, 0));
   if p_override_kept is not null then
-    v_rule := 'override'; v_clause := 'override'; v_kept := public._folio_floor_v1(least(p_override_kept, v_stay));
+    v_rule := 'override'; v_clause := 'override';
+    v_kept := public._folio_floor_v1(least(p_override_kept, v_stay, case when v_role = 'owner' then v_stay else greatest(v_received, 0) end));
   end if;
-  v_refund := greatest(v_received - v_kept - v_extras, 0);
+  -- a host or calamity cancel holds no extras: what the guest was charged on top is waived with the stay
+  v_extras_due := case when p_reason_code in ('host', 'calamity') then 0 else v_extras end;
+  v_refund := greatest(v_received - v_kept - v_extras_due, 0);
 
   select coalesce(jsonb_agg(g.n order by g.n), '[]'::jsonb) into v_nights
     from (select b.checkin_date + x.i as n from generate_series(0, b.checkout_date - b.checkin_date - 1) x(i)) g where g.n >= v_today;
@@ -1263,7 +1397,7 @@ begin
    where p.booking_id = b.id and p.direction = 'in' and p.kind = 'stay' and p.voided_at is null and p.method is distinct from 'deposit'
    order by p.created_at desc, p.id desc limit 1;
   v_until := case when p_reason_code = 'no_show' then null else now() + make_interval(hours => coalesce((v_pol ->> 'reopen_window_hours')::int, 24)) end;
-  v_ans := jsonb_build_object('rule', v_rule, 'kept_stay', v_kept, 'extras_due', v_extras, 'received', v_received, 'refund_due', v_refund,
+  v_ans := jsonb_build_object('rule', v_rule, 'kept_stay', v_kept, 'extras_due', v_extras_due, 'received', v_received, 'refund_due', v_refund,
       'deposit_return_due', v_held, 'refund_method', v_method, 'policy_clause', v_clause, 'nights_released', v_nights,
       'airbnb_nights_to_unblock', v_unb, 'reopen_until', v_until, 'folio_version', b.folio_version, 'change_id', v_change);
 
@@ -1277,6 +1411,9 @@ begin
     return jsonb_build_object('ok', false, 'outcome', 'needs_reason', 'why', 'override_kept');
   end if;
 
+  if not public._folio_ensure_base_v1(b.id) then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'total_unknown');
+  end if;
   perform public._folio_mark_v1(v_change);
   begin
     v_res := public.record_booking_lifecycle_action(b.id, case when p_reason_code = 'no_show' then 'no_show' else 'cancel' end, p_idempotency_key,
@@ -1290,13 +1427,17 @@ begin
        where property_id = b.property_id and uid in ('direct:' || b.id::text, 'cascade-direct-' || b.id::text);
     end if;
     perform public._folio_adj_v1(b.id, v_change, 'cancellation_release', -v_stay, -(b.checkout_date - b.checkin_date), b.checkin_date, b.checkout_date, null, null,
-                                 jsonb_build_object('reason_code', p_reason_code), v_clause, coalesce(v_note, 'Stay released (' || v_rule || ')'),
+                                 jsonb_build_object('reason_code', p_reason_code, 'params', v_params), v_clause, coalesce(v_note, 'Stay released (' || v_rule || ')'),
                                  null, v_event, p_idempotency_key || ':rel', null);
     if v_kept > 0 then
       perform public._folio_adj_v1(b.id, v_change, case when p_reason_code = 'no_show' then 'no_show_fee' else 'cancellation_fee' end, v_kept, 0,
                                    null, null, null, null, jsonb_build_object('rule', v_rule, 'received', v_received, 'share', v_share), v_clause,
                                    coalesce(v_note, 'Kept (' || v_rule || ')'), null, v_event, p_idempotency_key || ':fee',
                                    case when v_rule = 'override' then auth.uid() end);
+    end if;
+    if v_extras > 0 and p_reason_code in ('host', 'calamity') then
+      perform public._folio_adj_v1(b.id, v_change, 'discount', -v_extras, 0, null, null, null, null, jsonb_build_object('waived_extras', v_extras), 'fee_waiver',
+                                   'Extras waived (' || v_rule || ' cancel)', null, v_event, p_idempotency_key || ':xw', null);
     end if;
     perform public._folio_sync_v1(b.id, coalesce(v_note, 'Cancelled in Edit booking (' || v_rule || ')'));
   exception when others then
@@ -1326,13 +1467,14 @@ declare
   v_uid text;
   v_stay numeric;
   v_hash text;
+  v_prior text;
 begin
   select * into b from public.booking_inquiries where id = p_booking_id and source = 'direct';
   if b.id is null or auth.uid() is null or public._folio_role_v1(b.property_id, 'manage_booking') is null then
     return jsonb_build_object('ok', false, 'outcome', 'denied');
   end if;
   if p_idempotency_key is null or char_length(p_idempotency_key) not between 16 and 100 then
-    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'idempotency_key');
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'idempotency_key');
   end if;
   select * into b from public.booking_inquiries where id = p_booking_id for update;
   perform pg_advisory_xact_lock(hashtextextended('cascade-booking-property:' || b.property_id::text, 0));
@@ -1345,6 +1487,9 @@ begin
      and not exists (select 1 from public.booking_adjustments r where r.reverses_id = a.id)
    order by a.created_at desc limit 1;
   if v_rel.id is null then return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'not_sheet_cancel'); end if;
+  -- only a stay that was confirmed before the cancel comes back (a cancelled request must not turn into a confirmed stay that was never confirmed)
+  select e.before_state ->> 'status' into v_prior from public.booking_lifecycle_events e where e.id = v_rel.lifecycle_event_id;
+  if v_prior is distinct from 'confirmed' then return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'not_reopenable'); end if;
   if now() >= v_rel.created_at + make_interval(hours => coalesce((v_pol ->> 'reopen_window_hours')::int, 24)) then
     return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'window_passed');
   end if;
@@ -1371,10 +1516,11 @@ begin
     returning id into v_event;
 
     for v_line in select a.* from public.booking_adjustments a
-                   where a.booking_id = b.id and a.change_id = v_rel.change_id and a.kind in ('cancellation_release', 'cancellation_fee', 'no_show_fee')
+                   where a.booking_id = b.id and a.change_id = v_rel.change_id
+                     and (a.kind in ('cancellation_release', 'cancellation_fee', 'no_show_fee') or (a.kind = 'discount' and a.policy_clause = 'fee_waiver'))
                      and not exists (select 1 from public.booking_adjustments r where r.reverses_id = a.id) order by a.created_at, a.id loop
       perform public._folio_adj_v1(b.id, v_change, v_line.kind, -v_line.amount_delta, -v_line.nights_delta, v_line.checkin_after, v_line.checkout_after,
-                                   v_line.checkin_before, v_line.checkout_before, jsonb_build_object('reopen', true), 'reopen', v_reason, v_line.id, v_event,
+                                   v_line.checkin_before, v_line.checkout_before, jsonb_build_object('reopen', true), case when v_line.is_extra then v_line.policy_clause else 'reopen' end, v_reason, v_line.id, v_event,
                                    p_idempotency_key || ':rv:' || v_line.id::text, null);
     end loop;
 
@@ -1428,6 +1574,8 @@ declare
   v_held numeric;
   v_photo text; v_undone timestamptz; v_rep_booking uuid;
   v_clause text;
+  v_params text;
+  v_tw numeric; v_ew numeric;
 begin
   select * into b from public.booking_inquiries where id = p_booking_id and source = 'direct';
   if b.id is null or auth.uid() is null then return jsonb_build_object('ok', false, 'outcome', 'denied'); end if;
@@ -1445,9 +1593,11 @@ begin
 
   select * into b from public.booking_inquiries where id = p_booking_id for update;
   perform pg_advisory_xact_lock(hashtextextended('cascade-booking-property:' || b.property_id::text, 0));
+  v_params := md5(concat_ws('|', b.id::text, p_kind, coalesce(round(p_amount, 2)::text, ''), coalesce(p_hours::text, ''), coalesce(p_waive_hours::text, ''),
+                            coalesce(lower(btrim(v_reason)), ''), v_take, coalesce(p_damage_report_id::text, '')));
   select * into v_exist from public.booking_adjustments where idempotency_key = p_idempotency_key || ':c';
   if found then
-    if v_exist.booking_id is distinct from b.id or v_exist.kind is distinct from p_kind then
+    if v_exist.booking_id is distinct from b.id or v_exist.kind is distinct from p_kind or v_exist.rate_source ->> 'params' is distinct from v_params then
       return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'idempotency_key');
     end if;
     return jsonb_build_object('ok', true, 'outcome', 'added', 'already_processed', true, 'adjustment_id', v_exist.id, 'change_id', v_exist.change_id)
@@ -1459,8 +1609,12 @@ begin
   if p_expected_version is distinct from b.folio_version then
     return jsonb_build_object('ok', false, 'outcome', 'stale', 'folio_version', b.folio_version);
   end if;
+  if not public._folio_ensure_base_v1(b.id) then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'total_unknown');
+  end if;
   m := public._folio_money_v1(b.id);
 
+  begin
   if p_kind in ('fee_early_checkin', 'fee_late_checkout') then
     if p_hours is null or p_hours <= 0 or p_hours > 24 then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'hours'); end if;
     if p_waive_hours is not null and (p_waive_hours < 0 or p_waive_hours > p_hours) then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'waive_hours'); end if;
@@ -1474,17 +1628,20 @@ begin
       return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'reason');
     end if;
     perform public._folio_mark_v1(v_change);
-    perform public._folio_adj_v1(b.id, v_change, p_kind, v_gross, 0, null, null, null, null, jsonb_build_object('hours', p_hours, 'per_hour', v_rate),
+    perform public._folio_adj_v1(b.id, v_change, p_kind, v_gross, 0, null, null, null, null, jsonb_build_object('hours', p_hours, 'per_hour', v_rate, 'params', v_params),
                                  case when p_kind = 'fee_early_checkin' then 'early_fee_per_hour' else 'late_fee_per_hour' end,
                                  coalesce(v_reason, case when p_kind = 'fee_early_checkin' then 'Early check-in' else 'Late check-out' end || ' (' || p_hours::text || ' h)'),
                                  null, null, p_idempotency_key || ':c', null);
+    -- a waiver is the guest's favour, so it rounds up, and the waivers together never exceed the fee
+    v_tw := least(ceil(v_tier_waive * v_rate), v_gross);
+    v_ew := least(ceil(v_extra_waive * v_rate), v_gross - v_tw);
     if v_tier_waive > 0 then
-      perform public._folio_adj_v1(b.id, v_change, 'discount', -public._folio_floor_v1(v_tier_waive * v_rate), 0, null, null, null, null,
+      perform public._folio_adj_v1(b.id, v_change, 'discount', -v_tw, 0, null, null, null, null,
                                    jsonb_build_object('tier', v_tier, 'free_hours', v_tier_waive), 'tier_free_hours',
                                    'Free hours for a ' || coalesce(v_tier, 'guest') || ' (' || v_tier_waive::text || ' h)', null, null, p_idempotency_key || ':t', null);
     end if;
     if v_extra_waive > 0 then
-      perform public._folio_adj_v1(b.id, v_change, 'discount', -public._folio_floor_v1(v_extra_waive * v_rate), 0, null, null, null, null,
+      perform public._folio_adj_v1(b.id, v_change, 'discount', -v_ew, 0, null, null, null, null,
                                    jsonb_build_object('waived_hours', v_extra_waive), 'fee_waiver', v_reason, null, null, p_idempotency_key || ':w', auth.uid());
     end if;
   elsif p_kind = 'fee_other' then
@@ -1492,7 +1649,7 @@ begin
     if v_amount is null or v_amount <= 0 then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'amount'); end if;
     if v_reason is null or char_length(v_reason) < 3 then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'reason'); end if;
     perform public._folio_mark_v1(v_change);
-    perform public._folio_adj_v1(b.id, v_change, 'fee_other', v_amount, 0, null, null, null, null, null, 'fee_other', v_reason, null, null, p_idempotency_key || ':c', null);
+    perform public._folio_adj_v1(b.id, v_change, 'fee_other', v_amount, 0, null, null, null, null, jsonb_build_object('params', v_params), 'fee_other', v_reason, null, null, p_idempotency_key || ':c', null);
   elsif p_kind = 'damage_charge' then
     v_amount := case when p_amount > 0 and p_amount <= 9999999 then round(p_amount, 2) end;
     if v_amount is null then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'amount'); end if;
@@ -1512,14 +1669,14 @@ begin
     end if;
     perform public._folio_mark_v1(v_change);
     perform public._folio_adj_v1(b.id, v_change, 'damage_charge', v_amount, 0, null, null, null, null,
-                                 jsonb_build_object('damage_report_id', p_damage_report_id, 'taken_from', v_take), 'damage_from_' || v_take, v_reason, null, null,
+                                 jsonb_build_object('damage_report_id', p_damage_report_id, 'taken_from', v_take, 'params', v_params), 'damage_from_' || v_take, v_reason, null, null,
                                  p_idempotency_key || ':c', case when v_take = 'guest' and v_amount > v_held then auth.uid() end);
     if v_take = 'deposit' then
       perform public._folio_deposit_to_stay_v1(b.id, v_amount, v_change, p_idempotency_key);
     end if;
   else
-    -- discount: a reason always; admin up to a share of the stay lines, the owner up to the owner share
-    v_amount := case when p_amount > 0 and p_amount <= 9999999 then public._folio_floor_v1(p_amount) end;
+    -- discount: a reason always; admin up to a share of the stay lines, the owner up to the owner share (a typed discount is the guest's favour: it rounds up)
+    v_amount := case when p_amount > 0 and p_amount <= 9999999 then ceil(p_amount) end;
     if v_amount is null or v_amount <= 0 then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'amount'); end if;
     if v_reason is null or char_length(v_reason) < 3 then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'reason'); end if;
     select coalesce(sum(a.amount_delta) filter (where not a.is_extra and a.kind <> 'discount' and a.kind not in ('cancellation_release', 'cancellation_fee', 'no_show_fee')), 0),
@@ -1532,13 +1689,17 @@ begin
       return jsonb_build_object('ok', false, 'outcome', 'over_limit', 'limit', v_limit, 'needs', 'owner');
     end if;
     perform public._folio_mark_v1(v_change);
-    perform public._folio_adj_v1(b.id, v_change, 'discount', -v_amount, 0, null, null, null, null, jsonb_build_object('limit', v_limit, 'role', v_role),
+    perform public._folio_adj_v1(b.id, v_change, 'discount', -v_amount, 0, null, null, null, null, jsonb_build_object('limit', v_limit, 'role', v_role, 'params', v_params),
                                  'discount_limit_pct_' || case when v_role = 'owner' then 'owner' else 'admin' end, v_reason, null, null, p_idempotency_key || ':c',
                                  case when v_role = 'owner' then auth.uid() end);
   end if;
 
   perform public._folio_sync_v1(b.id, coalesce(v_reason, p_kind));
   perform public._booking_payment_totals_v1(b.id, true);
+  exception when others then
+    perform public._folio_mark_v1(null);
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'write_refused', 'detail', sqlerrm);
+  end;
   perform public._folio_mark_v1(null);
   return jsonb_build_object('ok', true, 'outcome', 'added', 'already_processed', false, 'change_id', v_change,
                             'adjustment_id', (select a.id from public.booking_adjustments a where a.idempotency_key = p_idempotency_key || ':c'))
@@ -1574,7 +1735,9 @@ begin
     if not exists (select 1 from public.booking_adjustments r where r.idempotency_key = p_idempotency_key || ':rv:' || a.id::text) then
       return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'idempotency_key');
     end if;
-    return jsonb_build_object('ok', true, 'outcome', 'reversed', 'already_processed', true) || public._folio_totals_json_v1(b.id);
+    return jsonb_build_object('ok', true, 'outcome', 'reversed', 'already_processed', true,
+             'adjustment_id', (select r.id from public.booking_adjustments r where r.idempotency_key = p_idempotency_key || ':rv:' || a.id::text))
+           || public._folio_totals_json_v1(b.id);
   end if;
   if a.reverses_id is not null or a.kind not in ('fee_early_checkin', 'fee_late_checkout', 'fee_other', 'damage_charge', 'discount') or (a.kind = 'discount' and a.is_extra) then
     return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'not_reversible');
@@ -1591,6 +1754,7 @@ begin
   end if;
 
   perform public._folio_mark_v1(v_change);
+  begin
   perform public._folio_adj_v1(b.id, v_change, a.kind, -a.amount_delta, 0, null, null, null, null, jsonb_build_object('reverses', a.id), a.policy_clause, v_reason,
                                a.id, null, p_idempotency_key || ':rv:' || a.id::text, null);
   -- the waivers that rode on a fee go with it
@@ -1609,13 +1773,20 @@ begin
   end if;
   perform public._folio_sync_v1(b.id, v_reason);
   perform public._booking_payment_totals_v1(b.id, true);
+  exception when others then
+    perform public._folio_mark_v1(null);
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'write_refused', 'detail', sqlerrm);
+  end;
   perform public._folio_mark_v1(null);
-  return jsonb_build_object('ok', true, 'outcome', 'reversed', 'already_processed', false, 'change_id', v_change) || public._folio_totals_json_v1(b.id);
+  return jsonb_build_object('ok', true, 'outcome', 'reversed', 'already_processed', false, 'change_id', v_change,
+           'adjustment_id', (select r.id from public.booking_adjustments r where r.idempotency_key = p_idempotency_key || ':rv:' || a.id::text))
+         || public._folio_totals_json_v1(b.id);
 end $$;
 revoke all on function public.booking_charge_reverse_v1(uuid, text, text) from public, anon, authenticated, service_role;
 grant execute on function public.booking_charge_reverse_v1(uuid, text, text) to authenticated;
 
--- 9.8 Take what is owed from the deposit (the paired transfer). Outcomes: applied | denied | invalid_input(field) | nothing_owed | deposit_short(held) | stale
+-- 9.8 Take what is owed from the deposit (the paired transfer, on a confirmed stay; it writes no adjustment line, so adjustment_id is null).
+--     Outcomes: applied | denied | invalid_input(field) | invalid_state(reason) | nothing_owed | deposit_short(held) | stale
 create or replace function public.booking_deposit_apply_v1(p_booking_id uuid, p_amount numeric, p_expected_version integer, p_idempotency_key text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -1637,10 +1808,16 @@ begin
     if v_exist.booking_id is distinct from b.id or (p_amount is not null and v_exist.amount is distinct from round(p_amount, 2)) then
       return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'idempotency_key');
     end if;
-    return jsonb_build_object('ok', true, 'outcome', 'applied', 'already_processed', true) || public._folio_totals_json_v1(b.id);
+    return jsonb_build_object('ok', true, 'outcome', 'applied', 'already_processed', true, 'adjustment_id', null) || public._folio_totals_json_v1(b.id);
+  end if;
+  if b.status <> 'confirmed' then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'status', 'status', b.status);
   end if;
   if p_expected_version is distinct from b.folio_version then
     return jsonb_build_object('ok', false, 'outcome', 'stale', 'folio_version', b.folio_version);
+  end if;
+  if not public._folio_ensure_base_v1(b.id) then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'total_unknown');
   end if;
   m := public._folio_money_v1(b.id);
   if (m ->> 'owed')::numeric <= 0 then return jsonb_build_object('ok', false, 'outcome', 'nothing_owed'); end if;
@@ -1649,15 +1826,20 @@ begin
   if v_amount > (m ->> 'deposit_held')::numeric then
     return jsonb_build_object('ok', false, 'outcome', 'deposit_short', 'held', m -> 'deposit_held');
   end if;
-  perform public._folio_deposit_to_stay_v1(b.id, v_amount, v_change, p_idempotency_key);
-  perform public._booking_payment_totals_v1(b.id, true);
-  return jsonb_build_object('ok', true, 'outcome', 'applied', 'already_processed', false, 'change_id', v_change) || public._folio_totals_json_v1(b.id);
+  begin
+    perform public._folio_deposit_to_stay_v1(b.id, v_amount, v_change, p_idempotency_key);
+    perform public._booking_payment_totals_v1(b.id, true);
+  exception when others then
+    perform public._folio_mark_v1(null);
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'write_refused', 'detail', sqlerrm);
+  end;
+  return jsonb_build_object('ok', true, 'outcome', 'applied', 'already_processed', false, 'change_id', v_change, 'adjustment_id', null) || public._folio_totals_json_v1(b.id);
 end $$;
 revoke all on function public.booking_deposit_apply_v1(uuid, numeric, integer, text) from public, anon, authenticated, service_role;
 grant execute on function public.booking_deposit_apply_v1(uuid, numeric, integer, text) to authenticated;
 
 -- 9.9 Record money sent back: a refund (stay money, any booking status, up to the credit) or the deposit's return. Needs manage_booking AND approve_refund.
---     Outcomes: recorded | denied | invalid_input(field) | over_credit(credit) | over_deposit(held) | owed_first(owed) | too_early | reference_required
+--     Outcomes: recorded | denied | invalid_input(field) | invalid_state(reason) | over_credit(credit) | over_deposit(held) | owed_first(owed) | too_early | reference_required
 create or replace function public.booking_refund_record_v1(
   p_booking_id uuid, p_kind text, p_amount numeric, p_method text, p_reference text, p_sent_on date, p_refund_of_payment_id uuid, p_idempotency_key text
 ) returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -1692,10 +1874,14 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('cascade-booking-property:' || b.property_id::text, 0));
   select * into v_exist from public.booking_payments where idempotency_key = p_idempotency_key;
   if found then
-    if v_exist.booking_id is distinct from b.id or v_exist.kind is distinct from p_kind or v_exist.amount is distinct from v_amount then
+    if v_exist.booking_id is distinct from b.id or v_exist.kind is distinct from p_kind or v_exist.amount is distinct from v_amount
+         or v_exist.refund_of_payment_id is distinct from (case when p_kind = 'refund' then p_refund_of_payment_id end) then
       return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'idempotency_key');
     end if;
     return jsonb_build_object('ok', true, 'outcome', 'recorded', 'already_processed', true, 'payment_id', v_exist.id) || public._folio_totals_json_v1(b.id);
+  end if;
+  if not public._folio_ensure_base_v1(b.id) then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'total_unknown');
   end if;
   m := public._folio_money_v1(b.id);
 
@@ -1734,11 +1920,15 @@ begin
   if v_ref is not null and v_ref !~ '^[A-Z0-9]{4,64}$' then v_ref := null; end if;
   if v_ref is null and v_method <> 'cash' then return jsonb_build_object('ok', false, 'outcome', 'reference_required'); end if;
 
-  insert into public.booking_payments (id, property_id, booking_id, direction, kind, amount, method, reference, received_on, recorded_by, idempotency_key,
-                                       change_id, refund_of_payment_id)
-  values (v_id, b.property_id, b.id, 'out', p_kind, v_amount, v_method, v_ref, v_on, auth.uid(), p_idempotency_key, v_change,
-          case when p_kind = 'refund' then p_refund_of_payment_id end);
-  perform public._booking_payment_totals_v1(b.id, true);
+  begin
+    insert into public.booking_payments (id, property_id, booking_id, direction, kind, amount, method, reference, received_on, recorded_by, idempotency_key,
+                                         change_id, refund_of_payment_id)
+    values (v_id, b.property_id, b.id, 'out', p_kind, v_amount, v_method, v_ref, v_on, auth.uid(), p_idempotency_key, v_change,
+            case when p_kind = 'refund' then p_refund_of_payment_id end);
+    perform public._booking_payment_totals_v1(b.id, true);
+  exception when others then
+    return jsonb_build_object('ok', false, 'outcome', 'invalid_state', 'reason', 'write_refused', 'detail', sqlerrm);
+  end;
   return jsonb_build_object('ok', true, 'outcome', 'recorded', 'already_processed', false, 'payment_id', v_id) || public._folio_totals_json_v1(b.id);
 end $$;
 revoke all on function public.booking_refund_record_v1(uuid, text, numeric, text, text, date, uuid, text) from public, anon, authenticated, service_role;

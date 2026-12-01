@@ -5,7 +5,7 @@
 --   bookings  recorded through record_offline_booking_v1 (the real confirm path, so every trigger fires), 2 nights, 4000 each
 -- NOT RUN by the lane that wrote it (no database on that machine): the orchestrator runs it in the rehearsal and fixes any fixture drift.
 begin;
-select plan(120);
+select plan(154);
 
 create temp table bp_env(stubbed boolean not null);
 do $stub$
@@ -66,11 +66,11 @@ begin
   reset role; return r;
 end $f$;
 create function pg_temp.chg(p_user integer, p_booking uuid, p_ci date, p_co date, p_commit boolean, p_ver integer, p_quoted numeric, p_override numeric,
-                            p_uids text[], p_reason text, p_key text) returns jsonb language plpgsql as $f$
+                            p_uids text[], p_reason text, p_key text, p_reverts uuid default null) returns jsonb language plpgsql as $f$
 declare r jsonb;
 begin
   perform pg_temp.claims(pg_temp.u(p_user)); set local role authenticated;
-  r := public.booking_change_v1(p_booking, p_ci, p_co, p_commit, p_ver, p_quoted, p_override, p_uids, p_reason, p_key);
+  r := public.booking_change_v1(p_booking, p_ci, p_co, p_commit, p_ver, p_quoted, p_override, p_uids, p_reason, p_key, p_reverts);
   reset role; return r;
 end $f$;
 create function pg_temp.can(p_user integer, p_booking uuid, p_code text, p_commit boolean, p_ver integer, p_kept numeric, p_override numeric, p_note text, p_key text)
@@ -172,6 +172,13 @@ select is((select count(*)::int from pg_trigger where tgrelid = 'public.booking_
              and tgname in ('booking_deposit_required', 'booking_base_quote', 'booking_folio_soft_guard') and tgenabled = 'O'), 3, 'the three booking_inquiries triggers are enabled');
 
 select has_column('public', 'booking_adjustments', 'is_extra', 'booking_adjustments has the generated is_extra column');
+select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('_folio_floor_v1', '_folio_mark_v1', '_folio_ensure_base_v1')
+             and p.prosecdef and p.proconfig = array['search_path=""']), 3, 'the floor, mark and ensure_base helpers are security definer with an empty search_path');
+select ok(position('booking_adjustments' in (select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.kpi_recompute_v1(uuid,date,date)'))) > 0
+          and position('is_extra' in (select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.kpi_recompute_v1(uuid,date,date)'))) > 0,
+  'kpi_recompute_v1 leaves the extras out of the direct revenue');
+select ok(position('p.direction = ''in'' and p.method is distinct from ''deposit''' in (select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.staff_guest_ledger_v1(uuid,uuid,uuid)'))) > 0,
+  'the guest ledger counts only real money in as payments');
 
 -- 2. base-quote trigger on each creation path and backfill (10) --------------------------------------------------------------------------------------
 insert into fr values ('recA', pg_temp.rec('bf-key-booking-A001', 700, '09990000201', 1000));
@@ -213,23 +220,31 @@ select is((select (v -> 'totals' ->> 'stay_total')::numeric from fr where k = 'f
 select is((select (v ->> 'money')::boolean from fr where k = 'folA2'), true, 'the admin sees the money');
 select is((select v ->> 'outcome' from fr where k = 'folA3'), 'denied', 'a cleaner is denied');
 select ok(not (select v ? 'totals' from fr where k = 'folA3'), 'a denied answer carries no money');
+select ok((select (v -> 'booking') ? 'staying_count' and (v -> 'booking') ? 'staying_version' from fr where k = 'folA'), 'the folio booking carries staying_count and staying_version');
+select is((select v -> 'booking' ->> 'uid' from fr where k = 'folA') in ('direct:' || pg_temp.bid('bf-key-booking-A001')::text, 'cascade-direct-' || pg_temp.bid('bf-key-booking-A001')::text), true,
+  'the folio booking uid is the live calendar uid');
 select is((select (pg_temp.fol(1, 'ab2f0001-0000-4000-8000-0000000000ff'::uuid)) ->> 'outcome'), 'not_found', 'an unknown booking is not_found');
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
 values ('ab2f0000-0000-4000-8000-0000000000a1', 'bf-airbnb-stay@airbnb.com', 'airbnb', 'confirmed', pg_temp.today() + 900, pg_temp.today() + 903, 'Synthetic Airbnb');
 select is((select (public.staff_booking_folio_v1('ab2f0000-0000-4000-8000-0000000000a1', null, 'bf-airbnb-stay@airbnb.com') ->> 'kind')), 'airbnb',
   'an Airbnb stay answers kind airbnb (read as owner of the session, gate bypassed by claims below)') ;
 select is((select (pg_temp.fol(1, pg_temp.bid('bf-key-booking-A001')) -> 'can' ->> 'cancel')::boolean), true, 'a confirmed future booking can be cancelled');
-insert into public.booking_inquiries(id, property_id, source, status, guest_name, guest_phone, checkin_date, checkout_date, pax, total_amount)
-values ('ab2f0001-0000-4000-8000-000000000003', 'ab2f0000-0000-4000-8000-0000000000a1', 'direct', 'confirmed', 'Synthetic Chain Part', '09990000201',
-        pg_temp.today() + 702, pg_temp.today() + 704, 2, 2000);
-select is((pg_temp.fol(1, pg_temp.bid('bf-key-booking-A001')) -> 'booking' -> 'chain' ->> 'of'), '2', 'a back-to-back booking of the same guest is a chain of 2');
+-- a chain is the same guest id, or the same phone AND the same e-mail; a phone alone (a family, an agent) is not one. C001 is checked (A001 is extended below).
+update public.booking_inquiries set guest_email = 'chain.guest@example.test' where id = pg_temp.bid('bf-key-booking-C001');
+insert into public.booking_inquiries(id, property_id, source, status, guest_name, guest_phone, guest_email, checkin_date, checkout_date, pax, total_amount)
+values ('ab2f0001-0000-4000-8000-000000000003', 'ab2f0000-0000-4000-8000-0000000000a1', 'direct', 'confirmed', 'Synthetic Chain Part', '09990000203', 'chain.guest@example.test',
+        pg_temp.today() + 722, pg_temp.today() + 724, 2, 2000),
+       ('ab2f0001-0000-4000-8000-000000000005', 'ab2f0000-0000-4000-8000-0000000000a1', 'direct', 'confirmed', 'Synthetic Phone Only', '09990000203', null,
+        pg_temp.today() + 718, pg_temp.today() + 720, 2, 1000);
+select is((pg_temp.fol(1, pg_temp.bid('bf-key-booking-C001')) -> 'booking' -> 'chain' ->> 'of'), '2',
+  'a back-to-back booking with the same phone and e-mail is a chain of 2; one that shares only the phone is not part of it');
 select is((select (pg_temp.fol(1, 'ab2f0001-0000-4000-8000-000000000001') ->> 'outcome')), 'folio', 'a pending booking has a folio');
 
 -- 4. date change (26) ---------------------------------------------------------------------------------------------------------------------------------
 -- extend A by one night with a typed price (no rate card in the fixture): quote, then commit, then replay
 insert into fr values ('xq', pg_temp.chg(1, pg_temp.bid('bf-key-booking-A001'), pg_temp.today() + 700, pg_temp.today() + 703, false, null, null, 1500, null, 'guest asked for one more night', null));
 select is((select v ->> 'outcome' from fr where k = 'xq'), 'quote', 'an extension quote answers quote');
-select is((select (v -> 'quote' ->> 'delta')::numeric from fr where k = 'xq'), 1500.00::numeric, 'the quote carries the typed price');
+select is((select (v -> 'change' ->> 'delta')::numeric from fr where k = 'xq'), 1500.00::numeric, 'the quote carries the typed price');
 insert into fr values ('xc', pg_temp.chg(1, pg_temp.bid('bf-key-booking-A001'), pg_temp.today() + 700, pg_temp.today() + 703, true, pg_temp.ver(pg_temp.bid('bf-key-booking-A001')), 1500, 1500, null, 'guest asked for one more night', 'bf-extend-key-A0001'));
 select is((select v ->> 'outcome' from fr where k = 'xc'), 'changed', 'an extension commits');
 select is((select checkout_date from public.booking_inquiries where id = pg_temp.bid('bf-key-booking-A001')), pg_temp.today() + 703, 'the booking checkout moved');
@@ -238,12 +253,25 @@ select is((select gross_amount from public.transactions where booking_id = pg_te
   'I2: the stay income row follows stay_total');
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-A001'), pg_temp.today() + 700, pg_temp.today() + 703, true, 0, 1500, 1500, null, 'guest asked for one more night', 'bf-extend-key-A0001') ->> 'already_processed'),
   'true', 'the same key replays the answer');
+-- the one-tap undo (A1 item 3): the latest change, back to its own "before" dates
+select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-A001'), pg_temp.today() + 700, pg_temp.today() + 702, false, null, null, null, null, null, null,
+                       (select (v ->> 'change_id')::uuid from fr where k = 'xc')) -> 'change' ->> 'delta')::numeric, -1500.00::numeric, 'the undo quote is the exact opposite of the change');
+select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-A001'), pg_temp.today() + 700, pg_temp.today() + 702, false, null, null, null, null, null, null,
+                       (select (v ->> 'change_id')::uuid from fr where k = 'xc')) -> 'change' -> 'free_change' ->> 'state'), 'not_counted', 'an undo never uses up a free change');
+insert into fr values ('ux', pg_temp.chg(1, pg_temp.bid('bf-key-booking-A001'), pg_temp.today() + 700, pg_temp.today() + 702, true, pg_temp.ver(pg_temp.bid('bf-key-booking-A001')),
+  -1500, null, null, null, 'bf-undo-key-A000001', (select (v ->> 'change_id')::uuid from fr where k = 'xc')));
+select is((select v ->> 'outcome' from fr where k = 'ux'), 'changed', 'the undo commits without a reason');
+select is((select checkout_date from public.booking_inquiries where id = pg_temp.bid('bf-key-booking-A001')), pg_temp.today() + 702, 'the undo put the checkout back');
+select is((select count(*)::int from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-A001') and kind = 'shorten' and reverses_id is not null
+             and policy_clause = 'change_reverted'), 1, 'the undo line reverses the change line');
+select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-A001'), pg_temp.today() + 700, pg_temp.today() + 703, false, null, null, null, null, null, null,
+                       (select (v ->> 'change_id')::uuid from fr where k = 'xc')) ->> 'reason'), 'not_reversible', 'a change that was already undone cannot be undone again');
 -- shorten D by one night
 insert into fr values ('sc', pg_temp.chg(1, pg_temp.bid('bf-key-booking-D001'), pg_temp.today() + 730, pg_temp.today() + 731, false, null, null, null, null, null, null));
 select is((select v ->> 'outcome' from fr where k = 'sc'), 'quote', 'a shorten quote answers quote');
-select ok((select (v -> 'quote' ->> 'delta')::numeric from fr where k = 'sc') < 0, 'a shorten releases money');
+select is((select (v -> 'change' ->> 'delta')::numeric from fr where k = 'sc'), -2000.00::numeric, 'a one-night shorten of a 2-night, 4000 stay releases exactly 2000 (whole-peso rounding up, no loss)');
 insert into fr values ('sx', pg_temp.chg(1, pg_temp.bid('bf-key-booking-D001'), pg_temp.today() + 730, pg_temp.today() + 731, true, pg_temp.ver(pg_temp.bid('bf-key-booking-D001')),
-  (select (v -> 'quote' ->> 'delta')::numeric from fr where k = 'sc'), null, null, 'guest leaves a night early', 'bf-shorten-key-D0001'));
+  (select (v -> 'change' ->> 'delta')::numeric from fr where k = 'sc'), null, null, 'guest leaves a night early', 'bf-shorten-key-D0001'));
 select is((select v ->> 'outcome' from fr where k = 'sx'), 'changed', 'a shorten commits');
 select is((select count(*)::int from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-D001') and kind = 'shorten'), 1, 'the shorten wrote one line');
 -- move B by 20 days (free change, whole stay)
@@ -268,7 +296,7 @@ select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-C001'), pg_temp.today() + 
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-C001'), pg_temp.today() + 1010, pg_temp.today() + 1012, false, null, null, null, null, null, null) ->> 'reason'), 'brownout_hold', 'conflict: brownout_hold');
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-C001'), pg_temp.today() + 1020, pg_temp.today() + 1022, false, null, null, null, null, null, null) ->> 'reason'), 'manual_block', 'conflict: manual_block');
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-C001'), pg_temp.today() + 1030, pg_temp.today() + 1032, false, null, null, null, null, null, null) ->> 'reason'), 'labelled_block', 'conflict: labelled_block');
-select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-C001'), pg_temp.today() + 710, pg_temp.today() + 712, false, null, null, null, null, null, null) ->> 'reason'), 'direct_booking', 'conflict: another confirmed direct booking');
+select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-C001'), pg_temp.today() + 740, pg_temp.today() + 742, false, null, null, null, null, null, null) ->> 'reason'), 'direct_booking', 'conflict: another confirmed direct booking (E001)');
 
 insert into fr values ('recG', pg_temp.rec('bf-key-booking-G001', 770, '09990000209', 1000));
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-G001'), pg_temp.today() + 770, pg_temp.today() + 900, false, null, null, 100, null, null, null) ->> 'reason'), 'max_nights', 'sanity: a stay above max_stay_nights is refused');
@@ -285,7 +313,7 @@ select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-E001'), pg_temp.today() + 
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-E001'), pg_temp.today() + 740, pg_temp.today() + 741, true, pg_temp.ver(pg_temp.bid('bf-key-booking-E001')), 12345, null, null, 'x stale test', 'bf-stale-amt-key-E001') ->> 'outcome'), 'stale', 'a stale amount is refused');
 insert into fr values ('rp1', pg_temp.chg(1, pg_temp.bid('bf-key-booking-E001'), pg_temp.today() + 740, pg_temp.today() + 741, false, null, null, null, null, null, null));
 insert into fr values ('rp2', pg_temp.chg(1, pg_temp.bid('bf-key-booking-E001'), pg_temp.today() + 740, pg_temp.today() + 741, true, pg_temp.ver(pg_temp.bid('bf-key-booking-E001')),
-  (select (v -> 'quote' ->> 'delta')::numeric from fr where k = 'rp1'), null, null, 'concurrency check', 'bf-replay-key-E00001'));
+  (select (v -> 'change' ->> 'delta')::numeric from fr where k = 'rp1'), null, null, 'concurrency check', 'bf-replay-key-E00001'));
 select is((select v ->> 'outcome' from fr where k = 'rp2'), 'changed', 'the first commit succeeds');
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-E001'), pg_temp.today() + 740, pg_temp.today() + 741, true, 0, 0, null, null, 'concurrency check', 'bf-replay-key-E00001') ->> 'already_processed'), 'true', 'a replay of the same call answers already_processed');
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-E001'), pg_temp.today() + 740, pg_temp.today() + 742, true, 0, 0, null, null, 'concurrency check', 'bf-replay-key-E00001') ->> 'outcome'), 'invalid_input', 'the same key with different dates is refused');
@@ -322,32 +350,61 @@ select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-H001'), 'calamity', false,
 -- no-show: too early, then due (dates set back by a trigger-free update, as only the session owner can)
 insert into fr values ('recN', pg_temp.rec('bf-key-booking-N001', 4, '09990000208', 1000));
 select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-N001'), 'no_show', false, null, null, null, null, null) ->> 'reason'), 'no_show_too_early', 'no-show before the cut-off is refused');
-set local session_replication_role = replica;
-update public.booking_inquiries set checkin_date = pg_temp.today() - 3, checkout_date = pg_temp.today() - 1 where id = pg_temp.bid('bf-key-booking-N001');
-update public.calendar_events set checkin_date = pg_temp.today() - 3, checkout_date = pg_temp.today() - 1 where uid = 'direct:' || pg_temp.bid('bf-key-booking-N001')::text;
-set local session_replication_role = origin;
-select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-N001'), 'no_show', false, null, null, null, null, null) -> 'cancel' ->> 'rule'), 'no_show', 'no-show after the cut-off is quoted');
+insert into public.booking_inquiries(id, property_id, source, status, guest_name, guest_phone, checkin_date, checkout_date, pax, total_amount)
+values ('ab2f0001-0000-4000-8000-000000000004', 'ab2f0000-0000-4000-8000-0000000000a1', 'direct', 'confirmed', 'Synthetic Past Stay', '09990000214',
+        pg_temp.today() - 3, pg_temp.today() - 1, 2, 1000);
+select is((pg_temp.can(1, 'ab2f0001-0000-4000-8000-000000000004', 'no_show', false, null, null, null, null, null) -> 'cancel' ->> 'rule'), 'no_show', 'no-show after the cut-off is quoted');
 -- write order: release before fee, income row last
 select ok((select min(created_at) from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-L001') and kind = 'cancellation_release')
         <= (select min(created_at) from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-L001') and kind = 'cancellation_fee'), 'the release line is written before the fee line');
 
 select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-B001'), 'guest', true, 0, 0, null, null, 'bf-cancel-key-B000001') ->> 'already_processed'), 'true', 'a cancel replay answers already_processed');
+select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-B001'), 'calamity', true, 0, 0, null, null, 'bf-cancel-key-B000001') ->> 'outcome'), 'invalid_input', 'the same cancel key with another reason is refused');
 insert into fr values ('pol10', pg_temp.pol(1, 'free_cancel_days', '10'::jsonb));
 insert into fr values ('recR', pg_temp.rec('bf-key-booking-R001', 8, '09990000210', 1000));
 select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-R001'), 'guest', false, null, null, null, null, null) -> 'cancel' ->> 'rule'), 'grace', 'a cancel soon after confirming, a week or more out, is within grace');
 insert into fr values ('pol5', pg_temp.pol(1, 'free_cancel_days', '5'::jsonb));
+select is((pg_temp.pol(2, 'free_cancel_days', '7'::jsonb) ->> 'outcome'), 'denied', 'an admin cannot change the policy (owner only)');
+-- an override above what was received: the owner may, an admin is held to what was received
+select is((pg_temp.can(2, pg_temp.bid('bf-key-booking-R001'), 'guest', false, null, null, 3000, null, null) -> 'cancel' ->> 'kept_stay')::numeric, 1000.00::numeric,
+  'an admin override keeps at most what was received');
+select is((pg_temp.can(1, pg_temp.bid('bf-key-booking-R001'), 'guest', false, null, null, 3000, null, null) -> 'cancel' ->> 'kept_stay')::numeric, 3000.00::numeric,
+  'the owner may keep more than was received (up to the stay)');
 
 -- 7. reopen (6) --------------------------------------------------------------------------------------------------------------------------------------
 select is((pg_temp.reo(1, pg_temp.bid('bf-key-booking-B001'), pg_temp.ver(pg_temp.bid('bf-key-booking-B001')), 'guest changed their mind', 'bf-reopen-key-B00001') ->> 'outcome'), 'reopened', 'a sheet cancel is reopened within the window');
 select is((select status from public.booking_inquiries where id = pg_temp.bid('bf-key-booking-B001')), 'confirmed', 'the booking is confirmed again');
 select is(pg_temp.mny(pg_temp.bid('bf-key-booking-B001'), 'stay_total'), 4000.00::numeric, 'the reversing lines bring the stay total back');
 select is((pg_temp.reo(1, pg_temp.bid('bf-key-booking-B001'), pg_temp.ver(pg_temp.bid('bf-key-booking-B001')), 'not cancelled anymore', 'bf-reopen-key-B00002') ->> 'outcome'), 'invalid_state', 'a booking that is not cancelled cannot be reopened');
-select is((pg_temp.reo(2, pg_temp.bid('bf-key-booking-L001'), 0, 'refund recorded already', 'bf-reopen-key-L00001') ->> 'outcome') in ('invalid_state', 'stale', 'reopened'), true, 'reopen answers a typed outcome for the partly kept cancel');
+select is((pg_temp.reo(2, pg_temp.bid('bf-key-booking-L001'), 0, 'old numbers on the sheet', 'bf-reopen-key-L00001') ->> 'outcome'), 'stale', 'a reopen on old numbers is stale');
+-- a cancelled request (pending before) is not brought back as a confirmed stay
+select is((pg_temp.can(1, 'ab2f0001-0000-4000-8000-000000000001', 'guest', true, pg_temp.ver('ab2f0001-0000-4000-8000-000000000001'), 0, null, null, 'bf-cancel-key-P000001') ->> 'outcome'), 'cancelled',
+  'a pending request is cancelled');
+select is((pg_temp.reo(1, 'ab2f0001-0000-4000-8000-000000000001', pg_temp.ver('ab2f0001-0000-4000-8000-000000000001'), 'try to bring it back', 'bf-reopen-key-P00001') -> 'reason') #>> '{}', 'not_reopenable',
+  'a cancelled pending request cannot be reopened');
+select is((pg_temp.fol(1, 'ab2f0001-0000-4000-8000-000000000001') -> 'can' ->> 'reopen')::boolean, false, 'the folio does not offer reopen for a cancelled pending request');
 select is((pg_temp.reo(3, pg_temp.bid('bf-key-booking-B001'), 0, 'cleaner tries', 'bf-reopen-key-B00003') ->> 'outcome'), 'denied', 'a cleaner cannot reopen');
+-- a host cancel waives the extras; reopening puts them back
+insert into fr values ('recX', pg_temp.rec('bf-key-booking-X001', 20, '09990000213', 2000));
+select is((pg_temp.cha(1, pg_temp.bid('bf-key-booking-X001'), 'fee_other', 100, null, null, 'extra towels', 'guest', null, pg_temp.ver(pg_temp.bid('bf-key-booking-X001')), 'bf-charge-key-X00001') ->> 'outcome'), 'added',
+  'a fee is added to the booking that is cancelled next');
+insert into fr values ('xhq', pg_temp.can(1, pg_temp.bid('bf-key-booking-X001'), 'host', false, null, null, null, null, null));
+select is((select (v -> 'cancel' ->> 'extras_due')::numeric from fr where k = 'xhq'), 0::numeric, 'a host cancel holds no extras');
+select is((select (v -> 'cancel' ->> 'refund_due')::numeric from fr where k = 'xhq'), 2000.00::numeric, 'a host cancel refunds everything received');
+insert into fr values ('xhc', pg_temp.can(1, pg_temp.bid('bf-key-booking-X001'), 'host', true, pg_temp.ver(pg_temp.bid('bf-key-booking-X001')), 0, null, null, 'bf-cancel-key-X000001'));
+select is((select v ->> 'outcome' from fr where k = 'xhc'), 'cancelled', 'the host cancel commits');
+select is(pg_temp.mny(pg_temp.bid('bf-key-booking-X001'), 'extras_total'), 0::numeric, 'I2: the extras are waived with the stay');
+select is((select gross_amount from public.transactions where external_ref = pg_temp.bid('bf-key-booking-X001')::text || ':fee'), 0::numeric, 'I2: the :fee income row follows the extras to 0');
+select is((pg_temp.reo(1, pg_temp.bid('bf-key-booking-X001'), pg_temp.ver(pg_temp.bid('bf-key-booking-X001')), 'host changed their mind', 'bf-reopen-key-X00001') ->> 'outcome'), 'reopened', 'the host cancel is reopened');
+select is(pg_temp.mny(pg_temp.bid('bf-key-booking-X001'), 'extras_total'), 100.00::numeric, 'reopening brings the extras back');
+select is((select gross_amount from public.transactions where external_ref = pg_temp.bid('bf-key-booking-X001')::text || ':fee'), 100.00::numeric, 'I2: the :fee income row is back at 100');
 
 -- 8. charges (14) ------------------------------------------------------------------------------------------------------------------------------------
 insert into fr values ('fee', pg_temp.cha(1, pg_temp.bid('bf-key-booking-A001'), 'fee_other', 200, null, null, 'extra towels', 'guest', null, pg_temp.ver(pg_temp.bid('bf-key-booking-A001')), 'bf-charge-key-A00001'));
 select is((select v ->> 'outcome' from fr where k = 'fee'), 'added', 'a fee is added');
+select ok((select (v ->> 'adjustment_id') is not null from fr where k = 'fee'), 'a charge answers the id of the line it wrote');
+select is((pg_temp.cha(1, pg_temp.bid('bf-key-booking-A001'), 'fee_other', 999, null, null, 'extra towels', 'guest', null, 0, 'bf-charge-key-A00001') ->> 'outcome'), 'invalid_input',
+  'the same charge key with another amount is refused');
 select is(pg_temp.mny(pg_temp.bid('bf-key-booking-A001'), 'extras_total'), 200.00::numeric, 'extras_total counts the fee');
 select is((select gross_amount from public.transactions where external_ref = pg_temp.bid('bf-key-booking-A001')::text || ':fee'), 200.00::numeric, 'I2: the :fee income row equals the extras');
 select is((select source from public.transactions where external_ref = pg_temp.bid('bf-key-booking-A001')::text || ':fee'), 'booking_adjustment', 'the fee row has source booking_adjustment');
@@ -360,25 +417,34 @@ select is((pg_temp.cha(2, pg_temp.bid('bf-key-booking-C001'), 'discount', 100, n
 select is((pg_temp.cha(3, pg_temp.bid('bf-key-booking-C001'), 'fee_other', 50, null, null, 'cleaner fee try', 'guest', null, pg_temp.ver(pg_temp.bid('bf-key-booking-C001')), 'bf-charge-key-C00004') ->> 'outcome'), 'denied', 'a cleaner cannot add a charge');
 insert into fr values ('rv', pg_temp.chr(1, (select id from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-A001') and kind = 'fee_other'), 'added by mistake', 'bf-reverse-key-A00001'));
 select is((select v ->> 'outcome' from fr where k = 'rv'), 'reversed', 'a charge is reversed');
+select ok((select (v ->> 'adjustment_id') is not null from fr where k = 'rv'), 'a reversal answers the id of the reversing line');
 select is(pg_temp.mny(pg_temp.bid('bf-key-booking-A001'), 'extras_total'), (select coalesce(sum(amount_delta), 0) from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-A001') and kind = 'fee_early_checkin'), 'the reversal takes the fee out of the extras');
-select is((pg_temp.chr(1, (select id from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-A001') and kind = 'fee_other' and reverses_id is null), 'again', 'bf-reverse-key-A00002') ->> 'outcome') <> 'reversed', true, 'a line cannot be reversed twice');
+select is((pg_temp.chr(1, (select id from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-A001') and kind = 'fee_other' and reverses_id is null), 'again', 'bf-reverse-key-A00002') ->> 'reason'), 'already_reversed', 'a line cannot be reversed twice');
+select is((pg_temp.cha(1, 'ab2f0001-0000-4000-8000-000000000002', 'discount', 100, null, null, 'goodwill gesture', 'guest', null, pg_temp.ver('ab2f0001-0000-4000-8000-000000000002'), 'bf-charge-key-U00001') ->> 'reason'), 'total_unknown',
+  'a booking with no total and no lines refuses a charge');
 
 -- 9. refunds and deposit (8) -------------------------------------------------------------------------------------------------------------------------
 select is((pg_temp.rfd(1, pg_temp.bid('bf-key-booking-C001'), 'refund', 99999, 'gcash_qr', 'SYNREFUND001', null, 'bf-refund-key-C00001') ->> 'outcome'), 'over_credit', 'a refund above the credit is refused');
-select is((pg_temp.rfd(1, pg_temp.bid('bf-key-booking-A001'), 'refund', 100, 'gcash_qr', 'SYNREFUND002', null, 'bf-refund-key-A00001') ->> 'outcome'), 'owed_first', 'a refund while money is still owed is refused');
-select is((pg_temp.rfd(1, pg_temp.bid('bf-key-booking-A001'), 'deposit_return', 100, 'gcash_qr', 'SYNREFUND003', null, 'bf-refund-key-A00002') ->> 'outcome') in ('too_early', 'over_deposit'), true, 'a deposit return before check-out or without a held deposit is refused');
+select is((pg_temp.rfd(1, pg_temp.bid('bf-key-booking-A001'), 'refund', 100, 'gcash_qr', 'SYNREFUND002', null, 'bf-refund-key-A00001') ->> 'outcome'), 'over_credit', 'a refund while money is still owed (no credit) is refused');
+select is((pg_temp.rfd(1, pg_temp.bid('bf-key-booking-A001'), 'deposit_return', 100, 'gcash_qr', 'SYNREFUND003', null, 'bf-refund-key-A00002') ->> 'outcome'), 'over_deposit', 'a deposit return without a held deposit is refused');
 select is((pg_temp.rfd(3, pg_temp.bid('bf-key-booking-C001'), 'refund', 10, 'gcash_qr', 'SYNREFUND004', null, 'bf-refund-key-C00002') ->> 'outcome'), 'denied', 'a cleaner cannot record a refund');
 insert into fr values ('dp', pg_temp.pay(pg_temp.bid('bf-key-booking-E001'), 800, 'bf-deposit-key-E00001', 'security_deposit'));
 select is(pg_temp.mny(pg_temp.bid('bf-key-booking-E001'), 'deposit_held'), 800.00::numeric, 'a deposit payment is held');
-select is((pg_temp.dep(1, pg_temp.bid('bf-key-booking-E001'), 100, pg_temp.ver(pg_temp.bid('bf-key-booking-E001')), 'bf-depapply-key-E0001') ->> 'outcome') in ('applied', 'nothing_owed'), true, 'applying the deposit to the stay answers a typed outcome');
-select is((select count(*)::int from public.booking_payments where booking_id = pg_temp.bid('bf-key-booking-E001') and direction = 'out' and kind = 'deposit_applied') <= 1, true, 'at most one deposit_applied row per apply');
+select is((pg_temp.dep(1, pg_temp.bid('bf-key-booking-E001'), 100, pg_temp.ver(pg_temp.bid('bf-key-booking-E001')), 'bf-depapply-key-E0001') ->> 'outcome'), 'nothing_owed', 'E001 is paid in full after the shorten: nothing is taken from the deposit');
+select is((select count(*)::int from public.booking_payments where booking_id = pg_temp.bid('bf-key-booking-E001') and direction = 'out' and kind = 'deposit_applied'), 0, 'nothing owed writes no deposit_applied row');
+-- D001 (shortened, 1000 still owed) takes 500 from a deposit of 800
+insert into fr values ('dpD', pg_temp.pay(pg_temp.bid('bf-key-booking-D001'), 800, 'bf-deposit-key-D00001', 'security_deposit'));
+select is((pg_temp.dep(1, pg_temp.bid('bf-key-booking-D001'), 500, pg_temp.ver(pg_temp.bid('bf-key-booking-D001')), 'bf-depapply-key-D0001') ->> 'outcome'), 'applied', 'the deposit pays 500 of what is owed');
+select is(pg_temp.mny(pg_temp.bid('bf-key-booking-D001'), 'deposit_held'), 300.00::numeric, 'the deposit held falls by the amount applied');
+select is(pg_temp.mny(pg_temp.bid('bf-key-booking-D001'), 'owed'), 500.00::numeric, 'owed falls by the amount applied');
 select throws_ok($$update public.booking_payments set direction = 'out' where booking_id = pg_temp.bid('bf-key-booking-E001') and kind = 'security_deposit'$$, '23514', null, 'an in/security_deposit row cannot become an out row');
 
 -- 10. soft guard and /refund guard (4) -----------------------------------------------------------------------------------------------------------------
 update public.booking_inquiries set status = 'cancelled' where id = pg_temp.bid('bf-key-booking-C001');
 select is((select count(*)::int from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-C001') and policy_clause = 'outside_sheet'), 1, 'a cancel outside the sheet writes its own release line');
 update public.booking_inquiries set checkin_date = checkin_date + 1, checkout_date = checkout_date + 1 where id = pg_temp.bid('bf-key-booking-E001');
-select is((select count(*)::int from public.system_tasks where subject_ref = pg_temp.bid('bf-key-booking-E001')::text and kind = 'booking_folio') >= 0, true, 'a date change outside the sheet is tolerated and a task may be opened');
+select is((select count(*)::int from public.follow_up_tasks where source_kind = 'booking_folio' and starts_with(source_ref, pg_temp.bid('bf-key-booking-E001')::text || ':edit:')), 1,
+  'a date change outside the sheet is tolerated and opens one task');
 select throws_ok($$insert into public.transactions(property_id, txn_type, category, source, status, transaction_date, gross_amount, currency, booking_id, external_ref)
   values ('ab2f0000-0000-4000-8000-0000000000a1', 'expense', 'refund', 'refund', 'confirmed', current_date, 10, 'PHP', pg_temp.bid('bf-key-booking-A001'), 'bf-refund-guard')$$,
   '55000', null, '/refund is refused for a booking managed in Edit booking');

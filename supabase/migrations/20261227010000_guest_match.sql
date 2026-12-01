@@ -58,13 +58,13 @@ begin
   if p_property_id is null
      or not coalesce(public.current_staff_authorized('approve_payment', p_property_id), false)
      or coalesce(public._folio_role_v1(p_property_id, 'approve_payment'), '') not in ('owner', 'admin') then
-    return jsonb_build_object('outcome', 'denied', 'matches', '[]'::jsonb);
+    return jsonb_build_object('ok', false, 'outcome', 'denied', 'matches', '[]'::jsonb);
   end if;
 
   -- A query that is mostly digits is a phone search (4 or more digits); anything else is a name search (3 or more characters).
   v_phone := length(v_digits) >= 4 and length(v_digits) * 2 >= length(btrim(coalesce(p_query, '')));
   if (v_phone and length(v_digits) < 4) or (not v_phone and length(v_q) < 3) then
-    return jsonb_build_object('outcome', 'too_short', 'matches', '[]'::jsonb);
+    return jsonb_build_object('ok', false, 'outcome', 'too_short', 'matches', '[]'::jsonb);
   end if;
   v_first := split_part(v_q, ' ', 1);
 
@@ -76,7 +76,9 @@ begin
            coalesce(g.total_stays, 0) as stay_count,
            to_char(g.last_stay_date, 'YYYY-MM') as last_stay_month,
            right(regexp_replace(coalesce(g.phone, ''), '\D', '', 'g'), 4) as phone_last4,
-           case when exists (select 1 from public.airbnb_reservations r where r.guest_id = g.id) then 'Airbnb' else 'Direct' end as channel,
+           -- the DIRECT: mirror rows of our own bookings are not Airbnb stays
+           case when exists (select 1 from public.airbnb_reservations r where r.guest_id = g.id and r.source is distinct from 'direct'
+                                and coalesce(r.confirmation_code, '') not like 'DIRECT:%') then 'Airbnb' else 'Direct' end as channel,
            g.last_stay_date,
            case when public.guest_name_key(g.name) like v_first || '%' then 0 else 1 end as rk
       from public.guests g
@@ -89,7 +91,7 @@ begin
      order by rk, g.last_stay_date desc nulls last, g.name
      limit 5
   ) m;
-  return jsonb_build_object('outcome', 'matches', 'matches',
+  return jsonb_build_object('ok', true, 'outcome', 'matches', 'matches',
     (select coalesce(jsonb_agg(e - 'last_stay_date' - 'rk'), '[]'::jsonb) from jsonb_array_elements(v_rows) e));
 end;
 $$;
@@ -109,16 +111,16 @@ begin
   if p_property_id is null or p_guest_id is null
      or not coalesce(public.current_staff_authorized('approve_payment', p_property_id), false)
      or coalesce(public._folio_role_v1(p_property_id, 'approve_payment'), '') not in ('owner', 'admin') then
-    return jsonb_build_object('outcome', 'denied');
+    return jsonb_build_object('ok', false, 'outcome', 'denied');
   end if;
   select id, name, phone, email into g
     from public.guests
    where id = p_guest_id and property_id = p_property_id and coalesce(is_active, true);
   if not found then
-    return jsonb_build_object('outcome', 'not_found');
+    return jsonb_build_object('ok', false, 'outcome', 'not_found');
   end if;
   insert into public.guest_prefill_log (property_id, guest_id, actor) values (p_property_id, g.id, auth.uid());
-  return jsonb_build_object('outcome', 'prefill', 'guest_id', g.id, 'name', g.name, 'phone', g.phone, 'email', g.email);
+  return jsonb_build_object('ok', true, 'outcome', 'prefill', 'name', g.name, 'phone', g.phone, 'email', g.email);
 end;
 $$;
 revoke all on function public.staff_guest_prefill_v1(uuid, uuid) from public, anon, authenticated, service_role;

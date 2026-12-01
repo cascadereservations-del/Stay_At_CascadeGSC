@@ -1,5 +1,5 @@
 -- Rollback of 20261227000000_booking_folio.sql. Compensating: it removes every trigger, function and policy this migration made at once,
--- puts the three replaced bodies back, and removes data only when nothing but this migration could have made it.
+-- puts the four replaced bodies back (two anchored replaces in staff_guest_ledger_v1, one in kpi_recompute_v1), and removes data only when nothing but this migration could have made it.
 --   booking_adjustments        dropped only when every row is a base quote (key base:...) or a backfilled release (key rel:...).
 --   booking_payments columns   dropped only when no row is an outgoing, deposit-method or change-tagged row; otherwise they STAY with a NOTICE.
 --   booking_inquiries columns  follow the two lines above: they stay while either table holds data the old code cannot read.
@@ -17,7 +17,7 @@ drop trigger if exists refund_row_guard on public.transactions;
 drop trigger if exists booking_payment_rules on public.booking_payments;
 drop trigger if exists booking_payment_bump on public.booking_payments;
 
--- 2. The three replaced bodies.
+-- 2. The replaced bodies.
 create or replace function public._booking_payment_totals_v1(p_booking_id uuid, p_write boolean)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -71,17 +71,35 @@ declare
   v_def text; v_new text;
   v_old constant text := $a$coalesce(sum(p.amount) filter (where p.kind = 'security_deposit'), 0)::numeric(12,2) as deposit$a$;
   v_to constant text := $a$coalesce(sum(case when p.direction = 'in' then p.amount else -p.amount end) filter (where p.kind in ('security_deposit', 'deposit_return', 'deposit_applied')), 0)::numeric(12,2) as deposit$a$;
+  v_old2 constant text := $a$count(*) filter (where p.kind = 'stay')::int as pays$a$;
+  v_to2 constant text := $a$count(*) filter (where p.kind = 'stay' and p.direction = 'in' and p.method is distinct from 'deposit')::int as pays$a$;
 begin
   v_def := pg_get_functiondef(to_regprocedure('public.staff_guest_ledger_v1(uuid,uuid,uuid)'));
+  if v_def is not null and (length(v_def) - length(replace(v_def, v_to, ''))) / length(v_to) = 1
+     and (length(v_def) - length(replace(v_def, v_to2, ''))) / length(v_to2) = 1 then
+    execute replace(replace(v_def, v_to, v_old), v_to2, v_old2);
+  else
+    raise notice 'booking_folio rollback: the ledger deposit or payment-count expression was not found exactly once; staff_guest_ledger_v1 left as it is';
+  end if;
+end $rb$;
+
+-- the KPI revenue of a direct stay goes back to total_amount (the s117 body)
+do $rb$
+declare
+  v_def text;
+  v_old constant text := $a$i.checkout_date - i.checkin_date, i.total_amount$a$;
+  v_to constant text := $a$i.checkout_date - i.checkin_date, i.total_amount - coalesce((select sum(ad.amount_delta) from public.booking_adjustments ad where ad.booking_id = i.id and ad.is_extra), 0)$a$;
+begin
+  v_def := pg_get_functiondef(to_regprocedure('public.kpi_recompute_v1(uuid,date,date)'));
   if v_def is not null and (length(v_def) - length(replace(v_def, v_to, ''))) / length(v_to) = 1 then
     execute replace(v_def, v_to, v_old);
   else
-    raise notice 'booking_folio rollback: the ledger deposit expression was not found exactly once; staff_guest_ledger_v1 left as it is';
+    raise notice 'booking_folio rollback: the kpi_recompute_v1 direct-leg expression was not found exactly once; kpi_recompute_v1 left as it is';
   end if;
 end $rb$;
 
 -- 3. Functions (the nine RPCs, the helpers, the trigger functions).
-drop function if exists public.booking_change_v1(uuid,date,date,boolean,integer,numeric,numeric,text[],text,text);
+drop function if exists public.booking_change_v1(uuid,date,date,boolean,integer,numeric,numeric,text[],text,text,uuid);
 drop function if exists public.booking_cancel_v1(uuid,text,boolean,integer,numeric,numeric,text,text);
 drop function if exists public.booking_reopen_v1(uuid,integer,text,text);
 drop function if exists public.booking_charge_add_v1(uuid,text,numeric,numeric,numeric,text,text,uuid,integer,text);
@@ -95,6 +113,7 @@ drop function if exists public._folio_night_price_v1(uuid,date);
 drop function if exists public._folio_deposit_to_stay_v1(uuid,numeric,uuid,text);
 drop function if exists public._folio_mark_v1(uuid);
 drop function if exists public._folio_sync_v1(uuid,text);
+drop function if exists public._folio_ensure_base_v1(uuid);
 drop function if exists public._folio_adj_v1(uuid,uuid,text,numeric,integer,date,date,date,date,jsonb,text,text,uuid,uuid,text,uuid);
 drop function if exists public._folio_floor_v1(numeric);
 drop function if exists public._folio_role_v1(uuid,text);

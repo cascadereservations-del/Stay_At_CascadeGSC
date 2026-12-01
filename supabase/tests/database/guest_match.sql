@@ -3,7 +3,7 @@
 --   users  c1 owner  c2 admin  c3 cleaner (all with access to the property)   guests: Maria Santos, Mária Santiago, Maria Reyes, 6 x "Zed Test N", Jose Cruz
 -- NOT RUN by the lane that wrote it (no database on that machine): the orchestrator runs it in the rehearsal.
 begin;
-select plan(22);
+select plan(26);
 
 insert into public.properties(id, name, is_active) values ('ab3f0000-0000-4000-8000-0000000000a1', 'Synthetic Guest Match', true),
                                                          ('ab3f0000-0000-4000-8000-0000000000a2', 'Synthetic Other Property', true);
@@ -81,6 +81,13 @@ select is((select count(*)::int from public.guest_prefill_log where guest_id = '
 select is((pg_temp.p(1, 'ab3f0001-0000-4000-8000-000000000005') ->> 'outcome'), 'not_found', 'a guest of another property is not found');
 update public.guests set is_active = false where id = 'ab3f0001-0000-4000-8000-000000000003';
 select is((pg_temp.p(1, 'ab3f0001-0000-4000-8000-000000000003') ->> 'outcome'), 'not_found', 'a merged (inactive) guest is not found');
+
+select is((pg_temp.m(1, 'maria') ->> 'ok')::boolean, true, 'a successful match answer carries ok = true');
+select is((select string_agg(distinct e ->> 'channel', ',') from jsonb_array_elements(pg_temp.m(1, 'maria') -> 'matches') e), 'Direct', 'a guest with no Airbnb reservation is a Direct guest');
+select ok(position('DIRECT:%' in (select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.staff_guest_match_v1(uuid,text)'))) > 0
+          and position('direct' in (select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.staff_guest_match_v1(uuid,text)'))) > 0,
+  'the channel ignores the DIRECT: mirror rows of our own bookings');
+select is((select string_agg(k, ',' order by k) from jsonb_object_keys(pg_temp.p(1, 'ab3f0001-0000-4000-8000-000000000001')) k), 'email,name,ok,outcome,phone', 'a prefill answer carries name, phone and e-mail only (no guest id)');
 
 select * from finish();
 rollback;
