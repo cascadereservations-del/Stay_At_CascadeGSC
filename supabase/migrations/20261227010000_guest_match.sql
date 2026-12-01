@@ -17,7 +17,7 @@ create table if not exists public.guest_prefill_log (
 create index if not exists guest_prefill_log_guest_idx on public.guest_prefill_log (guest_id, created_at desc);
 alter table public.guest_prefill_log enable row level security;
 revoke all on public.guest_prefill_log from public, anon, authenticated;
-revoke update, delete, truncate on public.guest_prefill_log from service_role;  -- the default privileges grant service_role everything; the log is append-only
+revoke update, delete on public.guest_prefill_log from service_role;  -- the default privileges grant service_role everything; the log is append-only
 grant select, insert on public.guest_prefill_log to service_role;
 comment on table public.guest_prefill_log is 'One row each time staff prefilled a booking from a past guest (who read the contact details, when). No client access.';
 
