@@ -92,8 +92,10 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
     console.log(JSON.stringify({ event: 'guest_messages_due_rpc', rpc: dueRpc, rows: due.length }));
     const results: Array<Record<string, unknown>> = [];
     // Message 5.2's review links; a blank or missing one drops its bullet.
-    const { data: rs } = await db.from('app_settings').select('key,value').in('key', ['review_facebook_url', 'review_google_url', 'review_airbnb_url']);
-    const reviews = Object.fromEntries(((rs ?? []) as Array<{ key: string; value: unknown }>).map((r) => [r.key, typeof r.value === 'string' ? r.value : '']));
+    const { data: rs } = await db.from('app_settings').select('key,value').in('key', ['review_facebook_url', 'review_google_url', 'review_airbnb_url', 'wifi_ssid', 'wifi_password']);
+    const all = Object.fromEntries(((rs ?? []) as Array<{ key: string; value: unknown }>).map((r) => [r.key, typeof r.value === 'string' ? r.value : '']));
+    // House details for the {wifi_name} / {wifi_password} placeholders (Staff Templates reads the same two keys).
+    const { wifi_ssid, wifi_password, ...reviews } = all; const house = { wifi_name: wifi_ssid, wifi_password };
     for (const d of due) {
       const ref = 'DIR-' + d.booking_id.slice(0, 8).toUpperCase();
       const lockKey = (d.message_key === 'door_code_offer' ? 'door_code' : d.message_key) as Key;
@@ -108,7 +110,7 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
           if (!dry) { const dt = await threadForBooking(db, d.booking_id); if (dt) await setFlowStep(db, dt, d.booking_id, 'cancelled'); }
           results.push({ ref, key: lockKey, status: 'no_message_for_duplicate' }); continue;
         }
-        const fields = { ...b, ...reviews, onground_name: contact.name, onground_phone: contact.phone,
+        const fields = { ...b, ...reviews, ...house, onground_name: contact.name, onground_phone: contact.phone,
           reason_code: declineReason(body.reason_code), receipt_sent: body.receipt_sent === true };
 
         // Message 3 (D-174, fraud design section 4): never sent, never a PIN. One card to Finance with Show as text only;

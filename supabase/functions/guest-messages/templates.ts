@@ -19,6 +19,8 @@ export type Fields = {
   guest_name: string; checkin_date: string; checkout_date: string; pax: number | null;
   total_amount: number | string | null; deposit_amount: number | string | null;
   onground_name?: string; onground_phone?: string;
+  /** House details (app_settings wifi_ssid, wifi_password). Only the template placeholders read them. */
+  wifi_name?: string; wifi_password?: string;
   review_facebook_url?: string; review_google_url?: string; review_airbnb_url?: string;
   /** The declined message only (D-418): the staff's code and whether a receipt was sent. The staff's free-text note is never a field. */
   reason_code?: string; receipt_sent?: boolean;

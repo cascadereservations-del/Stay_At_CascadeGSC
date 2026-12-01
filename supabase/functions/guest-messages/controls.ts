@@ -46,8 +46,10 @@ export function templateIdOf(d: Due): string | null {
   return raw && UUID.test(raw) ? raw.toLowerCase() : null;
 }
 
-const ADDRESS = 'Blk 47 Lot 39, Bria Homes, Conel Road, Brgy. San Isidro, General Santos City';
-const MAPS = 'https://maps.app.goo.gl/9vn8KyDwNrXPmJqT9';
+// Same spelling as Staff Templates (lib.js COMMON_LINKS). maps_link is the turn-by-turn directions link: the pin link is already written
+// in the template text above {maps_link}, so printing it again repeated the same link (2026-12-01).
+const ADDRESS = 'Block 47 Lot 39, Bria Homes, Conel Road, Barangay San Isidro, General Santos City';
+const MAPS = 'https://www.google.com/maps/dir/?api=1&destination=6.1545469,125.1852321&travelmode=driving';
 const GUIDE = 'https://tinyurl.com/WelcomeToCascade';
 const money = (v: unknown) => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : peso(Number(v));
 
@@ -69,13 +71,18 @@ export function placeholderValues(f: Fields): Record<string, string | null> {
     balance_line: atCheckinLine(f),
     deposit: DEP,
     booking_link: SITE_URL, guide_link: GUIDE, address: ADDRESS, maps_link: MAPS,
-    onground_contact: f.onground_name && f.onground_phone ? `${f.onground_name} ${f.onground_phone}` : null,
-    // Not known to this sender: the lock-app wifi name and the outage slots stay unfilled, so a text that uses them is only ever a card.
-    wifi_name: null, outage_date: null, outage_times: null,
+    // Phone only: the template text already names the person ("Ms. Honey Grace {onground_contact}").
+    onground_contact: f.onground_phone ? String(f.onground_phone).trim() || null : null,
+    // House details (app_settings wifi_ssid, wifi_password; the caller reads them). Blank = null, so a text that uses them is only a card.
+    wifi_name: f.wifi_name && String(f.wifi_name).trim() ? String(f.wifi_name).trim() : null,
+    wifi_password: f.wifi_password && String(f.wifi_password).trim() ? String(f.wifi_password).trim() : null,
+    // Typed per message by staff, never known to this sender: a text that uses them is only ever a card.
+    outage_date: null, outage_times: null,
   };
 }
 
-/** door_pin and wifi_password are never in a guest send, even if a value were known: the host types them by hand (door_code rule, D-174). */
+/** door_pin is never in a guest send, even if a value were known: the host types it by hand (door_code rule, D-174). The Wi-Fi password is a house
+ *  detail the owner keeps in House details, so it fills like any other (2026-12-01). */
 const SLOT = /\{\{?\s*([A-Za-z0-9_]+)\s*\}\}?/g;
 
 /** Fill {name} (single or double braces, any case). Unfilled and secret slots stay literal in `text`; they are listed so the caller refuses. */
@@ -83,7 +90,7 @@ export function fillPlaceholders(body: string, f: Fields): { text: string; unfil
   const vals = placeholderValues(f), unfilled: string[] = [], secret: string[] = [];
   const text = body.replace(SLOT, (m, name: string) => {
     const k = name.toLowerCase();
-    if (k === 'door_pin' || k === 'wifi_password') { if (!secret.includes(k)) secret.push(k); return m; }
+    if (k === 'door_pin') { if (!secret.includes(k)) secret.push(k); return m; }
     const v = Object.hasOwn(vals, k) ? vals[k] : null;
     if (v === null || v === undefined || v === '') { if (!unfilled.includes(k)) unfilled.push(k); return m; }
     return v;
