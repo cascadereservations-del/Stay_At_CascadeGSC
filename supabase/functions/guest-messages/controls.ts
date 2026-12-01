@@ -103,14 +103,17 @@ export type TplTexts = {
   messenger: string | null; email: string | null; card: string;
   /** Why no guest send, or null when the template may be sent. */
   problem: string | null; stage: string | null; title: string | null; hasSecret: boolean;
+  /** The Ops card gets Show as text only (no Revise, so no model rewrites it): the text holds {door_pin} or {wifi_password}. */
+  showOnly: boolean;
 };
+const WIFI_PW = /\{\{?\s*wifi_password\s*\}\}?/i;
 const NOT_FOUND = 'the template was not found';
 
 /** Contract 2: Messenger = body_messenger, null follows the Airbnb text, '' = no Messenger version; e-mail = the Airbnb text.
  *  The card shows the Airbnb text (what the host copies into an Airbnb chat), else the Messenger text. A missing row is a problem, an
  *  archived one is a problem but its text still reaches the card. Placeholders are checked over every version that exists. */
 export function templateTexts(t: Tpl | null, f: Fields): TplTexts {
-  if (!t) return { messenger: null, email: null, card: '', problem: NOT_FOUND, stage: null, title: null, hasSecret: false };
+  if (!t) return { messenger: null, email: null, card: '', problem: NOT_FOUND, stage: null, title: null, hasSecret: false, showOnly: false };
   const air = t.body_airbnb && t.body_airbnb.trim() ? t.body_airbnb : null;
   const mBody = t.body_messenger === null || t.body_messenger === undefined ? air : t.body_messenger.trim() ? t.body_messenger : null;
   const a = air === null ? null : fillPlaceholders(air, f), m = mBody === null ? null : mBody === air ? a : fillPlaceholders(mBody, f);
@@ -122,7 +125,8 @@ export function templateTexts(t: Tpl | null, f: Fields): TplTexts {
     : !a && !m ? 'the template has no text'
     : unfilled.length ? `{${unfilled[0]}} cannot be filled for this booking`
     : null;
-  return { messenger: m?.text ?? null, email: a?.text ?? null, card: a?.text ?? m?.text ?? '', problem, stage: t.stage ?? null, title: tt ? tt.text : t.title, hasSecret: secret.length > 0 };
+  return { messenger: m?.text ?? null, email: a?.text ?? null, card: a?.text ?? m?.text ?? '', problem, stage: t.stage ?? null, title: tt ? tt.text : t.title, hasSecret: secret.length > 0,
+    showOnly: secret.length > 0 || [t.title, air, mBody].some((x) => !!x && WIFI_PW.test(x)) };
 }
 
 /** Which channel a template message may use once the guest-side rule (channelFor) has said where it would go. Never widens: card only

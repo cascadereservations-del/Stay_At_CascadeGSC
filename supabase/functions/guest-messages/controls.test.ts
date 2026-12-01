@@ -122,6 +122,15 @@ Deno.test('{wifi_password} fills from House details; with none it is a card with
   assertEquals(channelForTemplate({ channel: 'messenger', humanAgent: false }, none, true).channel, 'card_only');
 });
 
+Deno.test('F2 a text holding {wifi_password} or {door_pin} is show-only for the Ops card; a plain text is not', () => {
+  const h = { ...f, wifi_name: 'FakeNet', wifi_password: 'fake-pass-1' };
+  assertEquals(templateTexts(tpl({ body_airbnb: 'Wi-Fi {wifi_password}' }), h).showOnly, true);
+  assertEquals(templateTexts(tpl({ body_airbnb: 'Hi', body_messenger: 'Pass {{WIFI_PASSWORD}}' }), h).showOnly, true);
+  assertEquals(templateTexts(tpl({ body_airbnb: 'PIN {door_pin}' }), h).showOnly, true);
+  assertEquals(templateTexts(tpl({ body_airbnb: 'Wi-Fi {wifi_name}' }), h).showOnly, false);
+  assertEquals(templateTexts(null, h).showOnly, false);
+});
+
 Deno.test('an archived template is not sendable but its text still reaches the card; a missing one says so', () => {
   const a = templateTexts(tpl({ archived_at: '2026-11-30T00:00:00Z' }), f);
   assertEquals(a.problem, 'the template is archived');

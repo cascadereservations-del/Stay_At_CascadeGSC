@@ -184,8 +184,8 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
           : status === 'skipped' ? '✋ not sent: no open chat and no e-mail, please send it' : `✋ not sent (${err}), please send it`;
         const cards = messageCards({ key, ref, name: b.guest_name, checkin: b.checkin_date, checkout: b.checkout_date, outcome, status, hold,
           phone: b.guest_phone, email: b.guest_email, psid: t?.psid, text, hostHolds, label });
-        // A text that holds {door_pin} / {wifi_password} gets Show as text only, like the door-code card: no model reshapes it.
-        await tgSend(cards.ops, OPS_CHAT, tx?.hasSecret ? SHOW_ONLY : autoKeyboard(cards.ops));
+        // A text that holds {door_pin} / {wifi_password} gets Show as text only (no Revise), like the door-code card: no model rewrites the filled password.
+        await tgSend(cards.ops, OPS_CHAT, tx?.showOnly ? SHOW_ONLY : autoKeyboard(cards.ops));
         if (cards.finance) await tgSend(cards.finance, FINANCE_CHAT); // amounts and the GCash number live here only (Lloyd 2026-10-02)
         results.push({ ref, key, channel, status, mode: d.mode });
       } catch (e) {
