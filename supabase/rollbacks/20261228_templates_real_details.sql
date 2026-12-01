@@ -37,10 +37,10 @@ $rb$;
 -- the old texts are back exactly where the migration had written new ones
 do $chk$
 begin
-  if exists (select 1 from public.reply_templates t where t.id = 'a4629737-4381-4bf8-bf35-25ba36f51ad6' and md5(t.body_airbnb) = '2df3590974bb251287a2bacbd454915a') then
+  if exists (select 1 from public.reply_templates t where t.id = 'a4629737-4381-4bf8-bf35-25ba36f51ad6' and md5(t.body_airbnb) = '2df3590974bb251287a2bacbd454915a' and md5(t.body_messenger) = '7acb02f76ad586205504d4c3a10a526d') then
     raise exception 'rollback: 3.1 was not reverted';
   end if;
-  if exists (select 1 from public.reply_templates t where t.id = 'af62ca62-f3a9-49e5-9de1-00aa74cde7cf' and md5(t.body_airbnb) = '62bbd76225934ac446610885cd3de84e') then
+  if exists (select 1 from public.reply_templates t where t.id = 'af62ca62-f3a9-49e5-9de1-00aa74cde7cf' and md5(t.body_airbnb) = '62bbd76225934ac446610885cd3de84e' and md5(t.body_messenger) = 'ffe6f5688b8bbcad6bd9a49a19a96bac') then
     raise exception 'rollback: 3.2 was not reverted';
   end if;
   if exists (select 1 from public.reply_templates t where t.id = '3c9f9eb6-652c-4104-9aad-709b73ab234f' and md5(t.body_airbnb) = '13936129bb9d9e3cad0e5d940891abd3') then
