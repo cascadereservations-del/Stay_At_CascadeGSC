@@ -94,11 +94,13 @@ begin
   if v_def is not null and (length(v_def) - length(replace(v_def, v_to, ''))) / length(v_to) = 1 then
     execute replace(v_def, v_to, v_old);
   else
-    raise notice 'booking_folio rollback: the kpi_recompute_v1 direct-leg expression was not found exactly once; kpi_recompute_v1 left as it is';
+    -- an exception, not a notice: kpi_recompute_v1 is SQL-language (no dependency tracking), so dropping booking_adjustments below would break it at runtime
+    raise exception 'booking_folio rollback: the kpi_recompute_v1 direct-leg expression was not found exactly once; restore kpi_recompute_v1 by hand before the rollback';
   end if;
 end $rb$;
 
 -- 3. Functions (the nine RPCs, the helpers, the trigger functions).
+drop function if exists public.booking_change_v1(uuid,date,date,boolean,integer,numeric,numeric,text[],text,text);
 drop function if exists public.booking_change_v1(uuid,date,date,boolean,integer,numeric,numeric,text[],text,text,uuid);
 drop function if exists public.booking_cancel_v1(uuid,text,boolean,integer,numeric,numeric,text,text);
 drop function if exists public.booking_reopen_v1(uuid,integer,text,text);

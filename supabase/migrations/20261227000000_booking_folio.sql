@@ -986,6 +986,8 @@ grant execute on function public.booking_policy_set_v1(text, jsonb, text) to aut
 --               | needs_reason(why) | stale(folio_version) | calendar_rows_duplicate
 --     p_reverts_change_id (A1 item 3): the one-tap undo of the latest change inside reopen_window_hours; the dates must be the change's own "before" dates.
 --     A reused idempotency key must carry the same request (booking, dates, price, reason, overrides, undo target) or the answer is invalid_input(idempotency_key).
+-- A rehearsal database that applied the first draft (c25eeae) holds the 10-argument overload: drop it so a 10-argument call cannot become ambiguous.
+drop function if exists public.booking_change_v1(uuid, date, date, boolean, integer, numeric, numeric, text[], text, text);
 create or replace function public.booking_change_v1(
   p_booking_id uuid, p_checkin date, p_checkout date, p_commit boolean, p_expected_version integer, p_quoted_delta numeric,
   p_price_override numeric, p_override_uids text[], p_reason text, p_idempotency_key text, p_reverts_change_id uuid default null
@@ -1173,6 +1175,7 @@ begin
     when 'extend' then case when p_price_override is not null then 'price_override' else 'rate_card' end
     else case when p_price_override is not null then 'price_override' else 'unused_night_release' end end;
   if p_reverts_change_id is not null then
+    v_state := 'not_counted';
     v_clause := case when v_tgt.policy_clause = 'free_change' then 'free_change_undo' else 'change_reverted' end;
   end if;
 
@@ -1302,7 +1305,7 @@ declare
   v_n integer;
   v_role text;
   v_params text;
-  v_extras_due numeric;
+  v_extras_due numeric; v_damage numeric;
 begin
   select * into b from public.booking_inquiries where id = p_booking_id and source = 'direct';
   v_role := case when b.id is not null and auth.uid() is not null then public._folio_role_v1(b.property_id, 'manage_booking') end;
@@ -1381,8 +1384,10 @@ begin
     v_rule := 'override'; v_clause := 'override';
     v_kept := public._folio_floor_v1(least(p_override_kept, v_stay, case when v_role = 'owner' then v_stay else greatest(v_received, 0) end));
   end if;
-  -- a host or calamity cancel holds no extras: what the guest was charged on top is waived with the stay
-  v_extras_due := case when p_reason_code in ('host', 'calamity') then 0 else v_extras end;
+  -- a host or calamity cancel waives the fee extras with the stay
+  -- damage is guest-caused money, not a stay fee: a cancel never waives it (it stays due and is not refunded)
+  select coalesce(sum(x.amount_delta), 0) into v_damage from public.booking_adjustments x where x.booking_id = b.id and x.is_extra and x.kind = 'damage_charge';
+  v_extras_due := case when p_reason_code in ('host', 'calamity') then v_damage else v_extras end;
   v_refund := greatest(v_received - v_kept - v_extras_due, 0);
 
   select coalesce(jsonb_agg(g.n order by g.n), '[]'::jsonb) into v_nights
@@ -1435,8 +1440,8 @@ begin
                                    coalesce(v_note, 'Kept (' || v_rule || ')'), null, v_event, p_idempotency_key || ':fee',
                                    case when v_rule = 'override' then auth.uid() end);
     end if;
-    if v_extras > 0 and p_reason_code in ('host', 'calamity') then
-      perform public._folio_adj_v1(b.id, v_change, 'discount', -v_extras, 0, null, null, null, null, jsonb_build_object('waived_extras', v_extras), 'fee_waiver',
+    if v_extras - v_damage > 0 and p_reason_code in ('host', 'calamity') then
+      perform public._folio_adj_v1(b.id, v_change, 'discount', -(v_extras - v_damage), 0, null, null, null, null, jsonb_build_object('waived_extras', v_extras - v_damage, 'damage_kept', v_damage), 'fee_waiver',
                                    'Extras waived (' || v_rule || ' cancel)', null, v_event, p_idempotency_key || ':xw', null);
     end if;
     perform public._folio_sync_v1(b.id, coalesce(v_note, 'Cancelled in Edit booking (' || v_rule || ')'));

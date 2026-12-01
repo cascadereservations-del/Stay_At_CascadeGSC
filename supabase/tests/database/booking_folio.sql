@@ -5,7 +5,7 @@
 --   bookings  recorded through record_offline_booking_v1 (the real confirm path, so every trigger fires), 2 nights, 4000 each
 -- NOT RUN by the lane that wrote it (no database on that machine): the orchestrator runs it in the rehearsal and fixes any fixture drift.
 begin;
-select plan(154);
+select plan(167);
 
 create temp table bp_env(stubbed boolean not null);
 do $stub$
@@ -279,6 +279,10 @@ insert into fr values ('mv', pg_temp.chg(1, pg_temp.bid('bf-key-booking-B001'), 
 select is((select v ->> 'outcome' from fr where k = 'mv'), 'changed', 'a move commits');
 select is((select policy_clause from public.booking_adjustments where booking_id = pg_temp.bid('bf-key-booking-B001') and kind = 'date_change'), 'free_change', 'the first move uses the free change');
 select is((select checkin_date from public.booking_inquiries where id = pg_temp.bid('bf-key-booking-B001')), pg_temp.today() + 750, 'the booking moved');
+-- the undo of a date move reports not_counted too (plan section 14 item 3), not the computed free/used/late label
+select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-B001'), (select a.checkin_before from public.booking_adjustments a where a.booking_id = pg_temp.bid('bf-key-booking-B001') and a.kind = 'date_change'),
+                       (select a.checkout_before from public.booking_adjustments a where a.booking_id = pg_temp.bid('bf-key-booking-B001') and a.kind = 'date_change'), false, null, null, null, null, null, null,
+                       (select (v ->> 'change_id')::uuid from fr where k = 'mv')) -> 'change' -> 'free_change' ->> 'state'), 'not_counted', 'the undo of a date move is not_counted, not free');
 -- own Airbnb block is ignored (the block carries the booking reference and reason direct)
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, block_reason, block_note, guest_name)
 values ('ab2f0000-0000-4000-8000-0000000000a1', 'bf-own-block@airbnb.com', 'airbnb', 'blocked', pg_temp.today() + 760, pg_temp.today() + 762, 'direct',
@@ -398,6 +402,28 @@ select is((select gross_amount from public.transactions where external_ref = pg_
 select is((pg_temp.reo(1, pg_temp.bid('bf-key-booking-X001'), pg_temp.ver(pg_temp.bid('bf-key-booking-X001')), 'host changed their mind', 'bf-reopen-key-X00001') ->> 'outcome'), 'reopened', 'the host cancel is reopened');
 select is(pg_temp.mny(pg_temp.bid('bf-key-booking-X001'), 'extras_total'), 100.00::numeric, 'reopening brings the extras back');
 select is((select gross_amount from public.transactions where external_ref = pg_temp.bid('bf-key-booking-X001')::text || ':fee'), 100.00::numeric, 'I2: the :fee income row is back at 100');
+
+-- a host cancel never waives damage: the fee line is waived, the damage line stays due and is not refunded
+insert into fr values ('recY', pg_temp.rec('bf-key-booking-Y001', 25, '09990000214', 2000));
+insert into public.inventory_damage_reports(id, property_id, rows, reason, photo_path, booking_id, source)
+values ('ab2f0000-0000-4000-8000-0000000000d1', 'ab2f0000-0000-4000-8000-0000000000a1', '[]'::jsonb, 'broken', 'synthetic/damage-y001.jpg', pg_temp.bid('bf-key-booking-Y001'), 'turnover');
+select is((pg_temp.cha(1, pg_temp.bid('bf-key-booking-Y001'), 'fee_other', 100, null, null, 'extra towels', 'guest', null, pg_temp.ver(pg_temp.bid('bf-key-booking-Y001')), 'bf-charge-key-Y00001') ->> 'outcome'), 'added',
+  'a fee is added to the booking that gets a damage line and a host cancel');
+select is((pg_temp.cha(1, pg_temp.bid('bf-key-booking-Y001'), 'damage_charge', 300, null, null, 'broken lamp', 'guest', 'ab2f0000-0000-4000-8000-0000000000d1', pg_temp.ver(pg_temp.bid('bf-key-booking-Y001')), 'bf-charge-key-Y00002') ->> 'outcome'), 'added',
+  'a damage charge with a photo report is added');
+insert into fr values ('yhq', pg_temp.can(1, pg_temp.bid('bf-key-booking-Y001'), 'host', false, null, null, null, null, null));
+select is((select (v -> 'cancel' ->> 'extras_due')::numeric from fr where k = 'yhq'), 300.00::numeric, 'a host cancel holds the damage as due (the fee is waived)');
+select is((select (v -> 'cancel' ->> 'refund_due')::numeric from fr where k = 'yhq'), 1700.00::numeric, 'a host cancel refunds received minus the damage');
+insert into fr values ('yhc', pg_temp.can(1, pg_temp.bid('bf-key-booking-Y001'), 'host', true, pg_temp.ver(pg_temp.bid('bf-key-booking-Y001')), 0, null, null, 'bf-cancel-key-Y000001'));
+select is((select v ->> 'outcome' from fr where k = 'yhc'), 'cancelled', 'the host cancel with a damage line commits');
+select is((select gross_amount from public.transactions where external_ref = pg_temp.bid('bf-key-booking-Y001')::text || ':fee'), 0::numeric, 'the :fee income row is waived to 0');
+select is((select gross_amount from public.transactions where external_ref = pg_temp.bid('bf-key-booking-Y001')::text || ':damage'), 300.00::numeric, 'the :damage income row is unchanged');
+select is((select a.amount_delta from public.booking_adjustments a where a.booking_id = pg_temp.bid('bf-key-booking-Y001') and a.kind = 'discount' and a.policy_clause = 'fee_waiver'), -100.00::numeric,
+  'the waiver line is the fee only, not the damage');
+select is(pg_temp.mny(pg_temp.bid('bf-key-booking-Y001'), 'extras_total'), 300.00::numeric, 'the extras left after the cancel are the damage');
+select is((pg_temp.reo(1, pg_temp.bid('bf-key-booking-Y001'), pg_temp.ver(pg_temp.bid('bf-key-booking-Y001')), 'host changed their mind', 'bf-reopen-key-Y00001') ->> 'outcome'), 'reopened', 'the host cancel with damage is reopened');
+select is(pg_temp.mny(pg_temp.bid('bf-key-booking-Y001'), 'extras_total'), 400.00::numeric, 'reopening restores exactly what was waived (fee 100 plus damage 300)');
+select is((select gross_amount from public.transactions where external_ref = pg_temp.bid('bf-key-booking-Y001')::text || ':fee'), 100.00::numeric, 'the :fee income row is back at 100 and the :damage row stays 300');
 
 -- 8. charges (14) ------------------------------------------------------------------------------------------------------------------------------------
 insert into fr values ('fee', pg_temp.cha(1, pg_temp.bid('bf-key-booking-A001'), 'fee_other', 200, null, null, 'extra towels', 'guest', null, pg_temp.ver(pg_temp.bid('bf-key-booking-A001')), 'bf-charge-key-A00001'));
