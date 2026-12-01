@@ -23,7 +23,7 @@
   "forward_verification": [
     {
       "name": "function_exists_once_and_is_stable_definer",
-      "query": "select count(*) = 1 and bool_and(p.prosecdef) and bool_and(p.provolatile = 's') and bool_and(p.proconfig::text like '%search_path=\"\"%') from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'system_status_v1'",
+      "query": "select count(*) = 1 and bool_and(p.prosecdef) and bool_and(p.provolatile = 's') and bool_and(p.proconfig = array['search_path=\"\"']) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'system_status_v1'",
       "expect": true
     },
     {

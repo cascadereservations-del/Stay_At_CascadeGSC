@@ -121,7 +121,7 @@ select ok(has_function_privilege('authenticated', 'public.system_status_v1()', '
 select ok(not exists (select 1 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                        where p.oid = 'public.system_status_v1()'::regprocedure and a.grantee = 0),
   'A10 execute: nothing granted to public');
-select ok((select p.prosecdef and p.provolatile = 's' and p.proconfig::text like '%search_path=""%' from pg_proc p where p.oid = 'public.system_status_v1()'::regprocedure),
+select ok((select p.prosecdef and p.provolatile = 's' and p.proconfig = array['search_path=""'] from pg_proc p where p.oid = 'public.system_status_v1()'::regprocedure),
   'A11 security definer, stable (cannot write), search_path empty');
 
 -- =============================================================================================================================================
