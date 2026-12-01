@@ -17,8 +17,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "NOT TAKEN: restamp with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs)",
-    "verified_at": "2026-12-01T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261201T144523Z",
+    "verified_at": "2026-12-01T14:50:00.249Z",
     "production_rule": "Adds public.booking_adjustments and public.guest_prefill_log (RLS, no client writes), three columns on booking_payments (direction, refund_of_payment_id, change_id), two on booking_inquiries (folio_version, security_deposit_required), the booking_policy app_settings row with five restrictive policies, source booking_adjustment on transactions_source_check, twenty-odd new functions and six triggers. Replaces four live bodies (_booking_payment_totals_v1, guard_direct_booking_lifecycle_transition, two anchored replaces inside staff_guest_ledger_v1, and one inside kpi_recompute_v1), each guarded by md5 in the migration. Backfills one base_quote per direct booking with a total, plus a net-zero release for closed bookings holding no live payment.",
     "notes": "This lane had no database: restore_point and verified_at are placeholders and must be restamped. Apply order: migration 1, then migration 2 (it calls _folio_role_v1). Run the four existing suites (booking_payments 95, staff_guest_ledger 38, booking_lifecycle 43, record_offline_booking 61) after the apply."
   },
