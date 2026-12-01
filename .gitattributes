@@ -28,3 +28,7 @@ supabase/rollbacks/20261222_*.sql text eol=lf
 supabase/migrations/20261224*.sql text eol=lf
 supabase/rollbacks/20261224_*.sql text eol=lf
 supabase/tests/database/reply_templates_airbnb_sync.sql text eol=lf
+# guest-message controls: function bodies are hashed; keep LF on every checkout.
+supabase/migrations/20261225*.sql text eol=lf
+supabase/rollbacks/20261225_*.sql text eol=lf
+supabase/tests/database/message_controls.sql text eol=lf
