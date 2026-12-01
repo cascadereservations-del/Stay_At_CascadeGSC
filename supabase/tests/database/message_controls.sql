@@ -147,7 +147,6 @@ insert into public.guests(id, property_id, name) values
 insert into public.guest_profile_details(guest_id, property_id, id_on_file) values
   (pg_temp.id('c1'), pg_temp.id('f1'), true), (pg_temp.id('c2'), pg_temp.id('f1'), false),
   (pg_temp.id('c3'), pg_temp.id('f1'), false), (pg_temp.id('c4'), pg_temp.id('f1'), true);
-alter table public.booking_inquiries alter column submitted_at drop not null;  -- inside the test transaction: a chain with no submitted_at must be insertable
 insert into public.booking_inquiries(id, property_id, guest_id, guest_name, guest_email, checkin_date, checkout_date, status, source, submitted_at, updated_at) values
   (pg_temp.id('b1'), pg_temp.id('f1'), pg_temp.id('c1'), 'Zz Booking One',   'b1@example.com', pg_temp.today() + 4,  pg_temp.today() + 6,  'confirmed', 'direct', now() - interval '10 days', now() - interval '10 days'),
   (pg_temp.id('b2'), pg_temp.id('f1'), null,             'Zz Booking Two',   null,             pg_temp.today() + 3,  pg_temp.today() + 4,  'confirmed', 'direct', pg_temp.at(3, '14:00') - interval '30 hours', pg_temp.at(3, '14:00') - interval '30 hours'),
@@ -228,7 +227,7 @@ select ok((select count(*) from pg_temp.sweep_ref() where booking_id = pg_temp.i
   'the parity sweep is not empty for the id-on-file booking');
 -- hand-computed, on the new v1
 select ok(not exists (select 1 from pg_temp.sweep_new() where booking_id = pg_temp.id('b4') and message_key in ('confirmation', 'pre_arrival'))
-      and exists (select 1 from pg_temp.sweep_new() where booking_id = pg_temp.id('b3') and message_key = 'pre_arrival'),
+      and pg_temp.v1(pg_temp.id('b3'), 'pre_arrival', pg_temp.at(-1, '15:00')),
   'chain: the second booking (has_prev) gets no confirmation and no pre_arrival, the first does');
 select ok(not exists (select 1 from pg_temp.sweep_new() where booking_id = pg_temp.id('b3') and message_key in ('checkout_reminder', 'after_departure'))
       and pg_temp.v1(pg_temp.id('b4'), 'checkout_reminder', pg_temp.at(5, '09:00')) and pg_temp.v1(pg_temp.id('b4'), 'after_departure', pg_temp.at(5, '16:00')),
