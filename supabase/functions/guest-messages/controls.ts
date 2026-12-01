@@ -64,7 +64,8 @@ export function placeholderValues(f: Fields): Record<string, string | null> {
     guests: f.pax === null || f.pax === undefined ? null : String(f.pax),
     checkin_time: '2:00 PM', checkout_time: '12:00 noon',
     total, paid,
-    balance: bal !== null ? peso(bal) : total && paid ? peso(0) : null,
+    // ₱0 only when the stay is proven paid in full (audit S-R1-1): a zero deposit or a new long stay is not a zero balance, so it stays unfilled.
+    balance: bal !== null ? peso(bal) : Number(f.total_amount) > 0 && Number(f.deposit_amount) >= Number(f.total_amount) ? peso(0) : null,
     balance_line: atCheckinLine(f),
     deposit: DEP,
     booking_link: SITE_URL, guide_link: GUIDE, address: ADDRESS, maps_link: MAPS,
@@ -74,8 +75,7 @@ export function placeholderValues(f: Fields): Record<string, string | null> {
   };
 }
 
-/** Never in a guest send, even if a value were known: the host types them by hand (door_code rule, D-174). */
-const SECRET = /\{\{?\s*(door_pin|wifi_password)\s*\}\}?/gi;
+/** door_pin and wifi_password are never in a guest send, even if a value were known: the host types them by hand (door_code rule, D-174). */
 const SLOT = /\{\{?\s*([A-Za-z0-9_]+)\s*\}\}?/g;
 
 /** Fill {name} (single or double braces, any case). Unfilled and secret slots stay literal in `text`; they are listed so the caller refuses. */
@@ -107,14 +107,15 @@ export function templateTexts(t: Tpl | null, f: Fields): TplTexts {
   const air = t.body_airbnb && t.body_airbnb.trim() ? t.body_airbnb : null;
   const mBody = t.body_messenger === null || t.body_messenger === undefined ? air : t.body_messenger.trim() ? t.body_messenger : null;
   const a = air === null ? null : fillPlaceholders(air, f), m = mBody === null ? null : mBody === air ? a : fillPlaceholders(mBody, f);
-  const unfilled = [...new Set([...(a?.unfilled ?? []), ...(m?.unfilled ?? [])])];
-  const secret = [...new Set([...(a?.secret ?? []), ...(m?.secret ?? [])])];
+  const tt = t.title ? fillPlaceholders(t.title, f) : null; // the title is the e-mail subject: filled and checked like the bodies (audit S-R1-2)
+  const unfilled = [...new Set([...(tt?.unfilled ?? []), ...(a?.unfilled ?? []), ...(m?.unfilled ?? [])])];
+  const secret = [...new Set([...(tt?.secret ?? []), ...(a?.secret ?? []), ...(m?.secret ?? [])])];
   const problem = secret.length ? `the text holds {${secret[0]}}, which is never sent automatically`
     : t.archived_at ? 'the template is archived'
     : !a && !m ? 'the template has no text'
     : unfilled.length ? `{${unfilled[0]}} cannot be filled for this booking`
     : null;
-  return { messenger: m?.text ?? null, email: a?.text ?? null, card: a?.text ?? m?.text ?? '', problem, stage: t.stage ?? null, title: t.title, hasSecret: secret.length > 0 };
+  return { messenger: m?.text ?? null, email: a?.text ?? null, card: a?.text ?? m?.text ?? '', problem, stage: t.stage ?? null, title: tt ? tt.text : t.title, hasSecret: secret.length > 0 };
 }
 
 /** Which channel a template message may use once the guest-side rule (channelFor) has said where it would go. Never widens: card only
@@ -139,4 +140,4 @@ export const needsComplaintCheck = (key: string, tx: TplTexts | null): boolean =
 export const templateSubject = (key: string, tx: TplTexts | null, builtin: string): string => key.startsWith('tpl:') ? (tx?.title || 'A message from Cascade Hideaway') : builtin;
 
 /** The OPS card's outcome line for a reminder (mode remind): the host sends it, the sender never does. */
-export const remindOutcome = (tx: TplTexts | null): string => `🔔 Reminder: please send this to the guest${tx?.problem ? ` (${tx.problem})` : ''}`;
+export const remindOutcome = (tx: TplTexts | null, complaint = false): string => `🔔 Reminder: please send this to the guest${tx?.problem ? ` (${tx.problem})` : ''}${complaint ? ' (open complaint: write personally instead)' : ''}`;

@@ -3,6 +3,7 @@
 import { assert, assertEquals, assertRejects, assertStringIncludes } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { channelForTemplate, fetchDue, fillPlaceholders, isMissingRpc, needsComplaintCheck, normalizeDue, remindOutcome, templateIdOf, templateSubject, templateText, templateTexts, type Tpl } from './controls.ts';
 import { messageCards, type Fields } from './templates.ts';
+import { firstMonthDue } from '../_shared/cascade-core/pricing.ts';
 
 const ID = '3f2b8c1e-5a4d-4e6f-9a1b-0c2d3e4f5a6b';
 const f: Fields = { guest_name: 'Ben Cruz', checkin_date: '2026-10-20', checkout_date: '2026-10-22', pax: 2, total_amount: 3560, deposit_amount: 3560 };
@@ -166,4 +167,28 @@ Deno.test('index.ts: a reminder is a card_only skipped row with detail reminder 
   assertStringIncludes(src, "plan = remind || hold ? { channel: 'card_only'");
   assertStringIncludes(src, "detail: remind ? 'reminder'");
   assertStringIncludes(src, 'const hostHolds = !remind &&');
+});
+
+// Audit sender-r1 fixes (orchestrator, 2026-12-01). Hand-computed values.
+Deno.test('S-R1-1 {balance}: ₱0 only when paid in full; zero deposit, new long stay or unknown total stay unfilled', () => {
+  const bal = (o: Partial<Fields>) => fillPlaceholders('{balance}', { ...f, ...o });
+  assertEquals(bal({}).text, '₱0'); // total 3560, deposit 3560: proven paid
+  assertEquals(bal({ deposit_amount: 0 }).unfilled, ['balance']); // nothing paid: the whole stay is owed, never ₱0
+  assertEquals(bal({ checkout_date: '2026-11-18', total_amount: 40000, deposit_amount: firstMonthDue(40000, 29) }).unfilled, ['balance']); // 29-night new long stay: first 28 nights paid (input from the pricing rule)
+  assertEquals(bal({ total_amount: 40000, deposit_amount: 30000 }).text, '₱10,000'); // part payment under the old rule: total minus paid
+  assertEquals(bal({ total_amount: null as unknown as number }).unfilled, ['balance']);
+});
+Deno.test('S-R1-2 the template title is the subject: filled, and an unfilled or secret slot there blocks the guest send', () => {
+  const ok = templateTexts(tpl({ title: 'Welcome {first_name}' }), f);
+  assertEquals(ok.title, 'Welcome Ben'); assertEquals(ok.problem, null);
+  assertEquals(templateSubject(`tpl:${ID}`, ok, ''), 'Welcome Ben');
+  const bad = templateTexts(tpl({ title: 'Wi-Fi {wifi_name}' }), f);
+  assertEquals(bad.problem, '{wifi_name} cannot be filled for this booking');
+  assertEquals(channelForTemplate({ channel: 'email', humanAgent: false }, bad, true).channel, 'card_only');
+  assert(templateTexts(tpl({ title: 'PIN {door_pin}' }), f).hasSecret);
+});
+Deno.test('S-R1-3 a reminder card warns about an open complaint', () => {
+  assertEquals(remindOutcome(null, true), '🔔 Reminder: please send this to the guest (open complaint: write personally instead)');
+  assertEquals(remindOutcome(null), '🔔 Reminder: please send this to the guest');
+  assertStringIncludes(Deno.readTextFileSync(new URL('./index.ts', import.meta.url)), 'remindOutcome(tx, remindComplaint)');
 });

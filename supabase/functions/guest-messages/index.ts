@@ -146,6 +146,8 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
         // A reminder never messages the guest, so no hold applies to it (remind cards go while paused and while the host is handling).
         const hostHolds = !remind && !body.tapped && !!t?.human_until && Date.parse(String(t.human_until)) > now;
         const hold = !remind && (hostHolds || (needsComplaintCheck(key, tx) && await complaintOpen(db, d.booking_id)));
+        // A reminder still warns about an open complaint on the card (audit S-R1-3); its detail stays 'reminder' so the SQL state stays remind.
+        const remindComplaint = remind && needsComplaintCheck(key, tx) && await complaintOpen(db, d.booking_id);
         let plan = remind || hold ? { channel: 'card_only' as Channel, humanAgent: false } : channelFor(key as BuiltinKey, lastGuestAt, !!t, !!b.guest_email, body.tapped === true, now);
         if (tx && !remind && !hold) plan = channelForTemplate(plan, tx, !!b.guest_email);
         const problem = tx && !remind && !hold ? tx.problem : null;
@@ -172,7 +174,7 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
         // 'cancelled' is the terminal step the Telegram decline already writes (inquiry-send patchFlow) and booking.ts treats as closed.
         if (key === 'declined' && t) await setFlowStep(db, t, d.booking_id, 'cancelled');
 
-        const outcome = remind ? remindOutcome(tx)
+        const outcome = remind ? remindOutcome(tx, remindComplaint)
           : status === 'sent' ? (channel === 'messenger' ? '✅ sent on Messenger' : `✅ e-mailed to ${b.guest_email}`)
           : hostHolds ? '✋ not sent: you are handling this chat. Send it yourself if it still helps'
           : hold ? '✋ not sent: an open complaint, please write personally'
