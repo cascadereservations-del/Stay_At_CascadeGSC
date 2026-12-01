@@ -105,7 +105,7 @@ drop function public.message_sent_by_hand_v1(uuid, text, text);
 drop function public.message_states_v1(timestamptz, timestamptz, timestamptz, uuid, uuid);
 drop function public.due_guest_messages_v2(timestamptz);
 drop function public.guest_message_schedule_v1(timestamptz, timestamptz, timestamptz);
-drop function public.message_auto_refusal_v1(uuid, text, uuid);
+drop function public.message_auto_refusal_v1(uuid, text, uuid, text);
 drop function public.message_pause_blocks_v1(uuid, timestamptz, text);
 drop function public.message_caller_property_v1();
 drop function public.message_setting_defaults_v1();

@@ -4,18 +4,28 @@
 --      message_skips, message_hand_sends, message_pause. App access only through the RPCs below. message_settings is seeded with today's rules, so the schedule reproduces
 --      20261222000000 exactly; a property without rows falls back to the same defaults (message_setting_defaults_v1), so a new property behaves the same.
 --  (3) ONE schedule: guest_message_schedule_v1(p_now, p_from, p_to) is the only place a due time is computed. due_guest_messages_v2(p_now) returns what the sender may act on now
---      (mode auto or remind). due_guest_messages_v1(p_now) keeps its signature, grants and result set: select from v2 where mode = 'auto' (the old sender keeps working).
+--      (mode auto or remind). due_guest_messages_v1(p_now) keeps its signature, grants and result set: select from v2 where mode = 'auto' and text_source = 'builtin' and the key is not a
+--      'tpl:' key (ruling 7: the old sender, live until the new one deploys and again after a sender-only rollback, never sees a template row).
 --  (4) eight app RPCs (authenticated, gate current_staff_authorized('manage_operations') inside, 42501 otherwise): guest_timeline_v1, messages_upcoming_v1, message_settings_list_v1,
 --      message_setting_save_v1, message_skip_v1, message_unskip_v1, messages_pause_v1, message_sent_by_hand_v1. None of them sends anything.
 --  (5) internal helpers, no grants (the definer functions call them as owner): message_setting_defaults_v1, message_auto_refusal_v1, message_pause_blocks_v1,
 --      message_caller_property_v1, message_states_v1.
 -- Never automatic (contract section 3, one helper message_auto_refusal_v1 used by the save RPC, the list and the schedule): door_code_offer, declined, mid_stay, a template whose text holds
--- {door_pin} or {wifi_password}, a template with no Messenger version, the guest review template (reply_templates.airbnb_key 'guest_review'), a missing or archived template.
+-- {door_pin} or {wifi_password}, a template with no Messenger version, the guest review template (reply_templates.airbnb_key 'guest_review'), a missing or archived template, a built-in message
+-- that follows a template whose row is gone (template_id set null by the foreign key: 'template_missing').
 -- The schedule downgrades such a row from auto to remind. door_code_offer stays automatic in the schedule exactly as today (parity with v1: it is a fixed built-in rule, never settable).
+-- Rulings built here (CONTRACT.md, 2026-12-01): 1 and 13 'I sent it' also on not_sent_window_passed and skipped_paused rows (it only records); 2 mid_stay is a by_hand row in message_states_v1 only
+-- (never in the schedule, v2 or v1), markable from check-in day through checkout day (Manila); 7 v1 as above; 8 a door code row logged 'card offered' is state sent, 'Offered to Finance', never markable;
+-- 9 states use v2's never-back-send gate (due_at < settings updated_at = not_sent_window_passed, 'Changed after its time: not sent', markable); 10 anchor 'confirmed' is refused by the save RPC for every key
+-- except confirmation (bookings carry no confirmed_at; updated_at moves on every edit); 11 held rows (host handling, open complaint) stay markable: the host may have sent it themself;
+-- 12 a template with no Messenger version is downgraded to remind for every booking, with or without an e-mail (safer than an e-mail check).
+-- Known differences, accepted: (a) the new confirmation rule is due_at = booking updated_at <= p_now, the 20261222 rule is updated_at > p_now - 48 h; they differ only for a p_now BEFORE a booking's updated_at
+-- (a past hour queried after a booking edit). The live sender (p_now = now()) and a future-hour parity run never see it; the test records it. (b) This migration is one-shot: it is not re-runnable
+-- (create table without if not exists). The guard also accepts this release's own v1 md5 only so a manual replay stops at the first create table (42P07) instead of at the guard.
 -- New body md5s (md5 of replace(prosrc, chr(13), '')):
---   due_guest_messages_v1 8a1a22092b7f875af1da11e257d0eb29 | due_guest_messages_v2 5317a0a8c2c5588d85a2ee1ebada2750 | guest_message_schedule_v1 7e4b3fa354203e4002b79078942fa721 | message_setting_defaults_v1 c08bcdc4a1770525fccc6ec8ae883929 | message_auto_refusal_v1 b9254f8a3ee294cffd69767a8e31520d
---   message_pause_blocks_v1 05875d9d369333e90579580e4b40478c | message_caller_property_v1 132d28adf13182452e0c37a3cce113d5 | message_states_v1 5f6b8d59d2e695d7a9ffd0a73d73550f | guest_timeline_v1 880d003c67c2e59c2630ca81ea6f7a59 | messages_upcoming_v1 fef9ddbc43a25d51038f875adcfee5f3
---   message_settings_list_v1 bfbf5f4d919783a52c3d5ecf64c53f10 | message_setting_save_v1 4104bed2d869fb10cc807cf7463289f1 | message_skip_v1 9a0b449eb830d51370f1913dcd86caeb | message_unskip_v1 1d6324c2d484662b4b98bdfb2ff5eb29 | messages_pause_v1 5afd6f8504f6af6299023db9a28a663c | message_sent_by_hand_v1 6e292f4232f64db1666b50a018d41a3b
+--   due_guest_messages_v1 44845b82d3e6f021c91f330d6f110380 | due_guest_messages_v2 5317a0a8c2c5588d85a2ee1ebada2750 | guest_message_schedule_v1 10b4b67aacf974d3b392093f5b8db1d4 | message_setting_defaults_v1 c08bcdc4a1770525fccc6ec8ae883929 | message_auto_refusal_v1 a97d7600b8eb0d8876612ef23215d202
+--   message_pause_blocks_v1 05875d9d369333e90579580e4b40478c | message_caller_property_v1 132d28adf13182452e0c37a3cce113d5 | message_states_v1 b67e54569017e32e73a4db116332adfb | guest_timeline_v1 880d003c67c2e59c2630ca81ea6f7a59 | messages_upcoming_v1 fef9ddbc43a25d51038f875adcfee5f3
+--   message_settings_list_v1 9707fa96db732d58c8dd5719c6df16a9 | message_setting_save_v1 d4e3296b8df052a91b652dfac2ab5dbf | message_skip_v1 9a0b449eb830d51370f1913dcd86caeb | message_unskip_v1 1d6324c2d484662b4b98bdfb2ff5eb29 | messages_pause_v1 5afd6f8504f6af6299023db9a28a663c | message_sent_by_hand_v1 2431915743487ae9bbf88f622cc4b0d0
 -- Rollback: supabase/rollbacks/20261225_message_controls.sql (restores the 20261222 due_guest_messages_v1 body and the 20261205 key check; drops the new functions and tables).
 -- Apply notes: no pg_net, no cron, no heartbeat change. The old guest-messages function keeps working on v1 until the new one deploys.
 
@@ -25,7 +35,7 @@ do $g$
 declare v_md5 text;
 begin
   select md5(replace(p.prosrc, chr(13), '')) into v_md5 from pg_proc p where p.oid = to_regprocedure('public.due_guest_messages_v1(timestamptz)');
-  if v_md5 is distinct from '50b14b2c37847095fb33678ea1b81268' and v_md5 is distinct from '8a1a22092b7f875af1da11e257d0eb29' then
+  if v_md5 is distinct from '50b14b2c37847095fb33678ea1b81268' and v_md5 is distinct from '44845b82d3e6f021c91f330d6f110380' then
     raise exception 'message_controls: public.due_guest_messages_v1(timestamptz) is not the body this release was cut from (md5 %)', v_md5 using errcode = '55000';
   end if;
   if to_regclass('public.reply_templates') is null or to_regclass('public.properties') is null or to_regclass('public.booking_inquiries') is null then
@@ -129,7 +139,7 @@ on conflict (property_id, message_key) do nothing;
 
 -- 4. helpers --------------------------------------------------------------------------------------------------------------------------------------------------
 -- Why a message may not be automatic, or null. One place: the save RPC, the settings list and the schedule all call it (ML-10).
-create or replace function public.message_auto_refusal_v1(p_property_id uuid, p_key text, p_template_id uuid)
+create or replace function public.message_auto_refusal_v1(p_property_id uuid, p_key text, p_template_id uuid, p_text_source text)
  returns text
  language plpgsql
  stable security definer
@@ -144,16 +154,18 @@ begin
   if p_key = 'mid_stay' then return 'mid_stay'; end if;
   v_tid := coalesce(p_template_id,
                     case when p_key ~ '^tpl:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then substr(p_key, 5)::uuid end);
-  if v_tid is null then return null; end if;
+  -- a built-in message that follows a template whose row is gone (template_id is set null by the foreign key) has no text: never automatic (S12)
+  if v_tid is null then return case when p_text_source = 'template' then 'template_missing' end; end if;
   select r.property_id, r.archived_at, r.body_airbnb, r.body_messenger, r.airbnb_key into v_t from public.reply_templates r where r.id = v_tid;
   if not found or v_t.property_id is distinct from p_property_id or v_t.archived_at is not null then return 'template_missing'; end if;
   if coalesce(v_t.body_airbnb, '') ~* '\{(door_pin|wifi_password)\}' or coalesce(v_t.body_messenger, '') ~* '\{(door_pin|wifi_password)\}' then return 'secret_placeholder'; end if;
   if v_t.airbnb_key = 'guest_review' then return 'guest_review'; end if;
+  -- ruling 12: no Messenger version = remind for EVERY booking, with or without an e-mail (safer than checking the booking's e-mail per row)
   if v_t.body_messenger = '' then return 'no_messenger_version'; end if;
   return null;
 end;
 $function$;
-revoke all on function public.message_auto_refusal_v1(uuid, text, uuid) from public, anon, authenticated, service_role;
+revoke all on function public.message_auto_refusal_v1(uuid, text, uuid, text) from public, anon, authenticated, service_role;
 
 -- Does the property's pause stop this row? Paused now: stops automatic rows (remind cards still go). A finished pause: stops every row whose due time lay inside it (never back-sent).
 create or replace function public.message_pause_blocks_v1(p_property_id uuid, p_due_at timestamptz, p_mode text)
@@ -286,7 +298,7 @@ as $function$
   )
   select s.property_id, s.id, s.message_key, s.due_at, s.window_end,
          case when s.cfg_mode = 'auto' and s.message_key <> 'door_code_offer'
-                   and public.message_auto_refusal_v1(s.property_id, s.message_key, s.cfg_template_id) is not null
+                   and public.message_auto_refusal_v1(s.property_id, s.message_key, s.cfg_template_id, s.cfg_text_source) is not null
               then 'remind' else s.cfg_mode end as mode,
          s.cfg_text_source, s.cfg_template_id,
          l.status, l.channel, l.detail,
@@ -332,21 +344,22 @@ grant execute on function public.due_guest_messages_v2(timestamptz) to service_r
 comment on function public.due_guest_messages_v2(timestamptz) is
   'Staff 3.4.70: what guest-messages may act on at p_now: mode auto or remind, window open, no log row, not skipped, not hand-sent, not paused (remind cards still go while paused), never back-sent. service_role only.';
 
--- 5.2 v1 keeps its signature, grants and result: the automatic rows of v2 ------------------------------------------------------------------------------------
+-- 5.2 v1 keeps its signature, grants and result: the automatic, built-in rows of v2 (never a template row: the old sender cannot render one, ruling 7) ------------------------------------------------------------------------------------
 create or replace function public.due_guest_messages_v1(p_now timestamp with time zone DEFAULT now())
  returns table(booking_id uuid, message_key text)
  language sql
  stable security definer
  set search_path to ''
 as $function$
-  select v.booking_id, v.message_key from public.due_guest_messages_v2(p_now) v where v.mode = 'auto';
+  select v.booking_id, v.message_key from public.due_guest_messages_v2(p_now) v
+   where v.mode = 'auto' and v.text_source = 'builtin' and v.message_key not like 'tpl:%';
 $function$;
 revoke all on function public.due_guest_messages_v1(timestamptz) from public, anon, authenticated;
 grant execute on function public.due_guest_messages_v1(timestamptz) to service_role;
 
 -- 6. the states every screen shows -----------------------------------------------------------------------------------------------------------------------------
 -- One vocabulary: sent, sent_by_hand, needs_you, held, next, remind, skipped, skipped_paused, by_hand, not_sent_window_passed. For one booking the log rows the schedule does not
--- cover (declined, a past stay, an Airbnb booking) are added so the timeline shows what really happened.
+-- cover (declined, a past stay, an Airbnb booking) are added so the timeline shows what really happened. A mid_stay row (by_hand) is added here and nowhere else.
 create or replace function public.message_states_v1(p_now timestamp with time zone, p_from timestamp with time zone, p_to timestamp with time zone, p_property_id uuid, p_booking_id uuid DEFAULT NULL::uuid)
  returns table(property_id uuid, booking_id uuid, guest_name text, checkin_date date, checkout_date date, message_key text, title text, state text, at_ts timestamp with time zone,
                channel text, expected boolean, reason text, can_skip boolean, can_undo boolean, can_mark_sent boolean, mode text, due_at timestamp with time zone,
@@ -356,30 +369,55 @@ create or replace function public.message_states_v1(p_now timestamp with time zo
  set search_path to ''
 as $function$
   with s as (
+    -- cfg_at = the settings row's updated_at, the same never-back-send gate due_guest_messages_v2 applies (ruling 9); no saved row = epoch = never gated
     select x.property_id, x.booking_id, x.message_key, x.due_at, x.window_end, x.mode, x.text_source, x.template_id,
            x.logged_status, x.logged_channel, x.logged_detail, x.skipped, x.paused, x.hand_sent_at,
+           coalesce(ms.updated_at, 'epoch'::timestamptz) as cfg_at,
            public.message_pause_blocks_v1(x.property_id, x.due_at, x.mode) as blocks
       from public.guest_message_schedule_v1(p_now, p_from, p_to) x
+      left join public.message_settings ms on ms.property_id = x.property_id and ms.message_key = x.message_key
      where x.property_id = p_property_id and (p_booking_id is null or x.booking_id = p_booking_id)
+  ), mid as (
+    -- mid_stay (ruling 2): a by_hand row that only this function knows (never in the schedule, v2 or v1, so v1 stays free of it): from the start of check-in day to the end of
+    -- checkout day, Manila. Nothing sends it; staff may mark it sent inside that window.
+    select bi.property_id, bi.id as booking_id, 'mid_stay'::text as message_key,
+           ((bi.checkin_date + time '00:00') at time zone 'Asia/Manila') as due_at,
+           (((bi.checkout_date + 1) + time '00:00') at time zone 'Asia/Manila') as window_end,
+           'by_hand'::text as mode, 'builtin'::text as text_source, null::uuid as template_id,
+           l.status as logged_status, l.channel as logged_channel, l.detail as logged_detail, false as skipped,
+           exists (select 1 from public.message_pause z
+                    where z.property_id = bi.property_id and z.paused_at is not null and (z.resumed_at is null or z.resumed_at < z.paused_at)) as paused,
+           h.sent_at as hand_sent_at, 'epoch'::timestamptz as cfg_at, false as blocks
+      from public.booking_inquiries bi
+      left join public.guest_message_log l on l.booking_id = bi.id and l.message_key = 'mid_stay'
+      left join public.message_hand_sends h on h.booking_id = bi.id and h.message_key = 'mid_stay'
+     where bi.property_id = p_property_id and bi.status = 'confirmed' and bi.source = 'direct'
+       and (p_booking_id is null or bi.id = p_booking_id)
+       and ((bi.checkin_date + time '00:00') at time zone 'Asia/Manila') < p_to
+       and (((bi.checkout_date + 1) + time '00:00') at time zone 'Asia/Manila') > p_from
+  ), sm as (
+    select * from s union all select * from mid
   ), o as (
     select bi.property_id, l.booking_id,
            (case l.message_key when 'door_code' then 'door_code_offer' else l.message_key end) as message_key,
            null::timestamptz as due_at, null::timestamptz as window_end, null::text as mode, null::text as text_source, null::uuid as template_id,
            l.status as logged_status, l.channel as logged_channel, l.detail as logged_detail, false as skipped, false as paused,
-           h.sent_at as hand_sent_at, false as blocks
+           h.sent_at as hand_sent_at, 'epoch'::timestamptz as cfg_at, false as blocks
       from public.guest_message_log l
       join public.booking_inquiries bi on bi.id = l.booking_id
       left join public.message_hand_sends h on h.booking_id = l.booking_id and h.message_key = l.message_key
      where p_booking_id is not null and l.booking_id = p_booking_id and bi.property_id = p_property_id
-       and not exists (select 1 from s where s.booking_id = l.booking_id
-                          and s.message_key = (case l.message_key when 'door_code' then 'door_code_offer' else l.message_key end))
+       and not exists (select 1 from sm where sm.booking_id = l.booking_id
+                          and sm.message_key = (case l.message_key when 'door_code' then 'door_code_offer' else l.message_key end))
   ), m as (
-    select * from s union all select * from o
+    select * from sm union all select * from o
   ), st as (
     select m.*, bi.guest_name, bi.checkin_date, bi.checkout_date, bi.guest_email,
            lg.created_at as logged_at,
            case
              when m.logged_status = 'sent' then 'sent'
+             -- ruling 8: the door code offer is a card to Finance, logged skipped / card_only / 'card offered' by the sender: offered, never needs_you, never markable
+             when m.logged_status = 'skipped' and m.logged_detail = 'card offered' then 'sent'
              when m.hand_sent_at is not null then 'sent_by_hand'
              when m.logged_status = 'failed' then 'needs_you'
              when m.logged_status = 'skipped' and m.logged_detail in ('host handling', 'open complaint') then 'held'
@@ -389,6 +427,8 @@ as $function$
              when m.logged_status is not null then 'skipped'
              when m.skipped then 'skipped'
              when m.blocks and p_now >= m.due_at then 'skipped_paused'
+             -- ruling 9: due before its setting was saved or moved = v2 never returns it (never back-sent)
+             when m.mode in ('auto', 'remind') and m.due_at < m.cfg_at then 'not_sent_window_passed'
              when m.mode = 'by_hand' then 'by_hand'
              when p_now >= m.window_end then 'not_sent_window_passed'
              when m.mode = 'auto' then 'next'
@@ -416,6 +456,7 @@ as $function$
          coalesce(st.logged_channel, case when nullif(btrim(coalesce(st.guest_email, '')), '') is not null then 'email' else 'messenger_or_card' end) as channel,
          (st.logged_channel is null) as expected,
          case st.msg_state
+           when 'sent' then case when st.logged_detail = 'card offered' then 'Offered to Finance' else null end
            when 'sent_by_hand' then 'Marked as sent by hand'
            when 'needs_you' then case when st.logged_status = 'failed'
                                       then case when st.logged_detail = 'started' then 'Sending did not finish' else 'Sending failed' end
@@ -427,15 +468,23 @@ as $function$
                                     else 'Skipped' end
            when 'skipped_paused' then 'Skipped while paused'
            when 'by_hand' then 'Not scheduled: you send this one'
-           when 'not_sent_window_passed' then 'Not sent: the sending time has passed'
+           when 'not_sent_window_passed' then case when st.mode in ('auto', 'remind') and st.due_at < st.cfg_at then 'Changed after its time: not sent'
+                                                   else 'Not sent: the sending time has passed' end
            else null
          end as reason,
          (st.msg_state in ('next', 'remind') and st.logged_status is null) as can_skip,
          (st.skipped and st.logged_status is null) as can_undo,
+         -- "I sent it" only records; nothing sends. Allowed on: failed rows; card-only skips that are not the offline-recorded confirmation or the door code offer, which includes HELD rows
+         -- (host handling, open complaint: the host may have sent it themself, ruling 11); rows no sender will ever send (not_sent_window_passed rulings 1 and 9, skipped_paused ruling 13);
+         -- remind and by_hand rows whose time has come; mid_stay only from check-in day through checkout day, Manila (ruling 2).
          coalesce(st.hand_sent_at is null and (
             st.logged_status = 'failed'
-            or (st.logged_status = 'skipped' and st.logged_channel = 'card_only' and coalesce(st.logged_detail, '') not like 'recorded offline%')
-            or (st.logged_status is null and st.mode in ('remind', 'by_hand') and p_now >= st.due_at and not st.skipped and not st.blocks)), false) as can_mark_sent,
+            or (st.logged_status = 'skipped' and st.logged_channel = 'card_only'
+                and coalesce(st.logged_detail, '') not like 'recorded offline%' and coalesce(st.logged_detail, '') <> 'card offered')
+            or (st.logged_status is null and not st.skipped and (
+                  st.msg_state in ('not_sent_window_passed', 'skipped_paused')
+                  or (st.message_key = 'mid_stay' and p_now >= st.due_at and p_now < st.window_end)
+                  or (st.message_key <> 'mid_stay' and st.mode in ('remind', 'by_hand') and p_now >= st.due_at and not st.blocks)))), false) as can_mark_sent,
          st.mode, st.due_at, st.window_end, st.paused
     from st;
 $function$;
@@ -518,20 +567,27 @@ begin
                'key', y.message_key,
                'title', case y.message_key
                           when 'confirmation' then 'Booking confirmation' when 'pre_arrival' then 'Before you arrive'
-                          when 'checkout_reminder' then 'Check-out reminder' when 'after_departure' then 'After you leave'
+                          when 'checkout_reminder' then 'Check-out reminder' when 'after_departure' then 'After you leave' when 'mid_stay' then 'Mid-stay check'
                           else coalesce((select r.title from public.reply_templates r where r.id = substr(y.message_key, 5)::uuid), 'Guest message') end,
                'mode', y.mode, 'anchor', y.anchor, 'day_offset', y.day_offset, 'hour', y.hour, 'window_hours', y.window_hours,
                'text_source', y.text_source, 'template_id', y.template_id, 'version', y.version, 'updated_at', y.updated_at,
                'only_mode_settable', y.message_key = 'confirmation',
-               'auto_allowed', public.message_auto_refusal_v1(v_prop, y.message_key, y.template_id) is null,
-               'auto_why_not', public.message_auto_refusal_v1(v_prop, y.message_key, y.template_id))
-             order by (case y.message_key when 'confirmation' then 1 when 'pre_arrival' then 2 when 'checkout_reminder' then 3 when 'after_departure' then 4 else 5 end), y.message_key)
+               'auto_allowed', public.message_auto_refusal_v1(v_prop, y.message_key, y.template_id, y.text_source) is null,
+               'auto_why_not', public.message_auto_refusal_v1(v_prop, y.message_key, y.template_id, y.text_source),
+               'by_hand_only', y.message_key = 'mid_stay')
+             order by (case y.message_key when 'confirmation' then 1 when 'pre_arrival' then 2 when 'checkout_reminder' then 3 when 'after_departure' then 4 when 'mid_stay' then 5 else 6 end), y.message_key)
         from (
           select d.message_key, coalesce(ms.mode, d.mode) as mode, coalesce(ms.anchor, d.anchor) as anchor, coalesce(ms.day_offset, d.day_offset) as day_offset,
                  coalesce(ms.hour, d.hour) as hour, coalesce(ms.window_hours, d.window_hours) as window_hours, coalesce(ms.text_source, d.text_source) as text_source,
                  ms.template_id, coalesce(ms.version, 0) as version, ms.updated_at
             from public.message_setting_defaults_v1() d
             left join public.message_settings ms on ms.property_id = v_prop and ms.message_key = d.message_key
+          union all
+          -- mid_stay: by hand only (D-451, ruling 2): listed so the screen can say so; never automatic, no timing of its own
+          select 'mid_stay'::text, 'by_hand'::text, coalesce(ms.anchor, 'after_checkin'), coalesce(ms.day_offset, 3::smallint), coalesce(ms.hour, 9::smallint),
+                 coalesce(ms.window_hours, 3::smallint), 'builtin'::text, null::uuid, coalesce(ms.version, 0), ms.updated_at
+            from (select 1) one
+            left join public.message_settings ms on ms.property_id = v_prop and ms.message_key = 'mid_stay'
           union all
           select ms.message_key, ms.mode, ms.anchor, ms.day_offset, ms.hour, ms.window_hours, ms.text_source, ms.template_id, ms.version, ms.updated_at
             from public.message_settings ms
@@ -571,7 +627,7 @@ begin
   end if;
   if p_key in ('door_code', 'door_code_offer', 'declined') then
     -- fixed, never automatic, not settable (section 1.2)
-    raise exception 'auto_not_allowed:%', public.message_auto_refusal_v1(v_prop, p_key, null) using errcode = '22023', detail = 'not settable';
+    raise exception 'auto_not_allowed:%', public.message_auto_refusal_v1(v_prop, p_key, null, 'builtin') using errcode = '22023', detail = 'not settable';
   end if;
   if p_mode is null or p_mode not in ('auto', 'remind', 'by_hand') then
     raise exception 'message_setting_save_v1: mode must be auto, remind or by_hand' using errcode = '22023';
@@ -612,7 +668,11 @@ begin
     if v_off is null or v_off not between 0 and 30 then
       raise exception 'message_setting_save_v1: day offset must be 0 to 30' using errcode = '22023';
     end if;
-    if v_anchor in ('confirmed', 'checkin_day', 'checkout_day') and v_off <> 0 then
+    if v_anchor = 'confirmed' then
+      -- ruling 10: bookings carry no confirmed_at (updated_at moves on every edit, so the due time would drift); only confirmation keeps its own rule in code
+      raise exception 'confirmed_anchor_not_allowed' using errcode = '22023', detail = 'no confirmed_at column yet: the due time would move with every booking edit';
+    end if;
+    if v_anchor in ('checkin_day', 'checkout_day') and v_off <> 0 then
       raise exception 'message_setting_save_v1: this anchor takes no day offset' using errcode = '22023';
     end if;
     if v_hour is null or v_hour not between 0 and 23 then
@@ -637,11 +697,11 @@ begin
   end if;
 
   if p_mode = 'auto' then
-    v_why := public.message_auto_refusal_v1(v_prop, p_key, v_tid);
+    v_why := public.message_auto_refusal_v1(v_prop, p_key, v_tid, v_src);
     if v_why is not null then
       raise exception 'auto_not_allowed:%', v_why using errcode = '22023';
     end if;
-  elsif p_key like 'tpl:%' and public.message_auto_refusal_v1(v_prop, p_key, v_tid) = 'template_missing' then
+  elsif p_key like 'tpl:%' and public.message_auto_refusal_v1(v_prop, p_key, v_tid, v_src) = 'template_missing' then
     raise exception 'message_setting_save_v1: the template is missing or archived' using errcode = '22023';
   end if;
 
@@ -826,8 +886,8 @@ begin
     raise exception 'already_sent' using errcode = '22023';
   end if;
   if not v_s.can_mark_sent then
-    if v_s.mode = 'auto' and v_s.state in ('next', 'skipped_paused') then
-      -- the sender still owns it: the app offers Skip there
+    if v_s.mode = 'auto' and v_s.state = 'next' then
+      -- the sender still owns it: the app offers Skip there (a skipped_paused row is markable, ruling 13)
       raise exception 'sender_owns_it' using errcode = '22023', detail = v_s.state;
     end if;
     raise exception 'not_allowed' using errcode = '22023', detail = v_s.state;
@@ -868,7 +928,7 @@ comment on function public.message_setting_save_v1(text, text, text, integer, in
 comment on function public.message_skip_v1(uuid, text) is 'Staff 3.4.70: skip a scheduled message for one booking, only while it has no log row and is next or remind. 42501 without manage_operations. Sends nothing.';
 comment on function public.message_unskip_v1(uuid, text) is 'Staff 3.4.70: undo a skip, only while the message has no log row. 42501 without manage_operations.';
 comment on function public.messages_pause_v1(boolean) is 'Staff 3.4.70: pause or resume automatic guest messages for the caller''s property. Remind cards still go while paused; rows due during a finished pause are never back-sent. 42501 without manage_operations.';
-comment on function public.message_sent_by_hand_v1(uuid, text, text) is 'Staff 3.4.70: record that staff sent a message by hand. Allowed for needs_you rows and for remind or by_hand rows whose time has passed; 22023 sender_owns_it while the sender still owns an automatic row. Never sends, never touches guest_message_log.';
+comment on function public.message_sent_by_hand_v1(uuid, text, text) is 'Staff 3.4.70: record that staff sent a message by hand. Allowed for needs_you and held rows, for not_sent_window_passed and skipped_paused rows, for remind or by_hand rows whose time has passed, and for mid_stay from check-in day through checkout day (Manila); 22023 sender_owns_it while the sender still owns an automatic row. Never sends, never touches guest_message_log.';
 
 -- 9. post-conditions ------------------------------------------------------------------------------------------------------------------------------------------
 do $v$
@@ -882,7 +942,7 @@ begin
     end if;
   end loop;
   foreach f in array array[
-    'public.message_setting_defaults_v1()', 'public.message_auto_refusal_v1(uuid,text,uuid)', 'public.message_pause_blocks_v1(uuid,timestamptz,text)',
+    'public.message_setting_defaults_v1()', 'public.message_auto_refusal_v1(uuid,text,uuid,text)', 'public.message_pause_blocks_v1(uuid,timestamptz,text)',
     'public.message_caller_property_v1()', 'public.message_states_v1(timestamptz,timestamptz,timestamptz,uuid,uuid)'] loop
     if has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute') or has_function_privilege('service_role', f, 'execute') then
       raise exception 'message_controls: % must have no client or service grant', f;

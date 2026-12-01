@@ -10,8 +10,11 @@
 --     b8 recorded offline: confirmation skipped card_only 'recorded offline...', check-in T+8, out T+10
 --     b9 confirmed a day ago, T+9..T+11   ba id on file, T+9..T+10   bb no ID, T+2..T+3   bc T+10..T+11 with a sent 'checkout_reminder' row
 --   P2: bd T+5..T+7 (another property: the parity set covers it, the P1 admin may not touch it)
+--   round 2 (audit r1): a1 + a2 one guest back to back (T+2..T+4, T+4..T+6) with a NULL submitted_at (the chain cannot be proven: a2 behaves as before); ba also has a 'door_code' log row 'card offered';
+--   b9 has a held 'after_departure' row (host handling); a3 (inserted and removed inside section D) has updated_at = now() for the known past-hour difference; d8 is a template deleted inside section D.
+--   Reads of the four tables run through pg_temp.rd / pg_temp.st (security definer, owner rights): authenticated has no SELECT on them, so a direct read after pg_temp.as_user would abort the file (S1).
 begin;
-select plan(120);
+select plan(153);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -44,6 +47,24 @@ create function pg_temp.v1(bid uuid, k text, t timestamptz) returns boolean lang
 $$ select exists (select 1 from public.due_guest_messages_v1(t) d where d.booking_id = bid and d.message_key = k) $$;
 create function pg_temp.v2mode(bid uuid, k text, t timestamptz) returns text language sql as
 $$ select (select d.mode from public.due_guest_messages_v2(t) d where d.booking_id = bid and d.message_key = k) $$;
+-- owner-rights helpers: rd = one text value from a read, run = one statement, st = state/can_mark_sent/reason of one message of a property-one booking at an explicit p_now (message_states_v1 has no grant)
+create function pg_temp.rd(p text) returns text language plpgsql security definer as $f$
+declare r text;
+begin
+  execute p into r;
+  return r;
+end $f$;
+grant execute on function pg_temp.rd(text) to public;
+create function pg_temp.run(p text) returns void language plpgsql security definer as $f$
+begin
+  execute p;
+end $f$;
+grant execute on function pg_temp.run(text) to public;
+create function pg_temp.st(bid uuid, k text, t timestamptz) returns text language sql security definer as $f$
+  select x.state || '/' || x.can_mark_sent::text || '/' || coalesce(x.reason, '')
+    from public.message_states_v1(t, t - interval '40 days', t + interval '40 days', 'e2251200-0000-4000-8000-0000000000f1'::uuid, bid) x where x.message_key = k
+$f$;
+grant execute on function pg_temp.st(uuid, text, timestamptz) to public;
 -- the 20261222 due rule, copied verbatim as a test-only reference (migration 20261222000000_midstay_no_auto.sql lines 31-102)
 create function pg_temp.ref_due_v1(p_now timestamptz) returns table(booking_id uuid, message_key text) language sql stable as $ref$
   with t as (select (p_now at time zone 'Asia/Manila')::date as d),
@@ -122,10 +143,11 @@ insert into public.staff_property_access(user_id, property_id) values
   (pg_temp.id('04'), pg_temp.id('f2')), (pg_temp.id('05'), pg_temp.id('f1')), (pg_temp.id('06'), pg_temp.id('f2'));
 insert into public.guests(id, property_id, name) values
   (pg_temp.id('c1'), pg_temp.id('f1'), 'Zz Guest One'), (pg_temp.id('c2'), pg_temp.id('f1'), 'Zz Guest Two'),
-  (pg_temp.id('c3'), pg_temp.id('f1'), 'Zz Guest Three'), (pg_temp.id('c4'), pg_temp.id('f1'), 'Zz Guest Four');
+  (pg_temp.id('c3'), pg_temp.id('f1'), 'Zz Guest Three'), (pg_temp.id('c4'), pg_temp.id('f1'), 'Zz Guest Four'), (pg_temp.id('c5'), pg_temp.id('f1'), 'Zz Guest Five');
 insert into public.guest_profile_details(guest_id, property_id, id_on_file) values
   (pg_temp.id('c1'), pg_temp.id('f1'), true), (pg_temp.id('c2'), pg_temp.id('f1'), false),
   (pg_temp.id('c3'), pg_temp.id('f1'), false), (pg_temp.id('c4'), pg_temp.id('f1'), true);
+alter table public.booking_inquiries alter column submitted_at drop not null;  -- inside the test transaction: a chain with no submitted_at must be insertable
 insert into public.booking_inquiries(id, property_id, guest_id, guest_name, guest_email, checkin_date, checkout_date, status, source, submitted_at, updated_at) values
   (pg_temp.id('b1'), pg_temp.id('f1'), pg_temp.id('c1'), 'Zz Booking One',   'b1@example.com', pg_temp.today() + 4,  pg_temp.today() + 6,  'confirmed', 'direct', now() - interval '10 days', now() - interval '10 days'),
   (pg_temp.id('b2'), pg_temp.id('f1'), null,             'Zz Booking Two',   null,             pg_temp.today() + 3,  pg_temp.today() + 4,  'confirmed', 'direct', pg_temp.at(3, '14:00') - interval '30 hours', pg_temp.at(3, '14:00') - interval '30 hours'),
@@ -139,12 +161,15 @@ insert into public.booking_inquiries(id, property_id, guest_id, guest_name, gues
   (pg_temp.id('ba'), pg_temp.id('f1'), pg_temp.id('c4'), 'Zz Booking Ten',   null,             pg_temp.today() + 9,  pg_temp.today() + 10, 'confirmed', 'direct', now() - interval '10 days', now() - interval '10 days'),
   (pg_temp.id('bb'), pg_temp.id('f1'), pg_temp.id('c2'), 'Zz Booking Eleven', 'bb@example.com', pg_temp.today() + 2, pg_temp.today() + 3,  'confirmed', 'direct', now() - interval '10 days', now() - interval '10 days'),
   (pg_temp.id('bc'), pg_temp.id('f1'), null,             'Zz Booking Twelve', 'bc@example.com', pg_temp.today() + 10, pg_temp.today() + 11, 'confirmed', 'direct', now() - interval '10 days', now() - interval '10 days'),
-  (pg_temp.id('bd'), pg_temp.id('f2'), null,             'Zz Booking Other', 'bd@example.com', pg_temp.today() + 5,  pg_temp.today() + 7,  'confirmed', 'direct', now() - interval '10 days', now() - interval '10 days');
+  (pg_temp.id('bd'), pg_temp.id('f2'), null,             'Zz Booking Other', 'bd@example.com', pg_temp.today() + 5,  pg_temp.today() + 7,  'confirmed', 'direct', now() - interval '10 days', now() - interval '10 days'),
+  (pg_temp.id('a1'), pg_temp.id('f1'), pg_temp.id('c5'), 'Zz Chain A',       'a1@example.com', pg_temp.today() + 2,  pg_temp.today() + 4,  'confirmed', 'direct', null, now() - interval '10 days'),
+  (pg_temp.id('a2'), pg_temp.id('f1'), pg_temp.id('c5'), 'Zz Chain B',       'a2@example.com', pg_temp.today() + 4,  pg_temp.today() + 6,  'confirmed', 'direct', null, now() - interval '10 days');
 insert into public.guest_message_log(booking_id, message_key, channel, status, detail, created_at) values
   (pg_temp.id('b1'), 'pre_arrival',       'messenger', 'failed',  'started', now()),
   (pg_temp.id('b2'), 'confirmation',      'email',     'sent',    null, pg_temp.at(3, '14:00') - interval '30 hours'),
   (pg_temp.id('b8'), 'confirmation',      'card_only', 'skipped', 'recorded offline: host confirmed in the chat', now()),
-  (pg_temp.id('bc'), 'checkout_reminder', 'email',     'sent',    null, now());
+  (pg_temp.id('bc'), 'checkout_reminder', 'email',     'sent',    null, now()),
+  (pg_temp.id('ba'), 'door_code',         'card_only', 'skipped', 'card offered', now());
 
 -- =============================================================================================================================================
 -- A. The key check and the tables
@@ -158,6 +183,7 @@ select throws_ok($$insert into public.guest_message_log(booking_id, message_key,
 select lives_ok($$insert into public.guest_message_log(booking_id, message_key, channel, status) values ('e2251200-0000-4000-8000-0000000000b9', 'declined', 'email', 'sent')$$,
   'the built-in list is unchanged: declined is still accepted');
 delete from public.guest_message_log where booking_id = pg_temp.id('b9');
+insert into public.guest_message_log(booking_id, message_key, channel, status, detail) values (pg_temp.id('b9'), 'after_departure', 'card_only', 'skipped', 'host handling');
 select throws_ok($$insert into public.message_settings(property_id, message_key, mode, anchor, day_offset, hour, window_hours, text_source) values ('e2251200-0000-4000-8000-0000000000f1', 'tpl:x', 'auto', 'checkout_day', 0, 9, 3, 'template')$$, '23514', null,
   'message_settings carries the same key check');
 select ok((select bool_and(c.relrowsecurity) from pg_class c where c.oid = any (array['public.message_settings'::regclass, 'public.message_skips'::regclass, 'public.message_hand_sends'::regclass, 'public.message_pause'::regclass]))
@@ -180,10 +206,11 @@ select ok((select bool_and(has_function_privilege('authenticated', f, 'execute')
                                'public.message_unskip_v1(uuid,text)', 'public.messages_pause_v1(boolean)', 'public.message_sent_by_hand_v1(uuid,text,text)']) f),
   'the eight app RPCs are authenticated only');
 select ok((select bool_and(not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute') and not has_function_privilege('service_role', f, 'execute'))
-             from unnest(array['public.message_setting_defaults_v1()', 'public.message_auto_refusal_v1(uuid,text,uuid)', 'public.message_pause_blocks_v1(uuid,timestamptz,text)',
+             from unnest(array['public.message_setting_defaults_v1()', 'public.message_auto_refusal_v1(uuid,text,uuid,text)', 'public.message_pause_blocks_v1(uuid,timestamptz,text)',
                                'public.message_caller_property_v1()', 'public.message_states_v1(timestamptz,timestamptz,timestamptz,uuid,uuid)']) f),
   'the five internal helpers carry no grant');
-select is((select string_agg(d.message_key || '/' || d.mode || '/' || d.anchor || '/' || d.day_offset || '/' || d.hour || '/' || d.window_hours || '/' || d.text_source, '|')
+select is((select string_agg(d.message_key || '/' || d.mode || '/' || d.anchor || '/' || d.day_offset || '/' || d.hour || '/' || d.window_hours || '/' || d.text_source, '|'
+                                order by case d.message_key when 'confirmation' then 1 when 'pre_arrival' then 2 when 'checkout_reminder' then 3 else 4 end)
              from public.message_setting_defaults_v1() d),
   'confirmation/auto/confirmed/0/0/12/builtin|pre_arrival/auto/before_checkin/2/15/6/builtin|checkout_reminder/auto/checkout_day/0/9/3/builtin|after_departure/auto/checkout_day/0/16/6/builtin',
   'the defaults are today''s rules: pre_arrival T-2 15:00 for 6 h, checkout_reminder 09:00 for 3 h, after_departure 16:00 for 6 h');
@@ -220,16 +247,29 @@ select ok(pg_temp.v1(pg_temp.id('b1'), 'door_code_offer', pg_temp.at(-3, '00:00'
 select ok(not pg_temp.v1(pg_temp.id('b1'), 'pre_arrival', pg_temp.at(2, '16:00')) and not pg_temp.v1(pg_temp.id('bc'), 'checkout_reminder', pg_temp.at(11, '10:00'))
       and pg_temp.v1(pg_temp.id('b1'), 'checkout_reminder', pg_temp.at(6, '09:00')) and not pg_temp.v1(pg_temp.id('b1'), 'checkout_reminder', pg_temp.at(6, '12:00')),
   'a logged key is never due again (failed or sent), and the window ends at 12:00');
+-- S16: the door code offer already logged as 'card offered' is never due again; a chain with a null submitted_at cannot be proven, so the second booking behaves as before
+select ok(not exists (select 1 from pg_temp.sweep_new() where booking_id = pg_temp.id('ba') and message_key = 'door_code_offer')
+      and not exists (select 1 from pg_temp.sweep_ref() where booking_id = pg_temp.id('ba') and message_key = 'door_code_offer')
+      and pg_temp.rd(format('select count(*)::text from public.guest_message_log where booking_id = %L and message_key = ''door_code''', pg_temp.id('ba'))) = '1',
+  'S16 door code: a door_code log row (card offered) keeps the offer from ever being due, in the old rule and the new');
+select ok(pg_temp.v1(pg_temp.id('a2'), 'pre_arrival', pg_temp.at(2, '15:00')) and pg_temp.v1(pg_temp.id('a1'), 'pre_arrival', pg_temp.at(0, '16:00'))
+      and not exists (select 1 from pg_temp.sweep_new() where booking_id = pg_temp.id('a1') and message_key in ('checkout_reminder', 'after_departure'))
+      and pg_temp.v1(pg_temp.id('a2'), 'checkout_reminder', pg_temp.at(6, '09:00')),
+  'S16 chain with a null submitted_at: has_next holds for the first (no check-out messages), has_prev cannot be proven for the second (it still gets pre_arrival at check-in - 2, 15:00)');
 
 -- =============================================================================================================================================
 -- C. Settings list with no saved rows (defaults, version 0), then the seed
 -- =============================================================================================================================================
 select pg_temp.as_user(pg_temp.id('02'));
 select is((select string_agg(x ->> 'key' || ':' || (x ->> 'version'), ',') from jsonb_array_elements(pg_temp.try('select public.message_settings_list_v1()') -> 'settings') x),
-  'confirmation:0,pre_arrival:0,checkout_reminder:0,after_departure:0', 'the list shows the four defaults at version 0 when nothing is saved');
+  'confirmation:0,pre_arrival:0,checkout_reminder:0,after_departure:0,mid_stay:0', 'the list shows the four defaults and the by-hand-only mid_stay row at version 0 when nothing is saved');
 select ok((pg_temp.try('select public.message_settings_list_v1()') ->> 'paused') = 'false'
-      and (select bool_and((x ->> 'auto_allowed')::boolean and (x -> 'auto_why_not') = 'null'::jsonb) from jsonb_array_elements(pg_temp.try('select public.message_settings_list_v1()') -> 'settings') x),
-  'not paused, and automatic is allowed for every built-in row with no reason');
+      and (select bool_and((x ->> 'auto_allowed')::boolean and (x -> 'auto_why_not') = 'null'::jsonb) from jsonb_array_elements(pg_temp.try('select public.message_settings_list_v1()') -> 'settings') x
+            where x ->> 'key' <> 'mid_stay'),
+  'not paused, and automatic is allowed for every scheduled built-in row with no reason');
+select is((select x ->> 'mode' || '/' || (x ->> 'auto_allowed') || '/' || (x ->> 'auto_why_not') || '/' || (x ->> 'by_hand_only') || '/' || (x ->> 'title')
+             from jsonb_array_elements(pg_temp.try('select public.message_settings_list_v1()') -> 'settings') x where x ->> 'key' = 'mid_stay'),
+  'by_hand/false/mid_stay/true/Mid-stay check', 'S19 the list names mid_stay as a by-hand-only row: automatic is never allowed (D-451)');
 reset role;
 -- the migration's seed, replayed for the fixture property
 insert into public.message_settings (property_id, message_key, mode, anchor, day_offset, hour, window_hours, text_source, template_id, version, updated_by, updated_at)
@@ -244,6 +284,18 @@ select is((select count(*) from pg_temp.sweep_new() n where not exists (select 1
 -- =============================================================================================================================================
 -- D. The schedule and v2: skips, hand sends, back-sends, pause, templates
 -- =============================================================================================================================================
+-- S13, known and accepted: for a p_now BEFORE a booking's updated_at the 20261222 rule still returns the confirmation (updated_at > p_now - 48 h), the new rule does not (due_at = updated_at).
+-- At and after updated_at both agree. a3 is not in the parity sweeps above (inserted here, removed below).
+insert into public.booking_inquiries(id, property_id, guest_id, guest_name, guest_email, checkin_date, checkout_date, status, source, submitted_at, updated_at) values
+  (pg_temp.id('a3'), pg_temp.id('f1'), null, 'Zz Edited Booking', 'a3@example.com', pg_temp.today() + 3, pg_temp.today() + 5, 'confirmed', 'direct', now(), now());
+select ok(exists (select 1 from pg_temp.ref_due_v1(now() - interval '1 hour') r where r.booking_id = pg_temp.id('a3') and r.message_key = 'confirmation')
+      and not pg_temp.v1(pg_temp.id('a3'), 'confirmation', now() - interval '1 hour'),
+  'S13 known difference: one hour BEFORE the booking''s updated_at the old rule returns the confirmation and the new v1 does not');
+select ok(exists (select 1 from pg_temp.ref_due_v1(now() + interval '1 hour') r where r.booking_id = pg_temp.id('a3') and r.message_key = 'confirmation')
+      and pg_temp.v1(pg_temp.id('a3'), 'confirmation', now() + interval '1 hour')
+      and not pg_temp.v1(pg_temp.id('a3'), 'confirmation', now() + interval '49 hours'),
+  'S13: one hour after updated_at both agree (due), and the new window ends 48 h after updated_at');
+delete from public.booking_inquiries where id = pg_temp.id('a3');
 select is(pg_temp.v2mode(pg_temp.id('b1'), 'checkout_reminder', pg_temp.at(6, '10:00')), 'auto', 'v2 returns the seeded rule as automatic');
 insert into public.message_skips(booking_id, message_key) values (pg_temp.id('b1'), 'checkout_reminder');
 select ok(not pg_temp.v1(pg_temp.id('b1'), 'checkout_reminder', pg_temp.at(6, '10:00')) and pg_temp.v2mode(pg_temp.id('b1'), 'checkout_reminder', pg_temp.at(6, '10:00')) is null,
@@ -256,8 +308,12 @@ delete from public.message_hand_sends where booking_id = pg_temp.id('b1');
 update public.message_settings set updated_at = pg_temp.at(0, '16:00') where property_id = pg_temp.id('f1') and message_key = 'pre_arrival';
 select ok(not pg_temp.v1(pg_temp.id('bb'), 'pre_arrival', pg_temp.at(0, '17:00')),
   'back-send: a rule saved at 16:00 does not send a message that was due at 15:00');
+select is(pg_temp.st(pg_temp.id('bb'), 'pre_arrival', pg_temp.at(0, '17:00')), 'not_sent_window_passed/true/Changed after its time: not sent',
+  'S6 states: the same row is not_sent_window_passed with its reason, and can be marked sent by hand (v2 never returns it)');
 update public.message_settings set updated_at = pg_temp.at(0, '14:00') where property_id = pg_temp.id('f1') and message_key = 'pre_arrival';
 select ok(pg_temp.v1(pg_temp.id('bb'), 'pre_arrival', pg_temp.at(0, '17:00')), 'back-send: a rule saved at 14:00 still sends the 15:00 message');
+select is(pg_temp.st(pg_temp.id('bb'), 'pre_arrival', pg_temp.at(0, '17:00')), 'next/false/',
+  'S6 states: and then the row is next, the sender owns it, no hand send');
 update public.message_settings set updated_at = 'epoch'::timestamptz where property_id = pg_temp.id('f1') and message_key = 'pre_arrival';
 -- pause: paused now stops automatic rows, remind cards still go
 update public.message_settings set mode = 'remind', version = 2, updated_at = 'epoch'::timestamptz where property_id = pg_temp.id('f1') and message_key = 'pre_arrival';
@@ -271,10 +327,23 @@ select ok(not pg_temp.v1(pg_temp.id('b1'), 'checkout_reminder', pg_temp.at(6, '1
   'resumed: a message due during the pause is not sent after the resume (09:00 and 16:00 on a 08:00 to 20:00 pause)');
 select is((select x.state from public.message_states_v1(pg_temp.at(6, '10:00'), pg_temp.at(6, '00:00'), pg_temp.at(7, '00:00'), pg_temp.id('f1'), pg_temp.id('b1')) x where x.message_key = 'checkout_reminder'),
   'skipped_paused', 'the state of a row that fell inside a finished pause is skipped_paused');
+select is(pg_temp.st(pg_temp.id('b1'), 'checkout_reminder', pg_temp.at(6, '10:00')), 'skipped_paused/true/Skipped while paused',
+  'ruling 13: a skipped_paused row can be marked sent by hand (it only records)');
 update public.message_pause set paused_at = pg_temp.at(7, '08:00'), resumed_at = pg_temp.at(7, '20:00') where property_id = pg_temp.id('f1');
 select ok(pg_temp.v1(pg_temp.id('b1'), 'checkout_reminder', pg_temp.at(6, '10:00')), 'a pause on another day does not touch it');
 delete from public.message_pause where property_id = pg_temp.id('f1');
 update public.message_settings set mode = 'auto', version = 1 where property_id = pg_temp.id('f1') and message_key = 'pre_arrival';
+
+-- mid_stay (ruling 2): b1 checks in T+4 and out T+6; markable from T+4 00:00 through T+6 23:59 Manila, by hand only, and only message_states_v1 knows it
+select is(pg_temp.st(pg_temp.id('b1'), 'mid_stay', pg_temp.at(3, '23:59')), 'by_hand/false/Not scheduled: you send this one', 'S4 mid_stay: the day before check-in it cannot be marked');
+select is(pg_temp.st(pg_temp.id('b1'), 'mid_stay', pg_temp.at(4, '00:00')), 'by_hand/true/Not scheduled: you send this one', 'S4 mid_stay: from 00:00 on check-in day it can be marked');
+select is(pg_temp.st(pg_temp.id('b1'), 'mid_stay', pg_temp.at(6, '23:59')), 'by_hand/true/Not scheduled: you send this one', 'S4 mid_stay: through 23:59 on check-out day it can be marked');
+select is(pg_temp.st(pg_temp.id('b1'), 'mid_stay', pg_temp.at(7, '00:00')), 'by_hand/false/Not scheduled: you send this one', 'S4 mid_stay: the day after check-out it cannot be marked');
+select ok(not exists (select 1 from public.guest_message_schedule_v1(pg_temp.at(4, '12:00'), pg_temp.at(0, '00:00'), pg_temp.at(12, '00:00')) s where s.message_key = 'mid_stay')
+      and not exists (select 1 from public.due_guest_messages_v2(pg_temp.at(5, '12:00')) d where d.message_key = 'mid_stay')
+      and not exists (select 1 from pg_temp.sweep_new() where message_key = 'mid_stay')
+      and position('mid_stay' in (select p.prosrc from pg_proc p where p.oid = 'public.due_guest_messages_v1(timestamptz)'::regprocedure)) = 0,
+  'S4 mid_stay is never in the schedule, v2 or v1 (and v1''s body does not name it)');
 
 -- templates: the reply template seed names the production property, whose keys are unique, so free them inside this transaction
 update public.reply_templates set airbnb_key = null where airbnb_key in ('guest_review', 'pre_arrival_welcome');
@@ -288,13 +357,18 @@ insert into public.reply_templates(id, property_id, title, body_airbnb, body_mes
   (pg_temp.id('d7'), pg_temp.id('f1'), 'Zz Wi-Fi text',      'The Wi-Fi password is {wifi_password}.', 'Wi-Fi: {wifi_password}', 'staying', 'en', null);
 insert into public.message_settings(property_id, message_key, mode, anchor, day_offset, hour, window_hours, text_source, template_id, version, updated_at) values
   (pg_temp.id('f1'), 'tpl:' || pg_temp.id('d1'), 'auto', 'before_checkin', 1, 10, 6, 'template', pg_temp.id('d1'), 1, 'epoch'),
-  (pg_temp.id('f1'), 'tpl:' || pg_temp.id('d4'), 'auto', 'before_checkin', 1, 10, 6, 'template', pg_temp.id('d4'), 1, 'epoch');
+  (pg_temp.id('f1'), 'tpl:' || pg_temp.id('d4'), 'auto', 'before_checkin', 1, 10, 6, 'template', pg_temp.id('d4'), 1, 'epoch'),
+  (pg_temp.id('f1'), 'tpl:' || pg_temp.id('d2'), 'auto', 'before_checkin', 1, 10, 6, 'template', pg_temp.id('d2'), 1, 'epoch');
 select is((select s.mode from public.guest_message_schedule_v1(pg_temp.at(3, '11:00'), pg_temp.at(3, '00:00'), pg_temp.at(4, '00:00')) s
             where s.booking_id = pg_temp.id('b1') and s.message_key = 'tpl:' || pg_temp.id('d1')), 'remind',
   'the schedule downgrades an automatic template that holds {door_pin} to remind');
 select is((select s.due_at::text || '/' || s.window_end::text || '/' || s.mode from public.guest_message_schedule_v1(pg_temp.at(3, '11:00'), pg_temp.at(3, '00:00'), pg_temp.at(4, '00:00')) s
             where s.booking_id = pg_temp.id('b1') and s.message_key = 'tpl:' || pg_temp.id('d4')),
   pg_temp.at(3, '10:00')::text || '/' || pg_temp.at(3, '16:00')::text || '/auto', 'a plain template: 1 day before check-in at 10:00 for 6 h, automatic');
+select ok((select s.mode from public.guest_message_schedule_v1(pg_temp.at(3, '11:00'), pg_temp.at(3, '00:00'), pg_temp.at(4, '00:00')) s
+            where s.booking_id = pg_temp.id('b1') and s.message_key = 'tpl:' || pg_temp.id('d2')) = 'remind'
+      and pg_temp.v2mode(pg_temp.id('b1'), 'tpl:' || pg_temp.id('d2'), pg_temp.at(3, '11:00')) = 'remind',
+  'S14 ruling 12: an automatic row for a template with no Messenger version is a remind card for a booking that HAS an e-mail address too (b1)');
 select ok(pg_temp.v2mode(pg_temp.id('b1'), 'tpl:' || pg_temp.id('d4'), pg_temp.at(3, '11:00')) = 'auto'
       and pg_temp.v2mode(pg_temp.id('b1'), 'tpl:' || pg_temp.id('d1'), pg_temp.at(3, '11:00')) = 'remind'
       and (select d.text_source || '/' || d.template_id::text from public.due_guest_messages_v2(pg_temp.at(3, '11:00')) d
@@ -305,6 +379,22 @@ select ok(not pg_temp.v1(pg_temp.id('b1'), 'tpl:' || pg_temp.id('d4'), pg_temp.a
 select ok(not pg_temp.v1(pg_temp.id('b4'), 'tpl:' || pg_temp.id('d4'), pg_temp.at(1, '11:00')) and pg_temp.v2mode(pg_temp.id('b3'), 'tpl:' || pg_temp.id('d4'), pg_temp.at(0, '11:00')) = 'auto'
       and pg_temp.v2mode(pg_temp.id('b4'), 'tpl:' || pg_temp.id('d4'), pg_temp.at(2, '11:00')) is null,
   'a template anchored on check-in keeps the has_prev chain rule: the second back-to-back booking is not messaged');
+-- S2 (ruling 7): a built-in message that follows a template is not a row for the old sender either
+insert into public.reply_templates(id, property_id, title, body_airbnb, body_messenger, stage, lang, airbnb_key) values
+  (pg_temp.id('d8'), pg_temp.id('f1'), 'Zz Soon gone', 'Hello {first_name}, see you soon.', null, 'booked', 'en', null);
+update public.message_settings set text_source = 'template', template_id = pg_temp.id('d8') where property_id = pg_temp.id('f1') and message_key = 'pre_arrival';
+select ok(pg_temp.v2mode(pg_temp.id('bb'), 'pre_arrival', pg_temp.at(0, '17:00')) = 'auto' and not pg_temp.v1(pg_temp.id('bb'), 'pre_arrival', pg_temp.at(0, '17:00'))
+      and (select d.text_source from public.due_guest_messages_v2(pg_temp.at(0, '17:00')) d where d.booking_id = pg_temp.id('bb') and d.message_key = 'pre_arrival') = 'template',
+  'S2: v2 returns an automatic built-in row that follows a template (text source template), v1 does not (the old sender would send the built-in text)');
+-- S12: the template row is gone (template_id set null by the foreign key): never automatic
+delete from public.reply_templates where id = pg_temp.id('d8');
+select is((select s.mode || '/' || s.text_source || '/' || coalesce(s.template_id::text, 'none') from public.guest_message_schedule_v1(pg_temp.at(0, '17:00'), pg_temp.at(0, '00:00'), pg_temp.at(1, '00:00')) s
+            where s.booking_id = pg_temp.id('bb') and s.message_key = 'pre_arrival'),
+  'remind/template/none', 'S12: a built-in message whose template row was deleted is downgraded to remind');
+select is(pg_temp.rd(format('select public.message_auto_refusal_v1(%L, ''pre_arrival'', null, ''template'')', pg_temp.id('f1'))), 'template_missing',
+  'S12: the refusal helper says template_missing for a template text source with no template');
+update public.message_settings set text_source = 'builtin', template_id = null where property_id = pg_temp.id('f1') and message_key = 'pre_arrival';
+select ok(pg_temp.v1(pg_temp.id('bb'), 'pre_arrival', pg_temp.at(0, '17:00')), 'S2: back on its built-in text the row is v1 again');
 delete from public.message_settings where message_key like 'tpl:%' and property_id = pg_temp.id('f1');
 
 -- =============================================================================================================================================
@@ -357,16 +447,20 @@ select pg_temp.as_user(pg_temp.id('02'));
 select is(pg_temp.try('select public.message_setting_save_v1(''pre_arrival'', ''remind'', ''before_checkin'', 2, 15, ''builtin'', 1)') ->> 'outcome', 'saved', 'save: pre_arrival to remind at version 1 is saved');
 select is(pg_temp.try('select public.message_setting_save_v1(''pre_arrival'', ''auto'', ''before_checkin'', 2, 15, ''builtin'', 1)') ->> 'err', '40001', 'save: a stale version is a conflict (40001)');
 select is(pg_temp.try('select public.message_setting_save_v1(''pre_arrival'', ''remind'', ''before_checkin'', 2, 15, ''builtin'', 2)') ->> 'outcome', 'unchanged', 'save: the same values again change nothing (version stays 2)');
-select is((select version from public.message_settings where property_id = pg_temp.id('f1') and message_key = 'pre_arrival'), 2, 'the saved row is at version 2');
+select is(pg_temp.rd('select version::text from public.message_settings where property_id = ''e2251200-0000-4000-8000-0000000000f1'' and message_key = ''pre_arrival'''), '2', 'the saved row is at version 2');
 select is(pg_temp.try('select public.message_setting_save_v1(''pre_arrival'', ''auto'', ''before_checkin'', 3, 10, ''builtin'', 2)') ->> 'outcome', 'saved', 'save: a new time (3 days before at 10:00) is saved');
-select is((select s.anchor || '/' || s.day_offset || '/' || s.hour || '/' || s.window_hours || '/' || s.mode from public.message_settings s where s.property_id = pg_temp.id('f1') and s.message_key = 'pre_arrival'),
+select is(pg_temp.rd('select s.anchor || ''/'' || s.day_offset || ''/'' || s.hour || ''/'' || s.window_hours || ''/'' || s.mode from public.message_settings s where s.property_id = ''e2251200-0000-4000-8000-0000000000f1'' and s.message_key = ''pre_arrival'''),
   'before_checkin/3/10/6/auto', 'the window stays what it was (6 hours): the RPC has no window argument');
 select is(pg_temp.try('select public.message_setting_save_v1(''confirmation'', ''remind'', ''checkout_day'', 5, 3, ''template'', 1)') ->> 'outcome', 'saved', 'save: confirmation takes only the mode');
-select is((select s.mode || '/' || s.anchor || '/' || s.day_offset || '/' || s.hour || '/' || s.text_source from public.message_settings s where s.property_id = pg_temp.id('f1') and s.message_key = 'confirmation'),
+select is(pg_temp.rd('select s.mode || ''/'' || s.anchor || ''/'' || s.day_offset || ''/'' || s.hour || ''/'' || s.text_source from public.message_settings s where s.property_id = ''e2251200-0000-4000-8000-0000000000f1'' and s.message_key = ''confirmation'''),
   'remind/confirmed/0/0/builtin', 'confirmation keeps its timing and text: only the mode changed');
+select is(pg_temp.try('select public.message_setting_save_v1(''checkout_reminder'', ''auto'', ''confirmed'', 0, 9, ''builtin'', 1)') ->> 'msg', 'confirmed_anchor_not_allowed',
+  'S7 ruling 10: the confirmed anchor is refused for a built-in message other than confirmation (no confirmed_at yet: updated_at moves on every edit)');
+select is(pg_temp.try(format('select public.message_setting_save_v1(%L, ''remind'', ''confirmed'', 0, 10, ''template'', 0)', 'tpl:' || pg_temp.id('d2'))) ->> 'msg', 'confirmed_anchor_not_allowed',
+  'S7 ruling 10: and for a template message, even as a reminder card');
 select is(pg_temp.try('select public.message_setting_save_v1(''checkout_reminder'', ''auto'', ''checkout_day'', 0, 9, ''template'', 1)') ->> 'err', '22023', 'save: a template text source with no template for the message is refused (22023)');
 select is(pg_temp.try('select public.message_setting_save_v1(''pre_arrival'', ''auto'', ''before_checkin'', 3, 10, ''template'', 3)') ->> 'outcome', 'saved', 'save: a built-in message can follow its template (the one with the matching Airbnb key)');
-select is((select s.template_id::text || '/' || s.text_source from public.message_settings s where s.property_id = pg_temp.id('f1') and s.message_key = 'pre_arrival'),
+select is(pg_temp.rd('select s.template_id::text || ''/'' || s.text_source from public.message_settings s where s.property_id = ''e2251200-0000-4000-8000-0000000000f1'' and s.message_key = ''pre_arrival'''),
   pg_temp.id('d6')::text || '/template', 'its template id is the property''s pre_arrival_welcome template');
 -- invalid input
 select is((select count(*) from unnest(array[
@@ -399,6 +493,8 @@ select is(pg_temp.try(format('select public.message_setting_save_v1(%L, ''auto''
 select is(pg_temp.try(format('select public.message_setting_save_v1(%L, ''auto'', ''before_checkin'', 1, 10, ''template'', 0)', 'tpl:' || pg_temp.id('d5'))) ->> 'outcome', 'saved', 'a second plain template');
 select is(pg_temp.try(format('select public.message_setting_save_v1(%L, ''auto'', ''before_checkin'', 1, 11, ''template'', 0)', 'tpl:' || pg_temp.id('d4'))) ->> 'err', '40001', 'a new-row save for a key that already exists is a conflict (40001)');
 select is(pg_temp.try('select public.message_setting_save_v1(''mid_stay'', ''by_hand'', ''after_checkin'', 3, 9, ''builtin'', 0)') ->> 'outcome', 'saved', 'mid-stay can be saved as by_hand');
+select is((select x ->> 'version' || '/' || (x ->> 'mode') || '/' || (x ->> 'by_hand_only') from jsonb_array_elements(pg_temp.try('select public.message_settings_list_v1()') -> 'settings') x where x ->> 'key' = 'mid_stay'),
+  '1/by_hand/true', 'S19 the saved mid_stay setting is listed as a by-hand-only row at version 1');
 select is((select x ->> 'auto_why_not' from jsonb_array_elements(pg_temp.try('select public.message_settings_list_v1()') -> 'settings') x where x ->> 'key' = 'tpl:' || pg_temp.id('d3')), 'guest_review',
   'the list says why automatic is not allowed for the guest review template');
 select is((select (x ->> 'auto_allowed')::text from jsonb_array_elements(pg_temp.try('select public.message_settings_list_v1()') -> 'settings') x where x ->> 'key' = 'tpl:' || pg_temp.id('d4')), 'true',
@@ -426,6 +522,12 @@ select is((select x ->> 'channel' from jsonb_array_elements(pg_temp.try(format('
 select is((select x ->> 'state' from jsonb_array_elements(pg_temp.try(format('select public.guest_timeline_v1(%L)', pg_temp.id('b6')))) x where x ->> 'key' = 'checkout_reminder'),
   'not_sent_window_passed', 'timeline: a window that closed with no log row is not_sent_window_passed');
 select is(pg_temp.try(format('select public.guest_timeline_v1(%L)', pg_temp.id('b5'))), '[]'::jsonb, 'timeline: a cancelled booking has no messages');
+select is((select x ->> 'state' || '/' || (x ->> 'reason') || '/' || (x ->> 'can_mark_sent') from jsonb_array_elements(pg_temp.try(format('select public.guest_timeline_v1(%L)', pg_temp.id('ba')))) x where x ->> 'key' = 'door_code_offer'),
+  'sent/Offered to Finance/false', 'S5 ruling 8: a door code offer logged card offered is sent, not needs_you, and cannot be marked');
+select is((select x ->> 'state' || '/' || (x ->> 'reason') || '/' || (x ->> 'can_mark_sent') from jsonb_array_elements(pg_temp.try(format('select public.guest_timeline_v1(%L)', pg_temp.id('b9')))) x where x ->> 'key' = 'after_departure'),
+  'held/You are handling this chat/true', 'S11 ruling 11: a held row (host handling) is listed as held and can be marked sent by hand');
+select is((select x ->> 'state' || '/' || (x ->> 'can_mark_sent') from jsonb_array_elements(pg_temp.try(format('select public.guest_timeline_v1(%L)', pg_temp.id('b1')))) x where x ->> 'key' = 'mid_stay'),
+  'by_hand/false', 'S4 timeline: mid_stay is a by_hand row; b1 checks in in 4 days, so it cannot be marked yet');
 
 -- skip and undo
 select is(pg_temp.try(format('select public.message_skip_v1(%L, ''checkout_reminder'')', pg_temp.id('b1'))) ->> 'outcome', 'skipped', 'skip: a scheduled message is skipped');
@@ -443,34 +545,54 @@ select is(pg_temp.try(format('select public.message_skip_v1(%L, ''checkout_remin
 select is(pg_temp.try(format('select public.message_skip_v1(%L, ''wifi'')', pg_temp.id('b1'))) ->> 'err', '22023', 'skip: an unknown key is refused (22023)');
 select is(pg_temp.try(format('select public.message_skip_v1(%L, ''after_departure'')', pg_temp.id('b3'))) ->> 'msg', 'no_such_message', 'skip: a message the schedule does not have for this booking (has_next chain) is refused (22023)');
 select is(pg_temp.try(format('select public.message_skip_v1(%L, ''door_code'')', pg_temp.id('b1'))) ->> 'key', 'door_code_offer', 'skip: the door code offer can be skipped by either name');
-select is((select message_key from public.message_skips where booking_id = pg_temp.id('b1')), 'door_code', 'and the skip is stored under its log key (door_code)');
+select is(pg_temp.rd('select message_key from public.message_skips where booking_id = ''e2251200-0000-4000-8000-0000000000b1'''), 'door_code', 'and the skip is stored under its log key (door_code)');
 select is(pg_temp.try(format('select public.message_unskip_v1(%L, ''door_code_offer'')', pg_temp.id('b1'))) ->> 'outcome', 'unskipped', 'and undone by either name');
 
 -- hand send
 select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''checkout_reminder'', null)', pg_temp.id('b1'))) ->> 'msg', 'sender_owns_it',
   'hand send: refused while the sender still owns an automatic message (22023)');
-select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''checkout_reminder'', null)', pg_temp.id('b6'))) ->> 'msg', 'not_allowed',
-  'hand send: refused for a window that closed with no log row (22023)');
+select pg_temp.run(format('insert into public.message_skips(booking_id, message_key) values (%L, ''checkout_reminder'')', pg_temp.id('b1')));
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''checkout_reminder'', null)', pg_temp.id('b1'))) ->> 'msg', 'not_allowed',
+  'S3: hand send is refused for a row staff skipped (22023)');
+select pg_temp.run(format('delete from public.message_skips where booking_id = %L', pg_temp.id('b1')));
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''checkout_reminder'', null)', pg_temp.id('b6'))) ->> 'outcome', 'sent_by_hand',
+  'S3 ruling 1: hand send is allowed for a window that closed with no log row (it only records)');
+select pg_temp.run(format('insert into public.message_pause(property_id, paused_at, resumed_at) values (%L, %L, %L)', pg_temp.id('f1'), pg_temp.at(-2, '15:00'), pg_temp.at(-2, '17:00')));
+select is((select x ->> 'state' || '/' || (x ->> 'can_mark_sent') from jsonb_array_elements(pg_temp.try(format('select public.guest_timeline_v1(%L)', pg_temp.id('b6')))) x where x ->> 'key' = 'after_departure'),
+  'skipped_paused/true', 'S15 ruling 13: b6 after_departure fell due at 16:00 inside a finished 15:00 to 17:00 pause: skipped_paused, markable');
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''after_departure'', null)', pg_temp.id('b6'))) ->> 'outcome', 'sent_by_hand',
+  'S15 ruling 13: hand send on a skipped_paused row records instead of raising sender_owns_it');
+select pg_temp.run(format('delete from public.message_pause where property_id = %L', pg_temp.id('f1')));
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''door_code_offer'', null)', pg_temp.id('ba'))) ->> 'msg', 'already_sent',
+  'S5 ruling 8: the offered door code row is not markable again (22023)');
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''after_departure'', ''I did it'')', pg_temp.id('b9'))) ->> 'outcome', 'sent_by_hand',
+  'S11 ruling 11: a held row can be marked sent by hand');
 select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''pre_arrival'', %L)', pg_temp.id('b1'), repeat('x', 201))) ->> 'err', '22023', 'hand send: a note over 200 characters is refused (22023)');
 select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''pre_arrival'', ''sent by Messenger'')', pg_temp.id('b1'))) ->> 'outcome', 'sent_by_hand', 'hand send: a failed message can be marked');
 select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''pre_arrival'', null)', pg_temp.id('b1'))) ->> 'msg', 'already_sent', 'hand send: marking twice is refused (22023)');
 select is((select x ->> 'state' from jsonb_array_elements(pg_temp.try(format('select public.guest_timeline_v1(%L)', pg_temp.id('b1')))) x where x ->> 'key' = 'pre_arrival'), 'sent_by_hand', 'timeline: it now shows sent_by_hand');
-select is((select count(*) from public.guest_message_log where booking_id = pg_temp.id('b1') and message_key = 'pre_arrival' and status = 'failed' and detail = 'started'), 1::bigint,
+select is(pg_temp.rd(format('select count(*)::text from public.guest_message_log where booking_id = %L and message_key = ''pre_arrival'' and status = ''failed'' and detail = ''started''', pg_temp.id('b1'))), '1',
   'a hand send never touches guest_message_log');
-select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, %L, null)', pg_temp.id('b7'), 'tpl:' || pg_temp.id('d3'))) ->> 'msg', 'no_such_message', 'hand send: a key the booking has no row for (guest review, anchored after check-out, window outside the range) is refused');
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, %L, null)', pg_temp.id('b7'), 'tpl:' || pg_temp.id('d2'))) ->> 'msg', 'no_such_message',
+  'S8 hand send: a template key the booking has no saved row for (d2 has none after the cleanup) is refused (no_such_message)');
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, %L, null)', pg_temp.id('b7'), 'tpl:' || pg_temp.id('d3'))) ->> 'msg', 'not_allowed',
+  'S8 hand send: the guest review reminder of b7 (checks out T+1, saved after_checkout + 1 day at 10:00 = T+2 10:00) has a row but its time has not come (22023)');
 select is(pg_temp.try(format('select public.message_setting_save_v1(%L, ''by_hand'', ''after_checkin'', 0, 0, ''template'', 0)', 'tpl:' || pg_temp.id('d5'))) ->> 'err', '40001', 'the template d5 already has a row: the new-row save conflicts');
 select is(pg_temp.try(format('select public.message_setting_save_v1(%L, ''by_hand'', ''after_checkin'', 0, 0, ''template'', 1)', 'tpl:' || pg_temp.id('d5'))) ->> 'outcome', 'saved', 'a by_hand row anchored on check-in day 0 at 00:00');
 select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, %L, null)', pg_temp.id('b7'), 'tpl:' || pg_temp.id('d5'))) ->> 'outcome', 'sent_by_hand',
   'hand send: a by_hand row whose time has passed (b7 checked in yesterday) can be marked');
 select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, %L, null)', pg_temp.id('b1'), 'tpl:' || pg_temp.id('d5'))) ->> 'msg', 'not_allowed',
   'hand send: a by_hand row whose time has not come (b1 checks in in 4 days) is refused (22023)');
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''mid_stay'', null)', pg_temp.id('b1'))) ->> 'msg', 'not_allowed', 'S4 mid_stay: refused before check-in day (b1, 22023)');
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''mid_stay'', null)', pg_temp.id('b6'))) ->> 'msg', 'not_allowed', 'S4 mid_stay: refused after check-out day (b6 left 2 days ago, 22023)');
+select is(pg_temp.try(format('select public.message_sent_by_hand_v1(%L, ''mid_stay'', ''asked at the door'')', pg_temp.id('b7'))) ->> 'outcome', 'sent_by_hand', 'S4 mid_stay: allowed while in the house (b7 checked in yesterday, out tomorrow)');
 
 -- upcoming and pause
 select is(pg_temp.try('select public.messages_upcoming_v1(0)') ->> 'err', '22023', 'upcoming: 0 days is refused (22023)');
 select is(pg_temp.try('select public.messages_upcoming_v1(15)') ->> 'err', '22023', 'upcoming: 15 days is refused (22023)');
 select ok((select count(*) from jsonb_array_elements(pg_temp.try('select public.messages_upcoming_v1(7)')) x where x ->> 'key' = 'pre_arrival' and x ->> 'booking_id' = pg_temp.id('bb')::text
-             and (x ->> 'at')::timestamptz = pg_temp.at(0, '15:00')) = 1,
-  'upcoming: the pre_arrival of the booking checking in in 2 days is listed at today 15:00 Manila');
+             and (x ->> 'at')::timestamptz = pg_temp.at(-1, '10:00')) = 1,
+  'S9 upcoming: pre_arrival now runs 3 days before check-in at 10:00 (saved in section F): the booking checking in in 2 days is listed at yesterday 10:00 Manila');
 select ok((select bool_and(x ->> 'booking_id' is not null and x ->> 'guest_name' is not null and x ->> 'checkin_date' is not null and (x ->> 'paused') = 'false')
              from jsonb_array_elements(pg_temp.try('select public.messages_upcoming_v1(7)')) x)
       and not exists (select 1 from jsonb_array_elements(pg_temp.try('select public.messages_upcoming_v1(7)')) x where x ->> 'booking_id' = pg_temp.id('bd')::text),
@@ -479,7 +601,8 @@ select is(pg_temp.try('select public.messages_pause_v1(true)') ->> 'paused', 'tr
 select ok((select bool_and((x ->> 'paused') = 'true') from jsonb_array_elements(pg_temp.try('select public.messages_upcoming_v1(7)')) x)
       and (pg_temp.try('select public.message_settings_list_v1()') ->> 'paused') = 'true',
   'pause: every upcoming row and the settings list say paused');
-select is(pg_temp.try('select public.messages_pause_v1(true)') ->> 'paused_at', (select paused_at::text from public.message_pause where property_id = pg_temp.id('f1')), 'pause: pausing again keeps the first pause time');
+select is((pg_temp.try('select public.messages_pause_v1(true)') ->> 'paused_at')::timestamptz,
+  pg_temp.rd('select paused_at::text from public.message_pause where property_id = ''e2251200-0000-4000-8000-0000000000f1'' ')::timestamptz, 'S10 pause: pausing again keeps the first pause time');
 select is(pg_temp.try('select public.messages_pause_v1(false)') ->> 'paused', 'false', 'pause: resumed');
 select is(pg_temp.try('select public.messages_pause_v1(null)') ->> 'err', '22023', 'pause: null is refused (22023)');
 
