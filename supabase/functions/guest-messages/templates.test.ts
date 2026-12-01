@@ -1,7 +1,7 @@
 // deno test --no-check --allow-env guest-messages/
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { lintReply, toneRules } from '../messenger-concierge/voice.ts';
-import { SUBJECT, atCheckinLine, channelFor, chunks, day, doorCodeCard, render, type Channel, type Fields, type Key } from './templates.ts';
+import { SUBJECT, atCheckinLine, channelFor, chunks, day, doorCodeCard, render, type Channel, type Fields, type BuiltinKey as Key } from './templates.ts';
 
 // The word rules only: the chat-length rules (too_long, too_dense, two_asks) do not apply to a scheduled host message (design section 6).
 const WORD = ['form_speak', 'robot_word', 'shouting', 'command_tone', 'exclaim', 'boilerplate'];
