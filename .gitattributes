@@ -24,3 +24,6 @@ supabase/migrations/20261221*.sql text eol=lf
 supabase/rollbacks/20261221_*.sql text eol=lf
 supabase/migrations/20261222*.sql text eol=lf
 supabase/rollbacks/20261222_*.sql text eol=lf
+# reply templates Airbnb sync: multi-line texts are hashed and compared; keep LF on every checkout.
+supabase/migrations/20261224*.sql text eol=lf
+supabase/rollbacks/20261224_*.sql text eol=lf
