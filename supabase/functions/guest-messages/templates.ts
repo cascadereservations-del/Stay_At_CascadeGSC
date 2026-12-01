@@ -11,7 +11,9 @@ import { SITE_URL } from '../_shared/cascade-core/facts.ts';
 import { midStayText } from '../_shared/cascade-core/midstay.ts';
 import { SECURITY_DEPOSIT_PHP, legacyBalance, nightsBetween } from '../_shared/cascade-core/pricing.ts';
 
-export type Key = 'confirmation' | 'pre_arrival' | 'door_code' | 'mid_stay' | 'checkout_reminder' | 'after_departure' | 'declined';
+export type BuiltinKey = 'confirmation' | 'pre_arrival' | 'door_code' | 'mid_stay' | 'checkout_reminder' | 'after_departure' | 'declined';
+/** 3.4.70: a key for an editable template is 'tpl:' + reply_templates.id; its text is built by controls.ts, never by render(). */
+export type Key = BuiltinKey | `tpl:${string}`;
 export type Channel = 'messenger' | 'email' | 'card_only';
 export type Fields = {
   guest_name: string; checkin_date: string; checkout_date: string; pax: number | null;
@@ -29,8 +31,8 @@ export function day(d: string, plusDays = 0): string {
   const x = new Date(String(d).slice(0, 10) + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + plusDays);
   return `${DOW[x.getUTCDay()]}, ${MON[x.getUTCMonth()]} ${x.getUTCDate()}`;
 }
-const peso = (n: number) => '₱' + n.toLocaleString('en-PH', { maximumFractionDigits: 2 });
-const DEP = peso(SECURITY_DEPOSIT_PHP); // s138 (D-430): the one P800, imported from pricing.ts
+export const peso = (n: number) => '₱' + n.toLocaleString('en-PH', { maximumFractionDigits: 2 });
+export const DEP = peso(SECURITY_DEPOSIT_PHP); // s138 (D-430): the one P800, imported from pricing.ts
 export const firstName = (name: string) => String(name ?? '').trim().split(/\s+/)[0] || 'there';
 export const replyChannel = (c: Channel) => c === 'email' ? 'by replying to this e-mail' : 'here in the chat';
 
@@ -52,7 +54,7 @@ The ${peso(bal)} balance of your stay and the ${DEP} refundable security deposit
 The ${DEP} refundable security deposit is due at least a day before check-in, by ${due}. You may send it by GCash to 0956 011 5744 (account name Cascades, Marifel Suzanne Boncales) and share the receipt ${where}. Your check-in PIN follows once the deposit and your IDs are in.`;
 }
 
-export const SUBJECT: Record<Key, string> = {
+export const SUBJECT: Record<BuiltinKey, string> = {
   confirmation: 'Your stay at Cascade Hideaway is confirmed',
   pre_arrival: 'Your arrival at Cascade Hideaway',
   door_code: '', // never e-mailed: the host sends it by hand after typing the PIN
@@ -227,7 +229,7 @@ function declined(f: Fields, c: Channel): string {
   return `Hello ${firstName(f.guest_name)},\n\n${paras.filter(Boolean).join('\n\n')}\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿`;
 }
 
-export function render(key: Key, f: Fields, c: Channel): string {
+export function render(key: BuiltinKey, f: Fields, c: Channel): string {
   switch (key) {
     case 'confirmation': return confirmation(f, c);
     case 'pre_arrival': return preArrival(f, c);
@@ -283,7 +285,7 @@ export function chunks(text: string, max = 2000): string[] {
   return out;
 }
 
-export const LABEL: Record<Key, string> = {
+export const LABEL: Record<BuiltinKey, string> = {
   confirmation: 'Message 1 (confirmation)', pre_arrival: 'Message 2 (arrival and deposit)', door_code: 'Message 3 (door code)',
   mid_stay: 'Message 4 (mid-stay refresh)', checkout_reminder: 'Message 5.1 (check-out reminder)', after_departure: 'Message 5.2 (thank you and reviews)',
   declined: 'Decline message',
@@ -293,9 +295,11 @@ export const LABEL: Record<Key, string> = {
  *  Lloyd 2026-10-02 (hide guest money): when the text holds an amount or the payment number, OPS gets a preview with those
  *  parts masked and no 📨 (no Show as text of a masked text), and Finance gets the full card. The sent text is never changed. */
 export function messageCards(a: { key: Key; ref: string; name: string; checkin: string; checkout: string; outcome: string; status: string;
-  hold: boolean; phone?: string | null; email?: string | null; psid?: string | null; text: string; hostHolds?: boolean }): { ops: string; finance: string | null } {
-  const card = (byHand: string, forRef: string, block: string) => withHeader('guest', `${a.key} ${a.ref}`, groups(
-    [`${LABEL[a.key]} for ${a.name} · ${day(a.checkin)} → ${day(a.checkout)}`, a.outcome],
+  hold: boolean; phone?: string | null; email?: string | null; psid?: string | null; text: string; hostHolds?: boolean;
+  /** 3.4.70: the title line of a template message (LABEL covers the built-ins only). */ label?: string }): { ops: string; finance: string | null } {
+  const head = a.key.startsWith('tpl:') ? 'template' : a.key, label = a.label ?? LABEL[a.key as BuiltinKey] ?? a.key;
+  const card = (byHand: string, forRef: string, block: string) => withHeader('guest', `${head} ${a.ref}`, groups(
+    [`${label} for ${a.name} · ${day(a.checkin)} → ${day(a.checkout)}`, a.outcome],
     [`👤 ${a.phone ?? ''}${a.email ? ` · ${a.email}` : ''}`, a.psid ? `💬 https://www.facebook.com/messages/t/${a.psid}` : null],
     [a.status === 'sent' ? 'Do: nothing; the text is below for your record.'
       : a.hostHolds ? `Do: nothing unless it still helps - you are handling this chat, so it was not sent; ${forRef}`
