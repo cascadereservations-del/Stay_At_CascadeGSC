@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "release_id": "system_status_20261226",
+  "phase": "expand",
+  "source": {
+    "branch": "feat/system-status-3471",
+    "commit": "302751f3ac159b7ccf4e7e6793fe41b1ea44884e"
+  },
+  "migrations": [
+    "20261226000000_system_status.sql"
+  ],
+  "migration_sha256": {
+    "20261226000000_system_status.sql": "260b58954f96f8bfcbf818e4303f5dcd2fe287e422dd6972f7cf2a1084b6b874"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "PLACEHOLDER: stamp a fresh backup at apply time with scripts/migrations/fill-restore-point.mjs",
+    "verified_at": "2026-12-01T00:00:00.000Z",
+    "production_rule": "Adds one read-only function, public.system_status_v1() (security definer, stable, authenticated only). No table, column, row, policy, grant on an existing object, cron or heartbeat change. Expand only: nothing existing is removed or narrowed.",
+    "notes": "NOT rehearsed and no restore point yet: restore_point and verified_at are placeholders. Apply after the 20261225 message_controls release (the gate helpers it uses); the migration stops with 55000 if they are missing."
+  },
+  "forward_verification": [
+    {
+      "name": "function_exists_once_and_is_stable_definer",
+      "query": "select count(*) = 1 and bool_and(p.prosecdef) and bool_and(p.provolatile = 's') and bool_and(p.proconfig = array['search_path=\"\"']) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'system_status_v1'",
+      "expect": true
+    },
+    {
+      "name": "authenticated_only",
+      "query": "select has_function_privilege('authenticated', 'public.system_status_v1()', 'execute') and not has_function_privilege('anon', 'public.system_status_v1()', 'execute') and not has_function_privilege('service_role', 'public.system_status_v1()', 'execute') and not exists (select 1 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where p.oid = 'public.system_status_v1()'::regprocedure and a.grantee = 0)",
+      "expect": true
+    },
+    {
+      "name": "gate_helpers_present",
+      "query": "select to_regprocedure('public.message_caller_property_v1()') is not null and to_regprocedure('public.current_staff_authorized(text, uuid)') is not null",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. It drops the one function and nothing else; no data is lost.",
+    "steps": [
+      {
+        "name": "take_the_caller_down_first",
+        "action": "return the Staff app to the version before 3.4.71 (its System screen calls system_status_v1)"
+      },
+      {
+        "name": "drop_the_function",
+        "action": "apply supabase/rollbacks/20261226_system_status.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "none_new",
+      "required_state": "No flag. The function is unused until Staff 3.4.71 deploys; apply this before deploying the app."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "NOT run with real pgTAP: no Docker here. supabase/tests/database/system_status.sql (54 assertions) must pass in the CI database job on this commit. Release json and migration checked with the static release-safety verifier only. Not applied anywhere."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is still the placeholder or is older than one hour",
+    "the migration stops with 55000 (the message_controls gate helpers are missing)",
+    "the pgTAP suite system_status has not passed with real pgTAP in the CI database job on this commit",
+    "the Opus 5.5 audit of this lane has not passed"
+  ],
+  "risks": [
+    "Late and Failing reuse the job-heartbeat-monitor rule (logic.ts:34-51): interval per job from job_heartbeats.expected_interval_seconds, late after 1.5 x that interval, failing when failures follow the last success. A job that has never reported is no_signal here; the monitor alerts it as JOB_NEVER_SUCCEEDED.",
+    "job_heartbeats.expected_interval_seconds is NOT NULL and checked >= 60 today, so interval_known false cannot occur on production data; the branch exists for the contract and is tested by lifting the constraint inside the test transaction.",
+    "verifier_findings has no numeric id (primary key is the text key), so each finding carries key (text) instead of the contract's bigint id; area is null for findings.",
+    "Same gate as the 3.4.70 message functions: an admin attached to two properties has no single property and is refused 42501.",
+    "Job names and areas live in one VALUES list inside the function; a job added later shows under Other with a name made from its key until the list is edited."
+  ]
+}
