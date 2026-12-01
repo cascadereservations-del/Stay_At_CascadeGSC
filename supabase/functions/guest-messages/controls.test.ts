@@ -59,7 +59,11 @@ Deno.test('a placeholder this booking cannot fill is reported, never blanked', (
   const r = fillPlaceholders('Pay {total}, call {onground_contact}, wifi {wifi_name}, {made_up}', { ...f, total_amount: null });
   assertEquals(r.unfilled, ['total', 'onground_contact', 'wifi_name', 'made_up']);
   assertStringIncludes(r.text, '{total}');
-  assertEquals(fillPlaceholders('{onground_contact}', { ...f, onground_name: 'Kris', onground_phone: '0900' }).text, 'Kris 0900');
+  assertEquals(fillPlaceholders('{onground_contact}', { ...f, onground_name: 'Kris', onground_phone: '0900' }).text, '0900'); // phone only: the template text names the person
+  const h = { ...f, wifi_name: 'FakeNet', wifi_password: 'fake-pass-1' };
+  assertEquals(fillPlaceholders('{wifi_name}|{wifi_password}', h).text, 'FakeNet|fake-pass-1');
+  assertEquals(fillPlaceholders('{wifi_name}|{wifi_password}', { ...f, wifi_name: '  ', wifi_password: '' }).unfilled, ['wifi_name', 'wifi_password']);
+  assertEquals(fillPlaceholders('{address} {maps_link}', f).text, 'Block 47 Lot 39, Bria Homes, Conel Road, Barangay San Isidro, General Santos City https://www.google.com/maps/dir/?api=1&destination=6.1545469,125.1852321&travelmode=driving');
   assertEquals(fillPlaceholders('{guests}', { ...f, pax: null }).unfilled, ['guests']);
 });
 
@@ -97,15 +101,34 @@ Deno.test('an unfilled placeholder: no guest send, a card, the reason named', ()
   assert(templateTexts(tpl({ body_messenger: 'Hi {outage_date}' }), f).problem !== null);
 });
 
-Deno.test('{door_pin} and {wifi_password} are never sent, even filled-looking, and the card keeps them literal', () => {
-  for (const body of ['PIN {door_pin}', 'pw {{wifi_password}}', 'PIN {DOOR_PIN}']) {
+Deno.test('{door_pin} is never sent, even filled-looking, and the card keeps it literal', () => {
+  for (const body of ['PIN {door_pin}', 'PIN {{door_pin}}', 'PIN {DOOR_PIN}']) {
     const x = templateTexts(tpl({ body_airbnb: body }), f);
     assert(x.hasSecret && x.problem?.includes('never sent automatically'), body);
     assertEquals(channelForTemplate({ channel: 'messenger', humanAgent: false }, x, true).channel, 'card_only');
-    assertStringIncludes(x.card, body.includes('{{') ? '{{wifi_password}}' : body.includes('DOOR') ? '{DOOR_PIN}' : '{door_pin}');
+    assertStringIncludes(x.card, body.includes('{{') ? '{{door_pin}}' : body.includes('DOOR') ? '{DOOR_PIN}' : '{door_pin}');
   }
   // present in the Messenger version only
   assert(templateTexts(tpl({ body_messenger: 'PIN {door_pin}' }), f).hasSecret);
+});
+
+Deno.test('{wifi_password} fills from House details; with none it is a card with the reason, never blank', () => {
+  const h = { ...f, wifi_name: 'FakeNet', wifi_password: 'fake-pass-1' };
+  const ok = templateTexts(tpl({ body_airbnb: 'Wi-Fi {wifi_name} / {wifi_password}' }), h);
+  assertEquals([ok.problem, ok.hasSecret, ok.card], [null, false, 'Wi-Fi FakeNet / fake-pass-1']);
+  assertEquals(channelForTemplate({ channel: 'messenger', humanAgent: false }, ok, true).channel, 'messenger');
+  const none = templateTexts(tpl({ body_airbnb: 'Wi-Fi {wifi_password}' }), f);
+  assertEquals(none.problem, '{wifi_password} cannot be filled for this booking');
+  assertEquals(channelForTemplate({ channel: 'messenger', humanAgent: false }, none, true).channel, 'card_only');
+});
+
+Deno.test('F2 a text holding {wifi_password} or {door_pin} is show-only for the Ops card; a plain text is not', () => {
+  const h = { ...f, wifi_name: 'FakeNet', wifi_password: 'fake-pass-1' };
+  assertEquals(templateTexts(tpl({ body_airbnb: 'Wi-Fi {wifi_password}' }), h).showOnly, true);
+  assertEquals(templateTexts(tpl({ body_airbnb: 'Hi', body_messenger: 'Pass {{WIFI_PASSWORD}}' }), h).showOnly, true);
+  assertEquals(templateTexts(tpl({ body_airbnb: 'PIN {door_pin}' }), h).showOnly, true);
+  assertEquals(templateTexts(tpl({ body_airbnb: 'Wi-Fi {wifi_name}' }), h).showOnly, false);
+  assertEquals(templateTexts(null, h).showOnly, false);
 });
 
 Deno.test('an archived template is not sendable but its text still reaches the card; a missing one says so', () => {
