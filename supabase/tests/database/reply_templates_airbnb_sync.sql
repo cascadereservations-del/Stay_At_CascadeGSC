@@ -3,7 +3,7 @@
 -- run against fixtures. The fixtures are the seed rows of 20261220000000 (text already public in this repo; no PIN, no password). Everything rolls back.
 -- The CI database is row-less: the property and the 13 rows are created here. On a restore of production the existing rows are replaced inside this transaction.
 begin;
-select plan(35);
+select plan(36);
 
 create function pg_temp.migrate() returns void language plpgsql as $mig$
 declare
@@ -1458,7 +1458,10 @@ select is((select airbnb_schedule from public.reply_templates where airbnb_key =
 
 -- 3. rerun
 insert into _t values ('after', pg_temp.snapshot());
-select throws_like('select pg_temp.migrate()', 'reply templates airbnb sync: 13 of 13 templates are not the untouched seed%nothing changed', 'rerun: aborts');
+-- guest_review and water_advisory are the same before and after the sync, so a rerun counts only the other 11.
+select throws_like('select pg_temp.migrate()', 'reply templates airbnb sync: 11 of 13 templates are not the untouched seed%nothing changed', 'rerun: aborts');
+create function pg_temp.rerun_error() returns text language plpgsql as $x$ begin perform pg_temp.migrate(); return ''; exception when others then return sqlerrm; end $x$;
+select ok(pg_temp.rerun_error() ~ 'wifi' and pg_temp.rerun_error() !~ 'guest_review|water_advisory', 'rerun: the two unchanged rows are not named');
 select is(pg_temp.snapshot(), (select v from _t where k = 'after'), 'rerun: nothing changed');
 
 -- 4. rollback

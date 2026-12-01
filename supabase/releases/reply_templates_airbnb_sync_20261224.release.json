@@ -77,6 +77,7 @@
     "automatic_deployment_authorized": false
   },
   "stop_conditions": [
+    "the migration prints a no-op notice because the property row is missing: delete its ledger row before any retry",
     "any forward verification query returns anything other than its expected value",
     "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
     "the Opus 5.5 review of this SQL has not passed",
