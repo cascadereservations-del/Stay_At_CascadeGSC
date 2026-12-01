@@ -40,6 +40,12 @@ begin
   if exists (select 1 from public.reply_templates t where t.id = 'a4629737-4381-4bf8-bf35-25ba36f51ad6' and md5(t.body_airbnb) = '2df3590974bb251287a2bacbd454915a') then
     raise exception 'rollback: 3.1 was not reverted';
   end if;
+  if exists (select 1 from public.reply_templates t where t.id = 'af62ca62-f3a9-49e5-9de1-00aa74cde7cf' and md5(t.body_airbnb) = '62bbd76225934ac446610885cd3de84e') then
+    raise exception 'rollback: 3.2 was not reverted';
+  end if;
+  if exists (select 1 from public.reply_templates t where t.id = '3c9f9eb6-652c-4104-9aad-709b73ab234f' and md5(t.body_airbnb) = '13936129bb9d9e3cad0e5d940891abd3') then
+    raise exception 'rollback: 2. Pre-Arrival Welcome was not reverted';
+  end if;
 end
 $chk$;
 

@@ -3,7 +3,7 @@
 --   users  c1 owner  c2 admin  c3 cleaner (all with access to property a1); property a2 has no staff access at all
 -- NOT RUN by the lane that wrote it (no database on that machine): the orchestrator runs it in the rehearsal and fixes any fixture drift.
 begin;
-select plan(27);
+select plan(28);
 
 insert into public.properties(id, name, is_active) values ('ab3a0000-0000-4000-8000-0000000000a1', 'Synthetic House Details', true), ('ab3a0000-0000-4000-8000-0000000000a2', 'Synthetic Other', true);
 insert into auth.users(id) values ('ab3a0000-0000-4000-8000-0000000000c1'), ('ab3a0000-0000-4000-8000-0000000000c2'), ('ab3a0000-0000-4000-8000-0000000000c3');
@@ -71,6 +71,7 @@ select is(pg_temp.hd(2, 1, 'Fake Net 5G', 'fake-pass-9', null, '0922 222 2222') 
 -- invalid input writes nothing ------------------------------------------------------------------------------------------------------------------
 select is(pg_temp.hd(1, 1, '   ', null, null, null), '{"ok": false, "outcome": "invalid_input", "field": "wifi_ssid"}'::jsonb, 'a blank name is refused');
 select is(pg_temp.hd(1, 1, null, repeat('x', 65), null, null) ->> 'field', 'wifi_password', 'a 65 character password is refused');
+select is(pg_temp.hd(1, 1, null, repeat('x', 7), null, null) ->> 'field', 'wifi_password', 'a 7 character password is refused');
 select is(pg_temp.hd(1, 1, null, null, repeat('x', 61), null) ->> 'field', 'onground_name', 'a 61 character name is refused');
 select is(pg_temp.hd(1, 1, null, null, null, 'call me') ->> 'field', 'onground_phone', 'a phone with letters is refused');
 select is(pg_temp.hd(1, 1, null, null, null, '12') ->> 'field', 'onground_phone', 'a 2 digit phone is refused');

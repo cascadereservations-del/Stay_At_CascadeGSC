@@ -28,7 +28,8 @@ begin
   end if;
   if not (v_given[1] or v_given[2] or v_given[3] or v_given[4]) then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'none'); end if;
   for v_i in 1..4 loop
-    if v_given[v_i] and (v_vals[v_i] is null or char_length(v_vals[v_i]) > case v_i when 2 then 64 when 4 then 20 else 60 end) then
+    if v_given[v_i] and (v_vals[v_i] is null or char_length(v_vals[v_i]) > case v_i when 2 then 64 when 4 then 20 else 60 end
+                         or (v_i = 2 and char_length(v_vals[v_i]) < 8)) then
       return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', v_keys[v_i]);
     end if;
   end loop;
@@ -54,6 +55,24 @@ declare
   wifi constant text := E'📶 Wi-Fi Name: {wifi_name}\n🔒 Wi-Fi Password: {wifi_password}';
   n integer;
 begin
+  -- A row whose body still matches the old text but which the replace would leave unchanged must stop the migration, never get a version bump for nothing.
+  if exists (select 1 from public.reply_templates t where t.id = 'a4629737-4381-4bf8-bf35-25ba36f51ad6' and t.archived_at is null
+               and md5(t.body_airbnb) = '044e144875dbc756fdef01b9e62155de' and md5(t.body_messenger) = '3f907442fe61d9150b64037073f9231f'
+               and (replace(t.body_airbnb, E'{guide_link}\n\n\nWifi Name: {wifi_name}\nWifi Password: {wifi_password}\n', E'{guide_link}\n\n' || wifi || E'\n') = t.body_airbnb
+                    or replace(t.body_messenger, E'{guide_link}\nWifi Name: {wifi_name}\nWifi Password: {wifi_password}\n', E'{guide_link}\n\n' || wifi || E'\n') = t.body_messenger)) then
+    raise exception 'templates_real_details: 3.1 Door Code Message matches the old text but the replace changed nothing';
+  end if;
+  if exists (select 1 from public.reply_templates t where t.id = 'af62ca62-f3a9-49e5-9de1-00aa74cde7cf' and t.archived_at is null
+               and md5(t.body_airbnb) = '8d274403dc3861d7157b74beb3aaf6cc' and md5(t.body_messenger) = '851697ea62b3de060978fc12d6495add'
+               and (replace(t.body_airbnb, E'{guide_link}\n\n📍 Complete Address:', E'{guide_link}\n\n' || wifi || E'\n\n📍 Complete Address:') = t.body_airbnb
+                    or replace(t.body_messenger, E'{guide_link}\n\n📍 Complete Address:', E'{guide_link}\n\n' || wifi || E'\n\n📍 Complete Address:') = t.body_messenger)) then
+    raise exception 'templates_real_details: 3.2 Last Minute Bookings matches the old text but the replace changed nothing';
+  end if;
+  if exists (select 1 from public.reply_templates t where t.id = '3c9f9eb6-652c-4104-9aad-709b73ab234f' and t.archived_at is null
+               and md5(t.body_airbnb) = 'bcba23fbc44b0b4f860a742fb5b46581'
+               and replace(t.body_airbnb, 'after {checkin_time} {checkin_date}', 'after {checkin_time} on {checkin_date}') = t.body_airbnb) then
+    raise exception 'templates_real_details: 2. Pre-Arrival Welcome matches the old text but the replace changed nothing';
+  end if;
   -- 3.1 Door Code Message (id a4629737...): both bodies
   update public.reply_templates t set
     body_airbnb = replace(t.body_airbnb, E'{guide_link}\n\n\nWifi Name: {wifi_name}\nWifi Password: {wifi_password}\n', E'{guide_link}\n\n' || wifi || E'\n'),
