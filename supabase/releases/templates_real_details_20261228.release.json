@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "feat/templates-real-details-sqlb",
-    "commit": "672ad8c4e9d41461b13aae0be31d87fa08aa6a31"
+    "commit": "d752aebed11ae5fa7305b52e4280df8ac464d3fa"
   },
   "migrations": [
     "20261228000000_templates_real_details.sql"
   ],
   "migration_sha256": {
-    "20261228000000_templates_real_details.sql": "1125ff21367c93820c58f9703dfa450f7e68d7f5302b798eb0650cbf83dc42d5"
+    "20261228000000_templates_real_details.sql": "4828665fda6e5739b2a023579f5c3f3c94d6305410dc7cba8dc227f9ecde4e9e"
   },
   "backup": {
     "required": true,
@@ -18,7 +18,7 @@
     "restore_point": "NOT TAKEN: restamp with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs)",
     "verified_at": "2026-12-01T00:00:00.000Z",
     "production_rule": "Adds one function, public.set_house_details_v1 (security definer, owner and admin only, upserts four app_settings keys). Updates four reply_templates rows (3.1 Door Code both bodies, 3.2 Last Minute both bodies, 2. Pre-Arrival Welcome Airbnb body) only where the current body equals the expected old text by md5; each updated row gets version + 1. No table, column or policy changes.",
-    "notes": "This lane had no database: restore_point and verified_at are placeholders and must be restamped. The md5 of every old and new body was read from production on 2026-12-01 in a read-only transaction. Run supabase/tests/database/templates_real_details.sql (27 assertions) in the rehearsal after the apply."
+    "notes": "This lane had no database: restore_point and verified_at are placeholders and must be restamped. The md5 of every old and new body was read from production on 2026-12-01 in a read-only transaction. Run supabase/tests/database/templates_real_details.sql (28 assertions) in the rehearsal after the apply."
   },
   "forward_verification": [
     {
