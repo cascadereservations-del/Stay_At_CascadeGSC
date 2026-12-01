@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "release_id": "message_controls_20261225",
-  "phase": "expand",
+  "phase": "backfill",
   "source": {
     "branch": "feat/message-controls-3470",
     "commit": "523534daa987de50f25cccb17268ad5094ff0811"
