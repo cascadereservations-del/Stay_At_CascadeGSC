@@ -4,14 +4,14 @@
   "phase": "expand",
   "source": {
     "branch": "feat/booking-folio-20261227",
-    "commit": "c9d7cb4abb74b7941f906344fd3cf682fe9d84c7"
+    "commit": "d4fc8fa6358809f9473c40a680adee07b81dc6eb"
   },
   "migrations": [
     "20261227000000_booking_folio.sql",
     "20261227010000_guest_match.sql"
   ],
   "migration_sha256": {
-    "20261227000000_booking_folio.sql": "ad4d263ecedb602b8c461f40aaa9ed3d303a4437927934501b2e0560f9e6ad97",
+    "20261227000000_booking_folio.sql": "705aa6451420a5c02a21938407fd6792ef906096d19cc3f839f0d0677021f7d8",
     "20261227010000_guest_match.sql": "6accf5c705aeaa786376a79fd0ac3ba9650375c63f582baafc52728a1325c0db"
   },
   "backup": {
@@ -143,7 +143,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": false,
-    "evidence": "Not rehearsed by this lane (no database on the build machine). Static only: libpg-query parsed both migrations, both rollbacks, both suites and every plpgsql body. The orchestrator rehearsal must run booking_folio 154, guest_match 26 and the four existing suites. Old writers: the admin dashboard cancel and the income-void cancel keep working, writing their own release line through the soft guard."
+    "evidence": "Not rehearsed by this lane (no database on the build machine). Static only: libpg-query parsed both migrations, both rollbacks, both suites and every plpgsql body. The orchestrator rehearsal must run booking_folio 167, guest_match 26 and the four existing suites. Old writers: the admin dashboard cancel and the income-void cancel keep working, writing their own release line through the soft guard."
   },
   "approvals": {
     "production_required": true,
