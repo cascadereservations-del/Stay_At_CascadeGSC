@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "release_id": "message_controls_20261225",
+  "phase": "expand",
+  "source": {
+    "branch": "feat/message-controls-3470",
+    "commit": "523534daa987de50f25cccb17268ad5094ff0811"
+  },
+  "migrations": [
+    "20261225000000_message_controls.sql"
+  ],
+  "migration_sha256": {
+    "20261225000000_message_controls.sql": "d109f5bb979b94f3f1268e13eef36d8a6af64d21e626e3e5c636b2d65a99628f"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "PLACEHOLDER: stamp a fresh backup at apply time with scripts/migrations/fill-restore-point.mjs",
+    "verified_at": "2026-12-01T00:00:00.000Z",
+    "production_rule": "Adds four tables (RLS on, service_role only), sixteen functions, widens guest_message_log_message_key_check to accept tpl:<uuid> keys, and replaces due_guest_messages_v1 with a body that returns the same rows for built-in auto messages. Expand only: nothing existing is removed or narrowed.",
+    "notes": "Restore point is a placeholder until apply (fill-restore-point.mjs). Apply before deploying the 3.4.70 guest-messages function and before 20261226 system_status (it uses message_caller_property_v1)."
+  },
+  "forward_verification": [
+    {
+      "name": "four_tables_rls_on_no_client_grant",
+      "query": "select count(*) = 4 and bool_and(c.relrowsecurity) and not bool_or(has_table_privilege('authenticated', c.oid, 'select') or has_table_privilege('anon', c.oid, 'select')) from pg_class c where c.oid in (to_regclass('public.message_settings'), to_regclass('public.message_skips'), to_regclass('public.message_hand_sends'), to_regclass('public.message_pause'))",
+      "expect": true
+    },
+    {
+      "name": "settings_seeded",
+      "query": "select count(*) > 0 from public.message_settings",
+      "expect": true
+    },
+    {
+      "name": "app_rpcs_authenticated_not_anon",
+      "query": "select bool_and(has_function_privilege('authenticated', f::regprocedure, 'execute') and not has_function_privilege('anon', f::regprocedure, 'execute')) from unnest(array['public.guest_timeline_v1(uuid)', 'public.messages_upcoming_v1(integer)', 'public.message_settings_list_v1()', 'public.message_setting_save_v1(text, text, text, integer, integer, text, integer)', 'public.message_skip_v1(uuid, text)', 'public.message_unskip_v1(uuid, text)', 'public.messages_pause_v1(boolean)', 'public.message_sent_by_hand_v1(uuid, text, text)']) f",
+      "expect": true
+    },
+    {
+      "name": "internal_helpers_no_grant",
+      "query": "select bool_and(not has_function_privilege('authenticated', f::regprocedure, 'execute') and not has_function_privilege('anon', f::regprocedure, 'execute')) from unnest(array['public.message_setting_defaults_v1()', 'public.message_auto_refusal_v1(uuid, text, uuid, text)', 'public.message_pause_blocks_v1(uuid, timestamptz, text)', 'public.message_caller_property_v1()', 'public.message_states_v1(timestamptz, timestamptz, timestamptz, uuid, uuid)']) f",
+      "expect": true
+    },
+    {
+      "name": "sender_functions_service_role_only",
+      "query": "select bool_and(has_function_privilege('service_role', f::regprocedure, 'execute') and not has_function_privilege('authenticated', f::regprocedure, 'execute') and not has_function_privilege('anon', f::regprocedure, 'execute')) from unnest(array['public.due_guest_messages_v1(timestamptz)', 'public.due_guest_messages_v2(timestamptz)', 'public.guest_message_schedule_v1(timestamptz, timestamptz, timestamptz)']) f",
+      "expect": true
+    },
+    {
+      "name": "due_v1_is_this_release_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '44845b82d3e6f021c91f330d6f110380' from pg_proc where oid = 'public.due_guest_messages_v1(timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "key_check_accepts_template_keys",
+      "query": "select pg_get_constraintdef(oid) like '%tpl:%' from pg_constraint where conname = 'guest_message_log_message_key_check' and conrelid = 'public.guest_message_log'::regclass",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "until a tpl:<id> row is logged (the rollback then refuses with 55000) or settings worth keeping are saved (the tables are dropped with their rows).",
+    "steps": [
+      {
+        "name": "old_sender_first",
+        "action": "redeploy the previous guest-messages function (it falls back to due_guest_messages_v1) before rolling back the SQL"
+      },
+      {
+        "name": "staff_back",
+        "action": "return the Staff app to the version before 3.4.70"
+      },
+      {
+        "name": "rollback_sql",
+        "action": "apply supabase/rollbacks/20261225_message_controls.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "none_new",
+      "required_state": "No flag. The old guest-messages function keeps calling due_guest_messages_v1, which returns the same built-in auto rows; the new function and Staff 3.4.70 use the new objects."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "pgTAP supabase/tests/database/message_controls.sql passed in the CI database job on PR #32 (523534d); Opus audits sql-r1..r3 (r3 PASS). Not applied anywhere before production."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is still the placeholder or is older than one hour",
+    "the migration stops with 55000 (due_guest_messages_v1 moved since the release was cut)",
+    "PR #32 CI is not green on the merged commit"
+  ],
+  "risks": [
+    "due_guest_messages_v1 is replaced in place; its result set for built-in auto messages matches the 20261222 body except for a p_now before a booking update (accepted difference (a) in the migration header).",
+    "One-shot migration: not re-runnable (create table without if not exists).",
+    "Rollback drops the four tables with their rows."
+  ]
+}
