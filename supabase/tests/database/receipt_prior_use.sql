@@ -13,7 +13,7 @@ select plan(28);
 select is((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = 'public.receipt_prior_use_v1(uuid,text,text,uuid)'::regprocedure),
   '26c67f9d2344bb59b5294022e6eebe7d', 'receipt_prior_use_v1 is still the body the plan keeps (md5 of prosrc, CR stripped)');
 select is((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = 'public._booking_payment_totals_v1(uuid,boolean)'::regprocedure),
-  '468b48a397b8834dc1deb08e3f410f84', '_booking_payment_totals_v1, the one money rule the ledger reads, is unchanged');
+  'b4a2d398a675396bffb2280c56efa237', '_booking_payment_totals_v1, the one money rule the ledger reads, is the booking_folio_20261227 body (deposit figure anchored replace)');
 select is((select pg_get_function_result('public.receipt_prior_use_v1(uuid,text,text,uuid)'::regprocedure)),
   'TABLE(booking_id uuid, guest_name text, seen_at timestamp with time zone, match text)', 'the four columns both callers share (PriorUse)');
 select is((select concat_ws('+', case when has_function_privilege('anon', p.oid, 'execute') then 'anon' end,

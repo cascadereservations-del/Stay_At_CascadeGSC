@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "release_id": "booking_folio_20261227",
+  "phase": "expand",
+  "source": {
+    "branch": "feat/booking-folio-20261227",
+    "commit": "7c52f0ec2de9dbb3e1fd63fd636dbce56c26a834"
+  },
+  "migrations": [
+    "20261227000000_booking_folio.sql",
+    "20261227010000_guest_match.sql"
+  ],
+  "migration_sha256": {
+    "20261227000000_booking_folio.sql": "bf4366de53c7b7c1816b0b2511dfa29c9b6fffb0c3edf26772c2af6e980e3213",
+    "20261227010000_guest_match.sql": "902eb44357cba9cf76f432b4daec94c885f36e87e8401a9f231558a5962504ac"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "NOT TAKEN: restamp with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs)",
+    "verified_at": "2026-12-01T00:00:00.000Z",
+    "production_rule": "Adds public.booking_adjustments and public.guest_prefill_log (RLS, no client writes), three columns on booking_payments (direction, refund_of_payment_id, change_id), two on booking_inquiries (folio_version, security_deposit_required), the booking_policy app_settings row with five restrictive policies, source booking_adjustment on transactions_source_check, twenty-odd new functions and six triggers. Replaces four live bodies (_booking_payment_totals_v1, guard_direct_booking_lifecycle_transition, two anchored replaces inside staff_guest_ledger_v1, and one inside kpi_recompute_v1), each guarded by md5 in the migration. Backfills one base_quote per direct booking with a total, plus a net-zero release for closed bookings holding no live payment.",
+    "notes": "This lane had no database: restore_point and verified_at are placeholders and must be restamped. Apply order: migration 1, then migration 2 (it calls _folio_role_v1). Run the four existing suites (booking_payments 95, staff_guest_ledger 38, booking_lifecycle 43, record_offline_booking 61) after the apply."
+  },
+  "forward_verification": [
+    {
+      "name": "new_tables_have_rls_and_no_client_writes",
+      "query": "select (select relrowsecurity from pg_class where oid = 'public.booking_adjustments'::regclass) and (select relrowsecurity from pg_class where oid = 'public.guest_prefill_log'::regclass) and has_table_privilege('authenticated', 'public.booking_adjustments', 'select') and not has_table_privilege('authenticated', 'public.booking_adjustments', 'insert, update, delete, truncate') and not has_table_privilege('anon', 'public.booking_adjustments', 'select, insert, update, delete, truncate') and not has_table_privilege('anon', 'public.guest_prefill_log', 'select, insert, update, delete, truncate') and not has_table_privilege('authenticated', 'public.guest_prefill_log', 'select, insert, update, delete, truncate')",
+      "expect": true
+    },
+    {
+      "name": "booking_adjustments_has_one_read_policy",
+      "query": "select count(*) = 1 and bool_and(polcmd = 'r') from pg_policy where polrelid = 'public.booking_adjustments'::regclass",
+      "expect": true
+    },
+    {
+      "name": "rpcs_are_definer_with_empty_path_and_only_authenticated",
+      "query": "select count(*) = 11 and bool_and(p.prosecdef and p.proconfig = array['search_path=\"\"'] and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.oid in ('public.staff_booking_folio_v1(uuid, uuid, text)'::regprocedure, 'public.booking_policy_set_v1(text, jsonb, text)'::regprocedure, 'public.booking_change_v1(uuid, date, date, boolean, integer, numeric, numeric, text[], text, text, uuid)'::regprocedure, 'public.booking_cancel_v1(uuid, text, boolean, integer, numeric, numeric, text, text)'::regprocedure, 'public.booking_reopen_v1(uuid, integer, text, text)'::regprocedure, 'public.booking_charge_add_v1(uuid, text, numeric, numeric, numeric, text, text, uuid, integer, text)'::regprocedure, 'public.booking_charge_reverse_v1(uuid, text, text)'::regprocedure, 'public.booking_deposit_apply_v1(uuid, numeric, integer, text)'::regprocedure, 'public.booking_refund_record_v1(uuid, text, numeric, text, text, date, uuid, text)'::regprocedure, 'public.staff_guest_match_v1(uuid, text)'::regprocedure, 'public.staff_guest_prefill_v1(uuid, uuid)'::regprocedure)",
+      "expect": true
+    },
+    {
+      "name": "helpers_and_trigger_functions_have_no_client_caller",
+      "query": "select count(*) = 19 and bool_and(p.prosecdef and p.proconfig = array['search_path=\"\"'] and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname ~ '^_folio_' or p.proname = '_booking_policy_v1' or p.proname = 'fn_refund_row_guard' or p.proname ~ '^fn_booking_(deposit_required|base_quote|folio_soft_guard|payment_rules|payment_bump|adjustments_append_only)$')",
+      "expect": true
+    },
+    {
+      "name": "kpi_recompute_leaves_extras_out_of_direct_revenue",
+      "query": "select position('booking_adjustments' in p.prosrc) > 0 and position('is_extra' in p.prosrc) > 0 from pg_proc p where p.oid = 'public.kpi_recompute_v1(uuid, date, date)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "guest_ledger_counts_only_real_money_in_as_payments",
+      "query": "select position('p.direction = ''in'' and p.method is distinct from ''deposit''' in p.prosrc) > 0 from pg_proc p where p.oid = 'public.staff_guest_ledger_v1(uuid, uuid, uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "folio_ensure_base_helper_exists_and_is_closed",
+      "query": "select count(*) = 1 and bool_and(p.prosecdef and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.oid = 'public._folio_ensure_base_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "guest_name_key_is_immutable_and_empty_path",
+      "query": "select count(*) = 1 and bool_and(p.provolatile = 'i' and p.proconfig = array['search_path=\"\"']) from pg_proc p where p.oid = 'public.guest_name_key(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "booking_policy_is_closed_to_anon_and_to_plain_staff",
+      "query": "select count(*) = 5 and bool_and(not p.polpermissive) from pg_policy p where p.polrelid = 'public.app_settings'::regclass and p.polname like 'app\\_settings\\_booking\\_policy\\_closed\\_%'",
+      "expect": true
+    },
+    {
+      "name": "i1_every_direct_booking_with_a_total_has_one_base_quote",
+      "query": "select not exists (select 1 from public.booking_inquiries b where b.source = 'direct' and b.total_amount is not null and (select count(*) from public.booking_adjustments a where a.booking_id = b.id and a.kind = 'base_quote') <> 1)",
+      "expect": true
+    },
+    {
+      "name": "i2_stay_income_row_equals_stay_total",
+      "query": "select not exists (select 1 from public.booking_inquiries b join public.transactions t on t.booking_id = b.id and t.source = 'direct_booking' and t.txn_type = 'income' and t.status <> 'void' where b.source = 'direct' and t.id::text not like '240c08b5%' and exists (select 1 from public.booking_adjustments a where a.booking_id = b.id) and t.gross_amount is distinct from (public._folio_money_v1(b.id) ->> 'stay_total')::numeric)",
+      "expect": true
+    },
+    {
+      "name": "i2_extras_income_rows_equal_extras",
+      "query": "select not exists (select 1 from public.transactions t where t.source = 'booking_adjustment' and t.status <> 'void' and t.id::text not like '240c08b5%' and t.gross_amount is distinct from (select greatest(coalesce(sum(a.amount_delta) filter (where (t.external_ref like '%:fee' and a.kind <> 'damage_charge') or (t.external_ref like '%:damage' and a.kind = 'damage_charge')), 0), 0) from public.booking_adjustments a where a.booking_id = t.booking_id and a.is_extra))",
+      "expect": true
+    },
+    {
+      "name": "i3_refunds_never_exceed_stay_money_and_deposit_never_negative",
+      "query": "select not exists (select 1 from public.booking_inquiries b where b.source = 'direct' and ((select coalesce(sum(p.amount) filter (where p.direction = 'out' and p.kind = 'refund'), 0) - coalesce(sum(p.amount) filter (where p.direction = 'in' and p.kind = 'stay'), 0) from public.booking_payments p where p.booking_id = b.id and p.voided_at is null) > 0 or (public._folio_money_v1(b.id) ->> 'deposit_held')::numeric < 0))",
+      "expect": true
+    },
+    {
+      "name": "no_booking_has_both_calendar_uids_live",
+      "query": "select not exists (select 1 from public.booking_inquiries b where b.source = 'direct' and (select count(*) from public.calendar_events c where c.property_id = b.property_id and c.status = 'confirmed' and c.uid in ('direct:' || b.id::text, 'cascade-direct-' || b.id::text)) > 1)",
+      "expect": true
+    },
+    {
+      "name": "booking_policy_row_exists_and_is_an_object",
+      "query": "select (select count(*) = 1 and bool_and(jsonb_typeof(value) = 'object') from public.app_settings where key = 'booking_policy')",
+      "expect": true
+    },
+    {
+      "name": "payments_and_adjustments_checks_in_place",
+      "query": "select count(*) = 4 from pg_constraint where conrelid = 'public.booking_payments'::regclass and conname in ('booking_payments_direction_check', 'booking_payments_direction_kind_check', 'booking_payments_kind_check', 'booking_payments_method_check') and convalidated",
+      "expect": true
+    },
+    {
+      "name": "guest_match_indexes_exist",
+      "query": "select count(*) = 2 from pg_indexes where schemaname = 'public' and indexname in ('guests_name_key_idx', 'guest_profile_details_display_key_idx')",
+      "expect": true
+    },
+    {
+      "name": "soft_guard_and_payment_triggers_enabled",
+      "query": "select count(*) = 6 from pg_trigger where not tgisinternal and tgenabled = 'O' and tgname in ('booking_deposit_required', 'booking_base_quote', 'booking_folio_soft_guard', 'refund_row_guard', 'booking_payment_rules', 'booking_payment_bump')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. Apply supabase/rollbacks/20261227_guest_match.sql first, then supabase/rollbacks/20261227_booking_folio.sql. Triggers, functions and policies go at once and the replaced bodies (including kpi_recompute_v1) come back; tables and columns are dropped only while they hold nothing the migration did not write, otherwise they are kept with a NOTICE.",
+    "steps": [
+      {
+        "name": "take_the_callers_down_first",
+        "action": "The Edit booking sheet and the guest search stop calling the new functions"
+      },
+      {
+        "name": "remove_guest_match",
+        "action": "apply supabase/rollbacks/20261227_guest_match.sql with run-sql-on-host.sh"
+      },
+      {
+        "name": "remove_booking_folio",
+        "action": "apply supabase/rollbacks/20261227_booking_folio.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_callers_ship_after",
+      "required_state": "Apply before the Edit booking sheet, the cancel flow and the guest search ship."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Not rehearsed by this lane (no database on the build machine). Static only: libpg-query parsed both migrations, both rollbacks, both suites and every plpgsql body. The orchestrator rehearsal must run booking_folio 167, guest_match 26 and the four existing suites. Old writers: the admin dashboard cancel and the income-void cancel keep working, writing their own release line through the soft guard."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "kpi_recompute_v1 md5 9a3b117e1aeed18cbbbc9d5503998b38 has not been confirmed against the live body by the orchestrator",
+    "the restore point is older than one hour",
+    "an md5 guard in section 0 of the first migration fails (a replaced body drifted since the lane was cut): re-cut from the live body",
+    "the pgTAP suites booking_folio and guest_match, or any of the four existing suites, have not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed",
+    "public.booking_adjustments or public.guest_prefill_log already exists before the apply, unless an earlier rollback of this release recorded a KEPT notice"
+  ],
+  "risks": [
+    "total_amount now equals booked_total (stay plus extras), so booking_payment_add_v1 (unchanged, compares paid against total_amount + 1000) lets the cap follow extras, and its own sums do not subtract refunds.",
+    "Two new income categories (guest_fee, damage_recovery) with source booking_adjustment flow into any revenue reader that sums all income without filtering by category.",
+    "A cancelled stay leaves its direct_booking income row confirmed at 0 rather than void.",
+    "The chain definition (same guest id, or same phone AND same e-mail; contiguous check-out = check-in, confirmed) is this release own; it only drives the part-of display and the own_chain_next conflict label.",
+    "Writers outside the sheet (admin dashboard cancel, income-void cancel, hand edits) are never blocked: the soft guard writes a correction or release line labelled outside_sheet and opens a booking_folio task.",
+    "Invariant I1-I3 forward checks no longer exclude old bookings by id prefix. A cancelled booking holding a stale income row (precheck P4) would fail I2: the orchestrator must read that row before the apply. Only the 240c08b5 expense row stays excluded.",
+    "kpi_recompute_v1 now subtracts the extras from direct revenue: the orchestrator confirms the live md5 first. A booking with a total and no lines gets a base_quote written by the first write RPC (ensure_base), including on a refused path."
+  ]
+}
