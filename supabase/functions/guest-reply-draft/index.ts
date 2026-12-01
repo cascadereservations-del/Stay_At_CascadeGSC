@@ -8,6 +8,7 @@ import { draftOptions } from './R_draft.ts';
 import { readChat } from './R_transcribe.ts';
 import { handleGuestReplyDraft, json, type Deps, type ThreadRead } from './logic.ts';
 import { buildRow, INBOX_PROPERTY_ID, loadRecentRows, type RecentRow } from '../_shared/cascade-core/inbox-recent.ts';
+import { loadAirbnbOwnerRows, OWNER_AIRBNB_KEY } from '../_shared/cascade-core/inbox-airbnb-owner.ts';
 
 /** A RecentRow as the draft reads it. */
 const asRead = (r: RecentRow, guestId: string | null): ThreadRead => ({ channel: r.channel, first_name: r.first_name, turns: r.turns, open: r.open, need: r.need, reason: r.reason, guest_id: guestId, last_at: r.last_at });
@@ -49,6 +50,12 @@ function realDeps(): Deps | null {
         const { data: b } = await db.from('booking_inquiries').select('guest_id').eq('id', bookingId).maybeSingle();
         return typeof b?.guest_id === 'string' ? b.guest_id : null;
       };
+      // Owner / admin only: any stored Airbnb stay, not just the five recent. A failed read throws (502 draft_failed); limited access never gets here.
+      const airbnbId = access === 'full' && key ? OWNER_AIRBNB_KEY.exec(key)?.[1] : undefined;
+      if (airbnbId) {
+        const [row] = await loadAirbnbOwnerRows(db, new Date(), airbnbId);
+        return row ? asRead(row, null) : null;
+      }
       if (key) {
         const rows = await loadRecentRows(db).catch(() => null);
         const row = rows?.find((r) => r.thread_key === key);
