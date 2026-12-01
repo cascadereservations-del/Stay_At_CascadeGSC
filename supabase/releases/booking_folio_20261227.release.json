@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "feat/booking-folio-20261227",
-    "commit": "7919ccc9d2cd6edcb3c5fcacab2c9757f0e19981"
+    "commit": "f6574e775f025375a569424d21806ee8a19d6a86"
   },
   "migrations": [
     "20261227000000_booking_folio.sql",
@@ -12,7 +12,7 @@
   ],
   "migration_sha256": {
     "20261227000000_booking_folio.sql": "4ef6d03f5628d4791afdb15b7692f09bd60461cfca97ed7366ae790b590d65a4",
-    "20261227010000_guest_match.sql": "81c48988d788d22f8ff658189311807fe270090f8ce45951e4780f1a85fd39d3"
+    "20261227010000_guest_match.sql": "d6e6ddf8f857fe7937770789938da4a8847719f221ab2da507513a9bbbd38a7f"
   },
   "backup": {
     "required": true,
