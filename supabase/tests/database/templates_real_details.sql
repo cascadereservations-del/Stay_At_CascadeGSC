@@ -49,7 +49,8 @@ select is((select has_function_privilege('authenticated', p.oid, 'execute') and 
 
 -- who may ---------------------------------------------------------------------------------------------------------------------------------------
 select is(pg_temp.hd(3, 1, 'Hacked', null, null, null) ->> 'outcome', 'denied', 'a cleaner is denied');
-select is(pg_temp.hd(1, 2, 'Hacked', null, null, null) ->> 'outcome', 'denied', 'the owner is denied on a property they have no access to');
+-- an owner is authorized on every property by design (current_staff_authorized: p.role = 'owner'), so the property-scoped admin is the one to deny
+select is(pg_temp.hd(2, 2, 'Hacked', null, null, null) ->> 'outcome', 'denied', 'the admin is denied on a property they have no access to');
 select is(pg_temp.setting('wifi_ssid'), 'Synthetic Net', 'a denied call wrote nothing');
 select throws_ok('select pg_temp.anon_hd()', '42501', null, 'anon cannot call it');
 
