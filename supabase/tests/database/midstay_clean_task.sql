@@ -112,7 +112,8 @@ select ok((select (t ->> 'mine')::boolean and t ->> 'kind' = 'system' and t -> '
 select is((select count(*)::int from _t, jsonb_array_elements(v -> 'tasks') t where k = 'c2' and t ->> 'title' like 'Mid-stay clean today: Dina%'), 1, 'C2 sees her own row, not C1''s');
 select is((select count(*)::int from _t, jsonb_array_elements(v -> 'tasks') t where k = 'a1' and t ->> 'title' like 'Mid-stay clean today: Dina%'), 2, 'the admin (manager view) sees both rows');
 select is((select v ->> 'reason' from _t where k = 'c4'), 'not_authorized', 'a cleaner of another property sees nothing of P1');
-select ok((select not bool_or((t::text) ~ '(PHP|P)\s?[0-9]|[0-9]{3}\s?pesos|0917|@|pin|door code')
+-- text fields only: random ids and timestamps in the whole row can contain 0917 by chance
+select ok((select not bool_or(concat_ws(' ', t ->> 'title', t ->> 'detail', t ->> 'assignee_label') ~ '(PHP|P)\s?[0-9]|[0-9]{3}\s?pesos|0917|@|pin|door code')
              from _t, jsonb_array_elements(v -> 'tasks') t where k in ('c1', 'c2') and t ->> 'title' like 'Mid-stay clean%'), 'no phone, e-mail, PIN or money-shaped value reaches a cleaner');
 
 -- the sweep ------------------------------------------------------------------------------------------------------------------------------------------
