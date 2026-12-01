@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "release_id": "reply_templates_airbnb_sync_20261224",
+  "phase": "backfill",
+  "source": {
+    "branch": "feat/templates-airbnb-match",
+    "commit": "a18f996157707d53be4da15890813a253a50fbb3"
+  },
+  "migrations": [
+    "20261224000000_reply_templates_airbnb_sync.sql"
+  ],
+  "migration_sha256": {
+    "20261224000000_reply_templates_airbnb_sync.sql": "c3f23cdd1756f21810c60bd9b4276465c414c4451a71634c38159ac43a0ed47b"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261130T163303Z",
+    "verified_at": "2026-11-30T16:33:03.000Z",
+    "production_rule": "Data only: title, body_airbnb, airbnb_schedule and airbnb_checked_on of the 13 seeded reply_templates rows of one property. No schema, function, grant, policy or cron change. body_messenger, version, updated_by and updated_at are not written.",
+    "notes": "NOT applied. restore_point and verified_at are placeholders from an earlier release: take a fresh backup and stamp it with scripts/migrations/fill-restore-point.mjs at apply time. Apply only after the yes of the owner."
+  },
+  "forward_verification": [
+    {
+      "name": "thirteen_rows_hold_the_targets",
+      "query": "select count(*) = 13 from public.reply_templates r join (values ('booking_confirmation', '141aeadb2a57fd4333d82354678ea317', '0725c1fd4f6ba00411524fc3e3e2a41d', 'ea6535760038c466072ff0b5f0bb5132'), ('pre_arrival_welcome', 'd50d5895bbcafb45e7f673e5a651b9d6', 'bcba23fbc44b0b4f860a742fb5b46581', '358732977a13ab1120f0ce0e139373a9'), ('door_code', 'fff84e6b1364e3f8ecb7d1f6d19e8918', '4d91197b04b43f95c47ac7703105dd11', '358732977a13ab1120f0ce0e139373a9'), ('last_minute', '4cb2ccbb0a8abe908962f2aab2911461', '8d274403dc3861d7157b74beb3aaf6cc', '358732977a13ab1120f0ce0e139373a9'), ('midstay', '40597e1a424e029d0a1e2b41913d3d7b', '63ecab07980c4c2977bcb8048f4d6772', '9fd8c5b8f9aae0c18bf7802a202b5231'), ('checkout_reminder', '26944083bcdae8dbcb8329713a7bae52', '2c138f0ae9d73c6d3adef1fbfb7f1558', '80db78581d95cf57192cc6bd8374c56d'), ('after_departure', '7c1044aff3dd604ec4a8df1115f34dea', '11b06700489ce7239dc4118673770054', '358732977a13ab1120f0ce0e139373a9'), ('block_out', 'bf1c03f16917666bb59afaccfce63fb1', 'ed67dbdbfcca92263a1362daa52dd0c5', '1153cffd12f833e3eb7a49150e893637'), ('checkout_next_guest', 'b21cc6d7c6d16ef1a02e082a72c4a627', 'a8f5397a1ce786228a1c1e25b29c03d2', '358732977a13ab1120f0ce0e139373a9'), ('guest_review', '8f9153e53e8c8b51f92571c776dd094c', 'e3b3e4af8dacc0a679819fad01e138bf', 'e6534dc8122a6144ba33f5592a5b8a28'), ('three_guest_underbed', '49af6d84fc6168e4b8f60e8cfa3fee6b', 'fc59d205e289121e41faeae2a33073bf', '358732977a13ab1120f0ce0e139373a9'), ('water_advisory', '027fa98f26b5c2655ae05e2282237296', 'bb4e9219a20a164a80b428c0ad0e5016', '358732977a13ab1120f0ce0e139373a9'), ('wifi', 'dbbd91fb2aed7056f4aeac45a5452357', '21c264f8f0e0e804583e59200b1fda79', '358732977a13ab1120f0ce0e139373a9')) as w(key, t, b, s) on w.key = r.airbnb_key where r.property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and r.archived_at is null and md5(r.title) = w.t and md5(replace(r.body_airbnb, chr(13), '')) = w.b and md5(r.airbnb_schedule) = w.s",
+      "expect": true
+    },
+    {
+      "name": "checked_on_stamped_version_and_editor_untouched",
+      "query": "select count(*) = 13 from public.reply_templates where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and airbnb_key is not null and archived_at is null and airbnb_checked_on = date '2026-12-01' and version = 1 and updated_by is null",
+      "expect": true
+    },
+    {
+      "name": "messenger_texts_are_still_the_seed",
+      "query": "select count(*) = 13 from public.reply_templates r join (values ('booking_confirmation', '6ff86a819aa1a4f9acb697dfeaca2947'), ('pre_arrival_welcome', null::text), ('door_code', '3f907442fe61d9150b64037073f9231f'), ('last_minute', '851697ea62b3de060978fc12d6495add'), ('midstay', null::text), ('checkout_reminder', null::text), ('after_departure', '930ca4558a57a1552785463ee5d7599c'), ('block_out', null::text), ('checkout_next_guest', null::text), ('guest_review', 'd41d8cd98f00b204e9800998ecf8427e'), ('three_guest_underbed', null::text), ('water_advisory', null::text), ('wifi', null::text)) as w(key, m) on w.key = r.airbnb_key where r.property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and md5(replace(r.body_messenger, chr(13), '')) is not distinct from w.m",
+      "expect": true
+    },
+    {
+      "name": "no_secret_and_no_unknown_placeholder",
+      "query": "select not exists (select 1 from public.reply_templates r where r.property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and (public.s_reply_template_secret_kind_v1(r.body_airbnb) is not null or public.s_reply_template_secret_kind_v1(r.title) is not null or public.s_reply_template_unknown_placeholder_v1(r.body_airbnb) is not null))",
+      "expect": true
+    },
+    {
+      "name": "messenger_followers_fit_1900",
+      "query": "select not exists (select 1 from public.reply_templates where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and body_messenger is null and char_length(body_airbnb) > 1900)",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "until the first edit of any of the 13 templates in the app; after that the rollback refuses, names the edited rows and restores nothing.",
+    "steps": [
+      {
+        "name": "restore_the_seed_texts",
+        "action": "apply supabase/rollbacks/20261224_reply_templates_airbnb_sync.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "none",
+      "required_state": "None. list_reply_templates_v1 returns the new text on the next load; no app or function deploy is needed for the data. The Staff 3.4.69 push comes after this SQL (PLAN.md)."
+    }
+  ],
+  "compatibility": {
+    "mode": "expand",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "rehearsal": "Not run: pgTAP supabase/tests/database/reply_templates_airbnb_sync.sql and a rehearsal on a restore of production are still to do.",
+    "evidence": "Same columns, same RPC shapes. No code in this repository looks a template up by title; the staff app keys on id and airbnb_key."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration prints a no-op notice because the property row is missing: delete its ledger row before any retry",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the Opus 5.5 review of this SQL has not passed",
+    "pgTAP reply_templates_airbnb_sync.sql has not passed",
+    "the migration raises: a template is no longer the untouched seed (do not edit the guard; compare that row by hand with the owner)"
+  ],
+  "risks": [
+    "booking_confirmation: the Airbnb text now holds the place pin as literal text and no {maps_link}; its own Messenger text still uses {maps_link} (turn-by-turn).",
+    "Eight templates follow the Airbnb text on Messenger, so their Messenger text changes too; pre_arrival_welcome gains the literal place-pin link there.",
+    "The rollback is all or nothing and restores LF line endings, even if the seed was applied with CRLF.",
+    "5.1 Check Out Reminder is recorded as scheduled in Airbnb; the app only records it. The direct-booking checkout_reminder message is a separate path and is unchanged."
+  ]
+}
