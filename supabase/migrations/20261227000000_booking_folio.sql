@@ -1126,9 +1126,10 @@ begin
   elsif v_kind = 'extend' then
     for v_n in select g::date from generate_series(b.checkout_date, p_checkout - 1, interval '1 day') g loop
       v_price := public._folio_night_price_v1(b.property_id, v_n);
-      if (v_price ->> 'price') is null then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'rate'); end if;
-      v_items := v_items || jsonb_build_array(v_price);
-      v_delta := v_delta + (v_price ->> 'price')::numeric;
+      -- a night with no rate card is refused only when no price was typed (the typed price replaces every night below)
+      if (v_price ->> 'price') is null and p_price_override is null then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'rate'); end if;
+      v_items := v_items || jsonb_build_array(coalesce(v_price, '{}'::jsonb) || jsonb_build_object('night', v_n));
+      v_delta := v_delta + coalesce((v_price ->> 'price')::numeric, 0);
     end loop;
     if p_price_override is not null then
       if not coalesce((v_pol ->> 'price_override_allowed')::boolean, true) then return jsonb_build_object('ok', false, 'outcome', 'invalid_input', 'field', 'price_override'); end if;

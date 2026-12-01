@@ -56,7 +56,7 @@ select is((select string_agg(r || ':' || p, ',' order by r, p) from unnest(array
   'service_role:INSERT,service_role:SELECT', 'guest_prefill_log: nothing for clients');
 select is((pg_temp.m(2, 'maria') ->> 'outcome'), 'matches', 'an admin may search');
 select is((pg_temp.m(3, 'maria') ->> 'outcome'), 'denied', 'a cleaner is denied');
-select is((pg_temp.m(1, 'maria', 'ab3f0000-0000-4000-8000-0000000000a2') ->> 'outcome'), 'denied', 'the owner is denied on a property without access');
+select is((pg_temp.m(2, 'maria', 'ab3f0000-0000-4000-8000-0000000000a2') ->> 'outcome'), 'denied', 'an admin is denied on a property without access (owners reach every property by current_staff_authorized)');
 
 -- 2. matching (9) ------------------------------------------------------------------------------------------------------------------------------------
 select is((select jsonb_array_length(pg_temp.m(1, 'mar') -> 'matches')), 3, 'a prefix finds the three Marias of this property, not the other property');

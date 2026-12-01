@@ -309,7 +309,8 @@ select is((pg_temp.chg(1, 'ab2f0001-0000-4000-8000-000000000001', pg_temp.today(
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-G001'), pg_temp.today() + 770, pg_temp.today() + 772, false, null, null, null, null, null, null) ->> 'outcome'), 'no_change', 'the same dates answer no_change');
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-G001'), pg_temp.today() - 5, pg_temp.today() - 3, false, null, null, null, null, null, null) ->> 'outcome'), 'invalid_input', 'dates in the past are refused');
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
-values ('ab2f0000-0000-4000-8000-0000000000a1', 'cascade-direct-' || pg_temp.bid('bf-key-booking-G001')::text, 'direct', 'confirmed', pg_temp.today() + 770, pg_temp.today() + 772, 'Synthetic duplicate row');
+-- dates apart from the stay: calendar_events_direct_no_overlap refuses two live direct rows on the same nights, and the duplicate count ignores dates
+values ('ab2f0000-0000-4000-8000-0000000000a1', 'cascade-direct-' || pg_temp.bid('bf-key-booking-G001')::text, 'direct', 'confirmed', pg_temp.today() + 790, pg_temp.today() + 792, 'Synthetic duplicate row');
 select is((pg_temp.chg(1, pg_temp.bid('bf-key-booking-G001'), pg_temp.today() + 780, pg_temp.today() + 782, false, null, null, null, null, null, null) ->> 'outcome'), 'calendar_rows_duplicate', 'two live calendar uids stop the change');
 
 -- 5. concurrency (6) ---------------------------------------------------------------------------------------------------------------------------------

@@ -62,7 +62,7 @@ begin
   end if;
 
   -- A query that is mostly digits is a phone search (4 or more digits); anything else is a name search (3 or more characters).
-  v_phone := length(v_digits) >= 4 and length(v_digits) * 2 >= length(btrim(coalesce(p_query, '')));
+  v_phone := length(v_digits) > 0 and length(v_digits) * 2 >= length(btrim(coalesce(p_query, '')));
   if (v_phone and length(v_digits) < 4) or (not v_phone and length(v_q) < 3) then
     return jsonb_build_object('ok', false, 'outcome', 'too_short', 'matches', '[]'::jsonb);
   end if;
