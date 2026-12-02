@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261201T225151Z",
-    "verified_at": "2026-12-01T22:56:44.094Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261202T042644Z",
+    "verified_at": "2026-12-02T04:31:33.120Z",
     "production_rule": "Adds four meter_readings columns (read_at, read_at_source, prev_reading_id, meter_notes), a meter_flag CHECK, meter_counted_v1 and meter_guard_findings_v1; replaces meter_chain_v1, get_data_integrity_report and apply_verifier_run_v1 (each only when its live body matches the guarded md5); backfills read_at/source/prev for existing rows (one admin_audit_log row each). recorded_at is never touched.",
     "notes": "Rehearsal contract. restore_point and verified_at are placeholders and must be restamped before production. Run supabase/tests/database/meter_guard.sql (33 assertions) after the apply."
   },
