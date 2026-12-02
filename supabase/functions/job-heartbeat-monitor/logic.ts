@@ -105,10 +105,13 @@ export function buildStaleJobNotifications(
 }
 
 /** Once per Manila day: the direct Telegram alert (sent only while the alert router itself is down) is the one message nothing
- *  else dedupes, so app_settings 'job_heartbeat_direct_alert' keeps {date}. Same pattern as rain-alert's rain_alert_sent_date. */
+ *  else dedupes, so app_settings 'job_heartbeat_direct_alert' keeps {date, fp}. Same pattern as rain-alert's rain_alert_sent_date. */
 export const DIRECT_ALERT_KEY = 'job_heartbeat_direct_alert';
 export const manilaDay = (now = new Date()): string => new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
-export function directAlertDue(prev: unknown, today: string): boolean {
-  const last = (prev as { date?: unknown } | null | undefined)?.date;
-  return last !== today;
+/** The fingerprint is the idempotency key without its route prefix (job:reason:reference), so the finance and ops rows of one
+ *  run share it and a new outage episode (new last_succeeded_at) gets a new one. */
+export const alertFingerprint = (idempotencyKey: string): string => idempotencyKey.replace(/^job\.stale:[^:]+:/, '');
+export function directAlertDue(prev: unknown, today: string, fp: string): boolean {
+  const last = prev as { date?: unknown; fp?: unknown } | null | undefined;
+  return !(last?.date === today && last?.fp === fp);
 }

@@ -64,7 +64,7 @@ export type GovInput = {
 /** `unknown` names a rule this run could not compute: a check id ('V17') or one finding key ('V14:openrouter-primary'). */
 /** `closed`: V16 'lower' advice that the small-limit rule (SMALL_LIMIT_USD, 2x the advice) dropped while a finding for it was open.
  *  index.ts sends one "Closed" line for each one apply_verifier_run_v1 actually resolved this run, so it is said once. */
-export type GovClosed = { key: string; limit: number; needed: number; unit: string };
+export type GovClosed = { key: string; label: string; limit: number; needed: number; unit: string };
 export type GovResult = { found: Finding[]; unknown: string[]; closed?: GovClosed[] };
 
 /** A USD ceiling this small is safe: advice to lower it is noise (plan 2c, 2026-12-02). */
@@ -320,7 +320,7 @@ function headroom(inp: GovInput, rules: Rules, unknown: Set<string>, closed: Gov
     if (direction === 'lower' ? rec >= current : rec <= current) continue;
     // A small ceiling is safe: lowering it saves nothing worth a card. 'raise' is real risk and stays.
     if (direction === 'lower' && (current <= 2 * rec || (cap.kind !== 'neurons_day' && current <= SMALL_LIMIT_USD))) {
-      if (prev?.direction === 'lower') closed.push({ key, limit: current, needed: rec, unit: unitOf(cap) });
+      if (prev?.direction === 'lower') closed.push({ key, label: cap.label, limit: current, needed: rec, unit: unitOf(cap) });
       continue;
     }
     out.push({

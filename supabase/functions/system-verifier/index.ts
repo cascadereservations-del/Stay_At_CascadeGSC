@@ -245,11 +245,15 @@ Deno.serve(withObservability({ functionName: 'system-verifier', route: 'ops' }, 
     // generic "Resolved:" footer.
     const resolvedNow = new Set(((applied?.resolved ?? []) as Array<{ key: string }>).map((r) => r.key));
     const closedNow = govClosed.filter((c) => resolvedNow.has(c.key));
-    const closedKeys = new Set(closedNow.map((c) => c.key));
+    // A Closed line Telegram refused is a send failure too, and its finding stays in the generic Resolved footer so it is not lost.
+    let closedSent = 0;
+    const closedKeys = new Set<string>();
+    for (const c of closedNow) {
+      if (await tgSend(FINANCE_CHAT, closedLimitLine(c), [])) { closedSent += 1; closedKeys.add(c.key); }
+    }
     const appliedForCards = { ...(applied ?? {}), resolved: ((applied?.resolved ?? []) as Array<{ key: string }>).filter((r) => !closedKeys.has(r.key)) } as Applied;
     const cards: Card[] = buildCards(appliedForCards, now, manilaToday(now));
     let sent = 0;
-    for (const c of closedNow) await tgSend(FINANCE_CHAT, closedLimitLine(c), []);
     for (const c of cards) {
       const chat = c.to === 'ops' ? OPS_CHAT : FINANCE_CHAT;
       // The ack button only goes on a card that IS one finding. A card carrying
@@ -268,7 +272,8 @@ Deno.serve(withObservability({ functionName: 'system-verifier', route: 'ops' }, 
     console.log(JSON.stringify({ event: 'system_verifier', scope, dry: false, health_refreshed: healthRefreshed, ...counts, cards: cards.length, sent }));
     // SPEC-17 (D-212): the findings are already marked announced by apply_verifier_run_v1; a card
     // Telegram refused would otherwise vanish until its reminder. Say so where the monitor looks.
-    await (sent < cards.length ? hb('failed', `TELEGRAM_SEND_FAILED:${cards.length - sent}`) : hb('succeeded'));
+    const sendFailures = (cards.length - sent) + (closedNow.length - closedSent);
+    await (sendFailures > 0 ? hb('failed', `TELEGRAM_SEND_FAILED:${sendFailures}`) : hb('succeeded'));
     return json({ ok: true, scope, dry: false, health_refreshed: healthRefreshed, ...counts, cards: cards.length, sent });
   } catch (err) {
     console.error('system-verifier error:', String(err));

@@ -1,6 +1,7 @@
 import { assertRoutePayloadSafe } from '../_shared/notifications.ts';
 import {
   buildStaleJobNotifications,
+  alertFingerprint,
   directAlertDue,
   manilaDay,
   findStaleHeartbeats,
@@ -75,10 +76,25 @@ Deno.test('a job that never succeeded keeps ONE key while it keeps starting (no 
   equal(a, b, 'same episode, same key');
 });
 
-Deno.test('the direct alert is due once per Manila day', () => {
+Deno.test('the direct alert is due once per Manila day and episode', () => {
   const day = manilaDay(new Date('2026-12-01T17:00:00Z'));
   equal(day, '2026-12-02', '17:00Z is 01:00 Manila next day');
-  equal(directAlertDue(undefined, day), true, 'no record yet');
-  equal(directAlertDue({ date: day }, day), false, 'already sent today');
-  equal(directAlertDue({ date: '2026-12-01' }, day), true, 'yesterday does not count');
+  equal(directAlertDue(undefined, day, 'f1'), true, 'no record yet');
+  equal(directAlertDue({ date: day, fp: 'f1' }, day, 'f1'), false, 'same fp same day: no second send');
+  equal(directAlertDue({ date: day, fp: 'f1' }, day, 'f2'), true, 'new fp same day: send');
+  equal(directAlertDue({ date: '2026-12-01', fp: 'f1' }, day, 'f1'), true, 'yesterday does not count');
+});
+
+Deno.test('finance and ops rows of one run share a fingerprint: one direct send', () => {
+  const stale = findStaleHeartbeats([heartbeat({ ops_risk: true, last_error_code: 'TURNOVER_JOB_STALE', consecutive_failures: 2 })], new Date('2026-08-30T12:00:00.000Z'));
+  const [fin, ops] = buildStaleJobNotifications(stale, 'c');
+  const day = '2026-08-30';
+  equal(alertFingerprint(fin.idempotency_key), alertFingerprint(ops.idempotency_key), 'same fp');
+  let sends = 0;
+  let stored: unknown;
+  for (const n of [fin, ops]) {
+    const fp = alertFingerprint(n.idempotency_key);
+    if (directAlertDue(stored, day, fp)) { sends++; stored = { date: day, fp }; }
+  }
+  equal(sends, 1, 'one send');
 });

@@ -246,9 +246,9 @@ Deno.test('V16 stays quiet when the limit is already small, and reports it as cl
   // An open 'lower' finding that the rule now drops is reported in `closed` (once: index.ts sends only if apply resolved it).
   const open: Finding[] = [{ key: 'V16:openrouter-primary', check_id: 'V16', severity: 'yellow', title: 'x', detail: { cap_id: 'openrouter-primary', direction: 'lower', recommended: 0.5 } }];
   const g = governor(input({ budget: quiet, open }));
-  assertEquals(g.closed, [{ key: 'V16:openrouter-primary', limit: 1, needed: 0.5, unit: 'usd' }]);
+  assertEquals(g.closed, [{ key: 'V16:openrouter-primary', label: 'OpenRouter key cascade-production', limit: 1, needed: 0.5, unit: 'usd' }]);
   assertEquals(governor(input({ budget: quiet })).closed, [], 'no open finding: nothing to close');
-  assertEquals(closedLimitLine(g.closed![0]), 'Closed: the limit is already USD 1.00, above the 0.50 needed. No more reminders.');
+  assertEquals(closedLimitLine(g.closed![0]), 'OpenRouter key cascade-production: Closed: the limit is already USD 1.00, above the 0.50 needed. No more reminders.');
 });
 
 Deno.test('V16 leaves a fixed cap alone and measures usage caps without probe rows', () => {

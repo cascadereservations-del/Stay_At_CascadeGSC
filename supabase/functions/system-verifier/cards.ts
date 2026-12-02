@@ -576,9 +576,9 @@ export function yellowCard(
 
 /** The one line sent when a V16 'lower the limit' finding closes because the limit is already small (governor SMALL_LIMIT_USD).
  *  Sent once: only for a finding apply_verifier_run_v1 moved open -> resolved in this run. */
-export function closedLimitLine(c: { limit: number; needed: number; unit: string }): string {
+export function closedLimitLine(c: { label: string; limit: number; needed: number; unit: string }): string {
   const needed = c.unit === 'usd' ? c.needed.toFixed(2) : amt(c.unit, c.needed);
-  return `Closed: the limit is already ${amt(c.unit, c.limit)}, above the ${needed} needed. No more reminders.`;
+  return `${c.label}: Closed: the limit is already ${amt(c.unit, c.limit)}, above the ${needed} needed. No more reminders.`;
 }
 
 /** Every card a run should send, in the order it should send them. */

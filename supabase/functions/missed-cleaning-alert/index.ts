@@ -15,7 +15,6 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
 import { withHeader } from '../_shared/cascade-core/format.ts'; // v3 (session 26): 🔴 ALERT first line
-import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -139,28 +138,7 @@ Deno.serve(withObservability({ functionName: 'missed-cleaning-alert', route: 'op
         continue;
       }
 
-      const urgency = step === 'alert'
-        ? '\u26A0\uFE0F *Missed Cleaning Alert*'
-        : `\u26A0\uFE0F *Cleaning report still missing \u2014 ${days} days*`;
-
-      const text = [
-        urgency,
-        `\uD83C\uDFE0 Cascade Hideaway`,
-        ``,
-        days <= 1
-          ? `No cleaning report has been filed for this checkout.`
-          : `No cleaning report has been filed for this checkout, ${days} days on.`,
-        ``,
-        `\uD83D\uDC64 Guest: ${guest}`,
-        `\uD83D\uDCE5 Check-in:  ${checkin}`,
-        `\uD83D\uDCE4 Check-out: ${checkout}`,
-        ``,
-        step === 'alert'
-          ? `_Please confirm the cleaning was done or log the session in the checklist app. One more reminder on day 3, then it becomes a Follow-ups task; it stops when the report is filed._`
-          : `_Last reminder. From tomorrow this is a task in Follow-ups, and it closes itself when the report is filed._`,
-        ``,
-        `[Open Tasks](${staffLink('tasks')})`,
-      ].join('\n');
+      const text = buildMissedCleaningText(step as 'alert' | 'remind', days, guest, checkin, checkout);
 
       // SPEC-17 (D-212): an alert Telegram refused is a failed run, so job-heartbeat-monitor says so.
       if (!(await tgSend(TG_TOKEN, TG_CHAT_ID, withHeader('alert', `missed cleaning ${days}d`, text)))) throw new Error('TELEGRAM_SEND_FAILED');
