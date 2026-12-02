@@ -24,6 +24,7 @@ export type MeterRow = {
   kwh_per_night?: number | string | null;
   m3_per_night?: number | string | null;
   recorded_at: string;
+  read_at?: string | null;
   meter_flag?: string | null;
   cleaning_sessions?: { cleaning_type?: string | null; checkout_date?: string | null; nights_stayed?: number | null } | null;
 };
@@ -34,14 +35,25 @@ export type Neighbours = {
   prevWater: Neighbour | null; nextWater: Neighbour | null;
 };
 
+/** A reading counts (contract: meter_counted_v1) when it has no flag or is typed_accepted / estimated. Mirrors the SQL rule;
+ *  the anomaly sample uses it so a first_reading, re_entry, misread or duplicate row never sets the average. */
+export function isCountedFlag(flag: string | null | undefined): boolean {
+  return !flag || flag === 'typed_accepted' || flag === 'estimated';
+}
+
+/** When a reading was taken: read_at (meter-guard column) else recorded_at, as epoch ms. */
+const readMs = (r: MeterRow): number => Date.parse(r.read_at || r.recorded_at);
+
 const num = (v: unknown) => { const n = Number(v); return v !== null && v !== '' && Number.isFinite(n) && n > 0 ? n : null; };
 
 /** The stay a reading belongs to: its session's check-out date, else the Manila day it was recorded. Never later
  *  than the day it was recorded: a meter cannot be read before its stay ends, so a future check-out (a typo, or a
  *  check-in day's autofill) must not make the reading look like a later stay (Opus review 2026-10-27). */
 export function stayKey(row: MeterRow): string {
-  const day = new Date(row.recorded_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
   const co = row.cleaning_sessions?.checkout_date;
+  // read_at (the photo day) stands in only when the row has no checkout; with a checkout the SQL chain uses the checkout day and
+  // the recorded day is the cap, so a photo dated before the checkout never moves the reading to an earlier stay.
+  const day = new Date(co ? row.recorded_at : (row.read_at || row.recorded_at)).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
   return co && /^\d{4}-\d{2}-\d{2}/.test(co) && co.slice(0, 10) < day ? co.slice(0, 10) : day;
 }
 
@@ -144,7 +156,7 @@ export function usageSamples(rows: MeterRow[] | null | undefined, sinceMs: numbe
     const prev = num(r.electric_prev);
     const spansGap = strict && (mid || afterMid || (before !== null && (prev !== before || (nights > 0 && days > nights + 1))));
     const k = num(r.kwh_per_night);
-    if (!spansGap && k !== null && Date.parse(r.recorded_at) >= sinceMs && !(r.id && skipIds.includes(r.id))) {
+    if (!spansGap && k !== null && isCountedFlag(r.meter_flag) && readMs(r) >= sinceMs && !(r.id && skipIds.includes(r.id))) {
       const m = Number(r.m3_per_night);
       out.push({ kwh_per_night: k, m3_per_night: r.m3_per_night !== null && r.m3_per_night !== undefined && Number.isFinite(m) ? m : null });
     }

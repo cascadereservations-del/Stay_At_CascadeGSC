@@ -294,6 +294,37 @@ function v23Facts(f: Finding): string[] {
   const chain = prev && exp ? `The reading before it is ${prev}, but this one says it started from ${exp}.` : 'The values it should follow on from are not on record.';
   return [`${rd ? `This reading is ${rd}. ` : ''}${chain}`];
 }
+// V24 meter guard (D-462): one sentence per kind, text fixed by the meter-guard contract. Finance audience, links to the meter card.
+function v24Headline(f: Finding): string {
+  const d = (f.detail ?? {}) as Record<string, any>;
+  const co = dm(d.checkout) || 'recent';
+  switch (str(d.kind)) {
+    case 'meter_chain_broken': return `Meter chain broken on the ${co} reading: it starts at ${str(d.prev, '?')} but the reading before ended at ${str(d.before, '?')}.`;
+    case 'meter_photo_date': return `Photo date doesn't match: ${dm(d.checkout) || 'the'} checkout, photo taken ${dm(d.taken) || 'on another day'}.`;
+    case 'meter_same_number': {
+      const m = str(d.meter), n = d.n === undefined || d.n === null ? '' : ` (${str(d.n, '?')}${m === 'water' ? ' m3' : ''})`;
+      const label = m === 'water' ? 'Water reading' : m === 'both' ? 'Electric and water readings' : m === 'electric' ? 'Electric reading' : 'Reading';
+      return `${label} didn't move${n} across the ${co} stay.`;
+    }
+    case 'meter_late_entry': return `Reading sent ${str(d.days, 'several')} days after the ${co} checkout.`;
+    case 'meter_spike': return `Meter use on the ${co} reading is above 3 times the usual per day (${str(d.kwh_per_day, '?')} kWh a day).`;
+    default: return 'A meter reading needs a look.';
+  }
+}
+function v24Action(f: Finding): string {
+  const d = (f.detail ?? {}) as Record<string, any>;
+  return str(d.kind) === 'meter_chain_broken' && d.before !== undefined && d.before !== null
+    ? `open the meter card and set the start to ${str(d.before)}.`
+    : 'open the meter card and fix or flag the reading; this closes itself once you do.';
+}
+/** The admin meter card for a V24 finding, else the per-check link. */
+function linkOf(f: Finding): string {
+  if (f.check_id === 'V24') {
+    const sid = str((f.detail as any)?.session_id);
+    return `Open meter card: ${DASH_URL}${sid ? `operations/cleaning/${sid}` : 'operations'}`;
+  }
+  return LINK[f.check_id] ?? '';
+}
 const V22_LEAD = 'Until it is topped up,';
 function listAnd(xs: string[]): string {
   return xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
@@ -344,6 +375,7 @@ function headline(f: Finding, now: Date): string {
     case 'V21': return v21Headline(f);
     case 'V22': return v22Headline(f);
     case 'V23': return v23Headline(f);
+    case 'V24': return v24Headline(f);
     case 'V10':
       return f.key === 'V10:stale'
         ? `System health last ran ${ago(d.last_run, now)}, so the numbers below are older than they look.`
@@ -396,6 +428,7 @@ function facts(f: Finding): string[] {
     case 'V21': return [airbnbUrl(d.code), d.event ? `id ${str(d.event).slice(0, 8).toUpperCase()}` : ''].filter(Boolean);
     case 'V22': return v22Facts(f);
     case 'V23': return v23Facts(f);
+    case 'V24': return [];
     case 'V19':
       return V19_HYGIENE[str(d.metric)] ? [] : [`${monthOf(d.month)} · ${V19_LABEL[str(d.metric)] ?? str(d.metric)}`];
     case 'V10': {
@@ -439,6 +472,7 @@ function action(f: Finding): string {
       ? 'check the reservation on Airbnb. If it really is cancelled, cancel the booking here and free the nights; if not, restore it there.'
       : 'open the Airbnb calendar and remove the block if the guest is not coming, or restore the reservation if they are.';
     case 'V22': return `top up the ${PROVIDER_NAME[str((f.detail as any)?.provider)] ?? str((f.detail as any)?.provider, 'provider')} credit; the paid calls resume by themselves on the next hourly check.`;
+    case 'V24': return v24Action(f);
     case 'V23': return 'open the meter readings card and correct or flag the reading; the KPI charts leave it out until then.';
     case 'V19': return V19_HYGIENE[str((f.detail as any)?.metric)]
       ? 'fix the rows named in the system check detail, or press Known.'
@@ -470,7 +504,7 @@ const LINK: Record<string, string> = {
  */
 function alertSubject(f: Finding): string {
   // S115: V20/V21/V22 titles are stored as passing assertions too, so the subject names the problem instead.
-  const S115_SUBJECT: Record<string, string> = { V20: 'cleaner advance does not match its stay', V21: 'calendar and reservation disagree', V22: 'provider credit is used up', V23: 'a meter reading does not follow the one before it' };
+  const S115_SUBJECT: Record<string, string> = { V20: 'cleaner advance does not match its stay', V21: 'calendar and reservation disagree', V22: 'provider credit is used up', V23: 'a meter reading does not follow the one before it', V24: 'a meter reading needs a look' };
   if (S115_SUBJECT[f.check_id]) return S115_SUBJECT[f.check_id];
   if (f.check_id !== 'V10') return f.title.toLowerCase();
   if (f.key === 'V10:stale') return 'system health has not run';
@@ -481,7 +515,7 @@ function alertSubject(f: Finding): string {
 
 /** One red finding, one card. */
 export function redCard(f: Finding, now: Date): Card {
-  const link = LINK[f.check_id];
+  const link = linkOf(f);
   // V1 alone carries a ready-to-send line. An overlap is the one finding where
   // somebody has to talk to a guest before anything is decided, and the line is
   // deliberately neutral: it promises an answer, never a cancellation, because
@@ -553,7 +587,7 @@ export function yellowCard(
       : [];
   if (bullets.length) out.push('', ...bullets);
 
-  if (findings.length === 1) out.push('', `Do: ${action(findings[0])}`);
+  if (findings.length === 1) out.push('', `Do: ${action(findings[0])}`, ...(findings[0].check_id === 'V24' ? [linkOf(findings[0])] : []));
   else if (findings.length > 1) {
     out.push('', findings.every((f) => GOVERNOR.has(f.check_id))
       ? 'Do: make each change named above, in the order listed.'
