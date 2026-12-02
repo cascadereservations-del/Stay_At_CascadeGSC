@@ -301,9 +301,13 @@ function v24Headline(f: Finding): string {
   switch (str(d.kind)) {
     case 'meter_chain_broken': return `Meter chain broken on the ${co} reading: it starts at ${str(d.prev, '?')} but the reading before ended at ${str(d.before, '?')}.`;
     case 'meter_photo_date': return `Photo date doesn't match: ${dm(d.checkout) || 'the'} checkout, photo taken ${dm(d.taken) || 'on another day'}.`;
-    case 'meter_same_number': return `Electric reading didn't move (${str(d.n, '?')}) across the ${co} stay.`;
+    case 'meter_same_number': {
+      const m = str(d.meter), n = d.n === undefined || d.n === null ? '' : ` (${str(d.n, '?')}${m === 'water' ? ' m3' : ''})`;
+      const label = m === 'water' ? 'Water reading' : m === 'both' ? 'Electric and water readings' : m === 'electric' ? 'Electric reading' : 'Reading';
+      return `${label} didn't move${n} across the ${co} stay.`;
+    }
     case 'meter_late_entry': return `Reading sent ${str(d.days, 'several')} days after the ${co} checkout.`;
-    case 'meter_spike': return `Meter use on the ${co} reading is above 3 times the usual per day (${str(d.kwh_per_day, '?')} kWh against ${str(d.median_kwh, '?')}).`;
+    case 'meter_spike': return `Meter use on the ${co} reading is above 3 times the usual per day (${str(d.kwh_per_day, '?')} kWh a day).`;
     default: return 'A meter reading needs a look.';
   }
 }

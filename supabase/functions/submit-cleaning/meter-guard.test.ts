@@ -2,7 +2,7 @@
 // Meter guard helpers: when the meter was read, and the notes the server keeps. Expected values are worked by hand.
 import { assertEquals } from 'jsr:@std/assert@1';
 import {
-  clientNotesOf, deriveReadAt, isCountedFlag, isMissingGuardColumn, mergeMeterNotes, prevReadingId, serverNotes, withoutGuardColumns,
+  clientNotesOf, deriveReadAt, isCountedFlag, insertMeterReading, isDatabaseErrorResponse, isMissingGuardColumn, mergeMeterNotes, prevReadingId, serverNotes, withoutGuardColumns,
 } from './meter-guard.ts';
 
 // Sunday 30 Nov 2026 09:00 Manila = 01:00Z
@@ -107,4 +107,47 @@ Deno.test('old database: guard columns are stripped and the missing-column error
   assertEquals(isMissingGuardColumn({ code: '23505', message: 'duplicate key' }), false);
   assertEquals(isMissingGuardColumn({ code: '42703', message: 'column "foo" does not exist' }), false);
   assertEquals(isMissingGuardColumn(null), false);
+});
+
+Deno.test('readAt: a photo time more than 400 days old is ignored and the next source wins', () => {
+  const old = '2025-10-01T03:00:00Z';   // 425 days before NOW
+  assertEquals(deriveReadAt([{ takenAt: old, takenAtSource: 'photo_exif' }], '2026-11-28', NOW),
+    { readAt: '2026-11-28T04:00:00.000Z', source: 'checkout' });
+  // an old exif time falls to a recent file time, not to the checkout
+  assertEquals(deriveReadAt([{ takenAt: old, takenAtSource: 'photo_exif' }, { takenAt: '2026-11-27T03:00:00Z', takenAtSource: 'photo_file' }], '2026-11-28', NOW),
+    { readAt: '2026-11-27T03:00:00.000Z', source: 'photo_file' });
+  // 399 days old is still believed
+  assertEquals(deriveReadAt([{ takenAt: '2025-10-27T03:00:00Z', takenAtSource: 'photo_exif' }], null, NOW).source, 'photo_exif');
+});
+
+Deno.test('insert retry: any database error response retries once without the guard columns; thrown and network errors never retry', async () => {
+  const row = { session_id: 's', electric_curr: 5, read_at: 'x', read_at_source: 'typed', prev_reading_id: 'gone', meter_notes: [] };
+  const calls: Record<string, unknown>[] = [];
+  const fake = (errs: ({ code?: string; message?: string } | null)[]) => (r: Record<string, unknown>) => {
+    calls.push(r);
+    const error = errs[calls.length - 1] ?? null;
+    return Promise.resolve({ data: error ? null : [{ id: 'new-1' }], error });
+  };
+  // FK violation on prev_reading_id (23503): retried without guard columns, the reading is kept
+  let out = await insertMeterReading(fake([{ code: '23503', message: 'violates foreign key constraint "meter_readings_prev_reading_id_fkey"' }, null]), row);
+  assertEquals([calls.length, out.retried, out.guardColumns, out.res.data?.[0]?.id], [2, true, false, 'new-1']);
+  assertEquals(calls[1], { session_id: 's', electric_curr: 5 });
+  // missing column: same path
+  calls.length = 0;
+  out = await insertMeterReading(fake([{ code: '42703', message: 'column "read_at" does not exist' }, null]), row);
+  assertEquals([calls.length, out.retried], [2, true]);
+  // success first time: one call, guard columns kept
+  calls.length = 0;
+  out = await insertMeterReading(fake([null]), row);
+  assertEquals([calls.length, out.retried, out.guardColumns, calls[0] === row], [1, false, true, true]);
+  // network failure (supabase-js returns an error with no code): no retry
+  calls.length = 0;
+  out = await insertMeterReading(fake([{ code: '', message: 'TypeError: fetch failed' }]), row);
+  assertEquals([calls.length, out.retried, out.res.error?.message], [1, false, 'TypeError: fetch failed']);
+  assertEquals(isDatabaseErrorResponse({ message: 'x' }), false);
+  // a thrown error propagates after exactly one attempt
+  calls.length = 0;
+  let threw = false;
+  try { await insertMeterReading((r) => { calls.push(r); return Promise.reject(new Error('socket hang up')); }, row); } catch { threw = true; }
+  assertEquals([threw, calls.length], [true, 1]);
 });

@@ -45,7 +45,7 @@ import {
   meterReasons, parseMeterSkip, skipRefusedFromV2, keepDeltas, meterFlagForSkip, meterNoPhotoNotice, pendingBetween,
   flagForOrder, meterBackwardsParts, meterOrderNotice, METER_BLOCKING_TYPES,
 } from './meter-skip.ts';
-import { deriveReadAt, serverNotes, mergeMeterNotes, clientNotesOf, prevReadingId, withoutGuardColumns, isMissingGuardColumn } from './meter-guard.ts';
+import { deriveReadAt, serverNotes, mergeMeterNotes, clientNotesOf, prevReadingId, insertMeterReading } from './meter-guard.ts';
 import { meterNeighbours, meterOrderParts, repointNext, stayKey, stayDays, usageSamples, type MeterRow, type Neighbours } from '../_shared/meter-order.ts';
 // v29 (session 26, 2026-09-16, Telegram plan §5/§6): OPS report and Finance cards open with the
 //   shared header line; every [URGENT] note raises a work order (raise_work_order_v1, idempotent
@@ -700,13 +700,8 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         prev_reading_id: prevReadingId(around),
         meter_notes:     meterNotes,
       };
-      let guardColumns = true;
-      let ins = await supabase.from('meter_readings').insert(meterRow).select('id');
-      if (ins.error && isMissingGuardColumn(ins.error)) {   // the guard SQL is not applied yet: keep the reading, lose only the new fields
-        console.warn('[meter-guard] columns missing, inserting without them');
-        guardColumns = false;
-        ins = await supabase.from('meter_readings').insert(withoutGuardColumns(meterRow)).select('id');
-      }
+      const { res: ins, guardColumns, retried } = await insertMeterReading((r) => supabase.from('meter_readings').insert(r).select('id'), meterRow);
+      if (retried) console.warn('[meter-guard] insert failed, kept the reading without the guard columns:', ins.error ? JSON.stringify(ins.error).slice(0, 200) : 'ok');
       const meterErr = ins.error;
       const newReadingId: string | null = ins.data?.[0]?.id ?? null;
       if (meterErr) {

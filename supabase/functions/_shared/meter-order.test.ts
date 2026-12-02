@@ -152,3 +152,10 @@ Deno.test('s104 an unresolved under_review reading is never a neighbour or a usa
   assertEquals(usableRows(rows).length, 1);
   assertEquals(usableRows([{ ...rows[1], meter_flag: 'first_reading' }]).length, 1, 'other flags still count');
 });
+
+Deno.test('a photo dated before the checkout does not move the reading to an earlier stay (read_at only stands in when there is no checkout)', () => {
+  const r = { ...row('a', '2026-10-20', 1, 1), recorded_at: '2026-10-20T06:00:00Z', read_at: '2026-10-17T02:00:00Z' };
+  assertEquals(stayKey(r), '2026-10-20');
+  const noCheckout: MeterRow = { electric_curr: 1, water_curr: 1, recorded_at: '2026-10-20T06:00:00Z', read_at: '2026-10-17T02:00:00Z' };
+  assertEquals(stayKey(noCheckout), '2026-10-17');
+});

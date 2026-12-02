@@ -24,7 +24,7 @@
 // ponytail: no queue and no per-finding state here. verifier_findings already
 // decides what is new, what is due a reminder and what has gone; this function
 // only has to say it.
-import { meterGuardFindings } from './meter-findings.ts';
+import { v24Findings } from './meter-findings.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
@@ -156,9 +156,16 @@ Deno.serve(withObservability({ functionName: 'system-verifier', route: 'ops' }, 
 
     // V24 meter guard, daily only. A database without the RPC yet (SQL not applied) just has no V24 findings.
     if (scope === 'daily') {
-      const { data: mg, error: mgErr } = await db.rpc('meter_guard_findings_v1', { p_property_id: PROPERTY_ID });
-      if (mgErr) { if (!isMissingRpc(mgErr)) console.warn('meter_guard_findings_v1:', mgErr.message); }
-      else found.push(...meterGuardFindings(mg));
+      // A failed RPC carries the open and acknowledged V24 rows forward unchanged: apply_verifier_run_v1 would otherwise auto-close them all.
+      const mgRes = await db.rpc('meter_guard_findings_v1', { p_property_id: PROPERTY_ID });
+      const v24 = await v24Findings(mgRes, async () => {
+        const { data, error } = await db.from('verifier_findings').select('key, check_id, severity, title, detail').eq('check_id', 'V24').in('status', ['open', 'acknowledged']);
+        if (error) { console.warn('V24 open findings:', error.message); return null; }
+        return (data ?? []) as Finding[];
+      }, isMissingRpc);
+      if (v24.warn) console.warn(v24.warn);
+      if (v24.carried) console.log(JSON.stringify({ event: 'v24_carried', keys: v24.findings.map((f) => f.key) }));
+      found.push(...v24.findings);
     }
 
     // V13 model budget, every run in both scopes. The log line is the live proof of the field names.

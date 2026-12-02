@@ -50,8 +50,10 @@ const num = (v: unknown) => { const n = Number(v); return v !== null && v !== ''
  *  than the day it was recorded: a meter cannot be read before its stay ends, so a future check-out (a typo, or a
  *  check-in day's autofill) must not make the reading look like a later stay (Opus review 2026-10-27). */
 export function stayKey(row: MeterRow): string {
-  const day = new Date(row.read_at || row.recorded_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
   const co = row.cleaning_sessions?.checkout_date;
+  // read_at (the photo day) stands in only when the row has no checkout; with a checkout the SQL chain uses the checkout day and
+  // the recorded day is the cap, so a photo dated before the checkout never moves the reading to an earlier stay.
+  const day = new Date(co ? row.recorded_at : (row.read_at || row.recorded_at)).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
   return co && /^\d{4}-\d{2}-\d{2}/.test(co) && co.slice(0, 10) < day ? co.slice(0, 10) : day;
 }
 

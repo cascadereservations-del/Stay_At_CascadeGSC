@@ -23,3 +23,17 @@ export function meterGuardFindings(rows: unknown): Finding[] {
   }
   return out;
 }
+
+/** What V24 contributes to a daily run. apply_verifier_run_v1 closes every open finding of a check the run covered but did not raise,
+ *  so a failed (not missing) RPC must not look like "nothing wrong": the open and acknowledged V24 rows are carried forward unchanged
+ *  (keeps "Mark handled"), the same trick the governor uses. A missing RPC (SQL not applied yet) has no V24 findings to lose. */
+export function v24Findings(
+  res: { data?: unknown; error?: { code?: string; message?: string } | null },
+  openV24: () => Promise<Finding[] | null>,
+  isMissing: (e: { code?: string; message?: string }) => boolean,
+): Promise<{ findings: Finding[]; carried: boolean; warn?: string }> {
+  if (!res.error) return Promise.resolve({ findings: meterGuardFindings(res.data), carried: false });
+  if (isMissing(res.error)) return Promise.resolve({ findings: [], carried: false });
+  const warn = `meter_guard_findings_v1: ${res.error.message ?? 'error'}`;
+  return openV24().then((open) => ({ findings: (open ?? []).filter((f) => f.check_id === 'V24'), carried: true, warn }));
+}

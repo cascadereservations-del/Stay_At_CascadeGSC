@@ -14,6 +14,8 @@ const CLIENT_NOTES: readonly MeterNote[] = ['photo_time_off', 'same_as_last', 'b
 
 const DAY_MS = 86_400_000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A photo time older than this is a wrong camera clock or a stale file: ignored, the next source is used (same as the client). */
+const PHOTO_MAX_AGE_DAYS = 400;
 
 /** The Manila calendar day (YYYY-MM-DD) of an instant. */
 export function manilaDay(ms: number): string {
@@ -25,11 +27,11 @@ function addDays(day: string, n: number): string {
   return new Date(Date.parse(day + 'T00:00:00Z') + n * DAY_MS).toISOString().slice(0, 10);
 }
 
-/** A photo time the server will believe: a valid date, not in the future (a 5 minute clock skew is tolerated). */
+/** A photo time the server will believe: a valid date, not in the future (a 5 minute clock skew is tolerated), not more than 400 days old. */
 function photoMs(v: unknown, nowMs: number): number | null {
   if (typeof v !== 'string' || !v) return null;
   const t = Date.parse(v);
-  return Number.isFinite(t) && t <= nowMs + 5 * 60_000 ? t : null;
+  return Number.isFinite(t) && t <= nowMs + 5 * 60_000 && t >= nowMs - PHOTO_MAX_AGE_DAYS * DAY_MS ? t : null;
 }
 
 /** When the meter was read (contract rule): the earliest meter photo takenAt whose source is photo_exif, else the earliest
@@ -122,4 +124,25 @@ export function isMissingGuardColumn(err: { code?: string; message?: string } | 
   if (!err) return false;
   const msg = String(err.message ?? '');
   return (err.code === '42703' || err.code === 'PGRST204' || /column/i.test(msg)) && GUARD_COLUMNS.some((c) => msg.includes(c));
+}
+
+type InsertErr = { code?: string; message?: string } | null | undefined;
+type InsertRes = { data?: { id?: string }[] | null; error?: InsertErr };
+
+/** True when the insert came back as a database or PostgREST error response (it carries a code): the statement was rolled back, so a
+ *  retry cannot double-insert. A network failure has no code and may have reached the database, so it is never retried. */
+export function isDatabaseErrorResponse(err: InsertErr): boolean {
+  return !!err && typeof err.code === 'string' && err.code !== '';
+}
+
+/** The meter_readings insert with one safety net: any database error response (a missing guard column before the SQL is applied, or
+ *  a failed guard value such as a prev_reading_id that no longer exists) is retried once without the guard columns, so the reading is
+ *  never lost to the guard. A thrown error or a network failure is NOT retried (the first attempt may have landed). */
+export async function insertMeterReading<T extends Record<string, unknown>>(
+  insert: (row: T | Omit<T, typeof GUARD_COLUMNS[number]>) => PromiseLike<InsertRes>,
+  row: T,
+): Promise<{ res: InsertRes; guardColumns: boolean; retried: boolean }> {
+  const first = await insert(row);
+  if (!isDatabaseErrorResponse(first.error)) return { res: first, guardColumns: true, retried: false };
+  return { res: await insert(withoutGuardColumns(row)), guardColumns: false, retried: true };
 }
