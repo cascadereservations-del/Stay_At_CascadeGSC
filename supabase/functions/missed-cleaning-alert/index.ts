@@ -10,7 +10,7 @@
 // verify_jwt: false — internal cron-triggered function, no user auth needed.
 
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { manilaDateDaysAgo, missedCleaningStep } from './cadence.ts';
+import { buildMissedCleaningText, manilaDateDaysAgo, missedCleaningStep } from './cadence.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
