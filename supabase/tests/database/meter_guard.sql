@@ -59,10 +59,10 @@ select is((select kind || '/' || severity || '/' || reading_id from public.meter
 select is((select (details->>'prev') || '>' || (details->>'before') || '>' || (details->>'meter') from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000002','2026-12-02 00:00+00')),
   '1130>1100>electric', 'starts at 1130, the reading before ended at 1100, electric only');
 
--- Property 3: checkout 20 Nov, photo file time 23 Nov 12:00 Manila: three days off.
-select pg_temp.mk(3, 301, '2026-11-20', 2, 500, 520, 50, 51, '2026-11-23 06:00+00', '2026-11-23 04:00+00', 'photo_file');
-select is((select kind || '/' || severity from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000003','2026-12-02 00:00+00')), 'meter_photo_date/yellow', 'photo three days after checkout is flagged');
-select is((select details->>'taken' from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000003','2026-12-02 00:00+00')), '2026-11-23', 'the taken day is the Manila day');
+-- Property 3: checkout 20 Nov, photo file time 17 Nov 12:00 Manila: before checkout-1 (19 Nov), so off. (D-462: checkout-1 .. checkout+3 is normal.)
+select pg_temp.mk(3, 301, '2026-11-20', 2, 500, 520, 50, 51, '2026-11-20 06:00+00', '2026-11-17 04:00+00', 'photo_file');
+select is((select kind || '/' || severity from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000003','2026-12-02 00:00+00')), 'meter_photo_date/yellow', 'a photo three days before checkout is flagged');
+select is((select details->>'taken' from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000003','2026-12-02 00:00+00')), '2026-11-17', 'the taken day is the Manila day');
 
 -- Property 4: the electric number did not move across a three night stay.
 select pg_temp.mk(4, 401, '2026-11-20', 3, 600, 600, 50, 51, '2026-11-20 06:00+00', null, 'checkout');
@@ -72,11 +72,12 @@ select is((select kind || '/' || (details->>'n') from public.meter_guard_finding
 select pg_temp.mk(5, 501, '2026-11-10', 2, 700, 710, 70, 71, '2026-11-17 06:00+00', '2026-11-17 06:00+00', 'typed');
 select is((select kind || '/' || (details->>'days') from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000005','2026-12-02 00:00+00')), 'meter_late_entry/7', 'sent seven days after checkout');
 
--- Property 6: two stays filed five minutes apart (a batch): two and one days after their checkouts, both batched.
-select pg_temp.mk(6, 601, '2026-11-26', 2, 800, 810, 80, 81, '2026-11-28 06:00+00', null, 'checkout');
-select pg_temp.mk(6, 602, '2026-11-27', 2, 810, 820, 81, 82, '2026-11-28 06:05+00', null, 'checkout');
-select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000006','2026-12-02 00:00+00') where kind = 'meter_late_entry' and (details->>'batched')::boolean), 2::bigint, 'a back-to-back batch is two batched late entries');
-select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000006','2026-12-02 00:00+00') where kind <> 'meter_late_entry'), 0::bigint, 'and nothing else, the chain holds');
+-- Property 6: filed 28 Nov. Checkout 23 Nov is 5 days late; checkout 25 Nov is exactly 3 days, which is not late.
+select pg_temp.mk(6, 601, '2026-11-23', 2, 800, 810, 80, 81, '2026-11-28 06:00+00', null, 'checkout');
+select pg_temp.mk(6, 602, '2026-11-25', 2, 810, 820, 81, 82, '2026-11-28 06:05+00', null, 'checkout');
+select is((select kind || '/' || reading_id || '/' || (details->>'days') from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000006','2026-12-02 00:00+00')),
+  'meter_late_entry/c4000000-0000-4000-8000-000000000601/5', 'only the 5 day report is late; exactly 3 days is not');
+select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000006','2026-12-02 00:00+00')), 1::bigint, 'and nothing else, the chain holds');
 
 -- Property 7: nothing wrong, so nothing found (the Manila day decides: read 23:30 Manila on the checkout day = 15:30Z).
 select pg_temp.mk(7, 701, '2026-11-20', 2, 900, 910, 90, 91, '2026-11-20 16:00+00', '2026-11-20 15:30+00', 'photo_exif');

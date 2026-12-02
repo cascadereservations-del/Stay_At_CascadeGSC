@@ -528,10 +528,7 @@ med as (
    group by e.property_id
 ),
 late as (
-  select b.*, (b.rec_day - coalesce(b.checkout_date, b.read_day)) nd,
-         exists (select 1 from base o
-                  where o.property_id = b.property_id and o.id <> b.id and o.counted and o.session_id is distinct from b.session_id
-                    and abs(extract(epoch from o.recorded_at - b.recorded_at)) <= 900) bt
+  select b.*, (b.rec_day - coalesce(b.checkout_date, b.read_day)) nd
     from base b
    where b.meter_flag is null and b.recorded_at >= p_now - interval '30 days'
 )
@@ -547,7 +544,7 @@ select b.id, 'meter_photo_date', 'yellow',
        jsonb_build_object('session_id', b.session_id, 'checkout', b.checkout_date, 'taken', b.read_day, 'source', b.read_at_source)
   from base b
  where b.meter_flag is null and b.recorded_at >= p_now - interval '30 days'
-   and ((b.checkout_date is not null and b.read_at_source in ('photo_exif', 'photo_file') and b.read_day not in (b.checkout_date, b.checkout_date + 1))
+   and ((b.checkout_date is not null and b.read_at_source in ('photo_exif', 'photo_file') and (b.read_day < b.checkout_date - 1 or b.read_day > b.checkout_date + 3))
         or 'photo_time_off' = any (b.meter_notes))
 union all
 select b.id, 'meter_same_number', 'yellow',
@@ -557,9 +554,9 @@ select b.id, 'meter_same_number', 'yellow',
    and ((b.electric_delta = 0 and coalesce(b.nights_stayed, 0) > 0) or 'same_as_last' = any (b.meter_notes))
 union all
 select l.id, 'meter_late_entry', 'yellow',
-       jsonb_build_object('session_id', l.session_id, 'checkout', l.cd, 'days', l.nd, 'batched', (l.nd <= 3 and l.bt))
+       jsonb_build_object('session_id', l.session_id, 'checkout', l.cd, 'days', l.nd)
   from late l
- where l.nd > 3 or (l.nd >= 1 and l.bt) or 'late_entry' = any (l.meter_notes)
+ where l.nd > 3 or 'late_entry' = any (l.meter_notes)
 union all
 select e.id, 'meter_spike', 'yellow',
        jsonb_build_object('session_id', e.session_id, 'checkout', e.cd, 'days', greatest(1, e.cd - e.pcd),
