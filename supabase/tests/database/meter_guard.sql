@@ -71,7 +71,7 @@ select is((select kind || '/' || trim_scale((details->>'n')::numeric)::text from
 select is((select details->>'meter' from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000004','2026-12-02 00:00+00')), 'electric', 'the electric number repeated');
 
 -- Property 8: only the water number did not move (electric ran 700 to 710).
-select pg_temp.mk(8, 801, '2026-11-20', 3, 700, 710, 60, 60, '2026-11-20 06:00+00', null, 'checkout');
+select pg_temp.mk(8, 801, '2026-11-20', 3, 700, 710, 60, 60, '2026-11-20 06:00+00', null, 'checkout', null, '{same_as_last}');   -- the server's same_as_last note is what reports a water-only repeat
 select is((select kind || '/' || (details->>'meter') || '/' || trim_scale((details->>'n')::numeric)::text from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000008','2026-12-02 00:00+00')),
   'meter_same_number/water/60', 'a water-only repeat names the water meter and its number');
 
