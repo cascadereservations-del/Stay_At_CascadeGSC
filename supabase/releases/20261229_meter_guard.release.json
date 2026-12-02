@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "mg/meter-guard-sql",
-    "commit": "745760e2"
+    "commit": "b3e5e5f6eb6631c6140eae2d836a0dfe3294f430"
   },
   "migrations": [
     "20261229000000_meter_guard.sql"
   ],
   "migration_sha256": {
-    "20261229000000_meter_guard.sql": "21cd6baa38c7d3fd65fc17bfe13ef2611f546ec4ebdb77c90fd842eafd45a62f"
+    "20261229000000_meter_guard.sql": "4947d1cfa3f446f95d413302d2a40c8b010f59368b8521c82f858117145fcb35"
   },
   "backup": {
     "required": true,
@@ -18,7 +18,7 @@
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261201T225151Z",
     "verified_at": "2026-12-01T22:56:44.094Z",
     "production_rule": "Adds four meter_readings columns (read_at, read_at_source, prev_reading_id, meter_notes), a meter_flag CHECK, meter_counted_v1 and meter_guard_findings_v1; replaces meter_chain_v1, get_data_integrity_report and apply_verifier_run_v1 (each only when its live body matches the guarded md5); backfills read_at/source/prev for existing rows (one admin_audit_log row each). recorded_at is never touched.",
-    "notes": "Rehearsal contract. restore_point and verified_at are placeholders and must be restamped before production. Run supabase/tests/database/meter_guard.sql (29 assertions) after the apply."
+    "notes": "Rehearsal contract. restore_point and verified_at are placeholders and must be restamped before production. Run supabase/tests/database/meter_guard.sql (33 assertions) after the apply."
   },
   "forward_verification": [
     {
