@@ -130,8 +130,18 @@ Deno.test('insert retry: any database error response retries once without the gu
   };
   // FK violation on prev_reading_id (23503): retried without guard columns, the reading is kept
   let out = await insertMeterReading(fake([{ code: '23503', message: 'violates foreign key constraint "meter_readings_prev_reading_id_fkey"' }, null]), row);
-  assertEquals([calls.length, out.retried, out.guardColumns, out.res.data?.[0]?.id], [2, true, false, 'new-1']);
-  assertEquals(calls[1], { session_id: 's', electric_curr: 5 });
+  assertEquals([calls.length, out.retried, out.guardColumns, out.res.data?.[0]?.id], [2, true, true, 'new-1']);
+  const { prev_reading_id: _p, ...kept } = row as Record<string, unknown>;
+  assertEquals(calls[1], kept, 'only prev_reading_id is dropped');
+  // still failing: all the guard columns go
+  calls.length = 0;
+  out = await insertMeterReading(fake([{ code: '23503', message: 'meter_readings_prev_reading_id_fkey' }, { code: '23514', message: 'check' }, null]), row);
+  assertEquals([calls.length, out.retried, out.guardColumns], [3, true, false]);
+  assertEquals(calls[2], { session_id: 's', electric_curr: 5 });
+  // a network failure on the second try may have landed: no third try
+  calls.length = 0;
+  out = await insertMeterReading(fake([{ code: '23503', message: 'meter_readings_prev_reading_id_fkey' }, { code: '', message: 'fetch failed' }]), row);
+  assertEquals(calls.length, 2);
   // missing column: same path
   calls.length = 0;
   out = await insertMeterReading(fake([{ code: '42703', message: 'column "read_at" does not exist' }, null]), row);

@@ -53,11 +53,18 @@ Deno.test('V24: a failed RPC carries the open V24 rows forward unchanged; a miss
   const openRows = () => Promise.resolve([held, other]);
   const missing = (e: { code?: string }) => e.code === 'PGRST202';
   const failed = await v24Findings({ data: null, error: { code: '57014', message: 'timeout' } }, openRows, missing);
-  assertEquals(failed.findings, [held]);
+  const failKey = 'V24:meter_check_failed';
+  assertEquals(failed.findings[0], held);
+  assertEquals(failed.findings.map((x) => x.key), [held.key, failKey]);
+  const again = await v24Findings({ error: { message: 'timeout' } }, () => Promise.resolve(failed.findings), missing);
+  assertEquals(again.findings.map((x) => x.key), [held.key, failKey], 'a second failed day does not double the card');
+  const card = buildCards({ new: [failed.findings[1]], remind: [], resolved: [] }, NOW, '2 Dec')[0].text;
+  assertStringIncludes(card, 'could not run');
   assertEquals(failed.carried, true);
   assertStringIncludes(failed.warn ?? '', 'timeout');
-  const unreadable = await v24Findings({ error: { message: 'boom' } }, () => Promise.resolve(null), missing);
-  assertEquals(unreadable.findings, []);
+  let threw = '';
+  try { await v24Findings({ error: { message: 'boom' } }, () => Promise.resolve(null), missing); } catch (e) { threw = String(e); }
+  assertStringIncludes(threw, 'boom', 'both reads down: the run fails, nothing is auto-closed');
   const gone = await v24Findings({ data: null, error: { code: 'PGRST202', message: 'x' } }, openRows, missing);
   assertEquals([gone.findings, gone.carried], [[], false]);
   const ok = await v24Findings({ data: [row('meter_spike', 'yellow', {})], error: null }, openRows, missing);

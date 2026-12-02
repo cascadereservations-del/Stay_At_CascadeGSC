@@ -701,7 +701,7 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         meter_notes:     meterNotes,
       };
       const { res: ins, guardColumns, retried } = await insertMeterReading((r) => supabase.from('meter_readings').insert(r).select('id'), meterRow);
-      if (retried) console.warn('[meter-guard] insert failed, kept the reading without the guard columns:', ins.error ? JSON.stringify(ins.error).slice(0, 200) : 'ok');
+      if (retried) console.warn('[meter-guard] first insert failed, kept the reading without ' + (guardColumns ? 'prev_reading_id:' : 'the guard columns:'), ins.error ? JSON.stringify(ins.error).slice(0, 200) : 'ok');
       const meterErr = ins.error;
       const newReadingId: string | null = ins.data?.[0]?.id ?? null;
       if (meterErr) {
