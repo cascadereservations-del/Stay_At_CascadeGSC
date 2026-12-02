@@ -2,7 +2,7 @@
 // V24 meter guard: RPC rows become findings, and the cards say exactly what the contract says.
 import { assertEquals, assertStringIncludes, assert } from 'jsr:@std/assert@1';
 import { meterGuardFindings, v24Findings } from './meter-findings.ts';
-import { buildCards, redCard } from './cards.ts';
+import { buildCards, redCard, type Finding } from './cards.ts';
 
 const NOW = new Date('2026-12-02T00:00:00Z');
 const row = (kind: string, severity: string, details: Record<string, unknown>) => ({ reading_id: 'r-1', kind, severity, details: { session_id: 's-1', ...details } });
@@ -48,8 +48,8 @@ Deno.test('a finding with empty details still renders a clean card', () => {
 });
 
 Deno.test('V24: a failed RPC carries the open V24 rows forward unchanged; a missing RPC and a good run do not', async () => {
-  const held = { key: 'V24:meter_spike:r-1', check_id: 'V24', severity: 'yellow', title: 'Meter reading check', detail: { kind: 'meter_spike', reading_id: 'r-1' } };
-  const other = { key: 'V1:x', check_id: 'V1', severity: 'red', title: 'x', detail: {} };
+  const held: Finding = { key: 'V24:meter_spike:r-1', check_id: 'V24', severity: 'yellow', title: 'Meter reading check', detail: { kind: 'meter_spike', reading_id: 'r-1' } };
+  const other: Finding = { key: 'V1:x', check_id: 'V1', severity: 'red', title: 'x', detail: {} };
   const openRows = () => Promise.resolve([held, other]);
   const missing = (e: { code?: string }) => e.code === 'PGRST202';
   const failed = await v24Findings({ data: null, error: { code: '57014', message: 'timeout' } }, openRows, missing);
