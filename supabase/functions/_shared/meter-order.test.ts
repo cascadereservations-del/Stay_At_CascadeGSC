@@ -159,3 +159,8 @@ Deno.test('a photo dated before the checkout does not move the reading to an ear
   const noCheckout: MeterRow = { electric_curr: 1, water_curr: 1, recorded_at: '2026-10-20T06:00:00Z', read_at: '2026-10-17T02:00:00Z' };
   assertEquals(stayKey(noCheckout), '2026-10-17');
 });
+
+Deno.test('last-readings selects read_at, so stayKey orders a row with no checkout as submit-cleaning does', async () => {
+  const src = await Deno.readTextFile(new URL('../last-readings/index.ts', import.meta.url));
+  assertEquals(/\.select\('[^']*\bread_at\b/.test(src), true);
+});

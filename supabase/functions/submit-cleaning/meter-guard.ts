@@ -136,13 +136,18 @@ export function isDatabaseErrorResponse(err: InsertErr): boolean {
 }
 
 /** The meter_readings insert with one safety net: any database error response (a missing guard column before the SQL is applied, or
- *  a failed guard value such as a prev_reading_id that no longer exists) is retried once without the guard columns, so the reading is
- *  never lost to the guard. A thrown error or a network failure is NOT retried (the first attempt may have landed). */
+ *  a failed guard value such as a prev_reading_id that no longer exists) is retried without the guard columns, so the reading is
+ *  never lost to the guard. A prev_reading_id foreign key failure first drops only that column, so read_at and the notes stay. A thrown error or a network failure is NOT retried (the first attempt may have landed). */
 export async function insertMeterReading<T extends Record<string, unknown>>(
   insert: (row: T | Omit<T, typeof GUARD_COLUMNS[number]>) => PromiseLike<InsertRes>,
   row: T,
 ): Promise<{ res: InsertRes; guardColumns: boolean; retried: boolean }> {
   const first = await insert(row);
   if (!isDatabaseErrorResponse(first.error)) return { res: first, guardColumns: true, retried: false };
+  if (first.error?.code === '23503' && String(first.error.message ?? '').includes('prev_reading_id')) {
+    const { prev_reading_id: _drop, ...rest } = row;
+    const second = await insert(rest as unknown as T);
+    if (!isDatabaseErrorResponse(second.error)) return { res: second, guardColumns: true, retried: true };
+  }
   return { res: await insert(withoutGuardColumns(row)), guardColumns: false, retried: true };
 }

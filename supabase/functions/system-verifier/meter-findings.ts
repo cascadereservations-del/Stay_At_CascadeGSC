@@ -5,6 +5,9 @@ import type { Finding } from './cards.ts';
 
 export type MeterGuardRow = { reading_id?: unknown; kind?: unknown; severity?: unknown; details?: unknown };
 
+/** Raised when the RPC itself failed (N3): constant detail, so "Mark handled" sticks; closes itself on the next good run. */
+const CHECK_FAILED: Finding = { key: 'V24:meter_check_failed', check_id: 'V24', severity: 'yellow', title: 'Meter reading check', detail: { kind: 'meter_check_failed' } };
+
 const KINDS = ['meter_chain_broken', 'meter_photo_date', 'meter_same_number', 'meter_late_entry', 'meter_spike'];
 
 /** One finding per RPC row; a row with an unknown kind or no reading id is skipped, never thrown on. */
@@ -26,7 +29,8 @@ export function meterGuardFindings(rows: unknown): Finding[] {
 
 /** What V24 contributes to a daily run. apply_verifier_run_v1 closes every open finding of a check the run covered but did not raise,
  *  so a failed (not missing) RPC must not look like "nothing wrong": the open and acknowledged V24 rows are carried forward unchanged
- *  (keeps "Mark handled"), the same trick the governor uses. A missing RPC (SQL not applied yet) has no V24 findings to lose. */
+ *  (keeps "Mark handled"), plus one card saying the check failed. If the open rows cannot be read either, this throws: the run fails
+ *  and alerts, and nothing is closed. A missing RPC (SQL not applied yet) has no V24 findings to lose. */
 export function v24Findings(
   res: { data?: unknown; error?: { code?: string; message?: string } | null },
   openV24: () => Promise<Finding[] | null>,
@@ -35,5 +39,8 @@ export function v24Findings(
   if (!res.error) return Promise.resolve({ findings: meterGuardFindings(res.data), carried: false });
   if (isMissing(res.error)) return Promise.resolve({ findings: [], carried: false });
   const warn = `meter_guard_findings_v1: ${res.error.message ?? 'error'}`;
-  return openV24().then((open) => ({ findings: (open ?? []).filter((f) => f.check_id === 'V24'), carried: true, warn }));
+  return openV24().then((open) => {
+    if (!open) throw new Error(warn + '; open V24 findings unreadable too');
+    return { findings: [...open.filter((f) => f.check_id === 'V24' && f.key !== CHECK_FAILED.key), CHECK_FAILED], carried: true, warn };
+  });
 }

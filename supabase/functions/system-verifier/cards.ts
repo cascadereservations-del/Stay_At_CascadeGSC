@@ -308,11 +308,13 @@ function v24Headline(f: Finding): string {
     }
     case 'meter_late_entry': return `Reading sent ${str(d.days, 'several')} days after the ${co} checkout.`;
     case 'meter_spike': return `Meter use on the ${co} reading is above 3 times the usual per day (${str(d.kwh_per_day, '?')} kWh a day).`;
+    case 'meter_check_failed': return 'The daily meter check could not run. Cards already open are kept.';
     default: return 'A meter reading needs a look.';
   }
 }
 function v24Action(f: Finding): string {
   const d = (f.detail ?? {}) as Record<string, any>;
+  if (str(d.kind) === 'meter_check_failed') return 'nothing on the readings; if this is still here tomorrow, ask Claude to check system-verifier.';
   return str(d.kind) === 'meter_chain_broken' && d.before !== undefined && d.before !== null
     ? `open the meter card and set the start to ${str(d.before)}.`
     : 'open the meter card and fix or flag the reading; this closes itself once you do.';

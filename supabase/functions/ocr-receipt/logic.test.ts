@@ -383,7 +383,7 @@ Deno.test('supply by path keeps the daily cap; the base64 path in index.ts is un
   const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url));
   assertStringIncludes(src, "if (!body.image_base64 && body.receipt_path !== undefined)");
   assertEquals(src.split("await db.storage.from(RECEIPTS_BUCKET).remove([path]).catch(() => {});").length - 1, 2, 'both orphan removals of the base64 path remain');
-  assertStringIncludes(src, "const img = decodeImage(body.image_base64, body.mime_type);\n  if (!img.ok) return json({ ok: false, error: img.error }, img.status);\n  const db = createClient(SUPABASE_URL, SERVICE_ROLE);\n  // At most");
+  assertStringIncludes(src.replaceAll(String.fromCharCode(13), ''), "const img = decodeImage(body.image_base64, body.mime_type);\n  if (!img.ok) return json({ ok: false, error: img.error }, img.status);\n  const db = createClient(SUPABASE_URL, SERVICE_ROLE);\n  // At most");
 });
 
 Deno.test('index.ts: extract answers add sha256, stock_hint and the proof flag; the old no-mode path still answers 415 for a PDF; gates per mode are unchanged', async () => {

@@ -32,7 +32,7 @@ Deno.serve(withObservability({ functionName: 'last-readings', route: 'ops' }, as
     const key = /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
     const { data, error } = await supabase
       .from('meter_readings')
-      .select('electric_curr, water_curr, recorded_at, meter_flag, cleaning_sessions(cleaning_type, checkout_date)')
+      .select('electric_curr, water_curr, recorded_at, read_at, meter_flag, cleaning_sessions(cleaning_type, checkout_date)')
       .eq('property_id', propertyId)
       .order('recorded_at', { ascending: false })
       .limit(400);
