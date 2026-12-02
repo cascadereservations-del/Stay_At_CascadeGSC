@@ -1,0 +1,97 @@
+begin;
+select plan(29);
+
+-- Meter guard (D-354 / D-355 / D-461): helper rule, columns, constraints, grants and the five finding kinds.
+-- Every expectation is worked by hand from the fixture below; p_now is fixed so the 30 and 60 day windows never drift.
+
+select has_function('public','meter_counted_v1',array['meter_readings'],'meter_counted_v1 exists');
+select has_function('public','meter_guard_findings_v1',array['uuid','timestamp with time zone'],'meter_guard_findings_v1 exists');
+select has_column('public','meter_readings','read_at','read_at exists');
+select has_column('public','meter_readings','read_at_source','read_at_source exists');
+select has_column('public','meter_readings','prev_reading_id','prev_reading_id exists');
+select has_column('public','meter_readings','meter_notes','meter_notes exists');
+
+-- Fixture helper: one session and one reading. Deltas are plain columns, so the helper writes them the way submit-cleaning does.
+insert into auth.users(id) values ('c2000000-0000-4000-8000-000000000001') on conflict(id) do nothing;
+insert into public.properties(id,name,is_active)
+select ('c1000000-0000-4000-8000-00000000000' || n)::uuid, 'Synthetic Meter Guard ' || n, true from generate_series(1,7) n;
+
+create function pg_temp.mk(p int, n int, co date, nights int, ep numeric, ec numeric, wp numeric, wc numeric,
+                           rec timestamptz, rd timestamptz, src text, flag text default null, notes text[] default '{}') returns void
+language plpgsql as $f$
+declare pid uuid := ('c1000000-0000-4000-8000-00000000000' || p)::uuid;
+        sid uuid := ('c3000000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid;
+        rid uuid := ('c4000000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid;
+begin
+  insert into public.cleaning_sessions(id,submission_id,cleaner_name,property_id,submitted_by_user_id,checkout_date,nights_stayed)
+  values (sid,'mg-test-' || n,'Synthetic Cleaner',pid,'c2000000-0000-4000-8000-000000000001',co,nights);
+  insert into public.meter_readings(id,session_id,property_id,submitted_by_user_id,electric_prev,electric_curr,electric_delta,water_prev,water_curr,water_delta,
+                                    recorded_at,read_at,read_at_source,meter_flag,meter_notes)
+  values (rid,sid,pid,'c2000000-0000-4000-8000-000000000001',ep,ec,ec-ep,wp,wc,wc-wp,rec,
+          case when src = 'checkout' then ((co + time '12:00') at time zone 'Asia/Manila') else rd end, src, flag, notes);
+end $f$;
+
+-- Property 1: five steady readings (10 kWh per 2 days = 5 per day) then a spike (200 kWh in 1 day), then a flagged misread that must not count.
+select pg_temp.mk(1, 101, '2026-11-10', 2, 1000, 1010, 100.0, 100.5, '2026-11-10 06:00+00', null, 'checkout');
+select pg_temp.mk(1, 102, '2026-11-12', 2, 1010, 1020, 100.5, 101.0, '2026-11-12 06:00+00', null, 'checkout');
+select pg_temp.mk(1, 103, '2026-11-14', 2, 1020, 1030, 101.0, 101.5, '2026-11-14 06:00+00', null, 'checkout');
+select pg_temp.mk(1, 104, '2026-11-16', 2, 1030, 1040, 101.5, 102.0, '2026-11-16 06:00+00', null, 'checkout');
+select pg_temp.mk(1, 105, '2026-11-18', 2, 1040, 1050, 102.0, 102.5, '2026-11-18 06:00+00', null, 'checkout');
+select pg_temp.mk(1, 106, '2026-11-19', 1, 1050, 1250, 102.5, 103.0, '2026-11-19 06:00+00', null, 'checkout');
+select pg_temp.mk(1, 107, '2026-11-20', 1, 1250, 9000, 103.0, 103.5, '2026-11-20 06:00+00', null, 'checkout', 'misread');
+
+select is(public.meter_counted_v1((select m from public.meter_readings m where id = 'c4000000-0000-4000-8000-000000000101')), true, 'no flag counts');
+select is(public.meter_counted_v1((select m from public.meter_readings m where id = 'c4000000-0000-4000-8000-000000000107')), false, 'a misread does not count');
+
+select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000001','2026-12-02 00:00+00')), 1::bigint,
+  'property 1: exactly one finding, so the misread row did not set the median or raise anything');
+select is((select reading_id from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000001','2026-12-02 00:00+00')), 'c4000000-0000-4000-8000-000000000106'::uuid, 'the spike is the 200 kWh row');
+select is((select kind || '/' || severity from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000001','2026-12-02 00:00+00')), 'meter_spike/yellow', 'spike is yellow');
+select is((select details->>'median_kwh' from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000001','2026-12-02 00:00+00')), '5.00', 'median of counted per-day use is 5');
+
+-- Property 2: the third reading starts at 1130 but the one before ended at 1100 (electric chain broken; water chain holds: 110 and 110).
+select pg_temp.mk(2, 201, '2026-11-10', 2, 1000, 1050, 100, 105, '2026-11-10 06:00+00', null, 'checkout');
+select pg_temp.mk(2, 202, '2026-11-12', 2, 1050, 1100, 105, 110, '2026-11-12 06:00+00', null, 'checkout');
+select pg_temp.mk(2, 203, '2026-11-14', 2, 1130, 1180, 110, 115, '2026-11-14 06:00+00', null, 'checkout');
+select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000002','2026-12-02 00:00+00')), 1::bigint, 'property 2: one finding');
+select is((select kind || '/' || severity || '/' || reading_id from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000002','2026-12-02 00:00+00')),
+  'meter_chain_broken/red/c4000000-0000-4000-8000-000000000203', 'the broken link is the third reading, red');
+select is((select (details->>'prev') || '>' || (details->>'before') || '>' || (details->>'meter') from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000002','2026-12-02 00:00+00')),
+  '1130>1100>electric', 'starts at 1130, the reading before ended at 1100, electric only');
+
+-- Property 3: checkout 20 Nov, photo file time 23 Nov 12:00 Manila: three days off.
+select pg_temp.mk(3, 301, '2026-11-20', 2, 500, 520, 50, 51, '2026-11-23 06:00+00', '2026-11-23 04:00+00', 'photo_file');
+select is((select kind || '/' || severity from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000003','2026-12-02 00:00+00')), 'meter_photo_date/yellow', 'photo three days after checkout is flagged');
+select is((select details->>'taken' from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000003','2026-12-02 00:00+00')), '2026-11-23', 'the taken day is the Manila day');
+
+-- Property 4: the electric number did not move across a three night stay.
+select pg_temp.mk(4, 401, '2026-11-20', 3, 600, 600, 50, 51, '2026-11-20 06:00+00', null, 'checkout');
+select is((select kind || '/' || (details->>'n') from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000004','2026-12-02 00:00+00')), 'meter_same_number/600', 'same number across an occupied stay');
+
+-- Property 5: checkout 10 Nov, sent 17 Nov: seven days late.
+select pg_temp.mk(5, 501, '2026-11-10', 2, 700, 710, 70, 71, '2026-11-17 06:00+00', '2026-11-17 06:00+00', 'typed');
+select is((select kind || '/' || (details->>'days') from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000005','2026-12-02 00:00+00')), 'meter_late_entry/7', 'sent seven days after checkout');
+
+-- Property 6: two stays filed five minutes apart (a batch): two and one days after their checkouts, both batched.
+select pg_temp.mk(6, 601, '2026-11-26', 2, 800, 810, 80, 81, '2026-11-28 06:00+00', null, 'checkout');
+select pg_temp.mk(6, 602, '2026-11-27', 2, 810, 820, 81, 82, '2026-11-28 06:05+00', null, 'checkout');
+select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000006','2026-12-02 00:00+00') where kind = 'meter_late_entry' and (details->>'batched')::boolean), 2::bigint, 'a back-to-back batch is two batched late entries');
+select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000006','2026-12-02 00:00+00') where kind <> 'meter_late_entry'), 0::bigint, 'and nothing else, the chain holds');
+
+-- Property 7: nothing wrong, so nothing found (the Manila day decides: read 23:30 Manila on the checkout day = 15:30Z).
+select pg_temp.mk(7, 701, '2026-11-20', 2, 900, 910, 90, 91, '2026-11-20 16:00+00', '2026-11-20 15:30+00', 'photo_exif');
+select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000007','2026-12-02 00:00+00')), 0::bigint, 'a clean reading raises nothing');
+
+-- Constraints
+select throws_ok($$update public.meter_readings set read_at_source = 'guess' where id = 'c4000000-0000-4000-8000-000000000701'$$, '23514', null, 'read_at_source takes only the four contract values');
+select throws_ok($$update public.meter_readings set meter_notes = '{bogus}' where id = 'c4000000-0000-4000-8000-000000000701'$$, '23514', null, 'meter_notes takes only the four contract values');
+select throws_ok($$update public.meter_readings set prev_reading_id = id where id = 'c4000000-0000-4000-8000-000000000701'$$, '23514', null, 'a reading cannot be its own previous reading');
+
+-- Grants: API roles cannot run the guard; the service role can.
+select ok(not has_function_privilege('anon','public.meter_guard_findings_v1(uuid,timestamptz)','execute'), 'anon cannot run the findings');
+select ok(not has_function_privilege('authenticated','public.meter_guard_findings_v1(uuid,timestamptz)','execute'), 'authenticated cannot run the findings');
+select ok(has_function_privilege('service_role','public.meter_guard_findings_v1(uuid,timestamptz)','execute'), 'service_role can run the findings');
+select ok(not has_function_privilege('authenticated','public.meter_counted_v1(public.meter_readings)','execute'), 'the counted rule is internal');
+
+select * from finish();
+rollback;
