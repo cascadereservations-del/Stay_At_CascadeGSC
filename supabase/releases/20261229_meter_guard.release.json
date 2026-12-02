@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "release_id": "meter_guard_20261229",
+  "phase": "expand",
+  "source": {
+    "branch": "mg/meter-guard-sql",
+    "commit": "b3e5e5f6eb6631c6140eae2d836a0dfe3294f430"
+  },
+  "migrations": [
+    "20261229000000_meter_guard.sql"
+  ],
+  "migration_sha256": {
+    "20261229000000_meter_guard.sql": "4947d1cfa3f446f95d413302d2a40c8b010f59368b8521c82f858117145fcb35"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261201T225151Z",
+    "verified_at": "2026-12-01T22:56:44.094Z",
+    "production_rule": "Adds four meter_readings columns (read_at, read_at_source, prev_reading_id, meter_notes), a meter_flag CHECK, meter_counted_v1 and meter_guard_findings_v1; replaces meter_chain_v1, get_data_integrity_report and apply_verifier_run_v1 (each only when its live body matches the guarded md5); backfills read_at/source/prev for existing rows (one admin_audit_log row each). recorded_at is never touched.",
+    "notes": "Rehearsal contract. restore_point and verified_at are placeholders and must be restamped before production. Run supabase/tests/database/meter_guard.sql (33 assertions) after the apply."
+  },
+  "forward_verification": [
+    {
+      "name": "four_meter_columns_exist",
+      "query": "select count(*) = 4 from information_schema.columns where table_schema = 'public' and table_name = 'meter_readings' and column_name in ('read_at', 'read_at_source', 'prev_reading_id', 'meter_notes')",
+      "expect": true
+    },
+    {
+      "name": "meter_counted_v1_exists",
+      "query": "select to_regprocedure('public.meter_counted_v1(public.meter_readings)') is not null",
+      "expect": true
+    },
+    {
+      "name": "meter_guard_findings_v1_exists",
+      "query": "select to_regprocedure('public.meter_guard_findings_v1(uuid, timestamptz)') is not null",
+      "expect": true
+    },
+    {
+      "name": "f0008292_electric_prev_still_2931",
+      "query": "select count(*) = 1 and bool_and(electric_prev = 2931) from public.meter_readings where id::text like 'f0008292%'",
+      "expect": true
+    },
+    {
+      "name": "recorded_at_untouched_no_nulls",
+      "query": "select count(*) = count(recorded_at) from public.meter_readings",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. Apply supabase/rollbacks/20261229_meter_guard.sql with run-sql-on-host.sh. Restores the three function bodies and drops only what this release added.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20261229_meter_guard.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_callers_ship_after",
+      "required_state": "Apply before submit-cleaning, system-verifier and Staff 3.4.78 ship."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Pending rehearsal."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite meter_guard has not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed"
+  ],
+  "risks": [
+    "The guard raises 55000 if a replaced function body changed since 2026-12-02."
+  ]
+}
