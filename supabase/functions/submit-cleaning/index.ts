@@ -45,6 +45,7 @@ import {
   meterReasons, parseMeterSkip, skipRefusedFromV2, keepDeltas, meterFlagForSkip, meterNoPhotoNotice, pendingBetween,
   flagForOrder, meterBackwardsParts, meterOrderNotice, METER_BLOCKING_TYPES,
 } from './meter-skip.ts';
+import { deriveReadAt, serverNotes, mergeMeterNotes, clientNotesOf, prevReadingId, withoutGuardColumns, isMissingGuardColumn } from './meter-guard.ts';
 import { meterNeighbours, meterOrderParts, repointNext, stayKey, stayDays, usageSamples, type MeterRow, type Neighbours } from '../_shared/meter-order.ts';
 // v29 (session 26, 2026-09-16, Telegram plan §5/§6): OPS report and Finance cards open with the
 //   shared header line; every [URGENT] note raises a work order (raise_work_order_v1, idempotent
@@ -508,7 +509,7 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
     let meterRows: MeterRow[] | null = null;   // also the anomaly history (usageSamples); null = not read, no alert
     if (propertyId) {
       const { data: rows, error: rowsErr } = await supabase.from('meter_readings')
-        .select('id, electric_curr, water_curr, electric_prev, water_prev, kwh_per_night, m3_per_night, recorded_at, meter_flag, cleaning_sessions(cleaning_type, checkout_date, nights_stayed)')
+        .select('id, electric_curr, water_curr, electric_prev, water_prev, kwh_per_night, m3_per_night, recorded_at, read_at, meter_flag, cleaning_sessions(cleaning_type, checkout_date, nights_stayed)')
         .eq('property_id', propertyId)
         .order('recorded_at', { ascending: false }).limit(400);
       if (!rowsErr) {
@@ -669,7 +670,18 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
     const repointed: { id: string; patch: Record<string, number | null> }[] = [];
     if (!isNaN(elecNum) || !isNaN(waterNum)) {
       const kd = keepDeltas(orderMsg, meterFlag);
-      const { error: meterErr } = await supabase.from('meter_readings').insert({
+      // Meter guard (D-461/D-462): when the meter was read, and the notes for the admin card. Nothing here blocks or asks anyone.
+      const guardNow = new Date();
+      const readAt = deriveReadAt((payload as { meterPhotoMeta?: unknown }).meterPhotoMeta, checkOutDate, guardNow);
+      const meterNotes = mergeMeterNotes(
+        serverNotes({
+          readAt: readAt.readAt, source: readAt.source, checkoutDate: checkOutDate, now: guardNow,
+          electricCurr: isNaN(elecNum) ? null : elecNum, electricPrev: prevElec,
+          waterCurr: isNaN(waterNum) ? null : waterNum, waterPrev: prevWater,
+          occupiedStay: nights > 0 && !isMidStay,
+        }),
+        clientNotesOf((payload as { meterChecks?: unknown }).meterChecks));
+      const meterRow = {
         session_id:     sessionId,
         electric_prev:  prevElec,
         electric_curr:  isNaN(elecNum)  ? null : elecNum,
@@ -683,7 +695,20 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         property_id:    propertyId,
         submitted_by_user_id: identity.userId,
         ...(meterFlag ? { meter_flag: meterFlag } : {}),
-      });
+        read_at:         readAt.readAt,
+        read_at_source:  readAt.source,
+        prev_reading_id: prevReadingId(around),
+        meter_notes:     meterNotes,
+      };
+      let guardColumns = true;
+      let ins = await supabase.from('meter_readings').insert(meterRow).select('id');
+      if (ins.error && isMissingGuardColumn(ins.error)) {   // the guard SQL is not applied yet: keep the reading, lose only the new fields
+        console.warn('[meter-guard] columns missing, inserting without them');
+        guardColumns = false;
+        ins = await supabase.from('meter_readings').insert(withoutGuardColumns(meterRow)).select('id');
+      }
+      const meterErr = ins.error;
+      const newReadingId: string | null = ins.data?.[0]?.id ?? null;
       if (meterErr) {
         console.error('meter_readings insert (non-fatal):', meterErr);
       } else {
@@ -691,7 +716,8 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         // A late report sits between two stays: the later stay's usage was measured across both, so re-point it here.
         // A pending reading is unproven, so it must not move the later stay's usage either.
         if (!meterFlag) for (const { id, patch } of repointNext(around, isNaN(elecNum) ? null : elecNum, isNaN(waterNum) ? null : waterNum)) {
-          const { error: rpErr } = await supabase.from('meter_readings').update(patch).eq('id', id).eq('property_id', propertyId);
+          const repoint = guardColumns && newReadingId ? { ...patch, prev_reading_id: newReadingId } : patch;
+          const { error: rpErr } = await supabase.from('meter_readings').update(repoint).eq('id', id).eq('property_id', propertyId);
           if (rpErr) console.error(JSON.stringify({ event: 'meter_next_repoint_failed', next_id: id, patch, error: rpErr.message }));
           else { console.log(JSON.stringify({ event: 'meter_next_repointed', next_id: id, patch })); repointed.push({ id, patch }); }
         }
