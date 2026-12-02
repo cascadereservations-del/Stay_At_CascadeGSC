@@ -75,7 +75,7 @@ Deno.test('ops: an item at zero fires ATTENTION on a quiet day; a second-morning
   assertEquals(opsReport({ ...base, stock: [{ name: 'Coffee', qty_on_hand: 15, unit: 'pc', runway: 3 }] }), null);
   const mid = opsReport({ ...base, midStay: [{ guest: 'Ben', night: 2, nights: 5 }] })!;
   assertEquals(mid.kind, 'daily');
-  assertEquals(mid.lines, ['🛎 Mid-stay: Ben, night 2 of 5 — towels and water topped up? everything okay?']);
+  assertEquals(mid.lines, ['🛎 Mid-stay: Ben, night 2 of 5 — towels and water topped up? everything okay? Open House: https://cascadereservations-del.github.io/Cascade-Staff/#calendar/house']);
   assert(mid.action.startsWith('send Ben this (Show as text to long-press it, or Revise with Cassy):\n📨 Hi Ben,'));
   assert(withHeader(mid.kind, 'Mon 14 Sep', renderReport(mid)).startsWith('🟢 DAILY · Mon 14 Sep\n\n'));
 });
@@ -159,7 +159,7 @@ Deno.test('SPEC-18: a failing health check is printed as its problem, never as i
 Deno.test('ops (SPEC-05 D): an arrival within 3 days without an ID gets one line under stock and wakes a quiet day', () => {
   const r = opsReport({ ...base, idMissing: [{ guest: 'Ben', checkin: '2026-09-16' }, { guest: 'Ana', checkin: '2026-09-17' }] })!;
   assertEquals(r.kind, 'daily');
-  assertEquals(r.lines, ['🪪 ID still missing: Ben, arriving Wed 16 Sep; Ana, arriving Thu 17 Sep']);
+  assertEquals(r.lines, ['🪪 ID still missing: Ben, arriving Wed 16 Sep; Ana, arriving Thu 17 Sep. Add the ID photo on the guest card, and this line stops: https://cascadereservations-del.github.io/Cascade-Staff/#calendar/house']);
   assertEquals(r.action, "Ask Ben for the guests' IDs, so the door-code card can go out.");
   const busy = opsReport({ ...base, stock: [{ name: 'Liquid Hand Soap', qty_on_hand: 0, unit: 'pc', runway: 0 }],
     arrivals: [{ guest_name: 'Queenie Gonzales', nights: 2, checkin_time: '14:00' }], idMissing: [{ guest: 'Ben', checkin: '2026-09-16' }] })!;

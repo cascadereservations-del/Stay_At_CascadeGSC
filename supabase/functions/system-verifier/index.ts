@@ -29,9 +29,9 @@ import { withObservability } from '../_shared/observability.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
 import { cronSecretMatches } from '../_shared/cron-auth.ts';
 import { autoKeyboard } from '../_shared/cascade-core/format.ts';
-import { ackHash, buildCards, type Applied, type Card, type Finding } from './cards.ts';
+import { ackHash, buildCards, closedLimitLine, type Applied, type Card, type Finding } from './cards.ts';
 import { budgetFinding, readCredits, readKey, type KeyRead } from './budget.ts';
-import { budgetRows, lastCallRows, carried, GOV_CHECKS, governor, manilaClock, parseCaps, usageRows, type GovResult } from './governor.ts';
+import { budgetRows, lastCallRows, carried, GOV_CHECKS, governor, manilaClock, parseCaps, usageRows, type GovClosed, type GovResult } from './governor.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -205,6 +205,7 @@ Deno.serve(withObservability({ functionName: 'system-verifier', route: 'ops' }, 
     // could not be computed (a key read failed, a day of snapshots missing, the RPCs down) re-raises its open findings unchanged
     // - per rule, not all or nothing - for at most 2 days (carryAllowed). A complete daily evaluation is the 'api-governor'
     // heartbeat (successes only, like 'omniroute-answer').
+    const govClosed: GovClosed[] = [];
     {
       const checks = GOV_CHECKS[scope as 'hourly' | 'daily'];
       const open = await openGovernor(db);
@@ -214,6 +215,7 @@ Deno.serve(withObservability({ functionName: 'system-verifier', route: 'ops' }, 
       } catch (e) {
         console.warn('governor failed:', String(e).slice(0, 200));
       }
+      govClosed.push(...(g?.closed ?? []));
       const fresh = (g?.found ?? []).filter((f) => checks.includes(f.check_id));
       found.push(...fresh);
       const keep = carried(open ?? [], fresh, g ? g.unknown : checks, scope as 'hourly' | 'daily');
@@ -238,7 +240,19 @@ Deno.serve(withObservability({ functionName: 'system-verifier', route: 'ops' }, 
     const { data: applied, error: applyErr } = await db.rpc('apply_verifier_run_v1', { p_scope: scope, p_found: found });
     if (applyErr) throw new Error('apply_verifier_run_v1: ' + applyErr.message);
 
-    const cards: Card[] = buildCards((applied ?? {}) as Applied, now, manilaToday(now));
+    // One "Closed" line per V16 finding that the small-limit rule closed and apply_verifier_run_v1 really moved open -> resolved
+    // in THIS run (a finding already resolved is not in applied.resolved, so it is never said twice). It replaces that finding's
+    // generic "Resolved:" footer.
+    const resolvedNow = new Set(((applied?.resolved ?? []) as Array<{ key: string }>).map((r) => r.key));
+    const closedNow = govClosed.filter((c) => resolvedNow.has(c.key));
+    // A Closed line Telegram refused is a send failure too, and its finding stays in the generic Resolved footer so it is not lost.
+    let closedSent = 0;
+    const closedKeys = new Set<string>();
+    for (const c of closedNow) {
+      if (await tgSend(FINANCE_CHAT, closedLimitLine(c), [])) { closedSent += 1; closedKeys.add(c.key); }
+    }
+    const appliedForCards = { ...(applied ?? {}), resolved: ((applied?.resolved ?? []) as Array<{ key: string }>).filter((r) => !closedKeys.has(r.key)) } as Applied;
+    const cards: Card[] = buildCards(appliedForCards, now, manilaToday(now));
     let sent = 0;
     for (const c of cards) {
       const chat = c.to === 'ops' ? OPS_CHAT : FINANCE_CHAT;
@@ -258,7 +272,8 @@ Deno.serve(withObservability({ functionName: 'system-verifier', route: 'ops' }, 
     console.log(JSON.stringify({ event: 'system_verifier', scope, dry: false, health_refreshed: healthRefreshed, ...counts, cards: cards.length, sent }));
     // SPEC-17 (D-212): the findings are already marked announced by apply_verifier_run_v1; a card
     // Telegram refused would otherwise vanish until its reminder. Say so where the monitor looks.
-    await (sent < cards.length ? hb('failed', `TELEGRAM_SEND_FAILED:${cards.length - sent}`) : hb('succeeded'));
+    const sendFailures = (cards.length - sent) + (closedNow.length - closedSent);
+    await (sendFailures > 0 ? hb('failed', `TELEGRAM_SEND_FAILED:${sendFailures}`) : hb('succeeded'));
     return json({ ok: true, scope, dry: false, health_refreshed: healthRefreshed, ...counts, cards: cards.length, sent });
   } catch (err) {
     console.error('system-verifier error:', String(err));

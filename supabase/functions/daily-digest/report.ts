@@ -3,6 +3,7 @@
 import type { HeaderKind, Report } from '../_shared/cascade-core/format.ts';
 import { problemSentence } from '../_shared/cascade-core/health-labels.ts';
 import { maskTitle } from '../_shared/ops-money.ts'; // D-306: every report here is posted in OPS; Finance can type money into a notice or work-order title
+import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 
 export type CalRow = { guest_name?: string | null; raw_summary?: string | null; checkin_time?: string | null; checkout_time?: string | null; nights?: number | null };
 export type ResRow = { guest_name: string | null; checkin_date: string | null; checkout_date: string | null };
@@ -123,10 +124,10 @@ export function opsReport(i: OpsInput): OpsReport | null {
   if (a) lines.push(`📥 Arriving: ${names(i.arrivals, i.resRows, i.today, 'arrival')}`);
   if (d) lines.push(`📤 Departing: ${names(i.departures, i.resRows, i.today, 'departure')}`);
   for (const s of stayOn.filter((x) => x.day === 'today')) lines.push(`🔁 ${stayOnText(s)}`);
-  for (const m of midStay) lines.push(`🛎 Mid-stay: ${m.guest}, night ${m.night} of ${m.nights} — towels and water topped up? everything okay?`);
+  for (const m of midStay) lines.push(`🛎 Mid-stay: ${m.guest}, night ${m.night} of ${m.nights} — towels and water topped up? everything okay? Open House: ${staffLink('calendar/house')}`);
   if (outOfStock.length) { brk(); lines.push(`📦 Out of stock: ${outOfStock.map((s) => s.name).join(', ')}`); }
   // SPEC-05 D: just under stock; one line, however many guests (the group cap stays five).
-  if (idMissing.length) { brk(); lines.push(`🪪 ID still missing: ${idMissing.map((m) => `${m.guest}, arriving ${friendlyDate(m.checkin)}`).join('; ')}`); }
+  if (idMissing.length) { brk(); lines.push(`🪪 ID still missing: ${idMissing.map((m) => `${m.guest}, arriving ${friendlyDate(m.checkin)}`).join('; ')}. Add the ID photo on the guest card, and this line stops: ${staffLink('calendar/house')}`); }
   const w = (a || d) ? weatherLine(i.weather) : '';
   if (w) { brk(); lines.push(`🌤 ${w}`); }
   const tmr: string[] = [];

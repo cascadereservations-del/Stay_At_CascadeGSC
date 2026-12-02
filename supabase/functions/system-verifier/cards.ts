@@ -14,6 +14,7 @@
 
 import { withHeader, groups, doSend, DASH_URL, pesoOrNull } from '../_shared/cascade-core/format.ts';
 import { problemSentence, problemSubject } from '../_shared/cascade-core/health-labels.ts';
+import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 import { manilaClock } from './governor.ts';
 
 export type Severity = 'red' | 'yellow';
@@ -34,6 +35,13 @@ export type Card = { to: 'finance' | 'ops'; text: string; ackKey?: string };
 // Airbnb new-booking card already lands (SPEC-24).
 // S115: V21 (calendar vs reservation) and a turnover report with no stay are the day's work too.
 const OPS_CHECKS = new Set(['V6', 'V21']);
+/** "14 Sep" for an ISO timestamp, on the Manila calendar; '' when there is none to read (never a made-up date). */
+export function dayMonth(v: unknown): string {
+  const t = typeof v === 'string' && v ? Date.parse(v) : NaN;
+  if (!Number.isFinite(t)) return '';
+  const x = new Date(t + 8 * 3_600_000);
+  return `${x.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][x.getUTCMonth()]}`;
+}
 const airbnbUrl = (code: unknown) => (str(code) ? `https://www.airbnb.com/hosting/reservations/details/${str(code)}` : '');
 const audienceOf = (f: Finding): 'finance' | 'ops' => (OPS_CHECKS.has(f.check_id) || f.key.startsWith('V20:report_no_stay:') ? 'ops' : 'finance');
 
@@ -396,8 +404,9 @@ function facts(f: Finding): string[] {
       // the dashboard. These are the actual rows, at most three.
       if (f.key === 'V10:stale') return [];
       const rows = healthRows(str(d.check), d);
+      const on = dayMonth(d.accepted_at);
       return d.accepted
-        ? [...rows, 'This pair was gone through on 14 Sep and is fine. It will speak up again only if the count changes.']
+        ? [...rows, `This pair was gone through${on ? ` on ${on}` : ''} and is fine. It will speak up again only if the count changes.`]
         : rows;
     }
     default:
@@ -549,6 +558,7 @@ export function yellowCard(
     out.push('', findings.every((f) => GOVERNOR.has(f.check_id))
       ? 'Do: make each change named above, in the order listed.'
       : 'Do: open Settings, System health, and take them in order.');
+    out.push(`Open System: ${staffLink('system')}`);
   }
 
   if (resolved.length) {
@@ -562,6 +572,13 @@ export function yellowCard(
     ackKey: findings.length === 1 ? findings[0].key : undefined,
     text: withHeader('attention', `system check · ${today}`, out.join('\n')),
   };
+}
+
+/** The one line sent when a V16 'lower the limit' finding closes because the limit is already small (governor SMALL_LIMIT_USD).
+ *  Sent once: only for a finding apply_verifier_run_v1 moved open -> resolved in this run. */
+export function closedLimitLine(c: { label: string; limit: number; needed: number; unit: string }): string {
+  const needed = c.unit === 'usd' ? c.needed.toFixed(2) : amt(c.unit, c.needed);
+  return `${c.label}: Closed: the limit is already ${amt(c.unit, c.limit)}, above the ${needed} needed. No more reminders.`;
 }
 
 /** Every card a run should send, in the order it should send them. */

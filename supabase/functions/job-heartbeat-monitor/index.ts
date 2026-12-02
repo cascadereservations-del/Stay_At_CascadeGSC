@@ -1,7 +1,8 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { cronSecretMatches } from '../_shared/cron-auth.ts';
-import { buildStaleJobNotifications, findStaleHeartbeats, type JobHeartbeat } from './logic.ts';
+import { alertFingerprint, buildStaleJobNotifications, DIRECT_ALERT_KEY, directAlertDue, findStaleHeartbeats, manilaDay, type JobHeartbeat } from './logic.ts';
+import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 const json = (body: Record<string, unknown>, status = 200) => new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
@@ -65,7 +66,14 @@ Deno.serve(async (request) => {
       // The outbox is delivered by CH-S01. When S01 itself is the stale job, nothing would ever
       // carry this row, so the first alert of the episode goes straight to Telegram (D-075).
       if ((inserted ?? []).length > 0 && String(notification.payload.job_name) === ROUTER_JOB) {
-        await directTelegram(String(notification.payload.rendered_text ?? `Cascade: ${ROUTER_JOB} is stale`));
+        // Once per Manila day at most (app_settings, like rain-alert): a new row each run must not become a new message.
+        const day = manilaDay();
+        const fp = alertFingerprint(notification.idempotency_key);
+        const { data: prev } = await client.from('app_settings').select('value').eq('key', DIRECT_ALERT_KEY).maybeSingle();
+        if (directAlertDue(prev?.value, day, fp)) {
+          await directTelegram(String(notification.payload.rendered_text ?? `Cascade: ${ROUTER_JOB} is stale. ${staffLink('system')}`));
+          await client.from('app_settings').upsert({ key: DIRECT_ALERT_KEY, value: { date: day, fp }, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+        }
       }
     }
 

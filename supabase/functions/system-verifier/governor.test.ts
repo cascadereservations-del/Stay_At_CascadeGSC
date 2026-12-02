@@ -4,7 +4,7 @@
 // governor.ts is pure, so every rule is read here at its fire and no-fire edges, and the cards are read as text, because a
 // finding that says the wrong thing at 07:45 is as useless as one that is never raised.
 import { assert, assertEquals, assertStringIncludes } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { buildCards, redCard, yellowCard, type Finding } from './cards.ts';
+import { buildCards, closedLimitLine, redCard, yellowCard, type Finding } from './cards.ts';
 import { readCredits, readKey } from './budget.ts';
 import { addDays, carried, DEFAULT_RULES, evaluate, GOV_CHECKS, governor, manilaClock, parseCaps, recommend, usageWeekLine, type ApiCaps, type BudgetDay, type GovInput, type UsageDay } from './governor.ts';
 
@@ -25,6 +25,9 @@ const CAPS = parseCaps({
   neuron_usd: 0.000011,
   rules: { pressure_pct: 70, headroom_x: 20, target_x: 5, runway_days: 30, drift_x: 2, outage_fail_pct: 50, outage_min_calls: 5 },
 })!;
+
+// Limits wide enough that 'lower the limit' advice is not dropped by the small-limit rule (limit <= USD 5 or <= 2x the advice).
+const WIDE: ApiCaps = { ...CAPS, caps: CAPS.caps.map((c) => c.id === 'openrouter-primary' ? { ...c, cap: 20 } : c.id === 'openrouter-backup' ? { ...c, cap: 30 } : c.id === 'omniroute-key' ? { ...c, cap: 20 } : c) };
 
 const TODAY = '2026-10-10';
 const NOW = new Date('2026-10-10T02:00:00Z');
@@ -96,8 +99,8 @@ Deno.test('V14 and V16 measure an OpenRouter key against its LIVE limit; api_cap
   // V16: 20 quiet days. A live limit already at the advised 0.50 says nothing (the change is made, even with api_caps stale).
   const quiet = history('primary', 20, 0.02);
   assertEquals(only(evaluate(input({ budget: quiet, latest: { primary: { status: 200, limit: 0.5, remaining: 0.5, usage: 1 } } })), 'V16').length, 0);
-  const v = only(evaluate(input({ budget: quiet, latest: { primary: { status: 200, limit: 4, remaining: 4, usage: 1 } } })), 'V16');
-  assertEquals((v[0].detail as any).recommended, 0.5, 'the live 4.00 is far above need');
+  const v = only(evaluate(input({ budget: quiet, latest: { primary: { status: 200, limit: 8, remaining: 8, usage: 1 } } })), 'V16');
+  assertEquals((v[0].detail as any).recommended, 0.5, 'the live 8.00 is far above need');
   // A raise that the live limit already equals is not repeated either.
   const busy = history('primary', 20, 0.6);
   assertEquals(only(evaluate(input({ budget: busy, latest: { primary: { status: 200, limit: 3, remaining: 3, usage: 1 } } })), 'V16').length, 0);
@@ -198,13 +201,13 @@ Deno.test('V15 still counts a free provider that fails while a paid one answers'
 
 // ── V16 cap headroom ───────────────────────────────────────────────────────────────────────────────────────────────────
 Deno.test('V16 needs 14 days of data before it speaks', () => {
-  const run = (n: number) => only(evaluate(input({ budget: [...history('primary', n, 0.02), bud({ spent_usd: 0.02 })] })), 'V16');
+  const run = (n: number) => only(evaluate(input({ caps: WIDE, budget: [...history('primary', n, 0.02), bud({ spent_usd: 0.02 })] })), 'V16');
   assertEquals(run(13).length, 0, '13 days is not enough');
   assertEquals(run(14).length, 1, '14 days is');
 });
 
 Deno.test('V16 recommends a lower cap, never below the floor', () => {
-  const f = only(evaluate(input({ budget: history('primary', 20, 0.02) })), 'V16');
+  const f = only(evaluate(input({ caps: WIDE, budget: history('primary', 20, 0.02) })), 'V16');
   assertEquals(f.length, 1);
   assertEquals(f[0].key, 'V16:openrouter-primary');
   assertEquals(f[0].severity, 'yellow');
@@ -213,7 +216,7 @@ Deno.test('V16 recommends a lower cap, never below the floor', () => {
   assertEquals(d.reads_live, true, 'an OpenRouter key: its own spend, test runs included');
   assertEquals(Object.keys(d).sort(), ['cap_id', 'direction', 'label', 'reads_live', 'recommended', 'unit', 'where'], 'no p95, no days, no current');
   // with a quiet key and a high floor-free cap the 5 x p95 figure wins
-  const open: ApiCaps = { ...CAPS, caps: [{ ...CAPS.caps[0], cap: 5, floor: 0.1 }] };
+  const open: ApiCaps = { ...CAPS, caps: [{ ...CAPS.caps[0], cap: 20, floor: 0.1 }] };
   const g = only(evaluate(input({ caps: open, budget: history('primary', 20, 0.1) })), 'V16')[0].detail as any;
   assertEquals(g.recommended, 0.5, '5 x 0.10 = 0.50 clears the floor');
 });
@@ -228,10 +231,30 @@ Deno.test('V16 does not fire when the cap is under 20x the busiest day, and says
   assertEquals(f[0].key, 'V16:openrouter-primary', 'one key either way, so one acknowledgement covers both directions');
 });
 
+Deno.test('V16 stays quiet when the limit is already small, and reports it as closed once an open finding goes', () => {
+  // Live case 2026-12-02: limit 1.00, advised 0.50, daily use 0 to 0.0525. USD 1.00 is under 2x 0.50 and under USD 5.
+  const quiet = [...history('primary', 19, 0), bud({ day: day(-20), spent_usd: 0.0525 })];
+  assertEquals(only(evaluate(input({ budget: quiet })), 'V16').length, 0, 'limit 1.00 vs advice 0.50: no card');
+  // 2x edge: limit 6 vs advice 3 (peak 0.6 -> raise side is not it; use floor 3 on a wide cap) is dropped, 7 is not under USD 5 but over 2x.
+  const wide = (cap: number, floor: number): ApiCaps => ({ ...CAPS, caps: [{ ...CAPS.caps[0], cap, floor }] });
+  assertEquals(only(evaluate(input({ caps: wide(6, 3), budget: history('primary', 20, 0.02) })), 'V16').length, 0, '6 <= 2 x 3');
+  assertEquals(only(evaluate(input({ caps: wide(6.5, 3), budget: history('primary', 20, 0.02) })), 'V16').length, 1, '6.5 > 2 x 3 and > USD 5');
+  assertEquals(only(evaluate(input({ caps: wide(5, 0.1), budget: history('primary', 20, 0.02) })), 'V16').length, 0, 'USD 5 is small');
+  assertEquals(only(evaluate(input({ caps: wide(5.05, 0.1), budget: history('primary', 20, 0.02) })), 'V16').length, 1, 'USD 5.05 is not');
+  // Raise advice is untouched by the rule.
+  assertEquals((only(evaluate(input({ budget: history('primary', 20, 0.6) })), 'V16')[0].detail as any).direction, 'raise');
+  // An open 'lower' finding that the rule now drops is reported in `closed` (once: index.ts sends only if apply resolved it).
+  const open: Finding[] = [{ key: 'V16:openrouter-primary', check_id: 'V16', severity: 'yellow', title: 'x', detail: { cap_id: 'openrouter-primary', direction: 'lower', recommended: 0.5 } }];
+  const g = governor(input({ budget: quiet, open }));
+  assertEquals(g.closed, [{ key: 'V16:openrouter-primary', label: 'OpenRouter key cascade-production', limit: 1, needed: 0.5, unit: 'usd' }]);
+  assertEquals(governor(input({ budget: quiet })).closed, [], 'no open finding: nothing to close');
+  assertEquals(closedLimitLine(g.closed![0]), 'OpenRouter key cascade-production: Closed: the limit is already USD 1.00, above the 0.50 needed. No more reminders.');
+});
+
 Deno.test('V16 leaves a fixed cap alone and measures usage caps without probe rows', () => {
   const quiet = Array.from({ length: 20 }, (_, i) => use({ day: day(-(i + 1)), provider: 'omniroute', model: 'openai/gpt-oss-20b', input: 1000, output: 1000 }));
   const probes = Array.from({ length: 20 }, (_, i) => use({ day: day(-(i + 1)), provider: 'omniroute', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', input: 9_000_000, output: 9_000_000, probe: true }));
-  const f = only(evaluate(input({ usage: [...quiet, ...probes] })), 'V16');
+  const f = only(evaluate(input({ caps: WIDE, usage: [...quiet, ...probes] })), 'V16');
   assertEquals(keys(f), ['V16:omniroute-key'], 'the fixed Cloudflare allowance is never advised on');
   const d = f[0].detail as any;
   assertEquals([d.direction, d.recommended, d.reads_live], ['lower', 0.1, false], 'test runs did not inflate the percentile, and the floor held');
@@ -295,7 +318,7 @@ Deno.test('V18 keeps test runs apart and explains the likely cause', () => {
 
 // ── cards ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 Deno.test('a V16 card leads with what is wrong, then says the exact change and where', () => {
-  const f = only(evaluate(input({ budget: history('primary', 20, 0.02) })), 'V16')[0];
+  const f = only(evaluate(input({ caps: WIDE, budget: history('primary', 20, 0.02) })), 'V16')[0];
   const t = yellowCard([f], [], 'finance', NOW, '10 Oct')!.text;
   const lines = t.split('\n').filter((l) => l.trim());
   assertStringIncludes(lines[1], 'OpenRouter key cascade-production allows far more a day than its busiest normal day needs.');
@@ -306,7 +329,7 @@ Deno.test('a V16 card leads with what is wrong, then says the exact change and w
 });
 
 Deno.test('a shared yellow card carries each governor change in its own bullet', () => {
-  const fs = only(evaluate(input({ budget: [...history('primary', 20, 0.02), ...history('backup', 20, 0.02)] })), 'V16');
+  const fs = only(evaluate(input({ caps: WIDE, budget: [...history('primary', 20, 0.02), ...history('backup', 20, 0.02)] })), 'V16');
   assertEquals(fs.length, 2);
   const t = yellowCard(fs, [], 'finance', NOW, '10 Oct')!.text;
   assertStringIncludes(t, '2 things are worth a look.');
