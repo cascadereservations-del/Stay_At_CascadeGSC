@@ -56,7 +56,7 @@ select pg_temp.mk(2, 203, '2026-11-14', 2, 1130, 1180, 110, 115, '2026-11-14 06:
 select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000002','2026-12-02 00:00+00')), 1::bigint, 'property 2: one finding');
 select is((select kind || '/' || severity || '/' || reading_id from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000002','2026-12-02 00:00+00')),
   'meter_chain_broken/red/c4000000-0000-4000-8000-000000000203', 'the broken link is the third reading, red');
-select is((select (details->>'prev') || '>' || (details->>'before') || '>' || (details->>'meter') from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000002','2026-12-02 00:00+00')),
+select is((select trim_scale((details->>'prev')::numeric)::text || '>' || trim_scale((details->>'before')::numeric)::text || '>' || (details->>'meter') from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000002','2026-12-02 00:00+00')),
   '1130>1100>electric', 'starts at 1130, the reading before ended at 1100, electric only');
 
 -- Property 3: checkout 20 Nov, photo file time 17 Nov 12:00 Manila: before checkout-1 (19 Nov), so off. (D-462: checkout-1 .. checkout+3 is normal.)
@@ -66,7 +66,7 @@ select is((select details->>'taken' from public.meter_guard_findings_v1('c100000
 
 -- Property 4: the electric number did not move across a three night stay.
 select pg_temp.mk(4, 401, '2026-11-20', 3, 600, 600, 50, 51, '2026-11-20 06:00+00', null, 'checkout');
-select is((select kind || '/' || (details->>'n') from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000004','2026-12-02 00:00+00')), 'meter_same_number/600', 'same number across an occupied stay');
+select is((select kind || '/' || trim_scale((details->>'n')::numeric)::text from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000004','2026-12-02 00:00+00')), 'meter_same_number/600', 'same number across an occupied stay');
 
 -- Property 5: checkout 10 Nov, sent 17 Nov: seven days late.
 select pg_temp.mk(5, 501, '2026-11-10', 2, 700, 710, 70, 71, '2026-11-17 06:00+00', '2026-11-17 06:00+00', 'typed');
