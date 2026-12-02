@@ -53,6 +53,7 @@ import { welcomeBack } from '../messenger-concierge/persona.ts';
 import { dmRange } from '../messenger-concierge/booking.ts';
 import { maskMoney } from '../_shared/ops-money.ts'; // D-306: OPS never shows booking money, guest-history free text included
 import { MAX_BODY_BYTES, readCapped, verifySignature } from './auth.ts';
+import { payoutByStay } from './payout-split.ts';
 import { handleMessage, logRow, type MessageEvent } from './message.ts'; // session 72: guest-message e-mails -> one /guest review card in OPS
 import { tierBadge } from './tier.ts'; // SPEC-46: vip | regular | returning
 
@@ -416,16 +417,14 @@ async function handlePayout(
   if (txnErr && txnErr.code !== '23505') throw new RetryableError(`payout transaction: ${txnErr.message}`);
 
   const details: PayoutDetail[] = event.detail_lines ?? [];
-  const homeCodes = details
-    .filter(d => d.line_type === 'Home' && d.confirmation_code)
-    .map(d => d.confirmation_code!);
+  const shares = payoutByStay(event.payout_amount, details);
 
-  for (const code of homeCodes) {
+  for (const [code, share] of shares) {
     // Record payout fields from email; mark completed unless the stay was cancelled.
     // A cancelled booking still pays out its non-refunded share (HMWAX9DAHZ, 2026-08-12) and
     // that payout must not resurrect the stay — August 2026 read 119 % occupancy because it did.
     await supabase.from('airbnb_reservations').update({
-      payout_amount:           event.payout_amount / (homeCodes.length || 1),
+      ...(share === null ? {} : { payout_amount: share }),
       payout_date:             payoutDate,
       payout_email_message_id: event.gmail_message_id,
     }).eq('confirmation_code', code);
@@ -453,7 +452,7 @@ async function handlePayout(
 
     // D-110: the payout row names its stay. An e-mail covering two stays stays
     // unlinked for the admin to split by hand (booking_id is direct bookings only).
-    if (res?.id && homeCodes.length === 1) {
+    if (res?.id && shares.size === 1) {
       await supabase.from('transactions').update({ reservation_id: res.id })
         .eq('external_ref', event.gmail_message_id).eq('source', 'airbnb_payout_email').is('reservation_id', null);
     }
