@@ -187,12 +187,28 @@ Deno.test('the scalar checks print their real amount, never zero', () => {
 Deno.test('the accepted K16 finding still explains itself', () => {
   const accepted = f({
     key: 'V10:ledger_duplicates', check_id: 'V10', severity: 'yellow', title: 'Duplicate ledger rows',
-    detail: { check: 'ledger_duplicates', status: 'warn', n: 2, accepted: true, ran_at: '2026-10-10T01:00:00Z',
+    detail: { check: 'ledger_duplicates', status: 'warn', n: 2, accepted: true, accepted_at: '2026-09-14T03:00:00Z', ran_at: '2026-10-10T01:00:00Z',
               d: [{ n: 3, date: '2026-06-25', payee: 'Honey', amount: 650 }] },
   });
   const text = yellowCard([accepted], [], 'finance', NOW, TODAY)!.text;
   assertStringIncludes(text, '2 sets of duplicate ledger rows.');
   assertStringIncludes(text, 'gone through on 14 Sep');
+});
+
+Deno.test('the accepted K16 line never invents a date', () => {
+  const accepted = f({
+    key: 'V10:ledger_duplicates', check_id: 'V10', severity: 'yellow', title: 'Duplicate ledger rows',
+    detail: { check: 'ledger_duplicates', status: 'warn', n: 2, accepted: true, ran_at: '2026-10-10T01:00:00Z', d: [{ n: 3, date: '2026-06-25', payee: 'Honey', amount: 650 }] },
+  });
+  const text = yellowCard([accepted], [], 'finance', NOW, TODAY)!.text;
+  assertStringIncludes(text, 'This pair was gone through and is fine.');
+  assert(!text.includes('14 Sep'));
+});
+
+Deno.test('a shared yellow card (2+ findings) carries the Open System link', () => {
+  const text = yellowCard([f({ key: 'V10:a', check_id: 'V10', severity: 'yellow', title: 'a', detail: { check: 'ledger_duplicates', n: 1, d: [] } }),
+    f({ key: 'V10:b', check_id: 'V10', severity: 'yellow', title: 'b', detail: { check: 'ledger_duplicates', n: 1, d: [] } })], [], 'finance', NOW, TODAY)!.text;
+  assertStringIncludes(text, 'Open System: https://cascadereservations-del.github.io/Cascade-Staff/#system');
 });
 
 Deno.test('V10:stale says the numbers are old rather than repeating them as news', () => {

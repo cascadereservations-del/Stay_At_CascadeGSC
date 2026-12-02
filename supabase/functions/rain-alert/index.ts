@@ -10,6 +10,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 // v3 (session 26, 2026-09-16, Telegram plan §5): 🟡 ATTENTION first line via the shared helper.
 import { withHeader } from '../_shared/cascade-core/format.ts';
+import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 import { withObservability } from '../_shared/observability.ts';
 import { cronOrServiceAuthorized } from '../_shared/cron-auth.ts'; // s84 XS3: rain-alert now pushes to every staff phone, so it needs the cron signature
 import { RAIN_THRESHOLD } from '../_shared/B_weather.ts'; // s81 lane B: one shared threshold (weather-proxy rain_watch uses it too)
@@ -253,6 +254,10 @@ Deno.serve(withObservability({ functionName: 'rain-alert', route: 'ops' }, async
     `• Umbrella or towel near entrance`,
     `• Notify arriving guest of rain if check-in is close`,
     `• Confirm cleaner is aware if same-day turnover`,
+    `• Close windows, bring in laundry`,
+    ``,
+    `[Open weather](${staffLink('weather')})`,
+    `_One rain alert a day at most._`,
     ``,
     `_\— Cascade Bot_`,
   ].join('\n');

@@ -6,6 +6,7 @@
 // booking exists, and no table records the deposit taken or returned. Add when direct bookings are regular.
 import { manilaDate } from '../_shared/cleaning-fee.ts';
 import type { Report } from '../_shared/cascade-core/format.ts';
+import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 
 export type AirbnbRow = { confirmation_code: string; guest_name: string | null; checkin_date: string; host_payout: number | string | null; payout_email_message_id: string | null; status: string };
 export type DirectRow = { id: string; guest_name: string | null; checkin_date: string; deposit_amount: number | string | null; submitted_at: string; receipt_image_path: string | null; status: string };
@@ -51,6 +52,8 @@ export function watchReport(today: string, airbnb: AirbnbRow[], direct: DirectRo
   const action = first.kind === 'airbnb'
     ? `Check Airbnb → Earnings for ${first.code} (${first.guest}); if it was paid, forward the payout email so the sync records it.`
     : `Message ${first.guest} for the ₱${peso(first.amount)} payment, or cancel ${first.code} if the dates should be released.`;
-  return { decision, lines: items.map((i) => i.line), action };
+  // Plan 2d: one link to the screen that fixes it, and how the reminders stop (cadence in due()).
+  const tail = `\nOpen Money: ${staffLink('manage/money')}\nReminds on day 2, day 5, then weekly, until it is recorded.`;
+  return { decision, lines: items.map((i) => i.line), action: action + tail };
 }
 

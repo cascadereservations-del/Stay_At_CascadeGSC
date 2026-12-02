@@ -62,7 +62,13 @@ export type GovInput = {
   nowMs?: number;
 };
 /** `unknown` names a rule this run could not compute: a check id ('V17') or one finding key ('V14:openrouter-primary'). */
-export type GovResult = { found: Finding[]; unknown: string[] };
+/** `closed`: V16 'lower' advice that the small-limit rule (SMALL_LIMIT_USD, 2x the advice) dropped while a finding for it was open.
+ *  index.ts sends one "Closed" line for each one apply_verifier_run_v1 actually resolved this run, so it is said once. */
+export type GovClosed = { key: string; limit: number; needed: number; unit: string };
+export type GovResult = { found: Finding[]; unknown: string[]; closed?: GovClosed[] };
+
+/** A USD ceiling this small is safe: advice to lower it is noise (plan 2c, 2026-12-02). */
+export const SMALL_LIMIT_USD = 5;
 
 /** Which governor checks each verifier scope raises. apply_verifier_run_v1 carries the same lists (V14-V15 hourly). V16-V18
  *  are daily only: their inputs are whole days, and V17's remaining credit moves every hour. */
@@ -295,7 +301,7 @@ function outage(inp: GovInput, rules: Rules, unknown: Set<string>): Finding[] {
 }
 
 // ── V16 cap headroom ────────────────────────────────────────────────────────────────────────────────────────────────
-function headroom(inp: GovInput, rules: Rules, unknown: Set<string>): Finding[] {
+function headroom(inp: GovInput, rules: Rules, unknown: Set<string>, closed: GovClosed[] = []): Finding[] {
   const out: Finding[] = [];
   for (const cap of inp.caps.caps) {
     if (cap.fixed) continue;
@@ -312,6 +318,11 @@ function headroom(inp: GovInput, rules: Rules, unknown: Set<string>): Finding[] 
     const rec = recommend(cap, peak, rules, prev?.direction === direction ? prev.recommended : null);
     // Once the limit already equals the advice (or is past it), the change is made: say nothing.
     if (direction === 'lower' ? rec >= current : rec <= current) continue;
+    // A small ceiling is safe: lowering it saves nothing worth a card. 'raise' is real risk and stays.
+    if (direction === 'lower' && (current <= 2 * rec || (cap.kind !== 'neurons_day' && current <= SMALL_LIMIT_USD))) {
+      if (prev?.direction === 'lower') closed.push({ key, limit: current, needed: rec, unit: unitOf(cap) });
+      continue;
+    }
     out.push({
       key, check_id: 'V16', severity: 'yellow',
       title: direction === 'lower' ? `${cap.label} limit is far above need` : `${cap.label} limit is close to normal need`,
@@ -416,12 +427,13 @@ export function governor(inp: GovInput): GovResult {
   const qh = Number(rules.quiet_hours);
   if (!(Number.isFinite(qh) && qh > 0)) rules.quiet_hours = DEFAULT_RULES.quiet_hours;
   const unknown = new Set<string>();
-  const v16 = headroom(inp, rules, unknown);
+  const closed: GovClosed[] = [];
+  const v16 = headroom(inp, rules, unknown, closed);
   // V16 is advising on a cap when it fired now, or could not be computed and is carried forward with its value.
   const active = new Set([...v16, ...(inp.open ?? []).filter((f) => f.check_id === 'V16' && unknown.has(f.key))]
     .map((f) => String((f.detail as any)?.cap_id ?? '')));
   const found = [...pressure(inp, rules, active, unknown), ...outage(inp, rules, unknown), ...v16, ...runway(inp, rules, unknown), ...drift(inp, rules)];
-  return { found, unknown: [...unknown] };
+  return { found, unknown: [...unknown], closed };
 }
 export const evaluate = (inp: GovInput): Finding[] => governor(inp).found;
 

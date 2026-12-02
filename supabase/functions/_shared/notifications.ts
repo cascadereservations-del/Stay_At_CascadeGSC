@@ -1,3 +1,4 @@
+import { staffLink } from './cascade-core/staff-links.ts';
 export type NotificationRoute = 'finance' | 'ops' | 'guest' | 'internal';
 
 export type NotificationRequest = {
@@ -128,7 +129,8 @@ const TEMPLATES: Record<string, TemplateDefinition> = {
         what,
         fails > 0 && reason !== 'JOB_FAILING' ? `It has failed ${fails} ${fails === 1 ? 'time' : 'times'} in a row.` : '',
         '',
-        'Do: open Settings, Jobs, and check its last error.',
+        `Do: open System, then Settings, Jobs, and check its last error: ${staffLink('system')}`,
+        'You hear this once per stop; it ends when the job runs again.',
         `id ${text(fields, 'correlation_id').slice(0, 8)}`,
       ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
     },

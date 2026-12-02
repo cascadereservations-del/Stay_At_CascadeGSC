@@ -1,6 +1,8 @@
 import { assertRoutePayloadSafe } from '../_shared/notifications.ts';
 import {
   buildStaleJobNotifications,
+  directAlertDue,
+  manilaDay,
   findStaleHeartbeats,
   type JobHeartbeat,
 } from './logic.ts';
@@ -57,4 +59,26 @@ Deno.test('never-succeeded heartbeat becomes stale after its interval', () => {
   ], new Date('2026-08-30T12:00:00.000Z'));
   equal(stale.length, 1, 'never-succeeded stale count');
   equal(stale[0].reason_code, 'JOB_NEVER_SUCCEEDED', 'reason');
+});
+
+Deno.test('the Finance alert links to the System screen and says how it ends', () => {
+  const stale = findStaleHeartbeats([heartbeat()], new Date('2026-08-30T12:00:00.000Z'));
+  const text = String(buildStaleJobNotifications(stale, 'c')[0].payload.rendered_text);
+  equal(text.includes('https://cascadereservations-del.github.io/Cascade-Staff/#system'), true, 'link');
+  equal(text.includes('ends when the job runs again'), true, 'stop line');
+});
+
+Deno.test('a job that never succeeded keeps ONE key while it keeps starting (no new alert each run)', () => {
+  const at = (started: string) => findStaleHeartbeats([heartbeat({ last_succeeded_at: null, last_started_at: started })], new Date('2026-08-30T12:00:00.000Z'));
+  const a = buildStaleJobNotifications(at('2026-08-28T00:00:00.000Z'), 'x')[0].idempotency_key;
+  const b = buildStaleJobNotifications(at('2026-08-28T00:15:00.000Z'), 'y')[0].idempotency_key;
+  equal(a, b, 'same episode, same key');
+});
+
+Deno.test('the direct alert is due once per Manila day', () => {
+  const day = manilaDay(new Date('2026-12-01T17:00:00Z'));
+  equal(day, '2026-12-02', '17:00Z is 01:00 Manila next day');
+  equal(directAlertDue(undefined, day), true, 'no record yet');
+  equal(directAlertDue({ date: day }, day), false, 'already sent today');
+  equal(directAlertDue({ date: '2026-12-01' }, day), true, 'yesterday does not count');
 });

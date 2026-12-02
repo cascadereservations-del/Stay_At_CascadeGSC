@@ -15,6 +15,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
 import { withHeader } from '../_shared/cascade-core/format.ts'; // v3 (session 26): 🔴 ALERT first line
+import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -155,8 +156,10 @@ Deno.serve(withObservability({ functionName: 'missed-cleaning-alert', route: 'op
         `\uD83D\uDCE4 Check-out: ${checkout}`,
         ``,
         step === 'alert'
-          ? `_Please confirm the cleaning was done or log the session in the checklist app._`
+          ? `_Please confirm the cleaning was done or log the session in the checklist app. One more reminder on day 3, then it becomes a Follow-ups task; it stops when the report is filed._`
           : `_Last reminder. From tomorrow this is a task in Follow-ups, and it closes itself when the report is filed._`,
+        ``,
+        `[Open Tasks](${staffLink('tasks')})`,
       ].join('\n');
 
       // SPEC-17 (D-212): an alert Telegram refused is a failed run, so job-heartbeat-monitor says so.
