@@ -19,9 +19,9 @@
 -- Callers re-checked (ML-11): readers of meter_chain_v1 / get_data_integrity_report / apply_verifier_run_v1 are listed above; meter_flag writers (submit-cleaning, review_meter_reading_v1, meter_settle_estimates_v1, s104 guard) only write the allowed eight values.
 -- Guard (55000, nothing changes): each replaced function must be the live body this was cut from (2026-12-02, md5 of prosrc with CR stripped) or this release's own body (a second run). Grants restated (ML-21).
 -- Rollback: supabase/rollbacks/20261229_meter_guard.sql (restores the three function bodies and drops only what this release added).
+-- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction (a failed read-back below rolls everything back).
 -- Release order: this SQL first (columns are nullable or defaulted, old functions keep working), then submit-cleaning and system-verifier, then Staff 3.4.78.
 
-begin;
 
 -- 1. guard ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 do $$
@@ -585,4 +585,3 @@ begin
   perform 1 from public.meter_guard_findings_v1();   -- the rules parse and run on the live rows
 end $$;
 
-commit;
