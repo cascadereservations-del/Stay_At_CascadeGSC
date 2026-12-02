@@ -1,5 +1,5 @@
 begin;
-select plan(29);
+select plan(33);
 
 -- Meter guard (D-354 / D-355 / D-461): helper rule, columns, constraints, grants and the five finding kinds.
 -- Every expectation is worked by hand from the fixture below; p_now is fixed so the 30 and 60 day windows never drift.
@@ -14,7 +14,7 @@ select has_column('public','meter_readings','meter_notes','meter_notes exists');
 -- Fixture helper: one session and one reading. Deltas are plain columns, so the helper writes them the way submit-cleaning does.
 insert into auth.users(id) values ('c2000000-0000-4000-8000-000000000001') on conflict(id) do nothing;
 insert into public.properties(id,name,is_active)
-select ('c1000000-0000-4000-8000-00000000000' || n)::uuid, 'Synthetic Meter Guard ' || n, true from generate_series(1,7) n;
+select ('c1000000-0000-4000-8000-00000000000' || n)::uuid, 'Synthetic Meter Guard ' || n, true from generate_series(1,8) n;
 
 create function pg_temp.mk(p int, n int, co date, nights int, ep numeric, ec numeric, wp numeric, wc numeric,
                            rec timestamptz, rd timestamptz, src text, flag text default null, notes text[] default '{}') returns void
@@ -47,7 +47,8 @@ select is((select count(*) from public.meter_guard_findings_v1('c1000000-0000-40
   'property 1: exactly one finding, so the misread row did not set the median or raise anything');
 select is((select reading_id from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000001','2026-12-02 00:00+00')), 'c4000000-0000-4000-8000-000000000106'::uuid, 'the spike is the 200 kWh row');
 select is((select kind || '/' || severity from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000001','2026-12-02 00:00+00')), 'meter_spike/yellow', 'spike is yellow');
-select is((select details->>'median_kwh' from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000001','2026-12-02 00:00+00')), '5.00', 'median of counted per-day use is 5');
+select is((select details ? 'median_kwh' or details ? 'median_m3' from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000001','2026-12-02 00:00+00')), false, 'the spike detail carries no moving median (it would reopen an acknowledged finding every night)');
+select is((select details->>'kwh_per_day' from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000001','2026-12-02 00:00+00')), '200.00', 'the spike detail keeps the row''s own per-day use');
 
 -- Property 2: the third reading starts at 1130 but the one before ended at 1100 (electric chain broken; water chain holds: 110 and 110).
 select pg_temp.mk(2, 201, '2026-11-10', 2, 1000, 1050, 100, 105, '2026-11-10 06:00+00', null, 'checkout');
@@ -67,6 +68,12 @@ select is((select details->>'taken' from public.meter_guard_findings_v1('c100000
 -- Property 4: the electric number did not move across a three night stay.
 select pg_temp.mk(4, 401, '2026-11-20', 3, 600, 600, 50, 51, '2026-11-20 06:00+00', null, 'checkout');
 select is((select kind || '/' || trim_scale((details->>'n')::numeric)::text from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000004','2026-12-02 00:00+00')), 'meter_same_number/600', 'same number across an occupied stay');
+select is((select details->>'meter' from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000004','2026-12-02 00:00+00')), 'electric', 'the electric number repeated');
+
+-- Property 8: only the water number did not move (electric ran 700 to 710).
+select pg_temp.mk(8, 801, '2026-11-20', 3, 700, 710, 60, 60, '2026-11-20 06:00+00', null, 'checkout');
+select is((select kind || '/' || (details->>'meter') || '/' || trim_scale((details->>'n')::numeric)::text from public.meter_guard_findings_v1('c1000000-0000-4000-8000-000000000008','2026-12-02 00:00+00')),
+  'meter_same_number/water/60', 'a water-only repeat names the water meter and its number');
 
 -- Property 5: checkout 10 Nov, sent 17 Nov: seven days late.
 select pg_temp.mk(5, 501, '2026-11-10', 2, 700, 710, 70, 71, '2026-11-17 06:00+00', '2026-11-17 06:00+00', 'typed');
@@ -92,7 +99,25 @@ select throws_ok($$update public.meter_readings set prev_reading_id = id where i
 select ok(not has_function_privilege('anon','public.meter_guard_findings_v1(uuid,timestamptz)','execute'), 'anon cannot run the findings');
 select ok(not has_function_privilege('authenticated','public.meter_guard_findings_v1(uuid,timestamptz)','execute'), 'authenticated cannot run the findings');
 select ok(has_function_privilege('service_role','public.meter_guard_findings_v1(uuid,timestamptz)','execute'), 'service_role can run the findings');
-select ok(not has_function_privilege('authenticated','public.meter_counted_v1(public.meter_readings)','execute'), 'the counted rule is internal');
+select ok(has_function_privilege('anon','public.meter_counted_v1(public.meter_readings)','execute') and has_function_privilege('authenticated','public.meter_counted_v1(public.meter_readings)','execute')
+          and has_function_privilege('service_role','public.meter_counted_v1(public.meter_readings)','execute'), 'the counted rule is callable by the roles that can call get_data_integrity_report (invoker function)');
+
+-- The Health page calls get_data_integrity_report with the user session: it must run as authenticated and reach meter_counted_v1.
+-- (the rehearsal copy has no table grants, pg_dump --no-acl, so the three tables it reads are granted here, inside the rolled-back test)
+grant select on public.transactions, public.meter_readings, public.airbnb_reservations to authenticated;
+create function pg_temp.report_as_authenticated() returns text language plpgsql as $f$
+declare r jsonb;
+begin
+  set local role authenticated;
+  begin
+    r := public.get_data_integrity_report('c1000000-0000-4000-8000-000000000001');
+  exception when others then
+    reset role; return 'ERR ' || sqlstate || ' ' || sqlerrm;
+  end;
+  reset role;
+  return case when r is not null and r ? 'issues_total' then 'ok' else 'bad shape' end;
+end $f$;
+select is(pg_temp.report_as_authenticated(), 'ok', 'get_data_integrity_report runs under the authenticated role (the admin Health page)');
 
 select * from finish();
 rollback;

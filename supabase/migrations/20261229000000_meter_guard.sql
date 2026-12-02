@@ -82,7 +82,8 @@ set search_path to ''
 as $fn$
   select m.meter_flag is null or m.meter_flag in ('typed_accepted', 'estimated')
 $fn$;
-revoke all on function public.meter_counted_v1(public.meter_readings) from public, anon, authenticated, service_role;
+revoke all on function public.meter_counted_v1(public.meter_readings) from public;
+grant execute on function public.meter_counted_v1(public.meter_readings) to anon, authenticated, service_role;   -- get_data_integrity_report is SECURITY INVOKER and callable by these roles, so the rule it calls must be too (pure boolean rule, reads no table)
 
 -- 4. backfill: when each existing reading was read, and which reading it followed ----------------------------------------------------------------------------------------------------------
 select set_config('cascade.audit_reason', 'meter guard backfill (read_at, read_at_source, prev_reading_id), 2026-12-02', true);
@@ -548,7 +549,9 @@ select b.id, 'meter_photo_date', 'yellow',
         or 'photo_time_off' = any (b.meter_notes))
 union all
 select b.id, 'meter_same_number', 'yellow',
-       jsonb_build_object('session_id', b.session_id, 'checkout', b.cd, 'n', coalesce(b.electric_curr, b.electric_prev))
+       jsonb_strip_nulls(jsonb_build_object('session_id', b.session_id, 'checkout', b.cd,
+         'meter', case when b.electric_delta = 0 and b.water_delta = 0 then 'both' when b.electric_delta = 0 then 'electric' when b.water_delta = 0 then 'water' end,
+         'n', case when b.electric_delta <> 0 and b.water_delta = 0 then coalesce(b.water_curr, b.water_prev) else coalesce(b.electric_curr, b.electric_prev) end))
   from base b
  where b.meter_flag is null and b.recorded_at >= p_now - interval '30 days'
    and ((b.electric_delta = 0 and coalesce(b.nights_stayed, 0) > 0) or 'same_as_last' = any (b.meter_notes))
@@ -560,8 +563,8 @@ select l.id, 'meter_late_entry', 'yellow',
 union all
 select e.id, 'meter_spike', 'yellow',
        jsonb_build_object('session_id', e.session_id, 'checkout', e.cd, 'days', greatest(1, e.cd - e.pcd),
-                          'kwh_per_day', round(e.electric_delta / greatest(1, e.cd - e.pcd), 2), 'median_kwh', round(md.ke::numeric, 2),
-                          'm3_per_day', round(e.water_delta / greatest(1, e.cd - e.pcd), 3), 'median_m3', round(md.kw::numeric, 3))
+                          'kwh_per_day', round(e.electric_delta / greatest(1, e.cd - e.pcd), 2),
+                          'm3_per_day', round(e.water_delta / greatest(1, e.cd - e.pcd), 3))   -- no moving medians here: they change nightly and would reopen an acknowledged finding
   from elig e join med md on md.property_id = e.property_id
  where e.meter_flag is null and e.pcd is not null and e.recorded_at >= p_now - interval '60 days' and md.n >= 3
    and ((md.ke > 0 and e.electric_delta / greatest(1, e.cd - e.pcd) > 3 * md.ke) or (md.kw > 0 and e.water_delta / greatest(1, e.cd - e.pcd) > 3 * md.kw))
@@ -575,8 +578,9 @@ begin
   if exists (select 1 from public.meter_readings where read_at is null or read_at_source is null) then raise exception 'meter guard: a reading was left without read_at' using errcode = '55000'; end if;
   if has_function_privilege('anon', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute') or has_function_privilege('authenticated', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute')
      or not has_function_privilege('service_role', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute') then raise exception 'meter guard: findings function grants are wrong' using errcode = '55000'; end if;
-  if has_function_privilege('anon', 'public.meter_counted_v1(public.meter_readings)', 'execute') or has_function_privilege('authenticated', 'public.meter_counted_v1(public.meter_readings)', 'execute')
-     or has_function_privilege('anon', 'public.meter_chain_v1(uuid)', 'execute') or has_function_privilege('authenticated', 'public.meter_chain_v1(uuid)', 'execute') then raise exception 'meter guard: an API role can run an internal helper' using errcode = '55000'; end if;
+  if not has_function_privilege('anon', 'public.meter_counted_v1(public.meter_readings)', 'execute') or not has_function_privilege('authenticated', 'public.meter_counted_v1(public.meter_readings)', 'execute')
+     or not has_function_privilege('service_role', 'public.meter_counted_v1(public.meter_readings)', 'execute') then raise exception 'meter guard: the report cannot call the counted rule' using errcode = '55000'; end if;
+  if has_function_privilege('anon', 'public.meter_chain_v1(uuid)', 'execute') or has_function_privilege('authenticated', 'public.meter_chain_v1(uuid)', 'execute') then raise exception 'meter guard: an API role can run meter_chain_v1' using errcode = '55000'; end if;
   if has_function_privilege('anon', 'public.apply_verifier_run_v1(text,jsonb,timestamptz)', 'execute') or has_function_privilege('authenticated', 'public.apply_verifier_run_v1(text,jsonb,timestamptz)', 'execute') then raise exception 'meter guard: an API role can run apply_verifier_run_v1' using errcode = '55000'; end if;
   perform 1 from public.meter_guard_findings_v1();   -- the rules parse and run on the live rows
 end $$;
