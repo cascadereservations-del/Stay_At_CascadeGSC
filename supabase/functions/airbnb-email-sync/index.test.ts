@@ -27,7 +27,7 @@ async function load() {
   return handler!;
 }
 
-type Call = { method: string; url: string };
+type Call = { method: string; url: string; body?: string };
 type Fake = (c: Call) => Response | undefined;
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -36,7 +36,7 @@ const call = (init: RequestInit, fake: Fake = () => undefined, env: Record<strin
   const real = globalThis.fetch;
   const calls: Call[] = [];
   globalThis.fetch = ((input: Request | URL | string, opts?: RequestInit) => {
-    const c = { method: String(opts?.method ?? (input instanceof Request ? input.method : 'GET')), url: String(input instanceof Request ? input.url : input) };
+    const c = { method: String(opts?.method ?? (input instanceof Request ? input.method : 'GET')), url: String(input instanceof Request ? input.url : input), body: typeof opts?.body === 'string' ? opts.body : undefined };
     calls.push(c);
     return Promise.resolve(fake(c) ?? reply([]));
   }) as typeof fetch;
@@ -142,4 +142,15 @@ Deno.test('if the cancellation check itself fails, the booking is retried later 
   assert(r.body.errors[0].includes('cancellation check'));
   assertEquals([released(r.calls), telegrams(r.calls)], [1, 0]);
   assertEquals(r.calls.filter((c) => c.method === 'POST' && c.url.includes('/airbnb_reservations')), []);
+});
+
+Deno.test('a payout e-mail for two stays writes each stay its own amount; an unreadable one leaves payout_amount alone', async () => {
+  const line = (confirmation_code: string, amount: number | null) => ({ guest_name: 'Invented', line_type: 'Home', confirmation_code, amount: amount as number });
+  const saved = async (lines: unknown[]) => (await signed([{ ...PAYOUT, payout_amount: 12125.92, detail_lines: lines }])).calls
+    .filter((c) => c.method === 'PATCH' && c.url.includes('/airbnb_reservations') && c.body?.includes('payout_date'))
+    .map((c) => [new URL(c.url).searchParams.get('confirmation_code'), JSON.parse(c.body!).payout_amount]);
+  assertEquals(await saved([line('HMTEST0001', 1594.12), line('HMTEST0002', 10531.80)]), [['eq.HMTEST0001', 1594.12], ['eq.HMTEST0002', 10531.8]]);
+  assertEquals(await saved([line('HMTEST0001', 1594.12)]), [['eq.HMTEST0001', 12125.92]]);
+  const bad = [line('HMTEST0001', 5), { ...line('HMTEST0002', 5), amount: 'x' }];
+  assertEquals(await saved(bad), [['eq.HMTEST0001', 5], ['eq.HMTEST0002', undefined]]);
 });
