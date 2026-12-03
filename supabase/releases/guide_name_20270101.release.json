@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "feat/guide-name",
-    "commit": "cbf6cd74ff3c5e7afb037692e0befd67d5e8fc6e"
+    "commit": "8099e1595ea4085751c2309a8aa503a2391ad5ff"
   },
   "migrations": [
     "20270101000000_guide_name.sql"
   ],
   "migration_sha256": {
-    "20270101000000_guide_name.sql": "e7c9e413de60ca7d7af67c75b4d8f6d688060cac9e88357b82c357f5427e952a"
+    "20270101000000_guide_name.sql": "8a83ace456c23ac2dc85edeeff827247ca046bae229c4edb5e6bc8552abb2582"
   },
   "backup": {
     "required": true,
@@ -18,7 +18,7 @@
     "restore_point": "RESTAMP AT APPLY: the verified production backup taken within one hour of the apply (none exists for this lane: nothing live was read or touched)",
     "verified_at": "2026-12-04T00:00:00.000Z",
     "production_rule": "Replaces guide_token_thread_v1, guide_thread_v1 and guide_send_v1 (md5-guarded against the V8 bodies, 20261206000000), adds one table, two columns on guide_sessions, one app_settings row and the name sign-in functions. Name sessions are live only while their sign-in row is matched or approved and the stay is confirmed with the same check-in date.",
-    "notes": "Cut 2026-12-04 on branch feat/guide-name from base ca7fcf9a. Run on a throwaway PGlite only: 226 of 226 pgTAP checks, rollback and the guard refusal both verified there. NOT rehearsed on a restore copy, NOT applied to any live or shared database. The restore point above is a placeholder: restamp it at apply."
+    "notes": "Cut 2026-12-04 on branch feat/guide-name from base ca7fcf9a. Run on a throwaway PGlite only: 329 of 329 pgTAP checks, rollback and the guard refusal both verified there. NOT rehearsed on a restore copy, NOT applied to any live or shared database. The restore point above is a placeholder: restamp it at apply."
   },
   "forward_verification": [
     {
@@ -33,7 +33,7 @@
     },
     {
       "name": "internal_functions_closed_to_clients",
-      "query": "select bool_and(not has_function_privilege('anon', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_token_thread_v1(text)','public.guide_name_words_v1(text)','public.guide_name_sound_v1(text)','public.guide_name_edit1_v1(text,text)','public.guide_name_filler_v1(text[])','public.guide_name_rate_v1(text,text)','public.guide_name_chain_v1(uuid)','public.guide_name_classify_v1(text)','public.guide_name_keys_v1(jsonb)','public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)','public.guide_name_mode_v1()','public.guide_name_signins_push_trg()']) f",
+      "query": "select bool_and(not has_function_privilege('anon', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_token_thread_v1(text)','public.guide_name_words_v1(text)','public.guide_name_sound_v1(text)','public.guide_name_edit1_v1(text,text)','public.guide_name_filler_v1(text[])','public.guide_name_rate_v1(text,text)','public.guide_name_chain_v1(uuid)','public.guide_name_classify_v1(text)','public.guide_name_keys_v1(jsonb)','public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)','public.guide_name_mode_v1()','public.guide_name_people_v1()','public.guide_name_devices_v1(uuid,text,uuid)','public.guide_name_signins_push_trg()']) f",
       "expect": true
     },
     {
@@ -72,6 +72,11 @@
       "expect": true
     },
     {
+      "name": "mode_row_closed_to_clients",
+      "query": "select (select count(*) from pg_policy where polrelid = 'public.app_settings'::regclass and polname like 'app_settings_guide_name_mode_%' and not polpermissive) = 5",
+      "expect": true
+    },
+    {
       "name": "no_guest_text_in_the_cap_rows",
       "query": "select count(*) = 0 from public.guide_auth_attempts where left(client, 3) in ('gna', 'gnd', 'gnc') and client !~ '^(gna|gnd):[0-9a-f]{32}:[0-9a-f]{16}:[hnm]$' and client !~ '^gnc:[0-9a-f]{32}$'",
       "expect": true
@@ -84,7 +89,7 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time. Apply supabase/rollbacks/20270101_guide_name.sql. It ends and deletes every name session, restores the three V8 bodies (md5 5063f00a, 55fff46c, c65e132e) and their grants, then drops the trigger, the name functions, the two guide_sessions columns, the table, the mode row and the gn cap rows. Date and code sessions (via null) are untouched.",
+    "safe_until": "any time. Apply supabase/rollbacks/20270101_guide_name.sql. It ends and deletes every name session, restores the three V8 bodies (md5 5063f00a, 55fff46c, c65e132e) and their grants, then drops the trigger, the name functions (including the people and devices counters), the five restrictive policies on the mode row, the two guide_sessions columns, the table, the mode row and the gn cap rows. Date and code sessions (via null) are untouched.",
     "steps": [
       {
         "name": "revert_release",
@@ -125,10 +130,10 @@
   "risks": [
     "Nothing here was run against live or restore data: the live md5 of the three replaced bodies, the extensions schema (gen_random_bytes, digest), pg_net and vault are assumed from earlier releases.",
     "A name opens Wi-Fi, house phone and door guide on a clear match; the caps (3 names a device, 8 an address, 30 calls in 15 minutes, 2 and 3 misses for the tripwire, 6 phones a stay, 40 pending rows, 2,000 gn rows, 120 checks a pass) are starting values, not measured.",
-    "guide_name_v1 calls guide_sweep_v1 when a gn row older than 2 days exists; that sweep also deletes old guide_events and guide_sessions rows, so the first guest call after a quiet period may remove many rows.",
+    "guide_name_v1 calls guide_sweep_v1 when a gn row older than 3 days exists; that sweep also deletes old guide_events and guide_sessions rows, so the first guest call after a quiet period may remove many rows.",
     "guide_name_classify_v1 reads every confirmed stay of the house from 14 days ago to 400 days ahead on each call and runs the chain walk per stay: cost grows with the calendar; measure it on the live table size before opening it to traffic.",
     "Two admin sessions deciding the same row at once were not run (single-connection test database); the decide function locks the row and its same-name siblings in id order and re-reads under the lock.",
-    "booking_inquiries has no name column in the repo: a direct booking's name comes from its guest record only.",
+    "booking_inquiries.guest_name (20261211000000:289) is read as a name source and a first-name source for a direct stay; if a live row holds a different name than the guest record, both are accepted.",
     "Restamp the restore point at apply."
   ]
 }

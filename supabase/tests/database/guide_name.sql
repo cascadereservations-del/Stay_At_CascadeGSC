@@ -4,7 +4,7 @@
 -- Fixture rows and direct reads run as the owner role; the RPC calls run as anon / authenticated / service_role. Needs guide v8, v9, the guide code release and the stay chains applied first.
 -- A rehearsal copy that holds real stays could add a stay that matches an invented name here: the names are chosen so that no real guest is likely to share them; run it on an empty or CI database first.
 begin;
-select plan(226);
+select plan(329);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt(), auth.role() to anon, authenticated, service_role;
@@ -160,7 +160,7 @@ select ok((select bool_and(not has_function_privilege('anon', f, 'execute') and 
 select ok((select bool_and(not has_function_privilege('anon', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute'))
              from unnest(array['public.guide_token_thread_v1(text)', 'public.guide_name_words_v1(text)', 'public.guide_name_sound_v1(text)', 'public.guide_name_edit1_v1(text,text)',
                'public.guide_name_filler_v1(text[])', 'public.guide_name_rate_v1(text,text)', 'public.guide_name_chain_v1(uuid)', 'public.guide_name_classify_v1(text)',
-               'public.guide_name_keys_v1(jsonb)', 'public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)', 'public.guide_name_mode_v1()', 'public.guide_name_signins_push_trg()']) f),
+               'public.guide_name_keys_v1(jsonb)', 'public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)', 'public.guide_name_mode_v1()', 'public.guide_name_people_v1()', 'public.guide_name_devices_v1(uuid,text,uuid)', 'public.guide_name_signins_push_trg()']) f),
           'internal functions: no client role can run them');
 select ok((select bool_and(p.prosecdef and exists (select 1 from unnest(p.proconfig) c where c = 'search_path=""'))
              from pg_proc p where p.oid in ('public.guide_name_v1(text,text)'::regprocedure, 'public.guide_name_check_v1(text)'::regprocedure, 'public.staff_guide_names_v1(uuid)'::regprocedure,
@@ -628,7 +628,11 @@ insert into _t values ('st2', pg_temp.try('select public.staff_guide_names_v1()'
 reset role;
 select is((select count(*)::int from jsonb_array_elements(pg_temp.v('st2') -> 'names') e where e ->> 'typed_name' = 'Zz Pair'), 1, 'two phones with one name are one entry');
 select is((select (e ->> 'phones')::int from jsonb_array_elements(pg_temp.v('st2') -> 'names') e where e ->> 'typed_name' = 'Zz Pair'), 2, 'with phones 2');
-select is((select count(*)::int from jsonb_array_elements(pg_temp.v('st2') -> 'names') e where e ->> 'typed_name' in ('Guest', 'Test', 'Admin')), 3, 'filler names are listed one per row (Guest, Test, Admin; the approved Guest left the list)');
+select is((select count(*)::int from jsonb_array_elements(pg_temp.v('st2') -> 'names') e where e ->> 'typed_name' in ('Guest', 'Test', 'Admin')),
+          least(3, 20 - (select count(*)::int from jsonb_array_elements(pg_temp.v('st2') -> 'names') e where e ->> 'typed_name' not in ('Guest', 'Test', 'Admin'))),
+          'filler names are listed one per row, after the real names, as far as the 20 places go (Guest, Test, Admin; the approved Guest left the list)');
+select ok(not exists (select 1 from jsonb_array_elements(pg_temp.v('st2') -> 'names') with ordinality a(e, i), jsonb_array_elements(pg_temp.v('st2') -> 'names') with ordinality b(e, j)
+                       where a.e ->> 'typed_name' in ('Guest', 'Test', 'Admin') and b.e ->> 'typed_name' not in ('Guest', 'Test', 'Admin') and a.i < b.j), 'no filler name comes before a real name');
 select ok((select (e -> 'likely' ->> 'calendar_event_id')::uuid = pg_temp.ev('zzn-a') from jsonb_array_elements(pg_temp.v('st') -> 'names') e where e ->> 'typed_name' = 'Quimby'), 'a near name lists the booking it is close to');
 -- who may call
 select pg_temp.as_anon();
@@ -657,8 +661,336 @@ select ok(pg_temp.v('other_prop') ->> 'err' = '42501' or (pg_temp.v('other_prop'
 select ok((select count(*) >= 5 from public.admin_audit_log where entity_table in ('guide_name_signins', 'app_settings') and created_at >= now() - interval '1 hour' and reason like 'Guide name%'), 'approve, block, reopen and mode switches are in the audit log');
 
 -- =============================================================================================================================================
+-- 12b. Fix round 1 (audit A round 1, contract amendment A3): helpers, fixtures and one block per finding
+-- =============================================================================================================================================
+create function pg_temp.ga(p_name text, p_dev text, p_ip text default '10.47.0.1') returns jsonb language plpgsql as $f$
+declare r jsonb;
+begin
+  perform pg_temp.as_anon(); r := pg_temp.g(p_name, p_dev, p_ip); execute 'reset role'; return r;
+end $f$;
+grant execute on function pg_temp.ga(text, text, text) to public;
+create function pg_temp.cka(p_pass text) returns jsonb language plpgsql as $f$
+declare r jsonb;
+begin
+  perform pg_temp.as_anon(); r := pg_temp.ck(p_pass); execute 'reset role'; return r;
+end $f$;
+grant execute on function pg_temp.cka(text) to public;
+create function pg_temp.dec(p_id text, p_act text, p_ev uuid default null) returns jsonb language plpgsql as $f$
+declare r jsonb;
+begin
+  perform pg_temp.as_user(pg_temp.id('01'));
+  begin r := public.staff_guide_name_decide_v1(p_id::uuid, p_act, p_ev);
+  exception when others then r := jsonb_build_object('err', sqlstate, 'msg', sqlerrm); end;
+  execute 'reset role'; return r;
+end $f$;
+grant execute on function pg_temp.dec(text, text, uuid) to public;
+create function pg_temp.mode(p_mode text) returns jsonb language plpgsql as $f$
+declare r jsonb;
+begin
+  perform pg_temp.as_user(pg_temp.id('01'));
+  begin r := public.staff_guide_name_mode_v1(p_mode);
+  exception when others then r := jsonb_build_object('err', sqlstate, 'msg', sqlerrm); end;
+  execute 'reset role'; return r;
+end $f$;
+grant execute on function pg_temp.mode(text) to public;
+create function pg_temp.staff() returns jsonb language plpgsql as $f$
+declare r jsonb;
+begin
+  perform pg_temp.as_user(pg_temp.id('01'));
+  begin r := public.staff_guide_names_v1();
+  exception when others then r := jsonb_build_object('err', sqlstate, 'msg', sqlerrm); end;
+  execute 'reset role'; return r;
+end $f$;
+grant execute on function pg_temp.staff() to public;
+create function pg_temp.rid(p_pass text) returns text language sql stable as $$ select pg_temp.col(p_pass, 'id') $$;
+grant execute on function pg_temp.rid(text) to public;
+-- live sessions of the row a pass belongs to
+create function pg_temp.sess(p_pass text) returns bigint language sql security definer as $$
+  select count(*) from public.guide_sessions s where s.expires_at > now()
+     and s.name_signin_id::text = (select n.id::text from public.guide_name_signins n where n.pass_hash = encode(extensions.digest(p_pass, 'sha256'), 'hex')) $$;
+grant execute on function pg_temp.sess(text) to public;
+create function pg_temp.secrets(p_tok text) returns jsonb language plpgsql as $f$
+declare r jsonb;
+begin
+  perform pg_temp.as_anon();
+  begin r := public.guide_secrets_v1(p_tok); exception when others then r := jsonb_build_object('err', sqlstate); end;
+  execute 'reset role'; return r;
+end $f$;
+grant execute on function pg_temp.secrets(text) to public;
+create function pg_temp.nop(j jsonb) returns void language sql as $$ select $$;
+grant execute on function pg_temp.nop(jsonb) to public;
+create function pg_temp.num(j jsonb) returns int language sql immutable as $$ select case when jsonb_typeof(j) = 'number' then (j #>> '{}')::int end $$;
+grant execute on function pg_temp.num(jsonb) to public;
+create function pg_temp.hasv(j jsonb, k text) returns boolean language sql immutable as $$ select j ? k $$;
+grant execute on function pg_temp.hasv(jsonb, text) to public;
+-- a row of the table with a known pass (64 hex); level/status/name are the caller's
+create function pg_temp.mkrow(p_hex text, p_status text, p_level text, p_key text, p_ev uuid, p_ci date, p_co date, p_seen interval default interval '0', p_chk int default 0) returns void language plpgsql security definer as $f$
+begin
+  insert into public.guide_name_signins(property_id, status, level, typed_name, name_key, calendar_event_id, stay_checkin, stay_checkout, pass_hash, device_hash, addr_key, first_seen_at, checks_day, checks_n)
+  values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', p_status, p_level, case when p_status = 'pending' and p_level <> 'clear' then initcap(p_key) end, p_key, p_ev, p_ci, p_co,
+          encode(extensions.digest(repeat(p_hex, 32), 'sha256'), 'hex'), md5('dv' || p_hex), md5('ad' || p_hex), now() - p_seen, case when p_chk > 0 then (now() at time zone 'Asia/Manila')::date end, p_chk);
+end $f$;
+grant execute on function pg_temp.mkrow(text, text, text, text, uuid, date, date, interval, int) to public;
+create function pg_temp.pass(p_hex text) returns text language sql immutable as $$ select repeat(p_hex, 32) $$;
+grant execute on function pg_temp.pass(text) to public;
+
+-- earlier sections left many pending names inside the last 24 hours: age them so the 40-name fuse (section 13) is not reached early
+update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';
+
+-- fixtures for this block (stays today-relative; names invented)
+insert into public.guests(id, property_id, name) values (pg_temp.id('c1'), pg_temp.dp(), 'Philomena Vance');
+insert into public.guest_profile_details(guest_id, property_id, display_name) values (pg_temp.id('c1'), pg_temp.dp(), 'Wendeline Brightwater');
+insert into public.guest_companions(guest_id, property_id, name) values (pg_temp.id('c1'), pg_temp.dp(), 'Barnaby Oakhurst');
+insert into public.airbnb_reservations(id, property_id, confirmation_code, guest_id, guest_name, checkin_date, checkout_date) values
+  (pg_temp.id('d1'), pg_temp.dp(), 'HMZZ471S01', null, 'Ignatius Pell', pg_temp.today(), pg_temp.today() + 3),
+  (pg_temp.id('d2'), pg_temp.dp(), 'HMZZ471S02', pg_temp.id('c1'), null, pg_temp.today(), pg_temp.today() + 3);
+insert into public.booking_inquiries(id, property_id, guest_name, guest_id) values (pg_temp.id('c3'), pg_temp.dp(), 'Cosmo Fairweather', null);
+insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary, linked_reservation_id) values
+  (pg_temp.dp(), 'zzn-s1', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Reserved', 'confirmed', 'Reserved', pg_temp.id('d1')),
+  (pg_temp.dp(), 'zzn-s2', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Reserved', 'confirmed', 'Reserved', pg_temp.id('d2'));
+insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary) values
+  (pg_temp.dp(), 'direct:e4710000-0000-4000-8000-0000000000c3', 'direct', pg_temp.today(), pg_temp.today() + 3, 'Reserved', 'confirmed', 'Direct booking'),
+  (pg_temp.dp(), 'zzn-gid', 'airbnb', pg_temp.today() + 200, pg_temp.today() + 203, 'Gideon Hartwell', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-ern', 'airbnb', pg_temp.today() - 10, pg_temp.today() - 6, 'Ernestine Holloway', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-luc', 'airbnb', pg_temp.today() + 5, pg_temp.today() + 7, 'Lucinda Farrow', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-fen', 'airbnb', pg_temp.today() + 5, pg_temp.today() + 7, 'Fenella Rook', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-del', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Delphine Marsh', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-odi', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Odile Fenn', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-iso', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Isolde Crane', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-kit', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Kit Larkin', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-nig1', 'airbnb', pg_temp.today() - 9, pg_temp.today() - 4, 'Nigel Ashcombe', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-nig2', 'airbnb', pg_temp.today() - 4, pg_temp.today() + 2, 'Nigel Ashcombe', 'confirmed', 'Reserved');
+
+-- ---- the real guide functions this release must not change, and the secrets function that a name token opens ----
+select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.guide_session_v1(date,text,text,uuid)'::regprocedure), '5233ddc1f1233084b8c87ea60794e02f', 'guide_session_v1 is the unchanged body');
+select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.guide_code_v1(text,text)'::regprocedure), '59afef258ae1ec7397f174d71954cc23', 'guide_code_v1 is the unchanged body');
+select is(pg_temp.secrets(pg_temp.v('z1') ->> 'token') ->> 'ok', 'true', 'guide_secrets_v1 accepts a name token (the real body, kind guest)');
+select is(pg_temp.secrets(pg_temp.v('z1') ->> 'token') ->> 'kind', 'guest', 'and answers kind guest');
+select is(pg_temp.secrets(pg_temp.v('o1_ck') ->> 'token') ->> 'ok', 'false', 'guide_secrets_v1 refuses the token of a blocked name');
+select is(pg_temp.secrets(repeat('0', 40)) ->> 'ok', 'false', 'guide_secrets_v1 refuses an unknown token');
+select is((select pg_temp.try('select public.guide_code_v1(''HM00000000'', ''zzdev-code1'')') ->> 'state'), 'not_yet', 'the date-less code sign-in still answers (real guide_code_v1, an unknown code is not_yet)');
+select is((select pg_temp.try(format('select public.guide_session_v1(%L::date, %L)', pg_temp.today() + 50, 'A')) ->> 'reason'), 'too_early', 'the date sign-in still answers (real guide_session_v1, a far date is too_early)');
+
+-- ---- F11 name sources: reservation name, guest record, profile display name, companion, direct inquiry ----
+insert into _t values ('src1', pg_temp.ga('Ignatius', 'zzsrc00001', '10.47.120.1')), ('src2', pg_temp.ga('Philomena', 'zzsrc00002', '10.47.120.2')),
+  ('src3', pg_temp.ga('Wendeline', 'zzsrc00003', '10.47.120.3')), ('src4', pg_temp.ga('Barnaby', 'zzsrc00004', '10.47.120.4')), ('src5', pg_temp.ga('Cosmo', 'zzsrc00005', '10.47.120.5'));
+select is(pg_temp.v('src1') ->> 'state' || '/' || coalesce(pg_temp.v('src1') ->> 'first_name', ''), 'active/Ignatius', 'name source: the linked reservation name opens (calendar name is a placeholder)');
+select is(pg_temp.v('src2') ->> 'state', 'active', 'name source: the guest record name opens');
+select is(pg_temp.v('src3') ->> 'state', 'active', 'name source: the guest profile display name opens');
+select is(pg_temp.v('src4') ->> 'state', 'active', 'name source: a companion on file opens');
+select is(pg_temp.v('src5') ->> 'state' || '/' || coalesce(pg_temp.v('src5') ->> 'first_name', ''), 'active/Cosmo', 'name source: booking_inquiries.guest_name opens, and is the first name shown');
+select is(pg_temp.v('src2') ->> 'first_name', 'Philomena', 'the first name shown is the booking''s own, not the companion''s typed name');
+
+-- ---- F18 the sweep fires only for a gn row older than 3 days ----
+insert into public.guide_auth_attempts(client, tried_date, ok, at) values ('gnc:' || md5('zzsw1'), null, false, now() - interval '60 hours');
+select pg_temp.nop(pg_temp.ga('Zz Sweep', 'zzsw00001', '10.47.113.1'));
+select is(pg_temp.q($$select count(*) from public.guide_auth_attempts where client = 'gnc:' || md5('zzsw1')$$), '1'::jsonb, 'sweep: a gn row 2.5 days old does not start the sweep');
+insert into public.guide_auth_attempts(client, tried_date, ok, at) values ('gnc:' || md5('zzsw2'), null, false, now() - interval '80 hours');
+select pg_temp.nop(pg_temp.ga('Zz Sweep', 'zzsw00001', '10.47.113.1'));
+select is(pg_temp.q($$select count(*) from public.guide_auth_attempts where client in ('gnc:' || md5('zzsw1'), 'gnc:' || md5('zzsw2'))$$), '0'::jsonb, 'sweep: a gn row 3.3 days old starts it, and it trims every attempt older than 2 days');
+
+-- ---- F17 at 30 days the device and address keys go even when the stay still runs; the name stays until the stay ends ----
+select ok(pg_temp.col('zz471-old-2', 'device_hash') is null and pg_temp.col('zz471-old-2', 'addr_key') is null, 'scrub: a row older than 30 days whose stay still runs loses device and address keys');
+select ok(pg_temp.col('zz471-old-2', 'name_key') = 'zzlive name' and pg_temp.col('zz471-old-2', 'status') = 'matched' and pg_temp.col('zz471-old-2', 'scrubbed_at') is null, 'scrub: and keeps the name key, its status and no scrubbed_at until the stay ends');
+
+-- ---- F20 / F21 / single letters: the name rules ----
+select ok(public.guide_name_rate_v1(t, n) = e, 'rate ' || e || ': "' || t || '" vs "' || n || '"')
+  from (values
+    ('Jhon', 'John Reeve', 2), ('John', 'Jhon Reeve', 2), ('Johan', 'Joan Reeve', 0), ('Joan', 'Johan Reeve', 0), ('Sarah', 'Sara Lim', 2), ('Jhonny', 'Johnny Reeve', 2),
+    ('Dela', 'DELA CRUZ, JUAN', 1), ('Juan', 'DELA CRUZ, JUAN', 2), ('Cruz', 'DELA CRUZ, JUAN', 1), ('Juan Dela Cruz', 'DELA CRUZ, JUAN', 2), ('Dela Cruz', 'Dela Cruz, Juan', 1),
+    ('J J', 'J Santos', 1), ('Santos J', 'J Santos', 1), ('Q Maria', 'Maria Santos', 1)
+  ) as x(t, n, e);
+
+-- ---- F19 a name in another script is level none: row and alert ----
+insert into _t values ('ko1', pg_temp.ga(U&'\AE40\BBFC\C900', 'zzscr00001', '10.47.121.1')), ('ru1', pg_temp.ga(U&'\0418\0432\0430\043D', 'zzscr00002', '10.47.121.2')),
+  ('ko2', pg_temp.ga(U&'\AE40', 'zzscr00003', '10.47.121.3'));
+select is(pg_temp.v('ko1') ->> 'state' || '/' || coalesce(pg_temp.col(pg_temp.v('ko1') ->> 'pass', 'status'), 'norow') || '/' || coalesce(pg_temp.col(pg_temp.v('ko1') ->> 'pass', 'level'), 'norow'), 'guest/pending/none', 'a Korean name: pending row, level none');
+select is(pg_temp.col(pg_temp.v('ko1') ->> 'pass', 'typed_name'), U&'\AE40\BBFC\C900', 'and the typed text is kept for the admin');
+select is(coalesce(pg_temp.col(pg_temp.v('ru1') ->> 'pass', 'level'), 'norow'), 'none', 'a Cyrillic name: pending row, level none');
+select is(pg_temp.col(pg_temp.v('ko2') ->> 'pass', 'id'), null, 'one letter of another script: no row (under 2 letters)');
+
+-- ---- F13 guide_name_mode is closed to anon and to signed-in staff (read and write) ----
+select is(pg_temp.q($$select to_jsonb(public.guide_name_mode_v1())$$), '"on"'::jsonb, 'the mode is on before the policy checks');
+select pg_temp.as_anon();
+insert into _t values ('pol1', pg_temp.try($$select count(*) from public.app_settings where key = 'guide_name_mode'$$));
+reset role;
+select pg_temp.as_user(pg_temp.id('01'));
+insert into _t values ('pol2', pg_temp.try($$select count(*) from public.app_settings where key = 'guide_name_mode'$$));
+insert into _t values ('pol3', pg_temp.try($$with u as (update public.app_settings set value = '"off"'::jsonb where key = 'guide_name_mode' returning 1) select count(*) from u$$));
+insert into _t values ('pol4', pg_temp.try($$with u as (delete from public.app_settings where key = 'guide_name_mode' returning 1) select count(*) from u$$));
+reset role;
+select ok(pg_temp.v('pol1') in ('0'::jsonb) or pg_temp.v('pol1') ->> 'err' = '42501', 'anon cannot read guide_name_mode');
+select is(pg_temp.v('pol2'), '0'::jsonb, 'a signed-in owner cannot read it directly either (the server reads it)');
+select is(pg_temp.v('pol3'), '0'::jsonb, 'nor update it directly');
+select is(pg_temp.v('pol4'), '0'::jsonb, 'nor delete it');
+select pg_temp.nop(pg_temp.mode('on'));
+select is(pg_temp.q($$select to_jsonb(public.guide_name_mode_v1())$$), '"on"'::jsonb, 'and the mode is still on');
+
+-- ---- F1 over 120 checks: no dates and no stay keys unless the stay is open now and the pass holds a live session ----
+insert into _t values ('o120a', pg_temp.ga('Gideon', 'zzo120001', '10.47.122.1'));
+update public.guide_name_signins set checks_day = pg_temp.today(), checks_n = 120 where pass_hash = encode(extensions.digest(pg_temp.v('o120a') ->> 'pass', 'sha256'), 'hex');
+select is(pg_temp.v('o120a') ->> 'state' || '/' || coalesce(pg_temp.col(pg_temp.v('o120a') ->> 'pass', 'status'), 'norow'), 'guest/matched', 'a stay 200 days away: matched, answers guest');
+select is(pg_temp.cka(pg_temp.v('o120a') ->> 'pass'), '{"ok": true, "state": "guest"}'::jsonb, 'past 120 checks a future stay still answers guest with no dates');
+select pg_temp.mkrow('e1', 'matched', 'clear', 'ernestine', pg_temp.ev('zzn-ern'), pg_temp.today() - 10, pg_temp.today() - 6, interval '3 days', 120);
+select is(pg_temp.cka(pg_temp.pass('e1')), '{"ok": true, "state": "closed"}'::jsonb, 'past 120 checks an ended stay answers closed, not active');
+select pg_temp.mkrow('e2', 'matched', 'clear', 'sylvie', pg_temp.ev('zzn-k'), pg_temp.today(), pg_temp.today() + 3, interval '1 hour', 120);
+select is(pg_temp.cka(pg_temp.pass('e2')), '{"ok": true, "state": "guest"}'::jsonb, 'past 120 checks an open stay with no live session answers guest (no keys, no token)');
+update public.guide_name_signins set checks_day = pg_temp.today(), checks_n = 120 where pass_hash = encode(extensions.digest(pg_temp.v('z1') ->> 'pass', 'sha256'), 'hex');
+insert into _t values ('o120z', pg_temp.cka(pg_temp.v('z1') ->> 'pass'));
+select ok(pg_temp.v('o120z') ->> 'state' = 'active' and pg_temp.v('o120z') -> 'token' = 'null'::jsonb and pg_temp.hasv(pg_temp.v('o120z'), 'checkin_date'), 'past 120 checks a live session on an open stay: active, token null, keys');
+select is(pg_temp.col(pg_temp.v('z1') ->> 'pass', 'checks_n'), '120', 'and the counter stays at 120');
+
+-- ---- F2 the guess limit also holds before a future match is stored; F6 the phone limit is applied when a token is minted ----
+insert into _t values ('fg1', pg_temp.ga('Vxa Wzb', 'zzfut00001', '10.47.123.1')), ('fg2', pg_temp.ga('Vxc Wzd', 'zzfut00001', '10.47.123.1')), ('fg3', pg_temp.ga('Gideon', 'zzfut00001', '10.47.123.1'));
+select is(pg_temp.col(pg_temp.v('fg3') ->> 'pass', 'status') || '/' || pg_temp.col(pg_temp.v('fg3') ->> 'pass', 'level'), 'pending/held', 'two misses on the device, then a future stay: held for a tap, not stored as matched');
+insert into _t values ('fa1', pg_temp.ga('Vxe Wzf', 'zzfut00002', '10.47.123.2')), ('fa2', pg_temp.ga('Vxg Wzh', 'zzfut00003', '10.47.123.2')), ('fa3', pg_temp.ga('Vxi Wzj', 'zzfut00004', '10.47.123.2')),
+  ('fa4', pg_temp.ga('Gideon', 'zzfut00005', '10.47.123.2'));
+select is(pg_temp.col(pg_temp.v('fa4') ->> 'pass', 'status') || '/' || pg_temp.col(pg_temp.v('fa4') ->> 'pass', 'level'), 'pending/held', 'three misses on the address, then a future stay: held');
+insert into _t select 'l' || g, pg_temp.ga('Lucinda', 'zzluc000' || g, '10.47.124.' || g) from generate_series(1, 8) g;
+select is((select count(*)::int from _t where k ~ '^l[0-9]$' and v ->> 'state' = 'guest' and pg_temp.col(v ->> 'pass', 'status') = 'matched'), 8, 'eight phones typed a stay 5 days away: eight matched rows, no token');
+update public.calendar_events set checkin_date = pg_temp.today(), checkout_date = pg_temp.today() + 2 where uid = 'zzn-luc';
+insert into _t select 'lc' || g, pg_temp.cka(pg_temp.v('l' || g) ->> 'pass') from generate_series(1, 8) g;
+select is((select count(*)::int from _t where k ~ '^lc[0-9]$' and pg_temp.hex64(v ->> 'token')), 6, 'the stay moves into the window: 6 phones get a token, not 8 (6 devices per stay)');
+select is((select count(*)::int from _t where k ~ '^lc[0-9]$' and v ->> 'state' = 'guest'), 2, 'the other two answer guest');
+select is(pg_temp.q($$select count(*) from public.guide_name_signins where calendar_event_id = '$$ || pg_temp.ev('zzn-luc') || $$' and level = 'held' and status = 'pending'$$), '2'::jsonb, 'and are held for a tap');
+
+-- ---- F3 the mode is read before any automatic mint ----
+insert into _t values ('mdA', pg_temp.ga('Fenella', 'zzfen00001', '10.47.125.1')), ('mdB', pg_temp.ga('Zz Fen', 'zzfen00002', '10.47.125.2'));
+insert into _t values ('mdB_ap', pg_temp.dec(pg_temp.rid(pg_temp.v('mdB') ->> 'pass'), 'approve', pg_temp.ev('zzn-fen')));
+select is(pg_temp.v('mdB_ap') ->> 'status', 'approved', 'a name is approved for a stay that is not open yet');
+update public.calendar_events set checkin_date = pg_temp.today(), checkout_date = pg_temp.today() + 2 where uid = 'zzn-fen';
+select pg_temp.nop(pg_temp.mode('off'));
+insert into _t values ('mdA1', pg_temp.cka(pg_temp.v('mdA') ->> 'pass')), ('mdB1', pg_temp.cka(pg_temp.v('mdB') ->> 'pass'));
+select ok(pg_temp.v('mdA1') ->> 'state' = 'guest' and pg_temp.v('mdB1') ->> 'state' = 'guest', 'mode off: a matched row and an approved row get no token');
+select is(pg_temp.sess(pg_temp.v('mdA') ->> 'pass') + pg_temp.sess(pg_temp.v('mdB') ->> 'pass'), 0::bigint, 'and no session was minted');
+select pg_temp.nop(pg_temp.mode('approve_all'));
+insert into _t values ('mdA2', pg_temp.cka(pg_temp.v('mdA') ->> 'pass')), ('mdB2', pg_temp.cka(pg_temp.v('mdB') ->> 'pass'));
+select is(pg_temp.v('mdA2') ->> 'state' || '/' || pg_temp.col(pg_temp.v('mdA') ->> 'pass', 'status') || '/' || pg_temp.col(pg_temp.v('mdA') ->> 'pass', 'level'), 'guest/pending/clear', 'approve_all: a matched row waits for a tap (pending, clear)');
+select ok(pg_temp.v('mdB2') ->> 'state' = 'active' and pg_temp.hex64(pg_temp.v('mdB2') ->> 'token'), 'approve_all: an approved row still opens');
+select pg_temp.nop(pg_temp.mode('on'));
+select is(pg_temp.q($$select to_jsonb(public.guide_name_mode_v1())$$), '"on"'::jsonb, 'the mode is back on');
+
+-- ---- F4 the 2,000 fuse counts distinct names per address, not the per-call rows ----
+insert into public.guide_auth_attempts(client, tried_date, ok) select 'gnc:' || md5('zzfz'), null, false from generate_series(1, 2100);
+insert into public.guide_auth_attempts(client, tried_date, ok) select 'gnd:' || md5('zzfd' || (g % 3)) || ':' || left(md5(g::text), 16) || ':m', null, false from generate_series(1, 20) g;
+insert into _t values ('fz_a', pg_temp.ga('Sylvie', 'zzfz00001', '10.47.126.1'));
+select is(pg_temp.v('fz_a') ->> 'state', 'active', 'one address making 2,100 calls does not stop a real guest from a fresh address (the fuse counts names)');
+update public.guide_auth_attempts set at = now() - interval '40 hours' where client = 'gnc:' || md5('zzfz');
+
+-- ---- F5 / A3.4 the same name from the same phone reuses its open row; people are counted once ----
+insert into _t select 'rp' || g, pg_temp.ga('Zz Repeat', 'zzrep00001', '10.47.127.1') from generate_series(1, 25) g;
+select is(pg_temp.q($$select count(*) from public.guide_name_signins where device_hash = md5('zzrep00001') and name_key = 'zz repeat'$$), '1'::jsonb, '25 calls of one name from one phone: one row');
+select ok(pg_temp.col(pg_temp.v('rp1') ->> 'pass', 'id') is null and pg_temp.col(pg_temp.v('rp25') ->> 'pass', 'status') = 'pending', 'the row holds the newest pass; the first one is gone');
+select is(pg_temp.cka(pg_temp.v('rp25') ->> 'pass'), '{"ok": true, "state": "guest"}'::jsonb, 'and the newest pass checks as guest');
+create temp table _p(n jsonb);
+grant all on _p to public;
+insert into _p values (pg_temp.try('select public.guide_name_people_v1()'));
+select pg_temp.nop(pg_temp.ga('Zz Nodev', null, '10.47.127.2'));
+select pg_temp.nop(pg_temp.ga('Zz Nodev', null, '10.47.127.2'));
+select pg_temp.nop(pg_temp.ga('Zz Nodev', null, '10.47.127.2'));
+select is(pg_temp.q($$select count(*) from public.guide_name_signins where name_key = 'zz nodev'$$), '3'::jsonb, 'with no device id a new row is allowed each time');
+select ok(pg_temp.num(pg_temp.try('select public.guide_name_people_v1()')) = pg_temp.num((select n from _p)) + 1, 'but the fuse counts that address and name once');
+select ok(pg_temp.q($$select count(*) from public.guide_name_signins where name_key = 'zz nodev' and first_seen_at >= now() - interval '1 minute'$$) = '3'::jsonb, 'the three rows are all new');
+
+update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';   -- earlier blocks must not use up the 40-name fuse of the block below
+-- ---- F6 one phone retyping its name never uses up the stay''s phones ----
+insert into _t select 'dl' || g, pg_temp.ga('Delphine', 'zzdel00001', '10.47.128.1') from generate_series(1, 7) g;
+insert into _t values ('dlc', pg_temp.ga('Delphine', 'zzdel00002', '10.47.128.2'));
+select is((select count(*)::int from _t where k ~ '^dl[0-9]$' and v ->> 'state' = 'active'), 7, 'one phone typing its name 7 times: every call opens');
+select is(pg_temp.v('dlc') ->> 'state', 'active', 'and its companion (another phone) still opens');
+
+update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';   -- earlier blocks must not use up the 40-name fuse of the block below
+-- ---- F7 Block on a stranger''s held row never touches the real guest ----
+insert into _t values ('bk_r', pg_temp.ga('Odile', 'zzodi00001', '10.47.129.1'));
+insert into _t values ('bk_s1', pg_temp.ga('Vxk Wzl', 'zzodi00002', '10.47.129.2')), ('bk_s2', pg_temp.ga('Vxm Wzn', 'zzodi00002', '10.47.129.2')), ('bk_s', pg_temp.ga('Odile', 'zzodi00002', '10.47.129.2'));
+select is(pg_temp.col(pg_temp.v('bk_s') ->> 'pass', 'level'), 'held', 'the stranger''s clear match is held');
+insert into _t values ('bk_blk', pg_temp.dec(pg_temp.rid(pg_temp.v('bk_s') ->> 'pass'), 'block'));
+select is((pg_temp.v('bk_blk') ->> 'affected')::int, 1, 'Block on the stranger''s row changes that row only');
+insert into _t values ('bk_rck', pg_temp.cka(pg_temp.v('bk_r') ->> 'pass'));
+select ok(pg_temp.v('bk_rck') ->> 'state' = 'active' and pg_temp.col(pg_temp.v('bk_r') ->> 'pass', 'status') = 'matched', 'the real guest''s pass still opens and her row is still matched');
+select ok(pg_temp.alive(pg_temp.v('bk_r') ->> 'token'), 'and her token is live');
+insert into _t values ('bk_re', pg_temp.dec(pg_temp.rid(pg_temp.v('bk_s') ->> 'pass'), 'reopen'));
+select is(pg_temp.col(pg_temp.v('bk_r') ->> 'pass', 'status'), 'matched', 'Undo does not touch her either');
+select is(pg_temp.col(pg_temp.v('bk_s') ->> 'pass', 'status'), 'pending', 'it puts the stranger''s row back to pending');
+-- Block on a matched row: that row and the same name on the same stay only
+insert into _t values ('bk_m', pg_temp.dec(pg_temp.rid(pg_temp.v('bk_r') ->> 'pass'), 'block'));
+select ok((pg_temp.v('bk_m') ->> 'affected')::int = 1 and not pg_temp.alive(pg_temp.v('bk_r') ->> 'token'), 'Block on a real matched guest: her row and her token only');
+
+update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';   -- earlier blocks must not use up the 40-name fuse of the block below
+-- ---- F8 Approve does not reach pending rows the list hides (older than 24 hours) ----
+insert into _t values ('hd_a', pg_temp.ga('Zz Hidden', 'zzhid00001', '10.47.130.1'));
+select pg_temp.mkrow('b2', 'pending', 'none', 'zz hidden', null, null, null, interval '10 days');
+insert into _t values ('hd_ap', pg_temp.dec(pg_temp.rid(pg_temp.v('hd_a') ->> 'pass'), 'approve', pg_temp.ev('zzn-g')));
+select is((pg_temp.v('hd_ap') ->> 'affected')::int, 1, 'Approve changes the visible row only');
+select is(pg_temp.col(pg_temp.pass('b2'), 'status'), 'pending', 'the 10-day-old row with the same name is not approved');
+
+update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';   -- earlier blocks must not use up the 40-name fuse of the block below
+-- ---- F9 / A3.7 undo of Approve closes the phones that got in through the approved name ----
+insert into _t values ('is_a', pg_temp.ga('Zz Isolde', 'zziso00001', '10.47.131.1'));
+insert into _t values ('is_ap', pg_temp.dec(pg_temp.rid(pg_temp.v('is_a') ->> 'pass'), 'approve', pg_temp.ev('zzn-iso')));
+insert into _t values ('is_a1', pg_temp.cka(pg_temp.v('is_a') ->> 'pass'));
+insert into _t values ('is_b', pg_temp.ga('Zz Isolde', 'zziso00002', '10.47.131.2')), ('is_d', pg_temp.ga('Isolde', 'zziso00003', '10.47.131.3'));
+select pg_temp.mkrow('c2', 'approved', 'none', 'zz isolde', pg_temp.ev('zzn-ern'), pg_temp.today() - 10, pg_temp.today() - 6, interval '1 hour');
+select ok(pg_temp.v('is_a1') ->> 'state' = 'active' and pg_temp.v('is_b') ->> 'state' = 'active' and pg_temp.v('is_d') ->> 'state' = 'active', 'before the undo: the approved phone, a phone typing the approved name and the real guest all open');
+insert into _t values ('is_re', pg_temp.dec(pg_temp.rid(pg_temp.v('is_a') ->> 'pass'), 'reopen'));
+select is(pg_temp.col(pg_temp.v('is_a') ->> 'pass', 'status'), 'pending', 'undo: the approved row is pending again');
+insert into _t values ('is_b2', pg_temp.cka(pg_temp.v('is_b') ->> 'pass'));
+select ok(pg_temp.v('is_b2') ->> 'state' = 'guest' and not pg_temp.alive(pg_temp.v('is_b') ->> 'token') and pg_temp.col(pg_temp.v('is_b') ->> 'pass', 'status') = 'pending',
+          'undo: the phone that got in through the approved name goes back to pending, its token dead, the next check says guest');
+select ok(pg_temp.col(pg_temp.v('is_d') ->> 'pass', 'status') = 'matched' and pg_temp.alive(pg_temp.v('is_d') ->> 'token'), 'undo: the guest whose own name matches the booking keeps her match and her token');
+select is(pg_temp.col(pg_temp.pass('c2'), 'status'), 'approved', 'undo: the same name approved for another stay is not touched');
+
+update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';   -- earlier blocks must not use up the 40-name fuse of the block below
+-- ---- F10 / A3.8 a name typed before the booking exists opens when the booking arrives (under the guess limit) ----
+insert into _t values ('lt_a', pg_temp.ga('Wystan', 'zzwys00001', '10.47.132.1'));
+select is(pg_temp.col(pg_temp.v('lt_a') ->> 'pass', 'level'), 'none', 'no booking yet: pending level none');
+insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary)
+values (pg_temp.dp(), 'zzn-wys', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Wystan Lowell', 'confirmed', 'Reserved');
+insert into _t values ('lt_c', pg_temp.cka(pg_temp.v('lt_a') ->> 'pass'));
+select ok(pg_temp.v('lt_c') ->> 'state' = 'active' and pg_temp.hex64(pg_temp.v('lt_c') ->> 'token'), 'the booking syncs late: the next check opens');
+-- but not when the phone has been guessing (own name is not counted as a miss, the others are)
+insert into _t values ('lt_g1', pg_temp.ga('Vxo Wzp', 'zzwys00002', '10.47.132.2')), ('lt_g2', pg_temp.ga('Vxq Wzr', 'zzwys00002', '10.47.132.2')), ('lt_g3', pg_temp.ga('Hesper', 'zzwys00002', '10.47.132.2'));
+insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary)
+values (pg_temp.dp(), 'zzn-hes', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Hesper Quill', 'confirmed', 'Reserved');
+insert into _t values ('lt_gc', pg_temp.cka(pg_temp.v('lt_g3') ->> 'pass'));
+select is(pg_temp.v('lt_gc') ->> 'state', 'guest', 'a phone that already missed twice does not open on a late booking (held)');
+
+-- ---- F12 the Staff stays list shows a guest whose first stay has ended, by the chain end ----
+insert into _t values ('st3', pg_temp.staff());
+select ok((select bool_or((e ->> 'calendar_event_id')::uuid = pg_temp.ev('zzn-nig1') and (e ->> 'checkout_date')::date = pg_temp.today() + 2) from jsonb_array_elements(pg_temp.v('st3') -> 'stays') e), 'Staff stays: a chained guest whose first leg ended is listed, with the chain end as check-out');
+select is((select count(*)::int from jsonb_array_elements(pg_temp.v('st3') -> 'stays') e where (e ->> 'calendar_event_id')::uuid = pg_temp.ev('zzn-nig2')), 0, 'and the second leg is not listed on its own');
+
+-- ---- F15 Undo of Block restarts the 24 hour pass; decided answers ----
+select pg_temp.mkrow('a2', 'pending', 'none', 'zz stale', null, null, null, interval '30 hours');
+insert into _t values ('sl_b', pg_temp.dec(pg_temp.rid(pg_temp.pass('a2')), 'block'));
+insert into _t values ('sl_ap', pg_temp.dec(pg_temp.rid(pg_temp.pass('a2')), 'approve', pg_temp.ev('zzn-g')));
+insert into _t values ('sl_r', pg_temp.dec(pg_temp.rid(pg_temp.pass('a2')), 'reopen'));
+insert into _t values ('sl_ck', pg_temp.cka(pg_temp.pass('a2')));
+select is(pg_temp.v('sl_b') ->> 'status', 'blocked', 'a pending row older than 24 hours can be blocked');
+select ok(pg_temp.v('sl_ap') ->> 'ok' = 'false' and pg_temp.v('sl_ap') ->> 'reason' = 'decided' and pg_temp.v('sl_ap') ->> 'status' = 'blocked', 'Approve on a blocked row answers decided');
+select ok(pg_temp.col(pg_temp.pass('a2'), 'first_seen_at')::timestamptz > now() - interval '1 minute', 'Undo restarts the 24 hour clock');
+select is(pg_temp.v('sl_ck') ->> 'state', 'guest', 'and the next check says guest, not closed');
+insert into _t values ('sl_b1', pg_temp.dec(pg_temp.rid(pg_temp.pass('a2')), 'block'));
+insert into _t values ('sl_b2', pg_temp.dec(pg_temp.rid(pg_temp.pass('a2')), 'block'));
+select ok(pg_temp.v('sl_b1') ->> 'already' = 'false' and pg_temp.v('sl_b2') ->> 'already' = 'true', 'Block twice (double tap): the second answers already');
+select pg_temp.mkrow('a3', 'ended', 'none', 'zz gone', null, null, null, interval '1 hour');
+select is(pg_temp.dec(pg_temp.rid(pg_temp.pass('a3')), 'block') ->> 'reason', 'decided', 'Block on an ended row answers decided');
+
+-- ---- F14 / F16 / filler order: what the Staff list shows ----
+select pg_temp.mkrow('b1', 'pending', 'clear', 'benjamin hale', pg_temp.ev('zzn-g'), pg_temp.today(), pg_temp.today() + 3, interval '23 hours 50 minutes');
+update public.guide_name_signins set first_seen_at = now() - interval '23 hours 59 minutes' where pass_hash = encode(extensions.digest(pg_temp.v('p7') ->> 'pass', 'sha256'), 'hex');
+select pg_temp.mkrow(lpad(g::text, 2, '0'), 'pending', 'none', 'zzreal' || chr(97 + (g - 10) / 26) || chr(97 + (g - 10) % 26), null, null, null, interval '1 hour') from generate_series(10, 40) g;
+insert into _t values ('st4', pg_temp.staff());
+select is(jsonb_array_length(pg_temp.v('st4') -> 'names'), 20, 'the list holds 20 names');
+select is((select e ->> 'typed_name' from jsonb_array_elements(pg_temp.v('st4') -> 'names') e where e ->> 'id' = pg_temp.rid(pg_temp.pass('b1'))), 'Benjamin Hale', 'a row with no typed text shows the name that was typed (not the booking''s first name)');
+select is((select e ->> 'note' from jsonb_array_elements(pg_temp.v('st4') -> 'names') e where e ->> 'id' = pg_temp.rid(pg_temp.pass('b1'))), 'Matches a booking.', 'and its note does not claim approve-all mode when it is not on');
+select is((select e ->> 'note' from jsonb_array_elements(pg_temp.v('st4') -> 'names') e where e ->> 'id' = pg_temp.rid(pg_temp.v('p7') ->> 'pass')), 'Many phones for this stay today.', 'a row held by the 6-phone limit says so');
+select is((select count(*)::int from jsonb_array_elements(pg_temp.v('st4') -> 'names') e where e ->> 'typed_name' in ('Guest', 'Test', 'Admin')), 0, 'with 20 real names waiting, no filler name takes a place');
+
+-- =============================================================================================================================================
 -- 13. Fuses: 40 pending rows in 24 hours, 2,000 gn rows in 24 hours (last: they add many rows)
 -- =============================================================================================================================================
+insert into _t values ('fu_rp0', pg_temp.ga('Zz Reopen', 'zzrpo00001', '10.47.133.1'));
 insert into public.guide_name_signins(property_id, status, level, typed_name, name_key, pass_hash, device_hash, addr_key, first_seen_at)
 select pg_temp.dp(), 'pending', 'none', 'Zzfuse', 'zzfuse' || g, encode(extensions.digest('zz471-fuse-' || g, 'sha256'), 'hex'), md5('fd' || g), md5('fa' || g), now()
   from generate_series(1, 40) g;
@@ -673,6 +1005,13 @@ select is(pg_temp.col(pg_temp.v('fu1') ->> 'pass', 'id'), null, 'past 40 pending
 select is(pg_temp.v('fu1') ->> 'state', 'guest', 'and answers guest');
 select ok(pg_temp.v('fu2') ->> 'state' = 'active', 'a clear match from an address under its caps is served while the first fuse is blown');
 select is(pg_temp.v('fu_st') ->> 'fuse', 'true', 'staff sees fuse true');
+-- a repeated name from a phone that already has an open row still takes its new pass on that row while the first fuse is blown (A3.4)
+insert into _t values ('fu_rp', pg_temp.ga('Zz Reopen', 'zzrpo00001', '10.47.133.1'));
+select ok(pg_temp.col(pg_temp.v('fu_rp0') ->> 'pass', 'id') is null and pg_temp.col(pg_temp.v('fu_rp') ->> 'pass', 'status') = 'pending', 'with the first fuse blown, a phone that already has an open row gets its new pass on that row, and the old pass is gone');
+select is(pg_temp.q($$select count(*) from public.guide_name_signins where name_key = 'zz reopen' and device_hash = md5('zzrpo00001')$$), '1'::jsonb, 'and the row count did not grow');
+select pg_temp.nop(pg_temp.ga('Zz Reopen Two', 'zzrpo00002', '10.47.133.2'));
+select is(pg_temp.q($$select count(*) from public.guide_name_signins where name_key = 'zz reopen two' and device_hash = md5('zzrpo00002')$$), '0'::jsonb, 'while another phone with a new name still stores nothing (the fuse holds)');
+
 insert into public.guide_auth_attempts(client, tried_date, ok) select 'gna:' || md5('fz' || g) || ':aaaaaaaaaaaaaaaa:m', null, false from generate_series(1, 2000) g;
 select pg_temp.as_anon();
 insert into _t values ('fz1', pg_temp.g('Sylvie', 'zzdev00090', '10.47.94.1'));

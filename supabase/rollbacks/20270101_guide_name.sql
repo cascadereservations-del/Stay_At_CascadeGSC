@@ -72,6 +72,8 @@ drop function if exists public.guide_name_check_v1(text);
 drop function if exists public.guide_name_v1(text, text);
 drop function if exists public.guide_name_classify_v1(text);
 drop function if exists public.guide_name_mint_v1(uuid, uuid, date, date, text, text, text);
+drop function if exists public.guide_name_people_v1();
+drop function if exists public.guide_name_devices_v1(uuid, text, uuid);
 drop function if exists public.guide_name_keys_v1(jsonb);
 drop function if exists public.guide_name_chain_v1(uuid);
 drop function if exists public.guide_name_rate_v1(text, text);
@@ -84,6 +86,11 @@ alter table public.guide_sessions drop constraint if exists guide_sessions_via_c
 drop index if exists public.guide_sessions_name_signin_idx;
 alter table public.guide_sessions drop column if exists name_signin_id, drop column if exists via;
 drop table if exists public.guide_name_signins;
+drop policy if exists app_settings_guide_name_mode_closed_anon on public.app_settings;
+drop policy if exists app_settings_guide_name_mode_closed_sel on public.app_settings;
+drop policy if exists app_settings_guide_name_mode_closed_ins on public.app_settings;
+drop policy if exists app_settings_guide_name_mode_closed_upd on public.app_settings;
+drop policy if exists app_settings_guide_name_mode_closed_del on public.app_settings;
 delete from public.app_settings where key = 'guide_name_mode';
 delete from public.guide_auth_attempts where left(client, 4) in ('gna:', 'gnd:', 'gnc:');
 
