@@ -4,21 +4,21 @@
   "phase": "expand",
   "source": {
     "branch": "qk/quirks-sql",
-    "commit": "799be58d7a0d33a40ce84a85304fb00bbeeaec84"
+    "commit": "b4d722671c11d6893b135cc4df4d5d60f1443395"
   },
   "migrations": [
     "20261231000000_guide_code.sql"
   ],
   "migration_sha256": {
-    "20261231000000_guide_code.sql": "63360533abb1d8d94e155c4d65d6a1af8e30e3c978596b6a7394d8a989b7cfe6"
+    "20261231000000_guide_code.sql": "9897058e355b3df06c4a8442167aab31d8c1fbd2d54ab906e2a2de24e3288a07"
   },
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261202T042644Z",
-    "verified_at": "2026-12-02T04:31:33.120Z",
-    "production_rule": "Replaces public.verify_booking(date,text,uuid) with a wrapper over the live body (names only for service_role, try limits for anon and authenticated that raise PT429 / HTTP 429 and never answer found:false, placeholder names no longer match for servers) and adds guide_code_v1(text,text) plus three internal functions (the client address keys IPv6 by its /64). Guarded by the md5 of the live verify_booking and guide_session_v1 bodies. Adds no table and no column; it writes only guide_auth_attempts rows (md5 keys, a pseudonym not an anonymous value; trimmed on later allowed calls, no schedule). No existing row is changed by the migration itself.",
-    "notes": "Round 1 (audit K1-1 to K1-8) rehearsal 2026-12-03 on host alfred against restore set cascade-supabase-20261202T042644Z: the new suites failed red on the round-0 SQL (guide_code 22 of 131 not ok, quirks 5 of 88), then green: guide_code.sql 131/131 alone; quirks.sql 88/88 alone; both releases in order, then both rollbacks and a re-apply of both: 6 migrations applied, 13 forward checks passed, 131/131 and 88/88. restore_point and verified_at must be restamped at apply. Apply after quirks_20261230."
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261203T062408Z",
+    "verified_at": "2026-12-03T06:30:59.008Z",
+    "production_rule": "Replaces public.verify_booking(date,text,uuid) with a wrapper over the live body (names only for service_role, try limits for anon and authenticated that raise PT429 / HTTP 429 and never answer found:false, placeholder names no longer match for servers) and adds guide_code_v1(text,text) plus three internal functions (the client address keys IPv6 by its /64). Guarded by the md5 of the live verify_booking and guide_session_v1 bodies. Adds no table and no column; it writes only guide_auth_attempts rows (md5 keys, a pseudonym not an anonymous value; trimmed by later guide_session_v1 calls, no schedule). No existing row is changed by the migration itself.",
+    "notes": "2026-12-03: rehearsed against cascade-supabase-20261203T062408Z after the inline delete was removed: guide_code.sql 131/131, 7 forward checks. Earlier round 1 rehearsals covered both releases, rollback and re-apply. Round 1 (audit K1-1 to K1-8) rehearsal 2026-12-03 on host alfred against restore set cascade-supabase-20261202T042644Z: the new suites failed red on the round-0 SQL (guide_code 22 of 131 not ok, quirks 5 of 88), then green: guide_code.sql 131/131 alone; quirks.sql 88/88 alone; both releases in order, then both rollbacks and a re-apply of both: 6 migrations applied, 13 forward checks passed, 131/131 and 88/88. restore_point and verified_at must be restamped at apply. Apply after quirks_20261230."
   },
   "forward_verification": [
     {

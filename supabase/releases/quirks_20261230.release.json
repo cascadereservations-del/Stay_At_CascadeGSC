@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261202T042644Z",
-    "verified_at": "2026-12-02T04:31:33.120Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261203T062408Z",
+    "verified_at": "2026-12-03T06:30:59.008Z",
     "production_rule": "Adds concierge_threads.no_reply_at (nullable) and four staff RPCs (concierge_no_reply_v1(text, timestamptz), staff_verifier_findings_v1, staff_site_funnel_v1, staff_app_facts_v1); replaces s_cf_waiting_v1 (only when its live body matches the guarded md5). concierge_no_reply_v1 closes open hand-offs with status dismissed when staff taps No reply needed (with the seen time it closes only hand-offs raised no later than the saved thread plus 60 seconds, and stores the last guest turn time as no_reply_at). No existing row is changed by the migration itself.",
     "notes": "Round 1 (audit K1-5) rehearsal 2026-12-03 on host alfred against restore set cascade-supabase-20261202T042644Z: the new suites failed red on the round-0 SQL (quirks 5 of 88 not ok, guide_code 22 of 131), then green: quirks.sql 88/88 alone; guide_code.sql 131/131 alone; both releases in order, then both rollbacks and a re-apply of both: 6 migrations applied, 13 forward checks passed, 131/131 and 88/88. restore_point and verified_at must be restamped at apply."
   },
