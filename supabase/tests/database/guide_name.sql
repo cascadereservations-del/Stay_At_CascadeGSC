@@ -4,7 +4,7 @@
 -- Fixture rows and direct reads run as the owner role; the RPC calls run as anon / authenticated / service_role. Needs guide v8, v9, the guide code release and the stay chains applied first.
 -- A rehearsal copy that holds real stays could add a stay that matches an invented name here: the names are chosen so that no real guest is likely to share them; run it on an empty or CI database first.
 begin;
-select plan(423);
+select plan(436);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt(), auth.role() to anon, authenticated, service_role;
@@ -1191,6 +1191,35 @@ update public.calendar_events set status = 'cancelled' where uid = 'zza7-need';
 select is(pg_temp.ckn(pg_temp.v('a7c') ->> 'pass', true) ->> 'state', 'guest', 'A7.1 nor a cancelled stay');
 update public.calendar_events set status = 'confirmed' where uid = 'zza7-need';
 select ok(pg_temp.ckn(pg_temp.v('a7c') ->> 'pass', true) ->> 'token' is not null, 'A7.1 an approved name recovers too');
+insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary) values
+  (pg_temp.dp(), 'zza7-prb', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Zqprobe Zed', 'confirmed', 'Reserved');
+insert into _t values ('pa', pg_temp.ga('Zqprobe', 'zzprb00001', '10.47.171.1'));
+insert into _t values ('pc', pg_temp.ga('Zqprobe', 'zzprb00002', '10.47.171.2'));
+select ok(pg_temp.ckn(pg_temp.v('pa')->>'pass', null)->'token' = 'null'::jsonb, 'A7.1 audit: null need');
+update public.app_settings set value = '"off"' where key='guide_name_mode';
+select is(pg_temp.ckn(pg_temp.v('pa')->>'pass', true)->'token', 'null'::jsonb, 'A7.1 audit: off');
+update public.app_settings set value = '"approve_all"' where key='guide_name_mode';
+select is(pg_temp.ckn(pg_temp.v('pa')->>'pass', true)->'token', 'null'::jsonb, 'A7.1 audit: approve_all matched');
+select is(pg_temp.secrets(pg_temp.v('pa')->>'token')->>'ok','true','A7.1 audit: old alive');
+update public.guide_name_signins set status='approved' where device_hash=md5('zzprb00002');
+select ok(pg_temp.ckn(pg_temp.v('pc')->>'pass', true)->>'token' is not null, 'A7.1 audit: approve_all approved mints');
+select is((select count(*)::int from public.guide_sessions s join public.guide_name_signins n on n.id=s.name_signin_id where n.device_hash=md5('zzprb00002') and s.via='approved' and s.expires_at>now()),1,'A7.1 audit: via approved');
+update public.app_settings set value = '"on"' where key='guide_name_mode';
+update public.guide_name_signins set checks_n=120 where device_hash=md5('zzprb00001');
+select is(pg_temp.ckn(pg_temp.v('pa')->>'pass', true)->'token', 'null'::jsonb, 'A7.1 audit: over 120');
+update public.guide_name_signins set checks_n=1 where device_hash=md5('zzprb00001');
+insert into public.guide_sessions(token_hash, thread_id, expires_at) select md5('prb'||g)||md5('x'||g), (select s.thread_id from public.guide_sessions s join public.guide_name_signins n on n.id=s.name_signin_id where n.device_hash=md5('zzprb00001') limit 1), now()+interval '1 day' from generate_series(1,17) g;
+select is(pg_temp.ckn(pg_temp.v('pa')->>'pass', true)->>'state', 'active', 'A7.1 audit: 20 cap');
+select is(pg_temp.secrets(pg_temp.v('pa')->>'token')->>'ok','true','A7.1 audit: 20 cap old alive');
+select is((select count(*)::int from public.guide_sessions where token_hash in (select md5('prb'||g)||md5('x'||g) from generate_series(1,17) g) and expires_at>now()),17,'A7.1 audit: code sessions untouched');
+select is((select count(distinct thread_id)::int from public.guide_sessions s join public.guide_name_signins n on n.id=s.name_signin_id where n.device_hash in (md5('zzprb00001'),md5('zzprb00002'))),1,'A7.1 audit: one thread');
+select is((select count(*)::int from pg_proc where proname='guide_name_check_v1'),1,'A7.1 audit: no overload');
+-- a fourth token in one day with no live session (the old limit was 3)
+update public.guide_sessions set expires_at = now() where name_signin_id in (select id from public.guide_name_signins where device_hash = md5('zza7nd0003'));
+insert into _t values ('a7d3', pg_temp.ckn(pg_temp.v('a7c') ->> 'pass', false));
+update public.guide_sessions set expires_at = now() where name_signin_id in (select id from public.guide_name_signins where device_hash = md5('zza7nd0003'));
+insert into _t values ('a7d4', pg_temp.ckn(pg_temp.v('a7c') ->> 'pass', false));
+select ok(pg_temp.v('a7d3') ->> 'token' is not null and pg_temp.v('a7d4') ->> 'token' is not null, 'A7.1 a third and fourth token of the day still open when no session is live');
 
 -- A6.1 / A4.3: a lock wait or a deadlock never raises to the guest: slow_down from both functions
 create function public.zz_a6_boom() returns trigger language plpgsql as $f$

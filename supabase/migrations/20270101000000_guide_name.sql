@@ -737,7 +737,7 @@ grant execute on function public.guide_name_v1(text, text) to anon, authenticate
 
 -- 6. guest: the pass check ----------------------------------------------------------------------------------------------------------------------------------------------------------
 -- {ok:true,state:'guest'} (also an unknown pass) | {ok:false,outcome:'slow_down'} (a lock wait or a deadlock) | {ok:true,state:'active',token,first_name,checkin_date,checkout_date,checkin_time,checkout_time,nights} (token null when the
--- row already holds a live session) | {ok:true,state:'closed'} | {ok:true,state:'blocked'}. Each call re-reads the stay and re-runs the match for pending rows
+-- row already holds a live session, unless p_need) | {ok:true,state:'closed'} | {ok:true,state:'blocked'}. Each call re-reads the stay and re-runs the match for pending rows
 -- (level none, near or two may become a match, under the same guess limit; held never opens by itself). 120 checks per pass per Manila day: past that the normal rules still
 -- decide guest, closed or blocked, and the stay keys are repeated only for a stay open now whose pass already holds a live session; nothing is minted.
 create function public.guide_name_check_v1(p_pass text, p_need boolean default false)
