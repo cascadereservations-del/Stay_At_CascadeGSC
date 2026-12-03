@@ -1,4 +1,4 @@
--- Quirks release (Lloyd 2026-12-03, D-463; contract docs/quirks-20261203/contracts.md "RPCs", lane L1 SQL). Server side of three Staff app items.
+-- Quirks release (Lloyd 2026-12-03, D-463; contract docs/quirks-20261203/contracts.md "RPCs", lane L1 SQL). Server side of four Staff app items (A1 amendment: no-reply seen guard, app facts).
 --
 --   concierge_threads.no_reply_at timestamptz (new, nullable, no default): when staff said "No reply needed" for the thread. Never granted to a client role.
 --   s_cf_waiting_v1()          REPLACED (same signature and columns: psid, needs_reply, waiting_since). needs_reply = an open hand-off, OR (the host holds the chat: human_until in the future,
@@ -6,7 +6,10 @@
 --                              A last turn without a readable time counts as newer (fails towards showing, as the live body does today). waiting_since is unchanged.
 --                              Readers that follow without being replaced (ML-11): concierge_conversations_v1 (live body already carries needs_reply and waiting_since from this function, so it is NOT
 --                              replaced, contract item 3), concierge_waiting_v1 (Manage card), notices_v1 inbox_open (Home count). No other function or Edge Function reads s_cf_waiting_v1.
---   concierge_no_reply_v1(p_psid text)      NEW. Gate: manage_guest_inbox (active owner/admin), 42501 'staff access denied' otherwise (the staff_guide_usage_v1 gate and error). Sets no_reply_at = now() and closes every open
+--   concierge_no_reply_v1(p_psid text, p_seen_at timestamptz default null)      NEW (one function, no overload; A1.1). When p_seen_at is given and the thread's last guest turn (the last turn with role guest) has a readable
+--                              time newer than p_seen_at (compared to the millisecond), NOTHING changes (no update, no audit row) and the answer is {ok:false, outcome:'newer_message'}: Staff sends the time of the newest guest turn it shows,
+--                              so a message that arrived after the screen was loaded is never dismissed unseen (audit L1-2). An unreadable time or a null p_seen_at skips the check. A hand-off opened after p_seen_at is NOT a trigger on its own:
+--                              the hand-off row is written while the bot works, before the guest turn is saved, so it is usually newer than the turn staff is looking at. Gate: manage_guest_inbox (active owner/admin), 42501 'staff access denied' otherwise (the staff_guide_usage_v1 gate and error). Sets no_reply_at = now() and closes every open
 --                              concierge_handoffs row of that psid with status 'dismissed' (allowed by the CHECK; no code path writes it today, 15 live rows were closed by hand; the reply path writes 'sent', which would be untrue here), resolved_by
 --                              'staff app (no reply needed)', resolved_at now(), sent_text left null. human_until is not touched. One admin_audit_log row per call, in the concierge_resume_cassy_v1 pattern
 --                              (entity id = md5(psid)::uuid, states carry psid_short only, no guest text). Unknown psid: {ok:false, outcome:'not_found'} (the resume_cassy shape). A repeat call is safe.
@@ -22,16 +25,20 @@
 --   staff_site_funnel_v1(p_days int default 30)   NEW. Gate as above. p_days clamped to 1..90; the window is p_days Manila dates, today included. Reads site_funnel_events only, counts only, no session id.
 --                              Returns {ok, days, since (first Manila date of the window), first_event_at (earliest event in the table), likely_automatic, page_views, sessions, steps[9, contract order, distinct sessions and
 --                              events per step], errors[{code, n}] (top 20), contact{airbnb_outbound, contact_outbound} (events)}. sessions and page_views exclude likely automatic sessions.
---                              Sessions are grouped by the events inside the window.
+--                              Sessions are grouped by the events inside the window (a session whose earlier steps fall before the window is judged only by its events inside it).
 --   Likely automatic session (measured on live, read only, 2026-12-03: 11071 sessions since 2026-08-24; 11052 have page_view events only, 19 have a later step; every event carries a viewport_group;
 --   the busiest session has 13 page views, so the contract's two clauses alone match 0 sessions): a session with page_view events only AND any of
 --     (1) no viewport_group on any event, (2) more than 30 page views, (3) two or more page views all inside 2 seconds (140 sessions),
 --     (4) it started in a Manila minute in which 10 or more page_view-only sessions started: automatic waves arrive 30 to 68 sessions a minute (9332 sessions; the 3 busiest days, 24 to 26 Nov, hold 5383 of them),
 --         one session with steps sat in such a minute and is kept (it has steps).
---   Together 9380 sessions are likely automatic, 1691 remain (1672 page-view-only, 19 with steps). A session with any step event inside the window is never automatic. The rest is an estimate and leans towards counting too many people.
+--   Together 9380 sessions are likely automatic, 1691 remain (1672 page-view-only, 19 with steps). A session with any step event inside the window is never automatic. The rest is an estimate and leans towards counting too many people: it is an upper limit on people (waves of 5 to 9 starts a minute are not cut), so Staff says "likely" and "at most".
+--   staff_app_facts_v1()                    NEW (A1.2). Gate as above. {ok, airbnb_synced_at (max calendar_sync_log.synced_at where source 'airbnb' and status 'ok', this property), booking_created {calendar_events.uid: created_at as
+--                              UTC ISO text} for direct, confirmed stays with check-out on or after Manila today and check-in within 60 days, guide {first_event_at (earliest guide_events.received_at; rows go after 30 days),
+--                              sign_ins_30d (guide_sessions created in the last 30 days), sign_ins_outside_stay_30d (Manila date of the sign-in before check-in minus 3 days, or after the check-out date, of the stay its guide thread
+--                              belongs to; or the thread has no calendar event)}}. Counts only: no id, token, name or guide thread. staff_home_v1 is not replaced.
 -- Guard (55000, nothing changes): s_cf_waiting_v1 must be the live body this was cut from (2026-12-03, md5 of prosrc with CR stripped) or this release's own body (a second run); concierge_conversations_v1 must already
 -- carry needs_reply. Grants restated (ML-21).
--- Rollback: supabase/rollbacks/20261230_quirks.sql (restores the s_cf_waiting_v1 body, drops the three new functions and the column; hand-offs already closed stay closed).
+-- Rollback: supabase/rollbacks/20261230_quirks.sql (restores the s_cf_waiting_v1 body, drops the four new functions and the column; hand-offs already closed stay closed).
 -- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction (a failed read-back below rolls everything back).
 -- Release order: this SQL first (the column is nullable, the old Staff app keeps working), then Staff 3.4.80 (it fails soft when a function is missing).
 
@@ -50,6 +57,8 @@ begin
     raise exception 'quirks: concierge_conversations_v1 does not carry needs_reply (cf_confirm_flow not applied?)' using errcode = '55000'; end if;
   if to_regprocedure('public.current_staff_authorized(text,uuid)') is null or to_regprocedure('public.staff_redact_v1(text)') is null then
     raise exception 'quirks: current_staff_authorized or staff_redact_v1 is missing' using errcode = '55000'; end if;
+  if to_regclass('public.calendar_sync_log') is null or to_regclass('public.guide_sessions') is null or to_regclass('public.guide_threads') is null or to_regclass('public.guide_events') is null then
+    raise exception 'quirks: calendar_sync_log, guide_sessions, guide_threads or guide_events is missing' using errcode = '55000'; end if;
 end $$;
 
 -- 2. column --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -81,7 +90,8 @@ $fn$;
 revoke all on function public.s_cf_waiting_v1() from public, anon, authenticated, service_role;   -- internal: live ACL is postgres only; the definer functions call it as their owner
 
 -- 4. "No reply needed" -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
-create or replace function public.concierge_no_reply_v1(p_psid text)
+drop function if exists public.concierge_no_reply_v1(text);   -- one function, no overload (A1.1): the one-argument form was never applied, this keeps a re-run clean
+create or replace function public.concierge_no_reply_v1(p_psid text, p_seen_at timestamptz default null)
 returns jsonb
 language plpgsql
 security definer
@@ -92,11 +102,19 @@ declare
   v_now  timestamptz := now();
   t public.concierge_threads%rowtype;
   v_n int;
+  v_last timestamptz;
 begin
   if not coalesce(public.current_staff_authorized('manage_guest_inbox', v_prop), false) then
     raise exception using errcode = '42501', message = 'staff access denied'; end if;
   select * into t from public.concierge_threads where psid = p_psid for update;
   if not found then return jsonb_build_object('ok', false, 'outcome', 'not_found'); end if;
+  if p_seen_at is not null and jsonb_typeof(t.history) = 'array' then
+    -- the time of the last guest turn (by position); unreadable = no check (the contract fails towards the staff action working)
+    select public.s_cf_ts_v1(x.e ->> 'at') into v_last
+      from jsonb_array_elements(t.history) with ordinality x(e, i) where x.e ->> 'role' = 'guest' order by x.i desc limit 1;
+    if v_last is not null and date_trunc('milliseconds', v_last) > date_trunc('milliseconds', p_seen_at) then
+      return jsonb_build_object('ok', false, 'outcome', 'newer_message'); end if;
+  end if;
   update public.concierge_threads set no_reply_at = v_now where psid = t.psid;
   update public.concierge_handoffs set status = 'dismissed', resolved_by = 'staff app (no reply needed)', resolved_at = v_now
    where psid = t.psid and status = 'open';
@@ -109,8 +127,8 @@ begin
   return jsonb_build_object('ok', true, 'psid', t.psid, 'no_reply_at', v_now, 'handoffs_closed', v_n);
 end;
 $fn$;
-revoke all on function public.concierge_no_reply_v1(text) from public, anon, authenticated, service_role;
-grant execute on function public.concierge_no_reply_v1(text) to authenticated, service_role;
+revoke all on function public.concierge_no_reply_v1(text, timestamptz) from public, anon, authenticated, service_role;
+grant execute on function public.concierge_no_reply_v1(text, timestamptz) to authenticated, service_role;
 
 -- 5. open verifier findings for the Needs action list ------------------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.staff_verifier_findings_v1()
@@ -196,14 +214,51 @@ $fn$;
 revoke all on function public.staff_site_funnel_v1(int) from public, anon, authenticated, service_role;
 grant execute on function public.staff_site_funnel_v1(int) to authenticated, service_role;
 
+-- 6b. app facts for the Staff gating and the guide card (A1.2) -----------------------------------------------------------------------------------------------------------------------------------
+create or replace function public.staff_app_facts_v1()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path to ''
+as $fn$
+declare
+  v_prop  constant uuid := '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+begin
+  if not coalesce(public.current_staff_authorized('manage_guest_inbox', v_prop), false) then
+    raise exception using errcode = '42501', message = 'staff access denied'; end if;
+  return jsonb_build_object(
+    'ok', true,
+    'airbnb_synced_at', (select max(l.synced_at) from public.calendar_sync_log l where l.property_id = v_prop and l.source = 'airbnb' and l.status = 'ok'),
+    'booking_created', coalesce((select jsonb_object_agg(c.uid, to_char(c.created_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+                                   from public.calendar_events c
+                                  where c.property_id = v_prop and c.source = 'direct' and c.status = 'confirmed'
+                                    and c.checkout_date >= v_today and c.checkin_date <= v_today + 60), '{}'::jsonb),
+    'guide', (select jsonb_build_object(
+                'first_event_at', (select min(g.received_at) from public.guide_events g),
+                'sign_ins_30d', count(*),
+                'sign_ins_outside_stay_30d', count(*) filter (where q.ce_id is null
+                                                                 or (q.created_at at time zone 'Asia/Manila')::date < q.ci - 3
+                                                                 or (q.created_at at time zone 'Asia/Manila')::date > q.co))
+                from (select s.created_at, t.checkin_date ci, t.checkout_date co, ce.id ce_id
+                        from public.guide_sessions s
+                        left join public.guide_threads t on t.id = s.thread_id
+                        left join public.calendar_events ce on ce.id = t.calendar_event_id
+                       where s.created_at > now() - interval '30 days') q));
+end;
+$fn$;
+revoke all on function public.staff_app_facts_v1() from public, anon, authenticated, service_role;
+grant execute on function public.staff_app_facts_v1() to authenticated, service_role;
+
 -- 7. read-back: the release must have landed as written (a failure rolls everything back) ----------------------------------------------------------------------------------------------------
 do $$
 declare f text;
 begin
-  if to_regprocedure('public.concierge_no_reply_v1(text)') is null or to_regprocedure('public.staff_verifier_findings_v1()') is null or to_regprocedure('public.staff_site_funnel_v1(integer)') is null
+  if to_regprocedure('public.concierge_no_reply_v1(text, timestamptz)') is null or to_regprocedure('public.staff_verifier_findings_v1()') is null or to_regprocedure('public.staff_site_funnel_v1(integer)') is null or to_regprocedure('public.staff_app_facts_v1()') is null
      or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'concierge_threads' and column_name = 'no_reply_at') then
     raise exception 'quirks: a function or the no_reply_at column is missing' using errcode = '55000'; end if;
-  foreach f in array array['public.concierge_no_reply_v1(text)', 'public.staff_verifier_findings_v1()', 'public.staff_site_funnel_v1(integer)'] loop
+  foreach f in array array['public.concierge_no_reply_v1(text, timestamptz)', 'public.staff_verifier_findings_v1()', 'public.staff_site_funnel_v1(integer)', 'public.staff_app_facts_v1()'] loop
     if has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute') or not has_function_privilege('service_role', f, 'execute') then
       raise exception 'quirks: grants are wrong on %', f using errcode = '55000'; end if;
   end loop;
