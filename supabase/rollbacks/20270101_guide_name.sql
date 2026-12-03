@@ -49,6 +49,7 @@ begin
   select count(*) into v_recent from public.guide_messages
    where thread_id = v_thread and sender = 'guest' and created_at > now() - interval '1 hour';
   if v_recent >= 30 then return jsonb_build_object('ok', false, 'reason', 'rate'); end if;
+  -- and at most 200 guest messages per thread in any rolling 24 hours (30 an hour alone would allow 720 a day)
   select count(*) into v_recent from public.guide_messages
    where thread_id = v_thread and sender = 'guest' and created_at > now() - interval '24 hours';
   if v_recent >= 200 then return jsonb_build_object('ok', false, 'reason', 'rate'); end if;
