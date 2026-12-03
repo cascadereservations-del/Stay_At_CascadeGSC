@@ -109,7 +109,7 @@ select is((select v - 'no_reply_at' from _t where k = 'nr_one'), '{"ok": true, "
 select is((select (v ->> 'no_reply_at')::timestamptz from _t where k = 'nr_one'), now(), 'no_reply_at in the answer is now()');
 select is((select no_reply_at from public.concierge_threads where psid = 'zzqk-n1'), now(), 'the thread carries no_reply_at');
 select is((select string_agg(status || ':' || n, ',' order by status) from (select status, count(*) n from public.concierge_handoffs where psid = 'zzqk-n1' group by status) s), 'dismissed:2,sent:1',
-  'the two open rows are dismissed (the status the Telegram dismiss path writes) and the sent row is untouched');
+  'the two open rows are dismissed (allowed by the CHECK) and the sent row is untouched');
 select is((select count(*) from public.concierge_handoffs where psid = 'zzqk-n1' and status = 'dismissed' and resolved_by = 'staff app (no reply needed)' and resolved_at = now() and sent_text is null), 2::bigint,
   'dismissed rows carry resolved_by, resolved_at and no sent text');
 select is((select human_until from public.concierge_threads where psid = 'zzqk-n1'), now() + interval '2 days', 'human_until is not touched');

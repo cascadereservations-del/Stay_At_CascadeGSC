@@ -7,11 +7,12 @@
 --                              Readers that follow without being replaced (ML-11): concierge_conversations_v1 (live body already carries needs_reply and waiting_since from this function, so it is NOT
 --                              replaced, contract item 3), concierge_waiting_v1 (Manage card), notices_v1 inbox_open (Home count). No other function or Edge Function reads s_cf_waiting_v1.
 --   concierge_no_reply_v1(p_psid text)      NEW. Gate: manage_guest_inbox (active owner/admin), 42501 'staff access denied' otherwise (the staff_guide_usage_v1 gate and error). Sets no_reply_at = now() and closes every open
---                              concierge_handoffs row of that psid with status 'dismissed' (the value the Telegram dismiss path already writes: 15 live rows; the CHECK allows open/sent/dismissed), resolved_by
+--                              concierge_handoffs row of that psid with status 'dismissed' (allowed by the CHECK; no code path writes it today, 15 live rows were closed by hand; the reply path writes 'sent', which would be untrue here), resolved_by
 --                              'staff app (no reply needed)', resolved_at now(), sent_text left null. human_until is not touched. One admin_audit_log row per call, in the concierge_resume_cassy_v1 pattern
 --                              (entity id = md5(psid)::uuid, states carry psid_short only, no guest text). Unknown psid: {ok:false, outcome:'not_found'} (the resume_cassy shape). A repeat call is safe.
 --                              Nothing in the database fires on these updates (live 2026-12-03: no trigger on concierge_handoffs or concierge_threads, no cron on either, no realtime publication),
---                              so closing a hand-off sends nothing to a guest or to Telegram. The open hand-off Telegram card keeps its buttons (a later tap answers "Already handled").
+--                              so the call itself sends nothing to a guest or to Telegram. But an open hand-off also holds back the automatic mid-stay message (complaint or safety) and Cassy (24 h safety, 12 h other):
+--                              closing it lifts those holds, exactly as a normal staff reply does. The Telegram card keeps its buttons; a later tap answers "Option not found." and a typed reply to it is not sent.
 --   staff_verifier_findings_v1()            NEW. {ok, findings:[{key, check_id, severity, title, detail, first_seen, last_seen}]}: status 'open' only (the notices_v1 open rule; verifier_findings has no
 --                              property column, so notices_v1 applies no property rule and neither does this), newest last_seen first, key as tie-break, max 200. title goes through staff_redact_v1 like notices_v1.
 --                              detail is cut to an allow-list of scalar keys (a string value is cut out when longer than 40 characters): the V24 meter keys before, checkout, days, kind, kwh_per_day, m3_per_day,
@@ -27,7 +28,7 @@
 --     (1) no viewport_group on any event, (2) more than 30 page views, (3) two or more page views all inside 2 seconds (140 sessions),
 --     (4) it started in a Manila minute in which 10 or more page_view-only sessions started: automatic waves arrive 30 to 68 sessions a minute (9332 sessions; the 3 busiest days, 24 to 26 Nov, hold 5383 of them),
 --         one session with steps sat in such a minute and is kept (it has steps).
---   Together 9380 sessions are likely automatic, 1691 remain (1672 page-view-only, 19 with steps). A session with any step event is never automatic.
+--   Together 9380 sessions are likely automatic, 1691 remain (1672 page-view-only, 19 with steps). A session with any step event inside the window is never automatic. The rest is an estimate and leans towards counting too many people.
 -- Guard (55000, nothing changes): s_cf_waiting_v1 must be the live body this was cut from (2026-12-03, md5 of prosrc with CR stripped) or this release's own body (a second run); concierge_conversations_v1 must already
 -- carry needs_reply. Grants restated (ML-21).
 -- Rollback: supabase/rollbacks/20261230_quirks.sql (restores the s_cf_waiting_v1 body, drops the three new functions and the column; hand-offs already closed stay closed).

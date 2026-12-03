@@ -10,7 +10,7 @@
     "20261230000000_quirks.sql"
   ],
   "migration_sha256": {
-    "20261230000000_quirks.sql": "18b836d1762007aca74a63c89a891146a13379682acf359abef65874ca665e1f"
+    "20261230000000_quirks.sql": "f4c7215e4c18bae10cafbbced1f778dbbea246da502b2a802eeba70b08573d93"
   },
   "backup": {
     "required": true,
