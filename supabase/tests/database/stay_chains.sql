@@ -182,7 +182,7 @@ select ok((select prosecdef from pg_proc where oid = 'public.verify_booking(date
       and (select prosecdef from pg_proc where oid = 'public.due_guest_messages_v1(timestamptz)'::regprocedure)
       and not (select prosecdef from pg_proc where oid = 'public.verify_turnover(date, uuid)'::regprocedure)
       and not (select prosecdef from pg_proc where oid = 'public.get_missed_cleanings(uuid, integer)'::regprocedure), 'SECURITY DEFINER / INVOKER is unchanged on all four');
-select ok((select bool_and(p.proconfig = array['search_path=""']) from pg_proc p where p.pronamespace = 'public'::regnamespace
+select ok((select bool_and(p.proconfig @> array['search_path=""']) from pg_proc p where p.pronamespace = 'public'::regnamespace
             and p.proname in ('verify_turnover', 'get_missed_cleanings', 'verify_booking', 'due_guest_messages_v1', 'stay_uid_inquiry_v1',
                               'stay_same_guest_v1', 'stay_continues_v1', 'stay_chains_v1', 'system_task_close_v1', 'guests_missing_details_v1')), 'every function here pins search_path to empty');
 

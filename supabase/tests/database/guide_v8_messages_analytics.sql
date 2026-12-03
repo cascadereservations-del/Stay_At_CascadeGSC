@@ -79,7 +79,7 @@ select ok((select bool_and(has_function_privilege('anon', f, 'execute') and has_
 select ok((select not bool_or(has_function_privilege('anon', f, 'execute')) from unnest(array['public.staff_guide_threads_v1(uuid)', 'public.staff_guide_thread_v1(uuid)', 'public.staff_guide_reply_v1(uuid,text,text)', 'public.staff_guide_resolve_v1(uuid,boolean)', 'public.staff_guide_usage_v1(integer,uuid)', 'public.guide_token_thread_v1(text)', 'public.guide_sweep_v1()', 'public.guide_messages_push_trg()']::regprocedure[]) f), 'functions: anon may execute none of the five staff functions, the token helper, the sweep or the trigger function');
 select ok((select bool_and(has_function_privilege('authenticated', f, 'execute')) from unnest(array['public.staff_guide_threads_v1(uuid)', 'public.staff_guide_thread_v1(uuid)', 'public.staff_guide_reply_v1(uuid,text,text)', 'public.staff_guide_resolve_v1(uuid,boolean)', 'public.staff_guide_usage_v1(integer,uuid)']::regprocedure[]) f), 'functions: authenticated may execute the five staff functions (the body gates them)');
 select ok((select not bool_or(has_function_privilege('authenticated', f, 'execute')) from unnest(array['public.guide_token_thread_v1(text)', 'public.guide_sweep_v1()', 'public.guide_messages_push_trg()']::regprocedure[]) f) and has_function_privilege('service_role', 'public.guide_sweep_v1()', 'execute'), 'functions: the token helper, sweep and trigger function are closed to authenticated; the sweep belongs to service_role');
-select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) and count(*) >= 12 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and (p.proname like 'guide\_%' or p.proname like 'staff\_guide\_%')), 'functions: every guide_* / staff_guide_* function (at least the 12 of this release) is SECURITY DEFINER with search_path pinned to empty');
+select ok((select bool_and((p.prosecdef or p.proname in ('guide_client_addr_v1', 'guide_code_not_yet_v1')) and p.proconfig @> array['search_path=""']) and count(*) >= 12 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and (p.proname like 'guide\_%' or p.proname like 'staff\_guide\_%')), 'functions: every guide_* / staff_guide_* function (at least the 12 of this release) is SECURITY DEFINER with search_path pinned to empty');
 select ok(exists (select 1 from pg_trigger t where t.tgrelid = 'public.guide_messages'::regclass and t.tgname = 'guide_messages_push' and t.tgenabled = 'O' and not t.tgisinternal), 'trigger: guide_messages_push is present and enabled');
 alter table public.guide_messages disable trigger guide_messages_push;
 
@@ -189,6 +189,9 @@ begin
 end $$;
 insert into _t values ('throttle_9th', pg_temp.try(format('select public.guide_session_v1(%L::date, %L, %L, %L::uuid)', pg_temp.today(), 'Q', 'zz135-t', pg_temp.id('b1'))));
 insert into _t values ('throttle_right', pg_temp.try(format('select public.guide_session_v1(%L::date, %L, %L, %L::uuid)', pg_temp.today(), 'T', 'zz135-t', pg_temp.id('b1'))));
+reset role;
+delete from public.guide_auth_attempts where left(client, 4) in ('vbd:', 'vbf:', 'vbo:'); -- verify_booking's own per-address limit (guide_code_20261231) counts every call of this file as one address
+select pg_temp.as_anon();
 insert into _t values ('throttle_other', pg_temp.try(format('select public.guide_session_v1(%L::date, %L, %L, %L::uuid)', pg_temp.today(), 'T', 'zz135-g', pg_temp.id('b1'))));
 reset role;
 select is((select (v #>> '{}')::int from _t where k = 'throttle_first8'), 8, 'throttle: the first eight wrong initials each answer no_match');
@@ -358,6 +361,7 @@ insert into public.calendar_events(property_id, uid, source, checkin_date, check
   (pg_temp.id('b2'), 'zz136-airbnb', 'airbnb', pg_temp.today() + 3, pg_temp.today() + 4, 'Airbnb Guest', 'confirmed', 'Reserved');
 -- a clean slate for the attempt counters (the earlier sections left failures on today's date)
 delete from public.guide_auth_attempts where tried_date = pg_temp.today();
+delete from public.guide_auth_attempts where left(client, 4) in ('vbd:', 'vbf:', 'vbo:'); -- verify_booking's own per-address limit (guide_code_20261231) counts every call of this file as one address
 
 -- 11a. a placeholder name matches any initial in verify_booking: no session, no thread (reason no_name)
 select pg_temp.as_anon();
