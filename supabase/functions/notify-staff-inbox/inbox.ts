@@ -2,7 +2,7 @@
 // Called only by messenger-concierge (service-role bearer) or by the database (cron secret). Everything it needs arrives through `InboxDeps`, so the
 // order of events is unit-tested without a network.
 //   1. read the phones that turned the Inbox push on (staff_push_inbox_recipients_v1: active owner/admin only). None: nothing is claimed, nothing is sent.
-//   2. claim the event once (staff_push_claim_v1): `handover:<handoff_id>`, or `guest_wrote:<psid>:<15-minute bucket>`. A second ask sends nothing.
+//   2. claim the event once (staff_push_claim_v1): `handover:<handoff_id>`, `guest_wrote:<psid>:<15-minute bucket>`, or `guide_name:<15-minute bucket>`. A second ask sends nothing.
 //   3. Web Push to every phone. One retry for a transient answer (429, 5xx, no answer), none after that; a 404 or 410 deletes that subscription.
 // The lock-screen text carries no guest name, contact, message text or amount, ever. Same four keys as the paid notice: title, body, url, tag.
 import type { PushResult } from '../_shared/C_webpush.ts';
@@ -28,7 +28,12 @@ const PSID = /^[A-Za-z0-9_.:-]{1,64}$/;
 export type GuestEvent = { kind: InboxKind; psid: string; handoffId: string | null };
 /** s104: an admin asked the cleaner who submitted a report for a new photo of the meter (sent by admin_request_meter_resend_v1 through the database). */
 export type ResendEvent = { kind: 'meter_resend'; userId: string; readingId: string; stay: string | null };
-export type InboxEvent = GuestEvent | NoticeEvent | ResendEvent;
+/** D-471: a guest entered a name that needs a check (no match, or a match that hit a limit). Carries nothing from the request: no name, phone or code. */
+export type GuideNameEvent = { kind: 'guide_name' };
+export const GUIDE_NAME_BODY = 'A guest name in the guide needs a check. Tap to open.';
+export const GUIDE_NAME_URL = './#home';
+export const GUIDE_NAME_TAG = 'guide-name';
+export type InboxEvent = GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent;
 export const RESEND_TAG = 'meter-resend';
 /** The lock-screen sentence: plain, no amount, no guest name, no admin note. The stay date is the checkout day ("Thu 22 Oct"). */
 export const resendBody = (stay: string | null): string => stay ? `New meter photo needed for the ${dayLabel(stay)} stay.` : 'New meter photo needed.';
@@ -38,6 +43,7 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, reason: 'bad_request' };
   const b = raw as Record<string, unknown>;
   if (b.kind === 'notice' || b.kind === 'rain') return parseNoticeEvent(b);
+  if (b.kind === 'guide_name') return { ok: true, value: { kind: 'guide_name' } }; // extra fields are ignored, never carried (like the other kinds)
   if (b.kind === 'meter_resend') {
     if (typeof b.user_id !== 'string' || !UUID.test(b.user_id)) return { ok: false, reason: 'bad_user_id' };
     if (typeof b.reading_id !== 'string' || !UUID.test(b.reading_id)) return { ok: false, reason: 'bad_reading_id' };
@@ -51,10 +57,11 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
   return { ok: true, value: { kind: b.kind, psid: b.psid, handoffId: b.kind === 'handover' ? handoffId!.toLowerCase() : null } };
 }
 
-/** The claim key. A handover is one event per handoff; a guest writing is one event per guest per 15 minutes. */
+/** The claim key. A handover is one event per handoff; a guest writing is one per guest per 15 minutes; guide_name is one per 15 minutes for everyone. */
 export function claimKey(e: InboxEvent, nowMs: number): string {
   if (e.kind === 'notice') return `notice:${e.noticeId}`;
   if (e.kind === 'rain') return rainKey(e.from);
+  if (e.kind === 'guide_name') return `guide_name:${Math.floor(nowMs / BUCKET_MS)}`; // one push per 15 minutes, any hour
   if (e.kind === 'meter_resend') return `meter_resend:${e.readingId}:${Math.floor(nowMs / BUCKET_MS)}`;
   return e.kind === 'handover' ? `handover:${e.handoffId}` : `guest_wrote:${e.psid}:${Math.floor(nowMs / BUCKET_MS)}`;
 }
@@ -104,6 +111,9 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
       subs = await d.noticeRecipients(HOUSE_PROPERTY_ID);
       message = { title: INBOX_TITLE, body: rainBody(e, brownout, d.nowMs()), url: NOTICE_URL, tag: NOTICE_TAG };
     }
+  } else if (e.kind === 'guide_name') {
+    subs = await d.recipients(); // the inbox topic phones: active owner/admin
+    message = { title: INBOX_TITLE, body: GUIDE_NAME_BODY, url: GUIDE_NAME_URL, tag: GUIDE_NAME_TAG };
   } else if (e.kind === 'meter_resend') {
     subs = d.userRecipients ? await d.userRecipients(e.userId) : null;
     message = { title: INBOX_TITLE, body: resendBody(e.stay), url: NOTICE_URL, tag: RESEND_TAG };
