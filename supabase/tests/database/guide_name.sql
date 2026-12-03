@@ -4,7 +4,7 @@
 -- Fixture rows and direct reads run as the owner role; the RPC calls run as anon / authenticated / service_role. Needs guide v8, v9, the guide code release and the stay chains applied first.
 -- A rehearsal copy that holds real stays could add a stay that matches an invented name here: the names are chosen so that no real guest is likely to share them; run it on an empty or CI database first.
 begin;
-select plan(411);
+select plan(412);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt(), auth.role() to anon, authenticated, service_role;
@@ -896,8 +896,11 @@ update public.guide_name_signins set first_seen_at = first_seen_at - interval '3
 -- ---- F6 one phone retyping its name never uses up the stay''s phones ----
 insert into _t select 'dl' || g, pg_temp.ga('Delphine', 'zzdel00001', '10.47.128.1') from generate_series(1, 3) g;
 insert into _t values ('dlc', pg_temp.ga('Delphine', 'zzdel00002', '10.47.128.2'));
-select is((select count(*)::int from _t where k ~ '^dl[0-9]$' and v ->> 'state' = 'active'), 3, 'one phone typing its name 3 times: every call opens (A6.4: a 4th retype in a day gets guest)');
+select is((select count(*)::int from _t where k ~ '^dl[0-9]$' and v ->> 'state' = 'active'), 3, 'one phone typing its name 3 times: every call opens (A6.4: a 7th in a day gets guest)');
 select is(pg_temp.v('dlc') ->> 'state', 'active', 'and its companion (another phone) still opens');
+insert into _t select 'dm' || g, pg_temp.ga('Delphine', 'zzdel00001', '10.47.128.1') from generate_series(1, 3) g;
+insert into _t select 'dn' || g, pg_temp.ga('Delphine', 'zzdel0000' || g, '10.47.128.' || g) from generate_series(3, 6) g;
+select is((select count(*)::int from _t where k ~ '^d[mn][0-9]$' and v ->> 'state' = 'active'), 7, 'six opens on one phone count as one phone: phones 3 to 6 of the stay still open');
 
 update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';   -- earlier blocks must not use up the 40-name fuse of the block below
 -- ---- F7 Block on a stranger''s held row never touches the real guest ----
@@ -1155,11 +1158,11 @@ insert into _t select 'a6tc' || i, pg_temp.ga('Zqwx' || c || 'ab', 'zza6tc' || l
 select is(pg_temp.col(pg_temp.v('a6tc' || i) ->> 'pass', 'typed_name'), 'Zqwxab', 'A6.3 function, class ' || i || ': the character is not kept in typed_name')
   from generate_series(1, 14) i;
 
--- A6.4: a retype respects 3 tokens a day per device and stay
-insert into _t select 'a6r' || g, pg_temp.ga('Zqretype', 'zza6rt0001', '10.47.160.4') from generate_series(1, 5) g;
+-- A6.4: a retype respects 6 tokens a day per device and stay
+insert into _t select 'a6r' || g, pg_temp.ga('Zqretype', 'zza6rt0001', '10.47.160.4') from generate_series(1, 8) g;
 insert into _t values ('a6rb', pg_temp.ga('Zqretype', 'zza6rt0002', '10.47.160.5'));
-select is((select string_agg(v ->> 'state', ',' order by k) from _t where k ~ '^a6r[0-9]$'), 'active,active,active,guest,guest', 'A6.4 retyping one name from one phone: 3 tokens, then guest');
-select is(pg_temp.q($$select count(*) from public.guide_sessions s join public.guide_name_signins n on n.id = s.name_signin_id where n.device_hash = md5('zza6rt0001')$$), '3'::jsonb, 'A6.4 and the phone holds 3 sessions, not 5');
+select is((select string_agg(v ->> 'state', ',' order by k) from _t where k ~ '^a6r[0-9]$'), 'active,active,active,active,active,active,guest,guest', 'A6.4 retyping one name from one phone: 6 tokens, then guest');
+select is(pg_temp.q($$select count(*) from public.guide_sessions s join public.guide_name_signins n on n.id = s.name_signin_id where n.device_hash = md5('zza6rt0001')$$), '6'::jsonb, 'A6.4 and the phone holds 6 sessions, not 8');
 select is(pg_temp.q($$select count(*) from public.guide_name_signins where device_hash = md5('zza6rt0001')$$), '1'::jsonb, 'A6.4 on one row');
 select is(pg_temp.v('a6rb') ->> 'state', 'active', 'A6.4 another phone on the same stay still opens');
 

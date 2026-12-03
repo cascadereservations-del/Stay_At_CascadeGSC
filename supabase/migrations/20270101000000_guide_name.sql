@@ -694,10 +694,10 @@ begin
       select r.id into v_id from public.guide_name_signins r
        where r.status = 'matched' and r.device_hash = v_dev and r.addr_key = v_addr and r.name_key = v_key and r.calendar_event_id = v_ev
        order by r.first_seen_at, r.id limit 1 for update;
-      -- A6.4: a retype mints like any other sign-in: 3 tokens a day per device and stay; over it the answer is guest, the phone's row takes the new pass and nothing is minted
+      -- A6.4: a retype mints at most 6 tokens a day per device and stay (A6.8: a slow phone can lose an answer and try again); over it the answer is guest, the phone's row takes the new pass and nothing is minted
       select count(*) into v_n from public.guide_sessions s join public.guide_name_signins x on x.id = s.name_signin_id
        where x.device_hash = v_dev and x.calendar_event_id = v_ev and s.created_at > now() - interval '1 day';
-      if v_n >= 3 then
+      if v_n >= 6 then
         if v_id is not null then
           update public.guide_name_signins set pass_hash = encode(extensions.digest(v_pass, 'sha256'), 'hex'), last_seen_at = now() where id = v_id; end if;
         return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass);
