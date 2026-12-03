@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "release_id": "guide_name_20270101",
+  "phase": "expand",
+  "source": {
+    "branch": "feat/guide-name",
+    "commit": "7a062e61cbf068098a071eb68a4df255879aedc1"
+  },
+  "migrations": [
+    "20270101000000_guide_name.sql"
+  ],
+  "migration_sha256": {
+    "20270101000000_guide_name.sql": "087146d1d1e1a176163dee8252fe433d67a71477843dd0df724f619ff3bf4a2d"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261203T231001Z",
+    "verified_at": "2026-12-03T23:10:01.000Z",
+    "production_rule": "Replaces guide_token_thread_v1, guide_thread_v1 and guide_send_v1 (md5-guarded against the V8 bodies, 20261206000000), adds one table, two columns on guide_sessions, one app_settings row and the name sign-in functions. Name sessions are live only while their sign-in row is matched or approved and the stay is confirmed with the same check-in date.",
+    "notes": "Cut 2026-12-04 on branch feat/guide-name from base ca7fcf9a. Run on a throwaway PGlite only: 436 of 436 pgTAP checks, rollback and the guard refusal both verified there. Rehearsed on a restore copy of the production backup named above."
+  },
+  "forward_verification": [
+    {
+      "name": "guest_functions_grants",
+      "query": "select bool_and(has_function_privilege('anon', f, 'execute') and has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_name_v1(text,text)','public.guide_name_check_v1(text,boolean)','public.guide_thread_v1(text,timestamptz)','public.guide_send_v1(text,text,text)']) f",
+      "expect": true
+    },
+    {
+      "name": "staff_functions_authenticated_only",
+      "query": "select bool_and(not has_function_privilege('anon', f, 'execute') and has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.staff_guide_names_v1(uuid)','public.staff_guide_name_decide_v1(uuid,text,uuid)','public.staff_guide_name_mode_v1(text)']) f",
+      "expect": true
+    },
+    {
+      "name": "internal_functions_closed_to_clients",
+      "query": "select bool_and(not has_function_privilege('anon', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_token_thread_v1(text)','public.guide_name_words_v1(text)','public.guide_name_sound_v1(text)','public.guide_name_edit1_v1(text,text)','public.guide_name_filler_v1(text[])','public.guide_name_fold_v1(text)','public.guide_name_rate_v1(text,text)','public.guide_name_chain_v1(uuid)','public.guide_name_classify_v1(text)','public.guide_name_keys_v1(jsonb)','public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)','public.guide_name_mode_v1()','public.guide_name_people_v1()','public.guide_name_devices_v1(uuid,text,uuid)','public.guide_name_signins_push_trg()']) f",
+      "expect": true
+    },
+    {
+      "name": "name_table_closed_to_clients",
+      "query": "select (select relrowsecurity from pg_class where oid = 'public.guide_name_signins'::regclass) and not has_table_privilege('anon', 'public.guide_name_signins', 'select') and not has_table_privilege('authenticated', 'public.guide_name_signins', 'select') and not has_table_privilege('service_role', 'public.guide_name_signins', 'select') and not exists (select 1 from pg_policy where polrelid = 'public.guide_name_signins'::regclass)",
+      "expect": true
+    },
+    {
+      "name": "guide_token_thread_v1_is_the_new_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '6939a89ae026d6ea68b051213b6745da' from pg_proc where oid = 'public.guide_token_thread_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "guide_thread_v1_is_the_new_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '4a54f27ecf31eca8a646b3b61e3250ad' from pg_proc where oid = 'public.guide_thread_v1(text,timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "guide_send_v1_is_the_new_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '32d17b398264552c75c43451fcdaf1ac' from pg_proc where oid = 'public.guide_send_v1(text,text,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "guide_session_v1_unchanged",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '5233ddc1f1233084b8c87ea60794e02f' from pg_proc where oid = 'public.guide_session_v1(date,text,text,uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "guide_code_v1_unchanged",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '59afef258ae1ec7397f174d71954cc23' from pg_proc where oid = 'public.guide_code_v1(text,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "mode_row_present_and_valid",
+      "query": "select exists (select 1 from public.app_settings where key = 'guide_name_mode' and value #>> '{}' in ('on', 'approve_all', 'off'))",
+      "expect": true
+    },
+    {
+      "name": "mode_row_closed_to_clients",
+      "query": "select (select count(*) from pg_policy where polrelid = 'public.app_settings'::regclass and polname like 'app_settings_guide_name_mode_%' and not polpermissive) = 5",
+      "expect": true
+    },
+    {
+      "name": "no_guest_text_in_the_cap_rows",
+      "query": "select count(*) = 0 from public.guide_auth_attempts where left(client, 3) in ('gna', 'gnd', 'gnc') and client !~ '^(gna|gnd):[0-9a-f]{32}:[0-9a-f]{16}:[hnm]$' and client !~ '^gnc:[0-9a-f]{32}$'",
+      "expect": true
+    },
+    {
+      "name": "a_clear_match_stores_no_typed_name",
+      "query": "select count(*) = 0 from public.guide_name_signins where level = 'clear' and typed_name is not null",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. Apply supabase/rollbacks/20270101_guide_name.sql. It ends and deletes every name session, restores the three V8 bodies (md5 5063f00a, 55fff46c, c65e132e) and their grants, then drops the trigger, the name functions (including the people and devices counters and the fold helper), the five restrictive policies on the mode row, the two guide_sessions columns, the table, the mode row and the gn cap rows. Date and code sessions (via null) are untouched.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270101_guide_name.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "guide_name_mode",
+      "required_state": "Starts as on (clear match opens at once). approve_all makes every name wait for a tap; off turns name sign-in off with no row and no alert. Switched with staff_guide_name_mode_v1 on the owner's word."
+    },
+    {
+      "name": "no_flag_guide_ships_after",
+      "required_state": "Apply before the guest guide that types a name ships; it must handle the answer states active, guest, blocked, closed and outcome slow_down, and token null on a check. The live guide keeps working without it. The push (kind guide_name) answers bad_kind until notify-staff-inbox is deployed with that kind, nothing is sent meanwhile."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Date and code sign-ins are unchanged (guide_session_v1 and guide_code_v1 are not replaced; their sessions have via null, which the new token rule treats exactly as before). The three replaced functions answer the same keys for old tokens. Rehearsed against a restore copy."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour or still the placeholder",
+    "the guard raises 55000 (guide_token_thread_v1, guide_thread_v1 or guide_send_v1 differs from the V8 body, or the table already exists): re-cut the migration from the live body",
+    "the pgTAP suite guide_name has not passed on this commit",
+    "the Opus 5.5 audit of this SQL has not passed",
+    "the live md5 of the three V8 bodies has not been read by the orchestrator before the apply"
+  ],
+  "risks": [
+    "Nothing here was run against live or restore data: the live md5 of the three replaced bodies, the extensions schema (gen_random_bytes, digest), pg_net and vault are assumed from earlier releases.",
+    "A name opens Wi-Fi, house phone and door guide on a clear match; the caps (3 names a device, 8 an address, 30 calls in 15 minutes, 2 and 3 misses for the tripwire, 6 phones a stay, 40 pending rows, 2,000 gn rows, 120 checks a pass) are starting values, not measured.",
+    "guide_name_v1 calls guide_sweep_v1 when a gn row older than 3 days exists; that sweep also deletes old guide_events and guide_sessions rows, so the first guest call after a quiet period may remove many rows.",
+    "guide_name_classify_v1 reads every confirmed stay of the house from 14 days ago to 400 days ahead on each call and runs the chain walk per stay: cost grows with the calendar; measure it on the live table size before opening it to traffic.",
+    "Two admin sessions deciding the same row at once were not run (single-connection test database); the decide function locks the row and its same-name siblings in id order and re-reads under the lock.",
+    "booking_inquiries.guest_name (20261211000000:289) is read as a name source and a first-name source for a direct stay; if a live row holds a different name than the guest record, both are accepted.",
+    "Restamp the restore point at apply."
+  ]
+}

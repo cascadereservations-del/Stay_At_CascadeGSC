@@ -32,3 +32,8 @@ supabase/tests/database/reply_templates_airbnb_sync.sql text eol=lf
 supabase/migrations/20261225*.sql text eol=lf
 supabase/rollbacks/20261225_*.sql text eol=lf
 supabase/tests/database/message_controls.sql text eol=lf
+# ML-42: guide name sign-in release (D-471): hashed and streamed SQL stays LF.
+supabase/migrations/20270101*.sql text eol=lf
+supabase/rollbacks/20270101_*.sql text eol=lf
+supabase/tests/database/guide_name.sql text eol=lf
+supabase/releases/guide_name_20270101.release.json text eol=lf
