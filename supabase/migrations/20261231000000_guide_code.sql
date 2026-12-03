@@ -67,7 +67,7 @@ begin
   select md5(replace(p.prosrc, E'\r', '')) into v_vb
     from pg_proc p where p.oid = to_regprocedure('public.verify_booking(date,text,uuid)');
   if v_vb is null then raise exception 'guide_code: public.verify_booking(date,text,uuid) is missing' using errcode = '55000'; end if;
-  if v_vb not in ('d9574e118e16ee11eaf00624abeb7503', 'a840f4df81cd45476157b367c9a6cc22') then
+  if v_vb not in ('d9574e118e16ee11eaf00624abeb7503', 'fb620ba485505f71bd5e05e60e0a0398') then
     raise exception 'guide_code: public.verify_booking is not the body this release was cut from (md5 %)', v_vb using errcode = '55000'; end if;
   select md5(replace(p.prosrc, E'\r', '')) into v_gs
     from pg_proc p where p.oid = to_regprocedure('public.guide_session_v1(date,text,text,uuid)');
