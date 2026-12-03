@@ -6,12 +6,21 @@
 --                              A last turn without a readable time counts as newer (fails towards showing, as the live body does today). waiting_since is unchanged.
 --                              Readers that follow without being replaced (ML-11): concierge_conversations_v1 (live body already carries needs_reply and waiting_since from this function, so it is NOT
 --                              replaced, contract item 3), concierge_waiting_v1 (Manage card), notices_v1 inbox_open (Home count). No other function or Edge Function reads s_cf_waiting_v1.
---   concierge_no_reply_v1(p_psid text, p_seen_at timestamptz default null)      NEW (one function, no overload; A1.1). When p_seen_at is given and the thread's last guest turn (the last turn with role guest) has a readable
+--   concierge_no_reply_v1(p_psid text, p_seen_at timestamptz default null)      NEW (one function, no overload; A1.1, S2.5). When p_seen_at is given and the thread's last guest turn (the last turn with role guest) has a readable
 --                              time newer than p_seen_at (compared to the millisecond), NOTHING changes (no update, no audit row) and the answer is {ok:false, outcome:'newer_message'}: Staff sends the time of the newest guest turn it shows,
---                              so a message that arrived after the screen was loaded is never dismissed unseen (audit L1-2). An unreadable time or a null p_seen_at skips the check. A hand-off opened after p_seen_at is NOT a trigger on its own:
---                              the hand-off row is written while the bot works, before the guest turn is saved, so it is usually newer than the turn staff is looking at. Gate: manage_guest_inbox (active owner/admin), 42501 'staff access denied' otherwise (the staff_guide_usage_v1 gate and error). Sets no_reply_at = now() and closes every open
---                              concierge_handoffs row of that psid with status 'dismissed' (allowed by the CHECK; no code path writes it today, 15 live rows were closed by hand; the reply path writes 'sent', which would be untrue here), resolved_by
---                              'staff app (no reply needed)', resolved_at now(), sent_text left null. human_until is not touched. One admin_audit_log row per call, in the concierge_resume_cassy_v1 pattern
+--                              so a message that arrived after the screen was loaded is not dismissed unseen (audit L1-2). An unreadable time or a null p_seen_at skips that check. Gate: manage_guest_inbox (active owner/admin),
+--                              42501 'staff access denied' otherwise (the staff_guide_usage_v1 gate and error). Sets no_reply_at and closes open concierge_handoffs rows of that psid with status 'dismissed' (allowed by the CHECK; no code path
+--                              writes it today, 15 live rows were closed by hand; the reply path writes 'sent', which would be untrue here), resolved_by 'staff app (no reply needed)', resolved_at now(), sent_text left null.
+--                              human_until is not touched. Two ways, by p_seen_at (audit K1-5):
+--                                p_seen_at null: no_reply_at = now() and every open hand-off of the psid is closed (the contract's first rule).
+--                                p_seen_at given: no_reply_at = least(now(), the time of the last guest turn on the thread; now() when unreadable), so a message saved after the click is newer than it and shows; and only hand-offs raised
+--                                no later than what is saved on the thread are closed (created_at <= concierge_threads.updated_at + 60 seconds). A hand-off raised for a message that is not saved yet stays open (its row is written while the bot
+--                                works, before the thread save, so it is newer than updated_at by more than the slack). Every saver sets updated_at to the webhook start (read 2026-12-03 in messenger-concierge index.ts saveSideTurn, the main
+--                                save, the Telegram card row, the Page-inbox echo row and the seed row; host-reply/index.ts; _shared/cascade-core/messenger.ts setFlowStep; record_offline_booking.sql), while the hand-off row takes the database
+--                                clock a few seconds later in the same call (index.ts concierge_handoffs insert is before the save): the 60 s slack lets that same-turn hand-off count as saved. The one case it can still close is a guest's second
+--                                message raised less than 60 s after the first was saved, if staff press the button in the few seconds before the second is saved: the Telegram card and the chat text remain, and an open hand-off is the only thing hidden then.
+--                                A hand-off whose message never got saved (a crash) stays open and shows (fails towards showing).
+--                              A hand-off opened after p_seen_at is NOT a trigger for newer_message on its own: it is usually newer than the turn staff is looking at. One admin_audit_log row per call, in the concierge_resume_cassy_v1 pattern
 --                              (entity id = md5(psid)::uuid, states carry psid_short only, no guest text). Unknown psid: {ok:false, outcome:'not_found'} (the resume_cassy shape). A repeat call is safe.
 --                              Nothing in the database fires on these updates (live 2026-12-03: no trigger on concierge_handoffs or concierge_threads, no cron on either, no realtime publication),
 --                              so the call itself sends nothing to a guest or to Telegram. But an open hand-off also holds back the automatic mid-stay message (complaint or safety) and Cassy (24 h safety, 12 h other):
@@ -103,6 +112,7 @@ declare
   t public.concierge_threads%rowtype;
   v_n int;
   v_last timestamptz;
+  v_set  timestamptz := now();
 begin
   if not coalesce(public.current_staff_authorized('manage_guest_inbox', v_prop), false) then
     raise exception using errcode = '42501', message = 'staff access denied'; end if;
@@ -115,16 +125,18 @@ begin
     if v_last is not null and date_trunc('milliseconds', v_last) > date_trunc('milliseconds', p_seen_at) then
       return jsonb_build_object('ok', false, 'outcome', 'newer_message'); end if;
   end if;
-  update public.concierge_threads set no_reply_at = v_now where psid = t.psid;
+  -- seen mode (S2.5): the time on the thread is the last guest turn staff could have seen; only hand-offs raised no later than what is saved are closed
+  if p_seen_at is not null and v_last is not null then v_set := least(v_now, v_last); end if;
+  update public.concierge_threads set no_reply_at = v_set where psid = t.psid;
   update public.concierge_handoffs set status = 'dismissed', resolved_by = 'staff app (no reply needed)', resolved_at = v_now
-   where psid = t.psid and status = 'open';
+   where psid = t.psid and status = 'open' and (p_seen_at is null or created_at <= t.updated_at + interval '60 seconds');
   get diagnostics v_n = row_count;
   insert into public.admin_audit_log(property_id, entity_table, entity_id, action, before_state, after_state, reason, actor_user_id)
   values (v_prop, 'concierge_threads', md5(t.psid)::uuid, 'update',
           jsonb_build_object('psid_short', left(md5(t.psid), 8), 'no_reply_at', t.no_reply_at),
-          jsonb_build_object('psid_short', left(md5(t.psid), 8), 'no_reply_at', v_now, 'handoffs_closed', v_n),
+          jsonb_build_object('psid_short', left(md5(t.psid), 8), 'no_reply_at', v_set, 'handoffs_closed', v_n),
           'No reply needed', auth.uid());
-  return jsonb_build_object('ok', true, 'psid', t.psid, 'no_reply_at', v_now, 'handoffs_closed', v_n);
+  return jsonb_build_object('ok', true, 'psid', t.psid, 'no_reply_at', v_set, 'handoffs_closed', v_n);
 end;
 $fn$;
 revoke all on function public.concierge_no_reply_v1(text, timestamptz) from public, anon, authenticated, service_role;

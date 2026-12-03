@@ -1,5 +1,5 @@
 begin;
-select plan(80);
+select plan(88);
 
 -- Quirks release (D-463): the "No reply needed" rule (s_cf_waiting_v1, concierge_no_reply_v1), the open verifier findings list and the booking site funnel.
 -- Synthetic fixtures only (psids zzqk-*, uuids e4630000-..., names "Zz"); every expectation is worked by hand from the fixture; times are relative to now(), which is fixed inside the transaction.
@@ -180,6 +180,30 @@ select pg_temp.as_user(pg_temp.id('03'));
 insert into _t values ('s_cleaner', pg_temp.try($q$select public.concierge_no_reply_v1('zzqk-s8', now() - interval '1 year')$q$));
 reset role;
 select is((select v ->> 'err' from _t where k = 's_cleaner'), '42501', 'p_seen_at does not bypass the gate: a cleaner is refused before anything is read');
+
+-- K1-5: seen mode closes only hand-offs raised no later than what is saved, and stores the last guest turn time (not now()) as no_reply_at
+select pg_temp.thread('zzqk-t1', jsonb_build_array(pg_temp.msg('guest', pg_temp.ms(now() - interval '1 hour'))), now() + interval '1 day');
+select pg_temp.thread('zzqk-t2', jsonb_build_array(pg_temp.msg('guest', pg_temp.ms(now() - interval '1 hour'))), now() + interval '1 day');
+select pg_temp.thread('zzqk-t4', jsonb_build_array(pg_temp.msg('guest', pg_temp.ms(now() - interval '1 hour'))), now() + interval '1 day');
+update public.concierge_threads set updated_at = now() - interval '1 hour' where psid in ('zzqk-t1', 'zzqk-t2', 'zzqk-t4');
+insert into public.concierge_handoffs(psid, guest_name, guest_text, risk, status, created_at) values
+  ('zzqk-t1', 'Zz Guest', 'Zz same turn', 'access', 'open', now() - interval '1 hour' + interval '5 seconds'),   -- raised while the saved turn was processed: counts as saved
+  ('zzqk-t1', 'Zz Guest', 'Zz not saved yet', 'access', 'open', now()),                                         -- raised for a message that is not on the thread yet
+  ('zzqk-t4', 'Zz Guest', 'Zz newer', 'access', 'open', now());
+insert into _t values ('t1', pg_temp.seen('zzqk-t1', date_trunc('milliseconds', now() - interval '1 hour')));
+insert into _t values ('t2', pg_temp.seen('zzqk-t2', date_trunc('milliseconds', now() - interval '1 hour')));
+select pg_temp.as_user(pg_temp.id('01'));
+insert into _t values ('t4', pg_temp.try($q$select public.concierge_no_reply_v1('zzqk-t4')$q$));
+reset role;
+select is((select v ->> 'handoffs_closed' from _t where k = 't1'), '1', 'K1-5: the hand-off raised with the saved turn is closed, the one for an unsaved message is not');
+select is((select string_agg(guest_text || ':' || status, ',' order by guest_text) from public.concierge_handoffs where psid = 'zzqk-t1'), 'Zz not saved yet:open,Zz same turn:dismissed', 'K1-5: a hand-off newer than the saved thread stays open');
+select is(date_trunc('milliseconds', (select no_reply_at from public.concierge_threads where psid = 'zzqk-t1')), date_trunc('milliseconds', now() - interval '1 hour'), 'K1-5: no_reply_at is the last guest turn time, not now()');
+select is(pg_temp.needs('zzqk-t1'), true, 'K1-5: the thread still needs a reply (the open hand-off)');
+select is(pg_temp.needs('zzqk-t2'), false, 'K1-5: with no hand-off the thread is cleared after the click');
+update public.concierge_threads set history = history || jsonb_build_array(pg_temp.msg('guest', pg_temp.ms(now() - interval '30 minutes'))), updated_at = now() where psid = 'zzqk-t2';
+select is(pg_temp.needs('zzqk-t2'), true, 'K1-5: a message saved after the click (its time is the webhook start, before the click) shows again');
+select is((select v ->> 'handoffs_closed' from _t where k = 't4'), '1', 'K1-5: without p_seen_at every open hand-off is closed, as before');
+select is((select no_reply_at from public.concierge_threads where psid = 'zzqk-s4'), now(), 'K1-5: an unreadable last guest turn time stores now()');
 
 -- 3. the readers that follow the rule -------------------------------------------------------------------------------------------------------------------
 select pg_temp.as_user(pg_temp.id('01'));

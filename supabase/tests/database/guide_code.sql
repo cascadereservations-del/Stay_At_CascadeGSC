@@ -1,5 +1,5 @@
 begin;
-select plan(97);
+select plan(131);
 
 -- Release guide_code_20261231: guide_code_v1 (the Airbnb confirmation code opens the guide: a stay state and a session token) and the verify_booking leak fix
 -- (names only for the server, try limits for anon and authenticated, the placeholder-name hole closed).
@@ -13,6 +13,7 @@ select plan(97);
 --   HMZZNL0001 not linked, out T+3 -> not_yet; HMZZNL0002 not linked, out T-5 -> ended
 --   HMZZPH0001 placeholder name "Reserved" in T out T+1                    HMZZFB0001 calendar name empty, reservation name "Zq Fallback Person" in T-2 out T+1
 --   HMZZCH0001 head "Zz Chain Person" in T-12 out T-11, HMZZCH0002 extension in T-11 out T+1 (one thread, 13 nights)
+--   HMZZPR0001 calendar name "Reserved", reservation "Zq Realname Person" in T+2 out T+3 (first name Zq)   HMZZMV0001 reservation moved later: in T+7, calendar still T+6 out T+8 -> not_yet
 --   HMZZBU0001 "Zz Busy Guest" in T+1 out T+3 (20 sessions -> busy)        verify only: "Zz Old Guest" in T-30 out T-27 (expired)
 -- Run: scripts/recovery/p6/migration-rehearsal-on-host.sh <backup-set> supabase/releases/guide_code_20261231.release.json supabase/tests/database/guide_code.sql
 
@@ -92,6 +93,9 @@ begin
 end $f$;
 grant execute on function pg_temp.vbn(int, date, text) to public;
 
+-- throttle rows of one address key (verify_booking kinds and guide_code kinds hold md5 of the address; guide_session_v1 holds ip:<address>)
+create function pg_temp.rows(p_like text) returns bigint language sql as $$ select count(*) from public.guide_auth_attempts where client like p_like $$;
+grant execute on function pg_temp.rows(text) to public;
 -- the house (CI's empty database has no property row; production and backup rehearsals do)
 insert into public.properties(id, name, is_active) values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'Cascade Hideaway', true) on conflict (id) do nothing;
 -- real stays and reservations on a rehearsal copy must not answer a fixture date or code: cancel them for the length of this suite (triggers off, rolled back)
@@ -116,7 +120,9 @@ insert into public.airbnb_reservations(id, confirmation_code, status, guest_name
   ('c0de0000-0000-4000-8000-00000000000c', 'HMZZFB0001', 'confirmed', 'Zq Fallback Person', pg_temp.d(-2), pg_temp.d(1)),
   ('c0de0000-0000-4000-8000-00000000000d', 'HMZZCH0001', 'confirmed', 'Zz Chain Person', pg_temp.d(-12), pg_temp.d(-11)),
   ('c0de0000-0000-4000-8000-00000000000e', 'HMZZCH0002', 'confirmed', 'Zz Chain Person', pg_temp.d(-11), pg_temp.d(1)),
-  ('c0de0000-0000-4000-8000-00000000000f', 'HMZZBU0001', 'confirmed', 'Zz Busy Guest', pg_temp.d(1), pg_temp.d(3));
+  ('c0de0000-0000-4000-8000-00000000000f', 'HMZZBU0001', 'confirmed', 'Zz Busy Guest', pg_temp.d(1), pg_temp.d(3)),
+  ('c0de0000-0000-4000-8000-000000000011', 'HMZZPR0001', 'confirmed', 'Zq Realname Person', pg_temp.d(2), pg_temp.d(3)),
+  ('c0de0000-0000-4000-8000-000000000012', 'HMZZMV0001', 'confirmed', 'Zz Moved Guest', pg_temp.d(7), pg_temp.d(9));
 insert into public.calendar_events(id, property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary, linked_reservation_id) values
   ('ca1e0000-0000-4000-8000-000000000001', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-gc-a1', 'airbnb', pg_temp.d(-1), pg_temp.d(2), 'Zz Alpha Guest', 'confirmed', 'Reserved', 'c0de0000-0000-4000-8000-000000000001'),
   ('ca1e0000-0000-4000-8000-000000000002', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-gc-fu', 'airbnb', pg_temp.d(10), pg_temp.d(12), 'Zz Future Guest', 'confirmed', 'Reserved', 'c0de0000-0000-4000-8000-000000000002'),
@@ -131,6 +137,8 @@ insert into public.calendar_events(id, property_id, uid, source, checkin_date, c
   ('ca1e0000-0000-4000-8000-00000000000d', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-gc-ch1', 'airbnb', pg_temp.d(-12), pg_temp.d(-11), 'Zz Chain Person', 'confirmed', 'Reserved', 'c0de0000-0000-4000-8000-00000000000d'),
   ('ca1e0000-0000-4000-8000-00000000000e', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-gc-ch2', 'airbnb', pg_temp.d(-11), pg_temp.d(1), 'Zz Chain Person', 'confirmed', 'Reserved', 'c0de0000-0000-4000-8000-00000000000e'),
   ('ca1e0000-0000-4000-8000-00000000000f', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-gc-bu', 'airbnb', pg_temp.d(1), pg_temp.d(3), 'Zz Busy Guest', 'confirmed', 'Reserved', 'c0de0000-0000-4000-8000-00000000000f'),
+  ('ca1e0000-0000-4000-8000-000000000011', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-gc-pr', 'airbnb', pg_temp.d(2), pg_temp.d(3), 'Reserved', 'confirmed', 'Reserved', 'c0de0000-0000-4000-8000-000000000011'),
+  ('ca1e0000-0000-4000-8000-000000000012', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-gc-mv', 'airbnb', pg_temp.d(6), pg_temp.d(8), 'Zz Moved Guest', 'confirmed', 'Reserved', 'c0de0000-0000-4000-8000-000000000012'),
   ('ca1e0000-0000-4000-8000-000000000010', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-gc-old', 'airbnb', pg_temp.d(-30), pg_temp.d(-27), 'Zz Old Guest', 'confirmed', 'Reserved', null);
 select pg_temp.nohdr();
 
@@ -200,6 +208,10 @@ select ok((select v ->> 'ok' = 'true' and v ->> 'state' = 'active' and length(v 
   'placeholder name (Reserved): the code still opens the guide, with no first name');
 select is((select guest_label from public.guide_threads where calendar_event_id = 'ca1e0000-0000-4000-8000-00000000000b'), 'Guest', 'placeholder name: the thread label is the plain Guest');
 select is(pg_temp.gc('HMZZFB0001', 'zz-fb') ->> 'first_name', 'Zq', 'name fallback: the reservation name is used when the calendar name is empty');
+select is(pg_temp.gc('HMZZPR0001', 'zz-pr') ->> 'first_name', 'Zq', 'K1-8: a placeholder calendar name (Reserved) falls back to the reservation name');
+select is(pg_temp.gc('HMZZAC0001', 'zz-eq') ->> 'state', 'active', 'K1-6: equal reservation and calendar dates are not refused');
+select is(pg_temp.gc('HMZZMV0001', 'zz-mv'), '{"ok": true, "state": "not_yet"}'::jsonb, 'K1-6: the reservation moved later and the calendar still has the old date: not_yet');
+select ok(not exists (select 1 from public.guide_threads where calendar_event_id = 'ca1e0000-0000-4000-8000-000000000012'), 'K1-6: and no thread or token was made for the old date');
 -- chain: the extension code lands on the head thread, and both codes see the whole stay
 insert into _t values ('ch2', pg_temp.gc('HMZZCH0002', 'zz-ch2'));
 insert into _t values ('ch1', pg_temp.gc('HMZZCH0001', 'zz-ch1'));
@@ -269,9 +281,20 @@ select is(pg_temp.gc('HMZZAC0001', 'zz-d30') ->> 'state', 'active', 'day cap: it
 -- global cap
 select pg_temp.hdr('10.20.6.1');
 insert into public.guide_auth_attempts(client, tried_date, ok) select 'gc:zzglobal' || g, null, false from generate_series(1, 200) g;
-select is(pg_temp.gc('HMZZAC0001', 'zz-gl'), '{"ok": false, "outcome": "slow_down"}'::jsonb, 'global cap: 200 attempts in 15 minutes slow everyone down');
+select is(pg_temp.gc('HMZZAC0001', 'zz-gl') ->> 'state', 'active', 'K1-3 shared cap full (200 bad attempts): a real code is still answered');
+select is(pg_temp.gc('bad', 'zz-gl2'), '{"ok": false, "outcome": "slow_down"}'::jsonb, 'shared cap full: a malformed code is slow_down');
+select is(pg_temp.gc('HMZZUN0001', 'zz-gl3'), '{"ok": false, "outcome": "slow_down"}'::jsonb, 'shared cap full: an unknown code (not_yet path) is slow_down');
+select is(pg_temp.gc('HMZZMV0001', 'zz-gl4'), '{"ok": false, "outcome": "slow_down"}'::jsonb, 'shared cap full: the moved-stay not_yet path is slow_down too');
+select is(pg_temp.rows('gc%' || md5('ip:10.20.6.1')), 0::bigint, 'shared cap full: nothing was written by the refused calls');
 delete from public.guide_auth_attempts where client like 'gc:zzglobal%';
-select is(pg_temp.gc('HMZZAC0001', 'zz-gl') ->> 'state', 'active', 'global cap: answered again once the window clears');
+select is(pg_temp.gc('bad', 'zz-gl5'), '{"ok": false, "outcome": "not_found"}'::jsonb, 'shared cap: answered again once the window clears');
+-- IPv6: a /64 is one client (S2.4)
+select pg_temp.hdr('2001:db8:21:1::1');
+select is(pg_temp.bad(10), 10, 'IPv6: ten bad codes from one address');
+select pg_temp.hdr('2001:db8:21:1:aaaa:bbbb:cccc:dddd');
+select is(pg_temp.gc('HMZZAC0001', 'zz-v6a'), '{"ok": false, "outcome": "slow_down"}'::jsonb, 'IPv6: another address in the same /64 shares the limit');
+select pg_temp.hdr('2001:db8:21:2::1');
+select is(pg_temp.gc('HMZZAC0001', 'zz-v6b') ->> 'state', 'active', 'IPv6: another /64 is a different client');
 -- no address header: the device id is the key
 select pg_temp.nohdr();
 select is(pg_temp.ny(3), 3, 'no header: calls with different device ids are separate clients');
@@ -321,28 +344,73 @@ select is(pg_temp.run('service_role', 'select public.verify_booking(null::date, 
 -- limits
 select pg_temp.hdr('10.30.3.1');
 select is(pg_temp.vbn(30, pg_temp.d(-1), null), 30, 'limit: 30 date-only calls from one address are answered');
-select is(pg_temp.vb('anon', pg_temp.d(-1)), '{"found": false}'::jsonb, 'limit reached: the 31st date-only call is found false');
+select is(pg_temp.vb('anon', pg_temp.d(-1)) ->> 'err', 'PT429', 'limit reached: the 31st date-only call raises PT429 (HTTP 429), never found:false (K1-1)');
+select is(pg_temp.vb('anon', pg_temp.d(-1)) ? 'found', false, 'limit reached: the answer carries no found key at all');
 select is(pg_temp.vb('anon', pg_temp.d(-1), 'Z') ->> 'match', 'true', 'limit: date-only calls do not use up the with-initial allowance');
 select pg_temp.hdr('10.30.3.2');
 select is(pg_temp.vbn(10, pg_temp.d(-1), 'Q'), 10, 'limit: ten failing initials from one address are answered');
-select is(pg_temp.vb('anon', pg_temp.d(-1), 'Z'), '{"found": false}'::jsonb, 'limit reached: the 11th with-initial call, even with the right letter, is found false');
+select is(pg_temp.vb('anon', pg_temp.d(-1), 'Z') ->> 'err', 'PT429', 'limit reached: the 11th with-initial call, even with the right letter, raises PT429');
+select is(pg_temp.rows('vbf:' || md5('10.30.3.2')), 10::bigint, 'the raise wrote nothing and the ten failed-call rows of the earlier calls persist');
 select is(pg_temp.vb('anon', pg_temp.d(-1)) ->> 'found', 'true', 'limit: the failing-initial limit leaves date-only calls alone');
-select is(pg_temp.gs(pg_temp.d(-1), 'Z', 'zz-gs-lim') ->> 'ok', 'false', 'limit: guide_session_v1 fails closed behind the same address limit (no token)');
+insert into _t values ('gs_rows_before', to_jsonb(pg_temp.rows('ip:10.30.3.2') + pg_temp.rows('vb_:%')));
+insert into _t values ('gs_lim', pg_temp.gs(pg_temp.d(-1), 'Z', 'zz-gs-lim'));
+select is((select v ->> 'err' from _t where k = 'gs_lim'), 'PT429', 'limit: guide_session_v1 passes the PT429 through (HTTP 429, no no_match answer, no token)');
+select is(pg_temp.rows('ip:10.30.3.2') + pg_temp.rows('vb_:%'), (select (v #>> '{}')::bigint from _t where k = 'gs_rows_before'), 'limit: and guide_session_v1 wrote no failed row, nor did the wrapper');
 select is(pg_temp.vb('service_role', pg_temp.d(-1), 'Z') ->> 'full_name', 'Zz Alpha Guest', 'limit: service_role is not limited, on the same address');
 select is(pg_temp.run('none', format('select public.verify_booking(%L::date, %L)', pg_temp.d(-1), 'Z')) ->> 'full_name', 'Zz Alpha Guest', 'limit: a direct database session (postgres) is not limited either');
 select pg_temp.hdr('10.30.3.3');
 select is(pg_temp.vbn(15, pg_temp.d(-1), 'Z'), 15, 'limit: matching initials are not counted as failures (a shared Wi-Fi of guests is not locked out)');
+-- matching calls: 40 per address (K1-2)
+select pg_temp.hdr('10.30.5.1');
+select is(pg_temp.vbn(40, pg_temp.d(-1), 'Z'), 40, 'vbo cap: 40 matching calls from one address are answered');
+select is(pg_temp.vb('anon', pg_temp.d(-1), 'Z') ->> 'err', 'PT429', 'vbo cap: the 41st matching call raises PT429');
+select is(pg_temp.vb('anon', pg_temp.d(-1)) ->> 'found', 'true', 'vbo cap: date-only calls from that address are still answered');
+select pg_temp.hdr('10.30.5.2');
+select is(pg_temp.vb('anon', pg_temp.d(-1), 'Z') ->> 'match', 'true', 'vbo cap: another address is not affected');
 -- global cap
 select pg_temp.hdr('10.30.4.1');
 insert into public.guide_auth_attempts(client, tried_date, ok) select 'vbd:zzglobal' || g, null, true from generate_series(1, 300) g;
-select is(pg_temp.vb('anon', pg_temp.d(-1)), '{"found": false}'::jsonb, 'global cap: 300 verify attempts in 15 minutes close the door to anon');
+insert into _t values ('gs_rows_g', to_jsonb(pg_temp.rows('ip:10.30.4.1') + pg_temp.rows('vbf:' || md5('10.30.4.1')) + pg_temp.rows('vbo:' || md5('10.30.4.1'))));
+select is(pg_temp.vb('anon', pg_temp.d(-1)) ->> 'err', 'PT429', 'global cap: 300 date-only and failed attempts in 15 minutes close the door to anon with PT429');
+select is(pg_temp.vb('anon', pg_temp.d(-1), 'Z') ->> 'err', 'PT429', 'global cap: a matching call is refused too (the wrapper cannot know it matches before it looks)');
+select is(pg_temp.gs(pg_temp.d(-1), 'Z', 'zz-gs-glob') ->> 'err', 'PT429', 'global cap: guide_session_v1 passes the PT429 through');
+select is(pg_temp.rows('ip:10.30.4.1') + pg_temp.rows('vbf:' || md5('10.30.4.1')) + pg_temp.rows('vbo:' || md5('10.30.4.1')), (select (v #>> '{}')::bigint from _t where k = 'gs_rows_g'), 'global cap: no failed row was written by either path');
 select is(pg_temp.vb('service_role', pg_temp.d(-1)) ->> 'found', 'true', 'global cap: servers are still answered');
 delete from public.guide_auth_attempts where client like 'vbd:zzglobal%';
+-- matching calls of other addresses do not count toward the shared cap (K1-2)
+insert into public.guide_auth_attempts(client, tried_date, ok) select 'vbo:zzglobalo' || g, null, true from generate_series(1, 300) g;
+select is(pg_temp.vb('anon', pg_temp.d(-1), 'Z') ->> 'match', 'true', 'shared cap: 300 matching calls from other addresses do not close the door');
+delete from public.guide_auth_attempts where client like 'vbo:zzglobalo%';
 select is(pg_temp.vb('anon', pg_temp.d(-1)) ->> 'found', 'true', 'global cap: answered again once the window clears');
 -- no address header: one shared bucket
 select pg_temp.nohdr();
 select is(pg_temp.vbn(30, pg_temp.d(-1), null), 30, 'no header: one shared bucket answers 30 date-only calls');
-select is(pg_temp.vb('anon', pg_temp.d(-1)), '{"found": false}'::jsonb, 'no header: the 31st is found false (a missing header cannot be used to dodge the limit)');
+select is(pg_temp.vb('anon', pg_temp.d(-1)) ->> 'err', 'PT429', 'no header: the 31st raises PT429 (a missing header cannot be used to dodge the limit)');
+-- the wrapper has no handler that could turn a limit or a lock timeout into found:false (K1-1)
+select ok(not exists (select 1 from pg_proc where oid = 'public.verify_booking(date,text,uuid)'::regprocedure and (prosrc ilike '%lock_not_available%' or prosrc ilike '%exception when%')),
+  'verify_booking has no exception handler: a lock timeout surfaces as 55P03 (guide_session_v1 catches it as busy) and is never found:false');
+select is((select md5(replace(prosrc, E'\r', '')) from pg_proc where oid = 'public.guide_session_v1(date,text,text,uuid)'::regprocedure), '5233ddc1f1233084b8c87ea60794e02f', 'guide_session_v1 body is still the pinned one after the whole suite');
+-- IPv6 /64 and the mapped IPv4 form (S2.4)
+select pg_temp.hdr('2001:db8:31:1::1');
+select is(pg_temp.vbn(30, pg_temp.d(-1), null), 30, 'IPv6: 30 date-only calls from one address are answered');
+select pg_temp.hdr('2001:db8:31:1:aaaa:bbbb:cccc:dddd');
+select is(pg_temp.vb('anon', pg_temp.d(-1)) ->> 'err', 'PT429', 'IPv6: another address in the same /64 shares the limit');
+select pg_temp.hdr('2001:db8:31:2::1');
+select is(pg_temp.vb('anon', pg_temp.d(-1)) ->> 'found', 'true', 'IPv6: another /64 is a different client');
+select pg_temp.hdr('::ffff:10.31.0.1');
+select is(pg_temp.vbn(30, pg_temp.d(-1), null), 30, 'mapped IPv4: 30 date-only calls');
+select pg_temp.hdr('::ffff:10.31.0.2');
+select is(pg_temp.vb('anon', pg_temp.d(-1)) ->> 'found', 'true', 'mapped IPv4: a different IPv4 address is a different client (not one shared ::/64)');
+select pg_temp.hdr('2001:db8:5:6:7:8:9:a');
+select is(public.guide_client_addr_v1(), '2001:db8:5:6::/64', 'the client address of an IPv6 value is its /64');
+select pg_temp.hdr('10.1.2.3');
+select is(public.guide_client_addr_v1(), '10.1.2.3', 'an IPv4 address stays itself');
+select pg_temp.hdr('::ffff:10.1.2.3');
+select is(public.guide_client_addr_v1(), '10.1.2.3', 'an IPv4-mapped value becomes the IPv4 address');
+select pg_temp.hdr('1:2:3:4:5:6:7:8:9');
+select is(public.guide_client_addr_v1(), null, 'a value that looks like an address but is not one is skipped');
+select pg_temp.hdrx('6.6.6.6, 1:2:3:4:5:6:7:8:9');
+select is(public.guide_client_addr_v1(), null, 'only the rightmost forwarded-for entry is considered (a bad one is not replaced by an earlier one)');
 
 -- =============================================================================================================================================
 -- 5. What was stored
