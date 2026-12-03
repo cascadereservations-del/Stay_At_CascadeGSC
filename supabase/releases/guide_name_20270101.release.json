@@ -23,7 +23,7 @@
   "forward_verification": [
     {
       "name": "guest_functions_grants",
-      "query": "select bool_and(has_function_privilege('anon', f, 'execute') and has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_name_v1(text,text)','public.guide_name_check_v1(text)','public.guide_thread_v1(text,timestamptz)','public.guide_send_v1(text,text,text)']) f",
+      "query": "select bool_and(has_function_privilege('anon', f, 'execute') and has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_name_v1(text,text)','public.guide_name_check_v1(text,boolean)','public.guide_thread_v1(text,timestamptz)','public.guide_send_v1(text,text,text)']) f",
       "expect": true
     },
     {

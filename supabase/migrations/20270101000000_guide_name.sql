@@ -9,7 +9,7 @@
 --   table  guide_name_signins          one row per name a phone typed (status matched / pending / approved / blocked / ended). RLS on, no policy, no grant to any client role.
 --   cols   guide_sessions.via, guide_sessions.name_signin_id   (null = date or code sign-in: guide_session_v1 and guide_code_v1 are NOT replaced)
 --   key    app_settings guide_name_mode   on (default) | approve_all | off   (read only by the server)
---   guest  guide_name_v1(name, device), guide_name_check_v1(pass)                                 anon + authenticated
+--   guest  guide_name_v1(name, device), guide_name_check_v1(pass, need)                                 anon + authenticated
 --   staff  staff_guide_names_v1, staff_guide_name_decide_v1, staff_guide_name_mode_v1             authenticated, owner or admin (manage_guest_inbox)
 --   trig   guide_name_signins_push_trg  (kind guide_name to notify-staff-inbox; until that function is deployed it answers bad_kind and nothing is sent)
 --   REPLACED (same signatures, md5 guards below, V8 = 20261206000000 is the newest source of all three; no later migration touches them):
@@ -740,13 +740,13 @@ grant execute on function public.guide_name_v1(text, text) to anon, authenticate
 -- row already holds a live session) | {ok:true,state:'closed'} | {ok:true,state:'blocked'}. Each call re-reads the stay and re-runs the match for pending rows
 -- (level none, near or two may become a match, under the same guess limit; held never opens by itself). 120 checks per pass per Manila day: past that the normal rules still
 -- decide guest, closed or blocked, and the stay keys are repeated only for a stay open now whose pass already holds a live session; nothing is minted.
-create function public.guide_name_check_v1(p_pass text)
+create function public.guide_name_check_v1(p_pass text, p_need boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path = '' set lock_timeout = '2s' as $fn$
 declare
   v_today date := (now() at time zone 'Asia/Manila')::date;
   v_guest constant jsonb := '{"ok": true, "state": "guest"}'::jsonb;
   n public.guide_name_signins%rowtype; v_ce record; v_chain jsonb; v_end date; v_mode text; v_cls jsonb; v_open jsonb; v_token text; v_fut boolean; v_nh text;
-  v_over boolean := false; v_n int; v_dm int := 0; v_am int := 0; v_ev uuid; v_sci date; v_sco date; v_live boolean; v_exp timestamptz;
+  v_over boolean := false; v_n int; v_dm int := 0; v_am int := 0; v_ev uuid; v_sci date; v_sco date; v_live boolean; v_old text[]; v_exp timestamptz; v_have jsonb;
 begin
   if p_pass is null or p_pass !~ '^[a-f0-9]{64}$' then return v_guest; end if;
   select * into n from public.guide_name_signins where pass_hash = encode(extensions.digest(p_pass, 'sha256'), 'hex') for update;
@@ -858,9 +858,22 @@ begin
   if v_today < n.stay_checkin - 3 then return v_guest; end if;
   select exists (select 1 from public.guide_sessions s where s.name_signin_id = n.id and s.expires_at > now()) into v_live;
   if v_live then
-    return jsonb_build_object('ok', true, 'state', 'active', 'token', null) || public.guide_name_keys_v1(v_chain);
+    v_have := jsonb_build_object('ok', true, 'state', 'active', 'token', null) || public.guide_name_keys_v1(v_chain);
+    if p_need is not true then return v_have; end if;
+    -- A7.1: the phone lost its token (the pass proves it is the same phone): a fresh one replaces it, under the same limits; over a limit the old sessions are left alone
+    v_mode := public.guide_name_mode_v1();
+    if v_mode = 'off' or (v_mode = 'approve_all' and n.status = 'matched') then return v_have; end if;
+    select count(*) into v_n from public.guide_sessions s where s.name_signin_id = n.id and s.created_at > now() - interval '1 day';
+    if v_n >= 6 then return v_have; end if;
+    perform pg_advisory_xact_lock(hashtext('guide_name_stay:' || n.calendar_event_id::text));
+    select array_agg(s.token_hash) into v_old from public.guide_sessions s where s.name_signin_id = n.id and s.expires_at > now();
+    v_token := public.guide_name_mint_v1(n.id, n.calendar_event_id, v_ce.checkin_date, v_end, v_chain->>'first_name', v_chain->>'head_raw',
+                                         case when n.status = 'approved' then 'approved' else 'name' end);
+    if v_token is null then return v_have; end if;
+    update public.guide_sessions set expires_at = now() where token_hash = any (v_old);
+    return jsonb_build_object('ok', true, 'state', 'active', 'token', v_token) || public.guide_name_keys_v1(v_chain);
   end if;
-  -- no live session: a new token only when the mode allows it (A3.3), the day's 3 tokens per pass are not used up and the stay has under 6 devices (A3.2)
+  -- no live session: a new token only when the mode allows it (A3.3), the day's 6 tokens per pass are not used up and the stay has under 6 devices (A3.2)
   v_mode := public.guide_name_mode_v1();
   if v_mode = 'off' then return v_guest; end if;
   if v_mode = 'approve_all' and n.status = 'matched' then
@@ -869,9 +882,9 @@ begin
     return v_guest;
   end if;
   select count(*) into v_n from public.guide_sessions s where s.name_signin_id = n.id and s.created_at > now() - interval '1 day';
-  if v_n >= 3 then return v_guest; end if;
+  if v_n >= 6 then return v_guest; end if;
   perform pg_advisory_xact_lock(hashtext('guide_name_stay:' || n.calendar_event_id::text));
-  -- an approved row is never refused by the 6-device cap (A4.2: an admin decided it; the 3 tokens a day and the 20 sessions a stay still hold); a matched row over it is held for a tap
+  -- an approved row is never refused by the 6-device cap (A4.2: an admin decided it; the 6 tokens a day and the 20 sessions a stay still hold); a matched row over it is held for a tap
   if n.status <> 'approved' and public.guide_name_devices_v1(n.calendar_event_id, n.device_hash, n.id) >= 6 then
     update public.guide_name_signins set status = 'pending', level = 'held', first_seen_at = now() where id = n.id;
     return v_guest;
@@ -884,8 +897,8 @@ exception when lock_not_available or deadlock_detected then
   return jsonb_build_object('ok', false, 'outcome', 'slow_down');       -- A6.1: the page keeps what is on the phone for this answer
 end;
 $fn$;
-revoke all on function public.guide_name_check_v1(text) from public, anon, authenticated, service_role;
-grant execute on function public.guide_name_check_v1(text) to anon, authenticated;
+revoke all on function public.guide_name_check_v1(text,boolean) from public, anon, authenticated, service_role;
+grant execute on function public.guide_name_check_v1(text,boolean) to anon, authenticated;
 
 -- 7. staff ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- The pending names (one entry per name; a filler name is one entry per row; real names first, so filler rows never push a real name off the 20), the stays an admin can pick
@@ -1101,7 +1114,7 @@ create trigger guide_name_signins_push after insert on public.guide_name_signins
 do $$
 declare f text;
 begin
-  foreach f in array array['public.guide_name_v1(text,text)', 'public.guide_name_check_v1(text)', 'public.guide_thread_v1(text,timestamptz)', 'public.guide_send_v1(text,text,text)'] loop
+  foreach f in array array['public.guide_name_v1(text,text)', 'public.guide_name_check_v1(text,boolean)', 'public.guide_thread_v1(text,timestamptz)', 'public.guide_send_v1(text,text,text)'] loop
     if not has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute') or has_function_privilege('service_role', f, 'execute') then
       raise exception 'guide_name: grants are wrong on %', f using errcode = '55000'; end if;
   end loop;

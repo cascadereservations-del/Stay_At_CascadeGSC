@@ -4,7 +4,7 @@
 -- Fixture rows and direct reads run as the owner role; the RPC calls run as anon / authenticated / service_role. Needs guide v8, v9, the guide code release and the stay chains applied first.
 -- A rehearsal copy that holds real stays could add a stay that matches an invented name here: the names are chosen so that no real guest is likely to share them; run it on an empty or CI database first.
 begin;
-select plan(412);
+select plan(423);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt(), auth.role() to anon, authenticated, service_role;
@@ -55,6 +55,8 @@ exception when others then
   return jsonb_build_object('err', sqlstate, 'msg', sqlerrm);
 end $f$;
 grant execute on function pg_temp.ck(text) to public;
+create function pg_temp.ckn(p_pass text, p_need boolean) returns jsonb language plpgsql security definer as $f$
+begin return coalesce(public.guide_name_check_v1(p_pass, p_need), 'null'::jsonb); exception when others then return jsonb_build_object('err', sqlstate, 'msg', sqlerrm); end $f$;
 -- owner-level read (the table has no client grant): one value as jsonb
 create function pg_temp.q(p text) returns jsonb language plpgsql security definer as $f$
 declare r jsonb;
@@ -152,7 +154,7 @@ select ok(not (has_table_privilege('anon', 'public.guide_name_signins', 'select'
                or has_table_privilege('authenticated', 'public.guide_name_signins', 'update') or has_table_privilege('service_role', 'public.guide_name_signins', 'delete')),
           'no client role has a table grant on guide_name_signins');
 select ok((select bool_and(has_function_privilege('anon', f, 'execute') and has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute'))
-             from unnest(array['public.guide_name_v1(text,text)', 'public.guide_name_check_v1(text)', 'public.guide_thread_v1(text,timestamptz)', 'public.guide_send_v1(text,text,text)']) f),
+             from unnest(array['public.guide_name_v1(text,text)', 'public.guide_name_check_v1(text,boolean)', 'public.guide_thread_v1(text,timestamptz)', 'public.guide_send_v1(text,text,text)']) f),
           'guest functions: anon and authenticated may run them, service_role may not');
 select ok((select bool_and(not has_function_privilege('anon', f, 'execute') and has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute'))
              from unnest(array['public.staff_guide_names_v1(uuid)', 'public.staff_guide_name_decide_v1(uuid,text,uuid)', 'public.staff_guide_name_mode_v1(text)']) f),
@@ -163,7 +165,7 @@ select ok((select bool_and(not has_function_privilege('anon', f, 'execute') and 
                'public.guide_name_keys_v1(jsonb)', 'public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)', 'public.guide_name_mode_v1()', 'public.guide_name_people_v1()', 'public.guide_name_devices_v1(uuid,text,uuid)', 'public.guide_name_signins_push_trg()']) f),
           'internal functions: no client role can run them');
 select ok((select bool_and(p.prosecdef and exists (select 1 from unnest(p.proconfig) c where c = 'search_path=""'))
-             from pg_proc p where p.oid in ('public.guide_name_v1(text,text)'::regprocedure, 'public.guide_name_check_v1(text)'::regprocedure, 'public.staff_guide_names_v1(uuid)'::regprocedure,
+             from pg_proc p where p.oid in ('public.guide_name_v1(text,text)'::regprocedure, 'public.guide_name_check_v1(text,boolean)'::regprocedure, 'public.staff_guide_names_v1(uuid)'::regprocedure,
                'public.staff_guide_name_decide_v1(uuid,text,uuid)'::regprocedure, 'public.staff_guide_name_mode_v1(text)'::regprocedure, 'public.guide_token_thread_v1(text)'::regprocedure)),
           'the functions that read the table are SECURITY DEFINER with an empty search_path');
 select ok((select prosrc like '%name_signin_id%' from pg_proc where oid = 'public.guide_token_thread_v1(text)'::regprocedure)
@@ -744,12 +746,12 @@ insert into public.guest_companions(guest_id, property_id, name) values (pg_temp
 insert into public.airbnb_reservations(id, property_id, confirmation_code, guest_id, guest_name, checkin_date, checkout_date) values
   (pg_temp.id('d1'), pg_temp.dp(), 'HMZZ471S01', null, 'Ignatius Pell', pg_temp.today(), pg_temp.today() + 3),
   (pg_temp.id('d2'), pg_temp.dp(), 'HMZZ471S02', pg_temp.id('c1'), null, pg_temp.today(), pg_temp.today() + 3);
-insert into public.booking_inquiries(id, property_id, guest_name, guest_id) values (pg_temp.id('c3'), pg_temp.dp(), 'Cosmo Fairweather', null);
+insert into public.booking_inquiries(id, property_id, source, status, guest_name, guest_id, guest_phone, checkin_date, checkout_date, pax) values (pg_temp.id('c3'), pg_temp.dp(), 'direct', 'pending', 'Cosmo Fairweather', null, '09990000471', pg_temp.today() + 800, pg_temp.today() + 803, 2);
 insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary, linked_reservation_id) values
   (pg_temp.dp(), 'zzn-s1', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Reserved', 'confirmed', 'Reserved', pg_temp.id('d1')),
   (pg_temp.dp(), 'zzn-s2', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Reserved', 'confirmed', 'Reserved', pg_temp.id('d2'));
 insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary) values
-  (pg_temp.dp(), 'direct:e4710000-0000-4000-8000-0000000000c3', 'direct', pg_temp.today(), pg_temp.today() + 3, 'Reserved', 'confirmed', 'Direct booking'),
+  (pg_temp.dp(), 'direct:e4710000-0000-4000-8000-0000000000c3', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Reserved', 'confirmed', 'Direct booking'),
   (pg_temp.dp(), 'zzn-gid', 'airbnb', pg_temp.today() + 200, pg_temp.today() + 203, 'Gideon Hartwell', 'confirmed', 'Reserved'),
   (pg_temp.dp(), 'zzn-ern', 'airbnb', pg_temp.today() - 10, pg_temp.today() - 6, 'Ernestine Holloway', 'confirmed', 'Reserved'),
   (pg_temp.dp(), 'zzn-luc', 'airbnb', pg_temp.today() + 5, pg_temp.today() + 7, 'Lucinda Farrow', 'confirmed', 'Reserved'),
@@ -1165,6 +1167,30 @@ select is((select string_agg(v ->> 'state', ',' order by k) from _t where k ~ '^
 select is(pg_temp.q($$select count(*) from public.guide_sessions s join public.guide_name_signins n on n.id = s.name_signin_id where n.device_hash = md5('zza6rt0001')$$), '6'::jsonb, 'A6.4 and the phone holds 6 sessions, not 8');
 select is(pg_temp.q($$select count(*) from public.guide_name_signins where device_hash = md5('zza6rt0001')$$), '1'::jsonb, 'A6.4 on one row');
 select is(pg_temp.v('a6rb') ->> 'state', 'active', 'A6.4 another phone on the same stay still opens');
+-- A7.1: a phone that lost its token gets a fresh one with its pass; the old token dies; the day's limit holds
+insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary) values
+  (pg_temp.dp(), 'zza7-need', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Zqneeda Zed', 'confirmed', 'Reserved');
+insert into _t values ('a7a', pg_temp.ga('Zqneeda', 'zza7nd0001', '10.47.170.1'));
+insert into _t values ('a7p', pg_temp.ckn(pg_temp.v('a7a') ->> 'pass', false));
+select is(pg_temp.v('a7p') ->> 'state' || '/' || coalesce(pg_temp.v('a7p') ->> 'token', 'null'), 'active/null', 'A7.1 without need a held session answers active with no token');
+insert into _t values ('a7n', pg_temp.ckn(pg_temp.v('a7a') ->> 'pass', true));
+select ok(pg_temp.v('a7n') ->> 'state' = 'active' and length(pg_temp.v('a7n') ->> 'token') > 20 and pg_temp.v('a7n') ->> 'token' <> pg_temp.v('a7a') ->> 'token', 'A7.1 with need the phone gets a fresh token');
+select is(pg_temp.secrets(pg_temp.v('a7n') ->> 'token') ->> 'ok', 'true', 'A7.1 the fresh token works');
+select is(pg_temp.secrets(pg_temp.v('a7a') ->> 'token') ->> 'ok', 'false', 'A7.1 and the lost one is dead');
+insert into _t select 'a7m' || g, pg_temp.ckn(pg_temp.v('a7a') ->> 'pass', true) from generate_series(1, 6) g;
+select is((select count(*)::int from _t where k ~ '^a7m[0-9]$' and v ->> 'token' is not null), 4, 'A7.1 six tokens a day in all, then active with no token');
+select is((select count(*)::int from _t where k ~ '^a7m[0-9]$' and v ->> 'state' = 'active'), 6, 'A7.1 and never guest');
+select is(pg_temp.sess(pg_temp.v('a7a') ->> 'pass'), 1::bigint, 'A7.1 over the limit the last token is left alive');
+select is(pg_temp.ckn(repeat('0', 64), true) ->> 'state', 'guest', 'A7.1 an unknown pass with need answers guest');
+insert into _t values ('a7b', pg_temp.ga('Zqneeda', 'zza7nd0002', '10.47.170.2'));
+update public.guide_name_signins set status = 'blocked', block_until = now() + interval '1 day' where device_hash = md5('zza7nd0002');
+select is(pg_temp.ckn(pg_temp.v('a7b') ->> 'pass', true) ->> 'state', 'blocked', 'A7.1 need never opens a blocked name');
+insert into _t values ('a7c', pg_temp.ga('Zqneeda', 'zza7nd0003', '10.47.170.3'));
+update public.guide_name_signins set status = 'approved' where device_hash = md5('zza7nd0003');
+update public.calendar_events set status = 'cancelled' where uid = 'zza7-need';
+select is(pg_temp.ckn(pg_temp.v('a7c') ->> 'pass', true) ->> 'state', 'guest', 'A7.1 nor a cancelled stay');
+update public.calendar_events set status = 'confirmed' where uid = 'zza7-need';
+select ok(pg_temp.ckn(pg_temp.v('a7c') ->> 'pass', true) ->> 'token' is not null, 'A7.1 an approved name recovers too');
 
 -- A6.1 / A4.3: a lock wait or a deadlock never raises to the guest: slow_down from both functions
 create function public.zz_a6_boom() returns trigger language plpgsql as $f$

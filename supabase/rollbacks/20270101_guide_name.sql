@@ -68,7 +68,7 @@ drop function if exists public.guide_name_signins_push_trg();
 drop function if exists public.staff_guide_name_mode_v1(text);
 drop function if exists public.staff_guide_name_decide_v1(uuid, text, uuid);
 drop function if exists public.staff_guide_names_v1(uuid);
-drop function if exists public.guide_name_check_v1(text);
+drop function if exists public.guide_name_check_v1(text,boolean);
 drop function if exists public.guide_name_v1(text, text);
 drop function if exists public.guide_name_classify_v1(text);
 drop function if exists public.guide_name_mint_v1(uuid, uuid, date, date, text, text, text);
