@@ -4,7 +4,7 @@
 -- Fixture rows and direct reads run as the owner role; the RPC calls run as anon / authenticated / service_role. Needs guide v8, v9, the guide code release and the stay chains applied first.
 -- A rehearsal copy that holds real stays could add a stay that matches an invented name here: the names are chosen so that no real guest is likely to share them; run it on an empty or CI database first.
 begin;
-select plan(410);
+select plan(411);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt(), auth.role() to anon, authenticated, service_role;
@@ -1123,6 +1123,8 @@ insert into _t values ('a6_lk1', pg_temp.ga(U&'Zluka Kova\010D', 'zza6lk0001', '
   ('a6_mr1', pg_temp.ga(U&'Zmaria \674E', 'zza6mr0001', '10.47.160.3'));
 select is(pg_temp.v('a6_lk1') ->> 'state', 'active', 'A6.2 "Zluka Kovač" typed opens the booking spelled the same');
 select is(pg_temp.v('a6_lk2') ->> 'state', 'active', 'A6.2 and "Zluka Kovac" opens it too');
+-- A6.7: an approved mixed-script name never becomes a name source for its stay
+select ok((select bool_or(prosrc like '%s.name_key ~ ''^[a-z ]+$''%') from pg_proc where proname = 'guide_name_classify_v1'), 'A6.7 only plain a-z approved names feed the classifier');
 -- A6.2: a mixed-script name never opens by itself, on entry or on check
 select is(pg_temp.v('a6_mr1') ->> 'state', 'guest', 'A6.2 "Zmaria" plus a Chinese character does not open "Zmaria Zantos" on entry');
 select is(coalesce(pg_temp.col(pg_temp.v('a6_mr1') ->> 'pass', 'status'), 'norow') || '/' || coalesce(pg_temp.col(pg_temp.v('a6_mr1') ->> 'pass', 'level'), 'norow'), 'pending/none', 'A6.2 it makes a pending row at level none');

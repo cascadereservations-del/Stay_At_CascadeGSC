@@ -378,7 +378,7 @@ begin
       union all select d.display_name from public.guest_profile_details d where d.guest_id = c.gid
       union all select k.name from public.guest_companions k where k.guest_id = c.gid
       union all select s.name_key from public.guide_name_signins s
-                 where s.status = 'approved' and s.calendar_event_id = v_head and s.name_key is not null
+                 where s.status = 'approved' and s.calendar_event_id = v_head and s.name_key ~ '^[a-z ]+$'
                    and not public.guide_name_filler_v1(public.guide_name_words_v1(s.name_key))
     ) q where q.x is not null;
     if coalesce(v_best, 0) >= 1 then
