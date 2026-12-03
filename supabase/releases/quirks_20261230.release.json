@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "qk/quirks-sql",
-    "commit": "e265561529509086ac9688866e10919191fab33d"
+    "commit": "799be58d7a0d33a40ce84a85304fb00bbeeaec84"
   },
   "migrations": [
     "20261230000000_quirks.sql"
