@@ -201,3 +201,94 @@ Deno.test('meter_resend: userRecipients reads staff_push_subscriptions by user a
   assertEquals(await makeDeps(mk({ code: '42703' }), null, () => NOW).userRecipients!(U), subs);
   assertEquals(await makeDeps(mk({ code: '57014' }), null, () => NOW).userRecipients!(U), null);
 });
+
+// ---- D-471 lane D: guide_name, one push per 15-minute bucket to the inbox phones, no detail from the request ----
+const GN = { kind: 'guide_name' as const };
+const GN_BODY = 'A guest entered a name we could not match. Tap to check.';
+Deno.test('guide_name: parses from exactly {"kind":"guide_name"}; extra fields are ignored like the other kinds, never carried', () => {
+  assertEquals(parseEvent({ kind: 'guide_name' }), { ok: true, value: { kind: 'guide_name' } });
+  const x = parseEvent({ kind: 'guide_name', name: 'Maria Santos', phone: '09171234567', code: 'ABC123', psid: '1' });
+  assertEquals(x, { ok: true, value: { kind: 'guide_name' } });
+  assertEquals(Object.keys((x as { value: object }).value), ['kind']);
+  assertEquals(parseEvent([{ kind: 'guide_name' }]), { ok: false, reason: 'bad_request' });
+  assertEquals(parseEvent({ kind: 'guide_names' }), { ok: false, reason: 'bad_kind' });
+  assertEquals(parseEvent({ kind: 'Guide_Name' }), { ok: false, reason: 'bad_kind' });
+});
+
+Deno.test('guide_name: claim key is the 15-minute bucket, edges at :00 :15 :30 :45', () => {
+  const t0 = Date.UTC(2026, 11, 4, 3, 0, 0); // 03:00:00Z is a bucket start
+  const b = t0 / 900_000;
+  assertEquals(Number.isInteger(b), true);
+  assertEquals(claimKey(GN, t0), `guide_name:${b}`);
+  assertEquals(claimKey(GN, t0 + 899_999), `guide_name:${b}`); // 03:14:59.999
+  assertEquals(claimKey(GN, t0 + 900_000), `guide_name:${b + 1}`); // 03:15:00
+  assertEquals(claimKey(GN, t0 - 1), `guide_name:${b - 1}`); // 02:59:59.999
+  assertEquals(claimKey(GN, t0 + 1_800_000), `guide_name:${b + 2}`);
+  assertEquals(claimKey(GN, t0 + 2_700_000), `guide_name:${b + 3}`);
+});
+
+Deno.test('guide_name: inbox phones only, exact text, url and tag, claim before send, nothing from the request', async () => {
+  const asked: string[] = [];
+  const f = fake({ recipients: async () => { asked.push('inbox'); return subs; }, noticeRecipients: async () => { asked.push('notices'); return subs; }, userRecipients: async (u) => { asked.push(`user:${u}`); return subs; } });
+  const parsed = parseEvent({ kind: 'guide_name', name: 'Maria Santos', phone: '09171234567' });
+  assert(parsed.ok);
+  const out = await runInbox(parsed.value, f.deps);
+  assertEquals(asked, ['inbox']);
+  assertEquals(out, { ok: true, push: { sent: 2, gone: 0, failed: 0, subscriptions: 2 } });
+  assertEquals(f.calls, [`claim:guide_name:${Math.floor(NOW / 900_000)}`, 'touch:s1', 'touch:s2']); // recipients is read first (asked), then the claim, then the sends
+  assertEquals(f.sent[0].m, { title: 'Cascade Staff', body: GN_BODY, url: './#home', tag: 'guide-name' });
+  assertEquals(Object.keys(f.sent[0].m as object), ['title', 'body', 'url', 'tag']);
+  assert(!/Maria|Santos|0917|ABC123/.test(JSON.stringify(f.sent)));
+});
+
+Deno.test('guide_name: sent at any hour (no quiet hours), the second call in the same bucket sends nothing, the next bucket sends', async () => {
+  for (let manilaHour = 0; manilaHour < 24; manilaHour++) {
+    const t = Date.UTC(2026, 11, 4, manilaHour, 5, 0) - 8 * 3_600_000; // Manila hour H at :05
+    const f = fake({ nowMs: () => t });
+    assertEquals((await runInbox(GN, f.deps)).push.sent, 2);
+  }
+  const seen = new Set<string>();
+  let now = NOW;
+  const claim = async (k: string) => { if (seen.has(k)) return false; seen.add(k); return true; };
+  const f = fake({ claim, nowMs: () => now });
+  assertEquals((await runInbox(GN, f.deps)).push.sent, 2);
+  now = NOW + 60_000;
+  const second = await runInbox(GN, f.deps);
+  assertEquals(second.skipped, 'already_sent');
+  assertEquals(f.sent.length, 2);
+  now = NOW + 8 * 60_000; // 03:15, next bucket
+  assertEquals((await runInbox(GN, f.deps)).push.sent, 2);
+  assertEquals(f.sent.length, 4);
+});
+
+Deno.test('guide_name: no phone claims nothing; failed read or claim is rpc_failed; VAPID missing skips', async () => {
+  const a = fake({ recipients: async () => [] });
+  assertEquals((await runInbox(GN, a.deps)).skipped, 'no_recipients');
+  assertEquals(a.calls, []);
+  assertEquals((await runInbox(GN, fake({ recipients: async () => null }).deps)).reason, 'rpc_failed');
+  const c = fake({ claim: async () => null });
+  assertEquals((await runInbox(GN, c.deps)).reason, 'rpc_failed');
+  assertEquals(c.sent.length, 0);
+  assertEquals((await runInbox(GN, fake({ push: null }).deps)).skipped, 'push_not_configured');
+});
+
+Deno.test('guide_name: same auth as the other kinds through handle(); stranger gets 401, good call 200', async () => {
+  const f = fake();
+  const o = { authorized: (r: Request) => r.headers.get('x-test') === 'yes', deps: f.deps };
+  const body = JSON.stringify({ kind: 'guide_name' });
+  assertEquals((await handle(new Request('https://x.test/', { method: 'POST', body }), o)).status, 401);
+  assertEquals(f.calls, []);
+  const good = await handle(new Request('https://x.test/', { method: 'POST', body, headers: { 'x-test': 'yes' } }), o);
+  assertEquals(good.status, 200);
+  assertEquals((await good.json()).push.sent, 2);
+});
+
+Deno.test('existing kinds unchanged beside guide_name', async () => {
+  assertEquals(claimKey(ev('guest_wrote'), NOW), `guest_wrote:1234567890:${Math.floor(NOW / 900_000)}`);
+  assertEquals(claimKey(ev('handover'), NOW), `handover:${H}`);
+  assertEquals(INBOX_BODY, { guest_wrote: 'A guest wrote on Messenger', handover: 'Cassy needs you on a guest chat' });
+  assertEquals(parseEvent({ kind: 'guest_wrote', psid: '1' }), { ok: true, value: { kind: 'guest_wrote', psid: '1', handoffId: null } });
+  const f = fake();
+  await runInbox(ev('guest_wrote'), f.deps);
+  assertEquals(f.sent[0].m, { title: 'Cascade Staff', body: 'A guest wrote on Messenger', url: './#inbox', tag: 'inbox' });
+});
