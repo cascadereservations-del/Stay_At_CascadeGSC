@@ -76,7 +76,7 @@ create table public.guide_name_signins (
   status            text not null check (status in ('matched', 'pending', 'approved', 'blocked', 'ended')),
   level             text not null check (level in ('clear', 'near', 'none', 'two', 'held')),
   typed_name        text check (typed_name is null or (char_length(typed_name) <= 40
-                       and typed_name !~ '[^A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u052F\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0EFF\u1100-\u11FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF ]')),
+                       and typed_name !~ '[^A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u052F\u0530-\u058F\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0EFF\u1000-\u109F\u10A0-\u10FF\u1100-\u11FF\u1780-\u17FF\u1E00-\u1EFF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFF21-\uFF3A\uFF41-\uFF5A ]')),
   name_key          text check (name_key is null or char_length(name_key) <= 40),
   calendar_event_id uuid,                                  -- first stay of the chain; no foreign key
   stay_checkin      date,                                  -- check-in of that stay (the liveness rule compares it with the stay's current check-in)
@@ -127,11 +127,14 @@ create policy app_settings_guide_name_mode_closed_del on public.app_settings as 
 -- 3. internal helpers (postgres only) -------------------------------------------------------------------------------------------------------------------------------------------
 
 -- the cleaned words of a name, both sides: lower case, accents folded (guest_name_key), hyphen = space, everything but a-z and space dropped (dots, commas,
--- apostrophes, digits; "SURNAME, GIVEN" first read as "GIVEN SURNAME"), cut to 40 characters, titles (mr mrs ms dr engr atty) and suffixes (jr sr ii iii iv) dropped, a first word "ma" becomes "maria".
+-- apostrophes, digits; "SURNAME, GIVEN" first read as "GIVEN SURNAME"; a suffix after a comma (md cpa phd esq dds rn jr sr ii iii iv) dropped), titles (mr mrs ms dr engr atty) and suffixes (jr sr ii iii iv) dropped,
+-- a first word "ma" becomes "maria", cut to 40 characters after that.
 create function public.guide_name_words_v1(p_text text) returns text[]
 language plpgsql immutable set search_path = '' as $fn$
 declare v_k text; v_out text[] := '{}'; w text; v_t text := left(coalesce(p_text, ''), 200);
 begin
+  -- a suffix after a comma ("Santos, Juan, Jr", "Juan Santos, MD") is dropped before the comma form is read (A4)
+  v_t := regexp_replace(v_t, '(\s*,\s*(md|cpa|phd|esq|dds|rn|jr|sr|ii|iii|iv)\.?\s*)+$', '', 'i');
   -- "SURNAME, GIVEN" (one comma, text on both sides) is read as "GIVEN SURNAME"; a surname alone then stays near
   if v_t ~ '^[^,]*[^,[:space:]][^,]*,[^,]*[^,[:space:]][^,]*$' then
     v_t := btrim(split_part(v_t, ',', 2)) || ' ' || btrim(split_part(v_t, ',', 1)); end if;
@@ -144,7 +147,8 @@ begin
     v_out := v_out || w;
   end loop;
   if cardinality(v_out) > 0 and v_out[1] = 'ma' then v_out[1] := 'maria'; end if;
-  return v_out;
+  -- every key is cut to 40 characters after the last expansion (A4.3): "ma" becoming "maria" must not grow it past the column limit, and both sides are cut the same way
+  return array_remove(string_to_array(left(array_to_string(v_out, ' '), 40), ' '), '');
 end;
 $fn$;
 
@@ -194,8 +198,8 @@ declare
   t text[] := public.guide_name_words_v1(p_typed);
   n text[] := public.guide_name_words_v1(p_name);
   k int := cardinality(n); m int := cardinality(t); gl int;
-  forms text[] := '{}'; anch boolean[] := '{}';
-  i int; j int; w text; x text; fit boolean; fit_a boolean;
+  forms text[] := '{}'; anch boolean[] := '{}'; fs text[] := '{}'; ts text[] := '{}'; ns text[] := '{}'; nk1 text[] := '{}'; nk2 text[] := '{}';
+  i int; j int; x int; w text; ws text; fit boolean; fit_a boolean;
   all_fit boolean := true; any_a boolean := false; any_fit boolean := false;
   -- nickname>formal pairs, either direction, compared by sound (a starting list, near level only)
   v_nicks constant text[] := array[
@@ -208,15 +212,22 @@ declare
 begin
   -- a placeholder or filler name matches nothing; a filler typed text never matches (A1)
   if k = 0 or m = 0 or public.guide_name_filler_v1(array[n[1]]) or public.guide_name_filler_v1(t) then return 0; end if;
+  -- A4.5: at most the first 6 typed words are compared (a 20-word text costs the same as a normal name)
+  if m > 6 then t := t[1:6]; m := 6; end if;
   -- the forms of the name: each word (only the FIRST is an anchor), the given names joined (3 or more words), the whole name joined (2 or more words)
   for i in 1..k loop forms := forms || n[i]; anch := anch || (i = 1); end loop;
   if k >= 3 then forms := forms || array_to_string(n[1:k - 1], ''); anch := anch || true; end if;
   if k >= 2 then forms := forms || array_to_string(n, ''); anch := anch || true; end if;
+  -- the sound forms, once each (A4.5: a sound form of one letter matches nothing, a word of one letter only itself and never anchors a Clear)
+  for j in 1..cardinality(forms) loop fs := fs || public.guide_name_sound_v1(forms[j]); end loop;
+  for i in 1..m loop ts := ts || public.guide_name_sound_v1(t[i]); end loop;
+  i := 0;
   foreach w in array t loop
+    i := i + 1; ws := ts[i];
     fit := false; fit_a := false;
     for j in 1..cardinality(forms) loop
-      if w = forms[j] or public.guide_name_sound_v1(w) = public.guide_name_sound_v1(forms[j]) then
-        fit := true; if anch[j] and char_length(w) >= 2 then fit_a := true; end if;      -- a single letter never anchors a Clear
+      if w = forms[j] or (char_length(ws) >= 2 and ws = fs[j]) then
+        fit := true; if anch[j] and char_length(w) >= 2 and char_length(forms[j]) >= 2 then fit_a := true; end if;
       end if;
     end loop;
     all_fit := all_fit and fit; any_a := any_a or fit_a; any_fit := any_fit or fit;
@@ -225,15 +236,18 @@ begin
   if any_fit then return 1; end if;
   -- no typed word fits a word of the name: the near rules, word by word
   gl := case when k = 1 then 1 else k - 1 end;      -- given-name words
+  for i in 1..k loop ns := ns || public.guide_name_sound_v1(n[i]); end loop;
+  for j in 1..cardinality(v_nicks) loop
+    nk1 := nk1 || public.guide_name_sound_v1(split_part(v_nicks[j], '>', 1)); nk2 := nk2 || public.guide_name_sound_v1(split_part(v_nicks[j], '>', 2)); end loop;
+  j := 0;
   foreach w in array t loop
+    j := j + 1; ws := ts[j];
     for i in 1..k loop
       if char_length(w) >= 5 and char_length(n[i]) >= 5 and public.guide_name_edit1_v1(w, n[i]) then return 1; end if;
       if i <= gl then
         if char_length(w) >= 3 and char_length(n[i]) > char_length(w) and left(n[i], char_length(w)) = w then return 1; end if;
-        foreach x in array v_nicks loop
-          if (public.guide_name_sound_v1(split_part(x, '>', 1)) = public.guide_name_sound_v1(w) and public.guide_name_sound_v1(split_part(x, '>', 2)) = public.guide_name_sound_v1(n[i]))
-             or (public.guide_name_sound_v1(split_part(x, '>', 2)) = public.guide_name_sound_v1(w) and public.guide_name_sound_v1(split_part(x, '>', 1)) = public.guide_name_sound_v1(n[i])) then
-            return 1; end if;
+        for x in 1..cardinality(nk1) loop
+          if (nk1[x] = ws and nk2[x] = ns[i]) or (nk2[x] = ws and nk1[x] = ns[i]) then return 1; end if;
         end loop;
       end if;
     end loop;
@@ -380,11 +394,11 @@ begin
 end;
 $fn$;
 
--- distinct people with a pending name in 24 hours, for fuse 1 (the 40 fuse): one per device (an address when there is none) and name, so one phone typing one name again counts once.
+-- distinct people with a pending name in 24 hours, for fuse 1 (the 40 fuse): one per address (a device only when there is no address) and name (A4.1): a device id is invented by the caller, so it never adds a person.
 create function public.guide_name_people_v1() returns int
 language sql stable set search_path = '' as $fn$
   select count(*)::int from (
-    select distinct coalesce(s.device_hash, s.addr_key, s.id::text) as who, coalesce(s.name_key, s.id::text) as nk
+    select distinct coalesce(s.addr_key, s.device_hash, s.id::text) as who, coalesce(s.name_key, s.id::text) as nk
       from public.guide_name_signins s where s.first_seen_at > now() - interval '24 hours' and s.status <> 'matched') x;
 $fn$;
 
@@ -503,9 +517,10 @@ declare
   v_today date := (now() at time zone 'Asia/Manila')::date;
   v_pass text := encode(extensions.gen_random_bytes(32), 'hex');
   v_guest constant text := 'guest';
-  -- letters kept in the typed text: Latin (with accents) and the scripts a guest may type that the word rules cannot read (Greek, Cyrillic, Hebrew, Arabic, Indic, Thai, Lao, Hangul, kana, CJK)
+  -- letters kept in the typed text: Latin (with accents) and the scripts a guest may type that the word rules cannot read (Greek, Cyrillic, Armenian, Hebrew, Arabic, Indic, Burmese, Georgian, Khmer, Thai, Lao, Hangul, kana, CJK, full-width, and the precomposed Vietnamese block)
   v_latin constant text := 'A-Za-z\u00C0-\u024F';
-  v_other constant text := '\u0370-\u03FF\u0400-\u052F\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0EFF\u1100-\u11FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF';
+  v_fold constant text := '\u00C0-\u00C5\u00C7-\u00CF\u00D1-\u00D6\u00D9-\u00DC\u00E0-\u00E5\u00E7-\u00EF\u00F1-\u00F6\u00F9-\u00FC';   -- the Latin-1 letters guest_name_key folds
+  v_other constant text := '\u0370-\u03FF\u0400-\u052F\u0530-\u058F\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0EFF\u1000-\u109F\u10A0-\u10FF\u1100-\u11FF\u1780-\u17FF\u1E00-\u1EFF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFF21-\uFF3A\uFF41-\uFF5A';
   v_words text[]; v_key text; v_typed text; v_filler boolean; v_foreign int;
   v_addr text; v_dev text; v_nh text; v_mode text; v_n int; v_id uuid;
   v_dev_known boolean := false; v_addr_known boolean := false; v_dev_n int := 0; v_addr_n int := 0; v_dm int := 0; v_am int := 0;
@@ -516,15 +531,17 @@ begin
   if p_name is null or p_name ~* '^\s*HM[A-Za-z0-9]{8}\s*$' then
     return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
   v_words := public.guide_name_words_v1(p_name);
-  v_key := array_to_string(v_words, ' ');
-  v_foreign := char_length(regexp_replace(left(p_name, 200), '[^' || v_other || ']', '', 'g'));
+  v_key := left(array_to_string(v_words, ' '), 40);
+  -- letters outside a-z that the fold of guest_name_key does not turn into a-z (A4.4): every other script, the Latin letters it cannot fold, and the precomposed Vietnamese block.
+  -- Explicit ranges, not [[:alpha:]]: the database collation decides what that class holds.
+  v_foreign := char_length(regexp_replace(regexp_replace(left(p_name, 200), '[' || v_fold || ']', '', 'g'), '[^\u00C0-\u024F' || v_other || ']', '', 'g'));
   if char_length(replace(v_key, ' ', '')) + v_foreign < 2 then
     return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
   v_filler := public.guide_name_filler_v1(v_words);            -- A1: level none, never matched
   v_typed := left(btrim(regexp_replace(regexp_replace(translate(left(p_name, 200), '-', ' '), '[^' || v_latin || v_other || ' ]', '', 'g'), '\s+', ' ', 'g')), 40);
   if v_foreign > 0 then
     -- A3.10: a name in another script cannot be compared: level none, a row and an alert for the admin, never matched. Its key is the typed text, so two different names stay two people.
-    v_filler := true; v_key := lower(v_typed); end if;
+    v_filler := true; v_key := left(lower(v_typed), 40); end if;
   v_addr := md5(coalesce('ip:' || public.guide_client_addr_v1(), 'dev:' || left(nullif(btrim(p_device), ''), 80), 'anon'));
   v_dev := case when p_device ~ '^[A-Za-z0-9_-]{8,40}$' then md5(p_device) end;
   v_nh := left(md5(v_key || v_addr), 16);
@@ -657,9 +674,21 @@ begin
   end if;
 
   if v_status = 'matched' then
-    insert into public.guide_name_signins(property_id, status, level, typed_name, name_key, calendar_event_id, stay_checkin, stay_checkout, pass_hash, device_hash, addr_key, last_seen_at)
-    values (v_prop, 'matched', 'clear', null, v_key, v_ev, v_sci, v_sco, encode(extensions.digest(v_pass, 'sha256'), 'hex'), v_dev, v_addr, now())
-    returning id into v_id;
+    -- A4.7: this phone's own old pending row for the same name ends (it leaves the Staff list), and a matched row of the same phone, address, name and stay is reused with the new pass:
+    -- a retype never leaves an orphan and never adds a row. With no device id a new row is made (the caps above still hold).
+    if v_dev is not null then
+      update public.guide_name_signins set status = 'ended' where status = 'pending' and device_hash = v_dev and addr_key = v_addr and name_key = v_key;
+      select r.id into v_id from public.guide_name_signins r
+       where r.status = 'matched' and r.device_hash = v_dev and r.addr_key = v_addr and r.name_key = v_key and r.calendar_event_id = v_ev
+       order by r.first_seen_at, r.id limit 1 for update;
+    end if;
+    if v_id is not null then
+      update public.guide_name_signins set pass_hash = encode(extensions.digest(v_pass, 'sha256'), 'hex'), stay_checkin = v_sci, stay_checkout = v_sco, last_seen_at = now() where id = v_id;
+    else
+      insert into public.guide_name_signins(property_id, status, level, typed_name, name_key, calendar_event_id, stay_checkin, stay_checkout, pass_hash, device_hash, addr_key, last_seen_at)
+      values (v_prop, 'matched', 'clear', null, v_key, v_ev, v_sci, v_sco, encode(extensions.digest(v_pass, 'sha256'), 'hex'), v_dev, v_addr, now())
+      returning id into v_id;
+    end if;
     if v_today < v_sci - 3 then
       return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass);            -- more than 3 days away: matched, no token
     end if;
@@ -678,8 +707,8 @@ begin
   values (v_prop, 'pending', v_level, case when v_level = 'clear' then null else v_typed end, v_key, v_ev, v_sci, v_sco,
           encode(extensions.digest(v_pass, 'sha256'), 'hex'), v_dev, v_addr, coalesce(v_first, now()), now());
   return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass);
-exception when lock_not_available then
-  return jsonb_build_object('ok', false, 'outcome', 'slow_down');
+exception when lock_not_available or deadlock_detected then
+  return jsonb_build_object('ok', false, 'outcome', 'slow_down');       -- A4.3: a lock wait or a deadlock never raises to the guest
 end;
 $fn$;
 revoke all on function public.guide_name_v1(text, text) from public, anon, authenticated, service_role;
@@ -717,11 +746,11 @@ begin
   end if;
 
   if n.status = 'pending' then
-    if v_over then return v_guest; end if;
     if n.first_seen_at + interval '24 hours' <= now() then
-      update public.guide_name_signins set status = 'ended' where id = n.id;
+      if not v_over then update public.guide_name_signins set status = 'ended' where id = n.id; end if;        -- past 120 checks nothing is written, the answer is the same
       return jsonb_build_object('ok', true, 'state', 'closed');
     end if;
+    if v_over then return v_guest; end if;
     v_mode := public.guide_name_mode_v1();
     if v_mode = 'off' or n.name_key is null then return v_guest; end if;
     v_cls := public.guide_name_classify_v1(n.name_key);
@@ -736,7 +765,8 @@ begin
       if v_mode = 'approve_all' or n.level = 'held' then
         -- held never opens by itself; approve_all waits for a tap. The booking picked is kept current.
         update public.guide_name_signins set calendar_event_id = v_ev, stay_checkin = v_sci, stay_checkout = v_sco,
-               level = case when v_mode = 'approve_all' then 'clear' else level end
+               level = case when v_mode = 'approve_all' then 'clear' else level end,
+               typed_name = case when v_mode = 'approve_all' then null else typed_name end       -- a clear row stores no typed text
          where id = n.id and (calendar_event_id is distinct from v_ev or stay_checkin is distinct from v_sci or stay_checkout is distinct from v_sco);
         return v_guest;
       end if;
@@ -819,17 +849,16 @@ begin
   select count(*) into v_n from public.guide_sessions s where s.name_signin_id = n.id and s.created_at > now() - interval '1 day';
   if v_n >= 3 then return v_guest; end if;
   perform pg_advisory_xact_lock(hashtext('guide_name_stay:' || n.calendar_event_id::text));
-  if public.guide_name_devices_v1(n.calendar_event_id, n.device_hash, n.id) >= 6 then
-    -- a matched row is held for a tap; an approved row keeps its approval and waits (an admin decided it)
-    if n.status = 'matched' then
-      update public.guide_name_signins set status = 'pending', level = 'held', first_seen_at = now() where id = n.id; end if;
+  -- an approved row is never refused by the 6-device cap (A4.2: an admin decided it; the 3 tokens a day and the 20 sessions a stay still hold); a matched row over it is held for a tap
+  if n.status <> 'approved' and public.guide_name_devices_v1(n.calendar_event_id, n.device_hash, n.id) >= 6 then
+    update public.guide_name_signins set status = 'pending', level = 'held', first_seen_at = now() where id = n.id;
     return v_guest;
   end if;
   v_token := public.guide_name_mint_v1(n.id, n.calendar_event_id, v_ce.checkin_date, v_end, v_chain->>'first_name', v_chain->>'head_raw',
                                        case when n.status = 'approved' then 'approved' else 'name' end);
   if v_token is null then return v_guest; end if;
   return jsonb_build_object('ok', true, 'state', 'active', 'token', v_token) || public.guide_name_keys_v1(v_chain);
-exception when lock_not_available then
+exception when lock_not_available or deadlock_detected then
   return v_guest;
 end;
 $fn$;
@@ -909,6 +938,7 @@ $fn$;
 --   block    on a pending row: this row and the pending rows of the same name. On an approved or matched row: this row and the approved or matched rows of the same name on the SAME stay.
 --   reopen   on a blocked row: the rows blocked in the same action (same name, same decision time). On an approved row: the approved rows of the same name on the same stay, and every
 --            matched row of that stay whose name no longer matches the stay without the approved name goes back to pending with it. Reopen restarts the 24 hours and ends the sessions.
+--            Block of an approved row runs the same demotion of dependents (A4.6).
 create function public.staff_guide_name_decide_v1(p_id uuid, p_action text, p_calendar_event_id uuid default null)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $fn$
 declare
@@ -970,21 +1000,21 @@ begin
      where id = any (v_ids) and status in ('blocked', 'approved');
     get diagnostics v_aff = row_count;
     update public.guide_sessions set expires_at = now() where name_signin_id = any (v_ids) and expires_at > now();
-    if v_before = 'approved' and n.calendar_event_id is not null then
-      -- A3.7: a row that matched this stay only through the approved name goes back to pending and its sessions end. Each matched row of the stay is matched again without the approved name.
-      for d in select s.id, s.name_key from public.guide_name_signins s
-                where s.status = 'matched' and s.calendar_event_id = n.calendar_event_id and s.name_key is not null and s.id <> all (v_ids)
-                order by s.id for update loop
-        v_cls := public.guide_name_classify_v1(d.name_key);
-        if not (exists (select 1 from jsonb_array_elements(v_cls->'open') e where (e->>'head_id')::uuid = n.calendar_event_id)
-                or (jsonb_typeof(v_cls->'future') = 'object' and (v_cls->'future'->>'head_id')::uuid = n.calendar_event_id)) then
-          update public.guide_name_signins set status = 'pending', level = 'none', first_seen_at = now() where id = d.id;
-          update public.guide_sessions set expires_at = now() where name_signin_id = d.id and expires_at > now();
-          v_aff := v_aff + 1;
-        end if;
-      end loop;
-    end if;
     v_new := 'pending'; v_ev := n.calendar_event_id;
+  end if;
+  if p_action in ('block', 'reopen') and v_before = 'approved' and n.calendar_event_id is not null then
+    -- A3.7: a row that matched this stay only through the approved name goes back to pending and its sessions end. Each matched row of the stay is matched again without the approved name.
+    for d in select s.id, s.name_key from public.guide_name_signins s
+              where s.status = 'matched' and s.calendar_event_id = n.calendar_event_id and s.name_key is not null and s.id <> all (v_ids)
+              order by s.id for update loop
+      v_cls := public.guide_name_classify_v1(d.name_key);
+      if not (exists (select 1 from jsonb_array_elements(v_cls->'open') e where (e->>'head_id')::uuid = n.calendar_event_id)
+              or (jsonb_typeof(v_cls->'future') = 'object' and (v_cls->'future'->>'head_id')::uuid = n.calendar_event_id)) then
+        update public.guide_name_signins set status = 'pending', level = 'none', first_seen_at = now() where id = d.id;
+        update public.guide_sessions set expires_at = now() where name_signin_id = d.id and expires_at > now();
+        v_aff := v_aff + 1;
+      end if;
+    end loop;
   end if;
   insert into public.admin_audit_log(property_id, entity_table, entity_id, action, before_state, after_state, reason, actor_user_id)
   values (v_prop, 'guide_name_signins', p_id, 'update', jsonb_build_object('status', v_before),
