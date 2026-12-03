@@ -22,8 +22,8 @@
 --        used. An IPv6 client is keyed by its /64 (S2.4: one home line owns the whole /64 and could otherwise rotate past every per-address cap); an IPv4-mapped IPv6 value (::ffff:a.b.c.d) is keyed as the IPv4 address.
 --        guide_session_v1 is not changed and still reads its own raw address for its own rows. No usable header (a direct call) = one shared bucket 'noaddr' (verify_booking has no client argument to rotate).
 --        The key is a pseudonym, not an anonymous value: md5 of the address (prefix vbd:, vbf: or vbo: + 32 hex characters). An IPv4 address can be recovered from its md5 by trying all 4 billion values (seconds), so the
---        rows are personal data like the raw ip: rows guide_session_v1 already keeps in the same table (no new exposure). Rows of this release are deleted by the inline trim below (up to 200 rows older than 2 days per
---        allowed call) and by guide_sweep_v1; no cron runs guide_sweep_v1, so an old row goes on a later allowed call, not on a schedule.
+--        rows are personal data like the raw ip: rows guide_session_v1 already keeps in the same table (no new exposure). This release deletes nothing (expand phase): old rows
+--        go on a later guide_session_v1 call (up to 200 older than 2 days per call) or by guide_sweep_v1; no cron runs guide_sweep_v1.
 --      Callers (ML-11): live pg_proc search for 'verify_booking' in any function body finds only guide_session_v1 (it calls the wrapper: its call is a failed or matched call like any other; its handlers catch only lock_not_available (read 2026-12-03, body md5 5233ddc1...), so
 --      a PT429 from the wrapper passes straight through it: the client gets HTTP 429 and no failed row is written, and a lock timeout inside the wrapper becomes guide_session_v1's own busy answer); Edge Functions: messenger-concierge (service_role, priority.ts and index.ts verifyStay: date + initial, reads match, checkin_date, checkout_date, full_name, expired);
 --      the guest guide v9.1 (anon). No other function, trigger, cron or Edge Function calls it. guide_session_v1 is NOT replaced: it already refuses a placeholder (reason no_name, counted as a failed attempt),
@@ -50,7 +50,7 @@
 --      200 bad attempts for everyone together per 15 minutes is checked only on the not_found and not_yet paths (immediately before a bad row would be written), so a real code is answered while the shared cap is full.
 --      Client key = md5 of guide_client_addr_v1() (IPv6 by its /64) else of p_device, as the source in guide_session_v1 (without an address a caller can rotate p_device: the 200 shared cap and the 8-character code space,
 --      36^8 = 2.8e12, are the backstop there; the cost is that a flood can make every wrong or unknown code answer slow_down for 15 minutes, and never a real one). Rows: guide_auth_attempts with the client
---      prefixes gc (bad) and gcy (not_yet), tried_date null; trimmed to 200 rows older than 2 days per call, as guide_session_v1 does. The same pseudonym note as verify_booking applies to these keys.
+--      prefixes gc (bad) and gcy (not_yet), tried_date null; no delete here (expand phase): guide_session_v1 trims the shared table on its own calls (rows older than 2 days). The same pseudonym note as verify_booking applies to these keys.
 -- Guards (55000, nothing changes): verify_booking must be the live body this was cut from (md5 of prosrc with CR stripped) or this release's own wrapper (a second run); guide_session_v1 must be the body this was checked
 --   against (reason no_name present); the tables and functions this reads must exist. Grants restated (ML-21).
 -- Rollback: supabase/rollbacks/20261231_guide_code.sql (restores the live verify_booking body and grants, drops the three new functions, deletes the throttle rows this release wrote).
@@ -315,9 +315,6 @@ begin
   -- everyone together: date-only and failed calls only (matching calls are capped per address above, so one address cannot fill this bucket with matches)
   select count(*) into v_n from public.guide_auth_attempts where at > now() - interval '15 minutes' and left(client, 4) in ('vbd:', 'vbf:');
   if v_n >= 300 then raise exception 'too many tries' using errcode = 'PT429'; end if;
-  -- inline retention, as guide_session_v1: up to 200 attempts older than 2 days, oldest first, skip locked
-  delete from public.guide_auth_attempts
-   where id in (select id from public.guide_auth_attempts where at < now() - interval '2 days' order by at limit 200 for update skip locked);
   v_out := public.verify_booking_core_v1(p_checkin_date, p_initial, p_property_id, false);
   v_kind := case when not v_init then 'vbd'
                  when (v_out ->> 'match') = 'true' and (v_out ->> 'first_name') is not null then 'vbo'
@@ -371,9 +368,6 @@ begin
   -- so a real code is answered while the shared cap is full (K1-3).
   select count(*) into v_n from public.guide_auth_attempts where client in ('gc:' || v_key, 'gcy:' || v_key) and at > now() - interval '15 minutes';
   if v_n >= 10 then return jsonb_build_object('ok', false, 'outcome', 'slow_down'); end if;
-  -- inline retention, as guide_session_v1
-  delete from public.guide_auth_attempts
-   where id in (select id from public.guide_auth_attempts where at < now() - interval '2 days' order by at limit 200 for update skip locked);
 
   -- the code: trimmed, ASCII letters and digits, case-insensitive, HM + 8
   v_code := regexp_replace(coalesce(p_code, ''), '^\s+|\s+$', '', 'g');
