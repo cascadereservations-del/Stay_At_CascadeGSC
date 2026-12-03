@@ -76,7 +76,8 @@ create table public.guide_name_signins (
   status            text not null check (status in ('matched', 'pending', 'approved', 'blocked', 'ended')),
   level             text not null check (level in ('clear', 'near', 'none', 'two', 'held')),
   typed_name        text check (typed_name is null or (char_length(typed_name) <= 40
-                       and typed_name !~ '[^A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u052F\u0530-\u058F\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0EFF\u1000-\u109F\u10A0-\u10FF\u1100-\u11FF\u1780-\u17FF\u1E00-\u1EFF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFF21-\uFF3A\uFF41-\uFF5A ]')),
+                       and typed_name !~ '[^A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u052F\u0530-\u058F\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0EFF\u1000-\u109F\u10A0-\u10FF\u1100-\u11FF\u1780-\u17FF\u1E00-\u1EFF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFF21-\uFF3A\uFF41-\uFF5A ]'
+                       and typed_name !~ '[\u00D7\u00F7\u0375\u037E\u0384-\u0385\u0387\u03F6\u0482\u0488-\u0489\u055A-\u055F\u0589-\u058F\u05BE\u05C0\u05C3\u05C6\u05F3-\u060F\u061B-\u061F\u0660-\u066D\u06D4\u06DD-\u06DE\u06E9\u06F0-\u06F9\u06FD-\u06FE\u0700-\u070F\u07C0-\u07C9\u07F6-\u07F9\u07FE-\u07FF\u0830-\u083E\u085E\u0888\u0890-\u0891\u08E2\u0964-\u0970\u09E6-\u09EF\u09F2-\u09FB\u09FD\u0A66-\u0A6F\u0A76\u0AE6-\u0AF1\u0B66-\u0B70\u0B72-\u0B77\u0BE6-\u0BFA\u0C66-\u0C7F\u0C84\u0CE6-\u0CEF\u0D4F\u0D58-\u0D5E\u0D66-\u0D79\u0DE6-\u0DEF\u0DF4\u0E3F\u0E4F-\u0E5B\u0ED0-\u0ED9\u1040-\u104F\u1090-\u1099\u109E-\u109F\u10FB\u115F-\u1160\u17B4-\u17B5\u17D4-\u17D6\u17D8-\u17DB\u17E0-\u17F9\u309B-\u309C\u30A0\u30FB]')),
   name_key          text check (name_key is null or char_length(name_key) <= 40),
   calendar_event_id uuid,                                  -- first stay of the chain; no foreign key
   stay_checkin      date,                                  -- check-in of that stay (the liveness rule compares it with the stay's current check-in)
@@ -126,6 +127,17 @@ create policy app_settings_guide_name_mode_closed_del on public.app_settings as 
 
 -- 3. internal helpers (postgres only) -------------------------------------------------------------------------------------------------------------------------------------------
 
+-- the Latin letters of Latin-1 and Latin Extended-A/B folded to a-z, lower or upper case (A6.2: "Kovač" = "Kovac", "Łukasz" = "Lukasz", "Straße" = "Strasse"); a letter this does not know stays as it is.
+-- Both sides of every comparison go through it (guide_name_words_v1), and guide_name_v1 counts what it leaves as another script.
+create function public.guide_name_fold_v1(p_text text) returns text
+language sql immutable set search_path = '' as $fn$
+  select translate(
+    replace(replace(replace(replace(replace(replace(replace(replace(replace(coalesce(p_text, ''),
+      U&'\00DF', 'ss'), U&'\00E6', 'ae'), U&'\00C6', 'ae'), U&'\0153', 'oe'), U&'\0152', 'oe'), U&'\00FE', 'th'), U&'\00DE', 'th'), U&'\0133', 'ij'), U&'\0132', 'ij'),
+    U&'\00C0\00C1\00C2\00C3\00C4\00C5\00C7\00C8\00C9\00CA\00CB\00CC\00CD\00CE\00CF\00D0\00D1\00D2\00D3\00D4\00D5\00D6\00D8\00D9\00DA\00DB\00DC\00DD\00E0\00E1\00E2\00E3\00E4\00E5\00E7\00E8\00E9\00EA\00EB\00EC\00ED\00EE\00EF\00F0\00F1\00F2\00F3\00F4\00F5\00F6\00F8\00F9\00FA\00FB\00FC\00FD\00FF\0100\0101\0102\0103\0104\0105\0106\0107\0108\0109\010A\010B\010C\010D\010E\010F\0110\0111\0112\0113\0114\0115\0116\0117\0118\0119\011A\011B\011C\011D\011E\011F\0120\0121\0122\0123\0124\0125\0126\0127\0128\0129\012A\012B\012C\012D\012E\012F\0130\0131\0134\0135\0136\0137\0138\0139\013A\013B\013C\013D\013E\0141\0142\0143\0144\0145\0146\0147\0148\0149\014A\014B\014C\014D\014E\014F\0150\0151\0154\0155\0156\0157\0158\0159\015A\015B\015C\015D\015E\015F\0160\0161\0162\0163\0164\0165\0166\0167\0168\0169\016A\016B\016C\016D\016E\016F\0170\0171\0172\0173\0174\0175\0176\0177\0178\0179\017A\017B\017C\017D\017E\0180\0181\0187\0188\018A\018B\018C\0192\0197\0198\0199\019A\01A0\01A1\01A4\01A5\01AC\01AD\01AF\01B0\01B3\01B4\01B5\01B6\01CD\01CE\01CF\01D0\01D1\01D2\01D3\01D4\01D5\01D6\01D7\01D8\01D9\01DA\01DB\01DC\01DE\01DF\01E0\01E1\01E4\01E5\01E6\01E7\01E8\01E9\01EA\01EB\01EC\01ED\01F0\01F4\01F5\01F8\01F9\01FA\01FB\0200\0201\0202\0203\0204\0205\0206\0207\0208\0209\020A\020B\020C\020D\020E\020F\0210\0211\0212\0213\0214\0215\0216\0217\0218\0219\021A\021B\021E\021F\0226\0227\0228\0229\022A\022B\022C\022D\022E\022F\0230\0231\0232\0233\0237\023B\023C\0246\0247\0248\0249\024C\024D\024E\024F',
+    'aaaaaaceeeeiiiidnoooooouuuuyaaaaaaceeeeiiiidnoooooouuuuyyaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiijjkkkllllllllnnnnnnnnnoooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzbbccdddfikklooppttuuyyzzaaiioouuuuuuuuuuaaaaggggkkoooojggnnaaaaaaeeeeiiiioooorrrruuuusstthhaaeeooooooooyyjcceejjrryy');
+$fn$;
+
 -- the cleaned words of a name, both sides: lower case, accents folded (guest_name_key), hyphen = space, everything but a-z and space dropped (dots, commas,
 -- apostrophes, digits; "SURNAME, GIVEN" first read as "GIVEN SURNAME"; a suffix after a comma (md cpa phd esq dds rn jr sr ii iii iv) dropped), titles (mr mrs ms dr engr atty) and suffixes (jr sr ii iii iv) dropped,
 -- a first word "ma" becomes "maria", cut to 40 characters after that.
@@ -138,7 +150,7 @@ begin
   -- "SURNAME, GIVEN" (one comma, text on both sides) is read as "GIVEN SURNAME"; a surname alone then stays near
   if v_t ~ '^[^,]*[^,[:space:]][^,]*,[^,]*[^,[:space:]][^,]*$' then
     v_t := btrim(split_part(v_t, ',', 2)) || ' ' || btrim(split_part(v_t, ',', 1)); end if;
-  v_k := public.guest_name_key(v_t);
+  v_k := public.guide_name_fold_v1(public.guest_name_key(v_t));
   v_k := translate(v_k, '-', ' ');
   v_k := regexp_replace(v_k, '[^a-z ]', '', 'g');
   v_k := btrim(left(btrim(regexp_replace(v_k, '\s+', ' ', 'g')), 40));
@@ -437,7 +449,7 @@ begin
 end;
 $fn$;
 
-revoke all on function public.guide_name_words_v1(text), public.guide_name_sound_v1(text), public.guide_name_edit1_v1(text, text), public.guide_name_filler_v1(text[]),
+revoke all on function public.guide_name_fold_v1(text), public.guide_name_words_v1(text), public.guide_name_sound_v1(text), public.guide_name_edit1_v1(text, text), public.guide_name_filler_v1(text[]),
   public.guide_name_rate_v1(text, text), public.guide_name_chain_v1(uuid), public.guide_name_keys_v1(jsonb), public.guide_name_mode_v1(),
   public.guide_name_classify_v1(text), public.guide_name_mint_v1(uuid, uuid, date, date, text, text, text), public.guide_name_people_v1(), public.guide_name_devices_v1(uuid, text, uuid)
   from public, anon, authenticated, service_role;
@@ -519,7 +531,8 @@ declare
   v_guest constant text := 'guest';
   -- letters kept in the typed text: Latin (with accents) and the scripts a guest may type that the word rules cannot read (Greek, Cyrillic, Armenian, Hebrew, Arabic, Indic, Burmese, Georgian, Khmer, Thai, Lao, Hangul, kana, CJK, full-width, and the precomposed Vietnamese block)
   v_latin constant text := 'A-Za-z\u00C0-\u024F';
-  v_fold constant text := '\u00C0-\u00C5\u00C7-\u00CF\u00D1-\u00D6\u00D9-\u00DC\u00E0-\u00E5\u00E7-\u00EF\u00F1-\u00F6\u00F9-\u00FC';   -- the Latin-1 letters guest_name_key folds
+  -- A6.3: what is inside those ranges but is not a letter or a mark (x and division signs, digits of every script, punctuation, format and invisible letters) is never kept
+  v_x constant text := '\u00D7\u00F7\u0375\u037E\u0384-\u0385\u0387\u03F6\u0482\u0488-\u0489\u055A-\u055F\u0589-\u058F\u05BE\u05C0\u05C3\u05C6\u05F3-\u060F\u061B-\u061F\u0660-\u066D\u06D4\u06DD-\u06DE\u06E9\u06F0-\u06F9\u06FD-\u06FE\u0700-\u070F\u07C0-\u07C9\u07F6-\u07F9\u07FE-\u07FF\u0830-\u083E\u085E\u0888\u0890-\u0891\u08E2\u0964-\u0970\u09E6-\u09EF\u09F2-\u09FB\u09FD\u0A66-\u0A6F\u0A76\u0AE6-\u0AF1\u0B66-\u0B70\u0B72-\u0B77\u0BE6-\u0BFA\u0C66-\u0C7F\u0C84\u0CE6-\u0CEF\u0D4F\u0D58-\u0D5E\u0D66-\u0D79\u0DE6-\u0DEF\u0DF4\u0E3F\u0E4F-\u0E5B\u0ED0-\u0ED9\u1040-\u104F\u1090-\u1099\u109E-\u109F\u10FB\u115F-\u1160\u17B4-\u17B5\u17D4-\u17D6\u17D8-\u17DB\u17E0-\u17F9\u309B-\u309C\u30A0\u30FB';
   v_other constant text := '\u0370-\u03FF\u0400-\u052F\u0530-\u058F\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0EFF\u1000-\u109F\u10A0-\u10FF\u1100-\u11FF\u1780-\u17FF\u1E00-\u1EFF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFF21-\uFF3A\uFF41-\uFF5A';
   v_words text[]; v_key text; v_typed text; v_filler boolean; v_foreign int;
   v_addr text; v_dev text; v_nh text; v_mode text; v_n int; v_id uuid;
@@ -532,13 +545,13 @@ begin
     return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
   v_words := public.guide_name_words_v1(p_name);
   v_key := left(array_to_string(v_words, ' '), 40);
-  -- letters outside a-z that the fold of guest_name_key does not turn into a-z (A4.4): every other script, the Latin letters it cannot fold, and the precomposed Vietnamese block.
+  -- letters outside a-z that guide_name_fold_v1 does not turn into a-z (A4.4, A6.2): every other script, the Latin letters it does not know, and the precomposed Vietnamese block. European Latin letters (š č ł đ ø ß ...) are folded and stay ordinary names.
   -- Explicit ranges, not [[:alpha:]]: the database collation decides what that class holds.
-  v_foreign := char_length(regexp_replace(regexp_replace(left(p_name, 200), '[' || v_fold || ']', '', 'g'), '[^\u00C0-\u024F' || v_other || ']', '', 'g'));
+  v_foreign := char_length(regexp_replace(public.guide_name_fold_v1(regexp_replace(left(p_name, 200), '[' || v_x || ']', '', 'g')), '[^\u00C0-\u024F' || v_other || ']', '', 'g'));
   if char_length(replace(v_key, ' ', '')) + v_foreign < 2 then
     return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
   v_filler := public.guide_name_filler_v1(v_words);            -- A1: level none, never matched
-  v_typed := left(btrim(regexp_replace(regexp_replace(translate(left(p_name, 200), '-', ' '), '[^' || v_latin || v_other || ' ]', '', 'g'), '\s+', ' ', 'g')), 40);
+  v_typed := left(btrim(regexp_replace(regexp_replace(translate(left(p_name, 200), '-', ' '), '[^' || v_latin || v_other || ' ]|[' || v_x || ']', '', 'g'), '\s+', ' ', 'g')), 40);
   if v_foreign > 0 then
     -- A3.10: a name in another script cannot be compared: level none, a row and an alert for the admin, never matched. Its key is the typed text, so two different names stay two people.
     v_filler := true; v_key := left(lower(v_typed), 40); end if;
@@ -681,6 +694,14 @@ begin
       select r.id into v_id from public.guide_name_signins r
        where r.status = 'matched' and r.device_hash = v_dev and r.addr_key = v_addr and r.name_key = v_key and r.calendar_event_id = v_ev
        order by r.first_seen_at, r.id limit 1 for update;
+      -- A6.4: a retype mints like any other sign-in: 3 tokens a day per device and stay; over it the answer is guest, the phone's row takes the new pass and nothing is minted
+      select count(*) into v_n from public.guide_sessions s join public.guide_name_signins x on x.id = s.name_signin_id
+       where x.device_hash = v_dev and x.calendar_event_id = v_ev and s.created_at > now() - interval '1 day';
+      if v_n >= 3 then
+        if v_id is not null then
+          update public.guide_name_signins set pass_hash = encode(extensions.digest(v_pass, 'sha256'), 'hex'), last_seen_at = now() where id = v_id; end if;
+        return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass);
+      end if;
     end if;
     if v_id is not null then
       update public.guide_name_signins set pass_hash = encode(extensions.digest(v_pass, 'sha256'), 'hex'), stay_checkin = v_sci, stay_checkout = v_sco, last_seen_at = now() where id = v_id;
@@ -715,7 +736,7 @@ revoke all on function public.guide_name_v1(text, text) from public, anon, authe
 grant execute on function public.guide_name_v1(text, text) to anon, authenticated;
 
 -- 6. guest: the pass check ----------------------------------------------------------------------------------------------------------------------------------------------------------
--- {ok:true,state:'guest'} (also an unknown pass) | {ok:true,state:'active',token,first_name,checkin_date,checkout_date,checkin_time,checkout_time,nights} (token null when the
+-- {ok:true,state:'guest'} (also an unknown pass) | {ok:false,outcome:'slow_down'} (a lock wait or a deadlock) | {ok:true,state:'active',token,first_name,checkin_date,checkout_date,checkin_time,checkout_time,nights} (token null when the
 -- row already holds a live session) | {ok:true,state:'closed'} | {ok:true,state:'blocked'}. Each call re-reads the stay and re-runs the match for pending rows
 -- (level none, near or two may become a match, under the same guess limit; held never opens by itself). 120 checks per pass per Manila day: past that the normal rules still
 -- decide guest, closed or blocked, and the stay keys are repeated only for a stay open now whose pass already holds a live session; nothing is minted.
@@ -752,7 +773,8 @@ begin
     end if;
     if v_over then return v_guest; end if;
     v_mode := public.guide_name_mode_v1();
-    if v_mode = 'off' or n.name_key is null then return v_guest; end if;
+    -- A6.2: a key with a character outside a-z and space is a name in another script (or a mixed one): it never opens by itself, whatever its a-z letters match
+    if v_mode = 'off' or n.name_key is null or n.name_key !~ '^[a-z ]*$' then return v_guest; end if;
     v_cls := public.guide_name_classify_v1(n.name_key);
     v_open := v_cls->'open';
     if jsonb_array_length(v_open) >= 2 then
@@ -859,7 +881,7 @@ begin
   if v_token is null then return v_guest; end if;
   return jsonb_build_object('ok', true, 'state', 'active', 'token', v_token) || public.guide_name_keys_v1(v_chain);
 exception when lock_not_available or deadlock_detected then
-  return v_guest;
+  return jsonb_build_object('ok', false, 'outcome', 'slow_down');       -- A6.1: the page keeps what is on the phone for this answer
 end;
 $fn$;
 revoke all on function public.guide_name_check_v1(text) from public, anon, authenticated, service_role;

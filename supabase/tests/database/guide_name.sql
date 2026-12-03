@@ -4,7 +4,7 @@
 -- Fixture rows and direct reads run as the owner role; the RPC calls run as anon / authenticated / service_role. Needs guide v8, v9, the guide code release and the stay chains applied first.
 -- A rehearsal copy that holds real stays could add a stay that matches an invented name here: the names are chosen so that no real guest is likely to share them; run it on an empty or CI database first.
 begin;
-select plan(357);
+select plan(410);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt(), auth.role() to anon, authenticated, service_role;
@@ -159,7 +159,7 @@ select ok((select bool_and(not has_function_privilege('anon', f, 'execute') and 
           'staff functions: authenticated only');
 select ok((select bool_and(not has_function_privilege('anon', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute'))
              from unnest(array['public.guide_token_thread_v1(text)', 'public.guide_name_words_v1(text)', 'public.guide_name_sound_v1(text)', 'public.guide_name_edit1_v1(text,text)',
-               'public.guide_name_filler_v1(text[])', 'public.guide_name_rate_v1(text,text)', 'public.guide_name_chain_v1(uuid)', 'public.guide_name_classify_v1(text)',
+               'public.guide_name_filler_v1(text[])', 'public.guide_name_fold_v1(text)', 'public.guide_name_rate_v1(text,text)', 'public.guide_name_chain_v1(uuid)', 'public.guide_name_classify_v1(text)',
                'public.guide_name_keys_v1(jsonb)', 'public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)', 'public.guide_name_mode_v1()', 'public.guide_name_people_v1()', 'public.guide_name_devices_v1(uuid,text,uuid)', 'public.guide_name_signins_push_trg()']) f),
           'internal functions: no client role can run them');
 select ok((select bool_and(p.prosecdef and exists (select 1 from unnest(p.proconfig) c where c = 'search_path=""'))
@@ -894,9 +894,9 @@ select ok(pg_temp.q($$select count(*) from public.guide_name_signins where name_
 
 update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';   -- earlier blocks must not use up the 40-name fuse of the block below
 -- ---- F6 one phone retyping its name never uses up the stay''s phones ----
-insert into _t select 'dl' || g, pg_temp.ga('Delphine', 'zzdel00001', '10.47.128.1') from generate_series(1, 7) g;
+insert into _t select 'dl' || g, pg_temp.ga('Delphine', 'zzdel00001', '10.47.128.1') from generate_series(1, 3) g;
 insert into _t values ('dlc', pg_temp.ga('Delphine', 'zzdel00002', '10.47.128.2'));
-select is((select count(*)::int from _t where k ~ '^dl[0-9]$' and v ->> 'state' = 'active'), 7, 'one phone typing its name 7 times: every call opens');
+select is((select count(*)::int from _t where k ~ '^dl[0-9]$' and v ->> 'state' = 'active'), 3, 'one phone typing its name 3 times: every call opens (A6.4: a 4th retype in a day gets guest)');
 select is(pg_temp.v('dlc') ->> 'state', 'active', 'and its companion (another phone) still opens');
 
 update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';   -- earlier blocks must not use up the 40-name fuse of the block below
@@ -1106,6 +1106,86 @@ reset role;
 insert into _t values ('rot_st', pg_temp.staff());
 select is(pg_temp.v('rot_st') ->> 'fuse', 'false', 'one address and one name with 50 invented device ids does not blow the 40 fuse');
 select isnt(pg_temp.col(pg_temp.v('rot_real') ->> 'pass', 'id'), null, 'and the next real unmatched guest still gets a row and an alert');
+
+-- ---- r3 / A6: round 3 of audit A ----
+insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary) values
+  (pg_temp.dp(), 'zzn-a6lk', 'airbnb', pg_temp.today(), pg_temp.today() + 3, U&'Zluka Kova\010D', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-a6mr', 'airbnb', pg_temp.today(), pg_temp.today() + 3, 'Zmaria Zantos', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzn-a6rt', 'airbnb', pg_temp.today() - 1, pg_temp.today() + 2, 'Zqretype Quimble', 'confirmed', 'Reserved');
+
+-- A6.2: European Latin letters are folded the same way on both sides and stay ordinary names
+select ok(public.guide_name_rate_v1(t, n) = e, 'A6.2 rate ' || e || ': "' || t || '" vs "' || n || '"')
+  from (values
+    (U&'Zluka Kova\010D', 'Zluka Kovac', 2), ('Zluka Kovac', U&'Zluka Kova\010D', 2), (U&'Zluka Kova\010D', U&'Zluka Kova\010D', 2),
+    (U&'\0141ukasz Nowak', 'Lukasz Nowak', 2), (U&'\00D8yvind Hansen', 'Oyvind Hansen', 2), (U&'Ze\00DFa Quirk', 'Zessa Quirk', 2)
+  ) as x(t, n, e);
+insert into _t values ('a6_lk1', pg_temp.ga(U&'Zluka Kova\010D', 'zza6lk0001', '10.47.160.1')), ('a6_lk2', pg_temp.ga('Zluka Kovac', 'zza6lk0002', '10.47.160.2')),
+  ('a6_mr1', pg_temp.ga(U&'Zmaria \674E', 'zza6mr0001', '10.47.160.3'));
+select is(pg_temp.v('a6_lk1') ->> 'state', 'active', 'A6.2 "Zluka Kovač" typed opens the booking spelled the same');
+select is(pg_temp.v('a6_lk2') ->> 'state', 'active', 'A6.2 and "Zluka Kovac" opens it too');
+-- A6.2: a mixed-script name never opens by itself, on entry or on check
+select is(pg_temp.v('a6_mr1') ->> 'state', 'guest', 'A6.2 "Zmaria" plus a Chinese character does not open "Zmaria Zantos" on entry');
+select is(coalesce(pg_temp.col(pg_temp.v('a6_mr1') ->> 'pass', 'status'), 'norow') || '/' || coalesce(pg_temp.col(pg_temp.v('a6_mr1') ->> 'pass', 'level'), 'norow'), 'pending/none', 'A6.2 it makes a pending row at level none');
+insert into _t values ('a6_mr1c', pg_temp.cka(pg_temp.v('a6_mr1') ->> 'pass'));
+select is(pg_temp.v('a6_mr1c') ->> 'state', 'guest', 'A6.2 and the first check does not open it either');
+select is(pg_temp.col(pg_temp.v('a6_mr1') ->> 'pass', 'status') || '/' || pg_temp.col(pg_temp.v('a6_mr1') ->> 'pass', 'level') || '/' || pg_temp.sess(pg_temp.v('a6_mr1') ->> 'pass'), 'pending/none/0', 'A6.2 the row stays pending at level none with no session');
+
+-- A6.3: typed_name holds letters and spaces only, in the constraint and in the function
+create function pg_temp.typed_ok(p text) returns text language plpgsql security definer as $f$
+begin
+  insert into public.guide_name_signins(property_id, status, level, typed_name, name_key, pass_hash)
+  values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'ended', 'none', p, 'zza6', encode(extensions.digest(gen_random_uuid()::text, 'sha256'), 'hex'));
+  return 'ok';
+exception when check_violation then return 'refused';
+end $f$;
+grant execute on function pg_temp.typed_ok(text) to public;
+select ok(pg_temp.typed_ok('Zq' || c || 'ab') = e, 'A6.3 constraint, ' || l || ': ' || e)
+  from (values
+    ('multiplication sign', U&'\00D7', 'refused'), ('division sign', U&'\00F7', 'refused'), ('Arabic-Indic digit', U&'\0663', 'refused'), ('Devanagari digit', U&'\0967', 'refused'),
+    ('Thai digit', U&'\0E53', 'refused'), ('Burmese digit', U&'\1041', 'refused'), ('Khmer digit', U&'\17E1', 'refused'), ('Armenian comma', U&'\055D', 'refused'),
+    ('Arabic comma', U&'\060C', 'refused'), ('Greek question mark', U&'\037E', 'refused'), ('katakana middle dot', U&'\30FB', 'refused'),
+    ('Hangul filler', U&'\115F', 'refused'), ('Khmer inherent vowel', U&'\17B4', 'refused'), ('Arabic letter mark', U&'\061C', 'refused'),
+    ('Latin letters with marks', U&'\0141\010D', 'ok'), ('Cyrillic letters', U&'\0418\0432', 'ok'), ('Thai letters', U&'\0E2A\0E21', 'ok')
+  ) as x(l, c, e);
+insert into _t select 'a6tc' || i, pg_temp.ga('Zqwx' || c || 'ab', 'zza6tc' || lpad(i::text, 4, '0'), '10.47.161.' || i)
+  from (values (1, U&'\00D7'), (2, U&'\00F7'), (3, U&'\0663'), (4, U&'\0967'), (5, U&'\0E53'), (6, U&'\1041'), (7, U&'\17E1'), (8, U&'\055D'),
+               (9, U&'\060C'), (10, U&'\037E'), (11, U&'\30FB'), (12, U&'\115F'), (13, U&'\17B4'), (14, U&'\061C')) as y(i, c);
+select is(pg_temp.col(pg_temp.v('a6tc' || i) ->> 'pass', 'typed_name'), 'Zqwxab', 'A6.3 function, class ' || i || ': the character is not kept in typed_name')
+  from generate_series(1, 14) i;
+
+-- A6.4: a retype respects 3 tokens a day per device and stay
+insert into _t select 'a6r' || g, pg_temp.ga('Zqretype', 'zza6rt0001', '10.47.160.4') from generate_series(1, 5) g;
+insert into _t values ('a6rb', pg_temp.ga('Zqretype', 'zza6rt0002', '10.47.160.5'));
+select is((select string_agg(v ->> 'state', ',' order by k) from _t where k ~ '^a6r[0-9]$'), 'active,active,active,guest,guest', 'A6.4 retyping one name from one phone: 3 tokens, then guest');
+select is(pg_temp.q($$select count(*) from public.guide_sessions s join public.guide_name_signins n on n.id = s.name_signin_id where n.device_hash = md5('zza6rt0001')$$), '3'::jsonb, 'A6.4 and the phone holds 3 sessions, not 5');
+select is(pg_temp.q($$select count(*) from public.guide_name_signins where device_hash = md5('zza6rt0001')$$), '1'::jsonb, 'A6.4 on one row');
+select is(pg_temp.v('a6rb') ->> 'state', 'active', 'A6.4 another phone on the same stay still opens');
+
+-- A6.1 / A4.3: a lock wait or a deadlock never raises to the guest: slow_down from both functions
+create function public.zz_a6_boom() returns trigger language plpgsql as $f$
+begin
+  if coalesce(current_setting('zz.a6', true), '') <> '' then raise exception 'zz boom' using errcode = current_setting('zz.a6'); end if;
+  return new;
+end $f$;
+create trigger zz_a6_t1 before insert on public.guide_auth_attempts for each row execute function public.zz_a6_boom();
+create trigger zz_a6_t2 before update on public.guide_name_signins for each row execute function public.zz_a6_boom();
+insert into _t values ('a6_lkp', pg_temp.ga('Zqretype', 'zza6rt0003', '10.47.160.6'));
+select set_config('zz.a6', '40P01', true);
+insert into _t values ('a6_dl_n', pg_temp.ga('Zqsomeone Else', 'zza6dl0001', '10.47.162.1')), ('a6_dl_c', pg_temp.cka(pg_temp.v('a6_lkp') ->> 'pass'));
+select set_config('zz.a6', '55P03', true);
+insert into _t values ('a6_lt_n', pg_temp.ga('Zqsomeone Else', 'zza6dl0002', '10.47.162.2')), ('a6_lt_c', pg_temp.cka(pg_temp.v('a6_lkp') ->> 'pass'));
+select set_config('zz.a6', '', true);
+drop trigger zz_a6_t1 on public.guide_auth_attempts;
+drop trigger zz_a6_t2 on public.guide_name_signins;
+drop function public.zz_a6_boom();
+select is(pg_temp.v('a6_dl_n') ->> 'outcome', 'slow_down', 'A6.1 a deadlock in guide_name_v1 answers slow_down');
+select is(pg_temp.v('a6_lt_n') ->> 'outcome', 'slow_down', 'A6.1 a lock timeout in guide_name_v1 answers slow_down');
+select is(pg_temp.v('a6_dl_c') ->> 'outcome', 'slow_down', 'A6.1 a deadlock in guide_name_check_v1 answers slow_down');
+select is(pg_temp.v('a6_lt_c') ->> 'outcome', 'slow_down', 'A6.1 a lock timeout in guide_name_check_v1 answers slow_down');
+
+-- A4.3 / A6.5: every key is cut to 40 after the last expansion
+select ok(char_length(array_to_string(public.guide_name_words_v1('Ma ' || repeat('x', 39)), ' ')) <= 40, 'A6.5 "Ma" growing to "maria" does not push the key past 40');
+select ok(position('left(lower(v_typed), 40)' in (select prosrc from pg_proc where oid = 'public.guide_name_v1(text,text)'::regprocedure)) > 0, 'A6.5 the key of a name in another script is cut to 40');
 
 update public.guide_name_signins set first_seen_at = first_seen_at - interval '3 days' where status <> 'matched';   -- the rows above must not count towards the fuse below
 

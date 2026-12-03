@@ -78,6 +78,7 @@ drop function if exists public.guide_name_keys_v1(jsonb);
 drop function if exists public.guide_name_chain_v1(uuid);
 drop function if exists public.guide_name_rate_v1(text, text);
 drop function if exists public.guide_name_filler_v1(text[]);
+drop function if exists public.guide_name_fold_v1(text);
 drop function if exists public.guide_name_mode_v1();
 drop function if exists public.guide_name_edit1_v1(text, text);
 drop function if exists public.guide_name_sound_v1(text);
