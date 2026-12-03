@@ -1,0 +1,936 @@
+-- 20270101000000_guide_name.sql
+-- Guest guide: sign in by NAME (D-471, owner 2026-12-04; contract docs/name-signin-20261204/contracts.md sections 0, 1, 2, 6 and amendment A1).
+-- NOT APPLIED. Release id guide_name_20270101, phase expand, contract supabase/releases/guide_name_20270101.release.json,
+-- rollback supabase/rollbacks/20270101_guide_name.sql, pgTAP supabase/tests/database/guide_name.sql.
+-- No begin/commit here (the apply runner wraps the file with the ledger row). No delete, drop, truncate or rename of data in this file (expand phase):
+-- retention is done by UPDATE (scrub) and by the existing guide_sweep_v1().
+--
+-- WHAT IT ADDS
+--   table  guide_name_signins          one row per name a phone typed (status matched / pending / approved / blocked / ended). RLS on, no policy, no grant to any client role.
+--   cols   guide_sessions.via, guide_sessions.name_signin_id   (null = date or code sign-in: guide_session_v1 and guide_code_v1 are NOT replaced)
+--   key    app_settings guide_name_mode   on (default) | approve_all | off   (read only by the server)
+--   guest  guide_name_v1(name, device), guide_name_check_v1(pass)                                 anon + authenticated
+--   staff  staff_guide_names_v1, staff_guide_name_decide_v1, staff_guide_name_mode_v1             authenticated, owner or admin (manage_guest_inbox)
+--   trig   guide_name_signins_push_trg  (kind guide_name to notify-staff-inbox; until that function is deployed it answers bad_kind and nothing is sent)
+--   REPLACED (same signatures, md5 guards below, V8 = 20261206000000 is the newest source of all three; no later migration touches them):
+--          guide_token_thread_v1  (a session with via set is live only while its sign-in row is matched or approved, the stay is still confirmed with the same check-in
+--                                  date, and Manila today is on or after check-in minus 3), guide_thread_v1 and guide_send_v1 (a via session answers reason 'session').
+--   internal (postgres only): guide_name_words_v1, guide_name_sound_v1, guide_name_edit1_v1 (contract) and, added by this lane, guide_name_filler_v1, guide_name_rate_v1,
+--          guide_name_chain_v1, guide_name_classify_v1, guide_name_keys_v1, guide_name_mint_v1, guide_name_mode_v1.
+--   fuzzystrmatch is NOT used: nothing here depends on an extension whose live state is unknown.
+--
+-- ORCHESTRATOR MUST VERIFY BEFORE APPLYING (nothing live could be read here): the live md5(replace(prosrc, chr(13), '')) of guide_token_thread_v1, guide_thread_v1 and
+-- guide_send_v1 equals the three values in the guard of section 1 (they are the md5 of the V8 bodies, from the migration source; a hotfix applied by hand would differ and
+-- the guard then refuses with 55000). Also check that guide_sweep_v1, guide_client_addr_v1, guest_name_key, stay_uid_inquiry_v1 and stay_same_guest_v1 exist live.
+--
+-- RULES THIS FILE FOLLOWS
+--   * A name opens Wi-Fi, house phone and door guide only on a CLEAR match. Clear = every typed word equals a word of ONE name on the stay (exact, joined or sound-alike form)
+--     AND at least one typed word is the FIRST word of that name or a joined form. Surname alone, a middle word alone, a wrong second word, a one-edit slip, a prefix, initials
+--     and the nickname list are NEAR: a pending row, the 24 hour pass and the alert, with the booking already picked.
+--   * A1: a filler word (guest, test, admin, ...) is level none: pending row + alert, never matches a stay and never becomes a name source after Approve (Approve works for that row only).
+--     Still no row and no alert: under 2 letters, a name past the per-device or per-address caps, past a fuse, and mode off.
+--   * Caps run BEFORE any match, hits included. No shared cap ever stops a clear match: two fuses limit only storage and alerts.
+--   * Nothing the guest types is trusted: names are cut to 40 letters, compared by fixed SQL rules (no model), and the answers carry the booking's first name, never the typed text.
+--   * guide_auth_attempts keys of this release (md5 pseudonyms, kept 2 to 3 days, same note as the guide code release): gna:<addr>:<nh>:<r>, gnd:<dev>:<nh>:<r>, gnc:<addr>.
+--     r = h hit, n near, m miss. gnc is one row per call, written only while the address is under 30 calls in 15 minutes (the "30 calls in 15 minutes" rule).
+
+
+-- 0. guards -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+do $$
+begin
+  if to_regclass('public.guide_name_signins') is not null then
+    raise exception 'guide_name: already applied (public.guide_name_signins exists)' using errcode = '55000'; end if;
+  if to_regclass('public.guide_sessions') is null or to_regclass('public.guide_threads') is null or to_regclass('public.guide_auth_attempts') is null
+     or to_regclass('public.calendar_events') is null or to_regclass('public.airbnb_reservations') is null or to_regclass('public.booking_inquiries') is null
+     or to_regclass('public.guests') is null or to_regclass('public.guest_profile_details') is null or to_regclass('public.guest_companions') is null
+     or to_regclass('public.app_settings') is null or to_regclass('public.admin_audit_log') is null then
+    raise exception 'guide_name: a table this release reads is missing' using errcode = '55000'; end if;
+  if to_regprocedure('public.guest_name_key(text)') is null or to_regprocedure('public.stay_uid_inquiry_v1(text)') is null
+     or to_regprocedure('public.stay_same_guest_v1(uuid,uuid)') is null or to_regprocedure('public.guide_client_addr_v1()') is null
+     or to_regprocedure('public.guide_sweep_v1()') is null or to_regprocedure('public.current_staff_authorized(text,uuid)') is null
+     or to_regprocedure('public.guide_secrets_v1(text)') is null or to_regprocedure('public.guide_code_v1(text,text)') is null
+     or to_regprocedure('extensions.gen_random_bytes(integer)') is null or to_regprocedure('extensions.digest(text,text)') is null then
+    raise exception 'guide_name: a function this release calls is missing' using errcode = '55000'; end if;
+end $$;
+
+-- 1. md5 guards on the three bodies this file replaces. The values are the md5 of the V8 bodies (20261206000000_guide_v8_messages_analytics.sql lines 161, 307 and 325),
+--    md5 of the text between the dollar quotes with CR removed, the same way the guards of 20261231000000_guide_code.sql work.
+do $$
+declare v_t text; v_th text; v_sd text;
+begin
+  select md5(replace(p.prosrc, E'\r', '')) into v_t from pg_proc p where p.oid = to_regprocedure('public.guide_token_thread_v1(text)');
+  if v_t is distinct from '5063f00acd607e441bb16c6202e6cc07' then
+    raise exception 'guide_name: public.guide_token_thread_v1 is not the body this release was cut from (md5 %)', v_t using errcode = '55000'; end if;
+  select md5(replace(p.prosrc, E'\r', '')) into v_th from pg_proc p where p.oid = to_regprocedure('public.guide_thread_v1(text,timestamptz)');
+  if v_th is distinct from '55fff46c973a50f597008e4b17c0ce1a' then
+    raise exception 'guide_name: public.guide_thread_v1 is not the body this release was cut from (md5 %)', v_th using errcode = '55000'; end if;
+  select md5(replace(p.prosrc, E'\r', '')) into v_sd from pg_proc p where p.oid = to_regprocedure('public.guide_send_v1(text,text,text)');
+  if v_sd is distinct from 'c65e132e7346a1a3e8896889c47fecd7' then
+    raise exception 'guide_name: public.guide_send_v1 is not the body this release was cut from (md5 %)', v_sd using errcode = '55000'; end if;
+end $$;
+
+-- 2. table and columns ------------------------------------------------------------------------------------------------------------------------------------------------------------
+create table public.guide_name_signins (
+  id                uuid primary key default gen_random_uuid(),
+  property_id       uuid not null,
+  status            text not null check (status in ('matched', 'pending', 'approved', 'blocked', 'ended')),
+  level             text not null check (level in ('clear', 'near', 'none', 'two', 'held')),
+  typed_name        text check (typed_name is null or (char_length(typed_name) <= 40 and typed_name !~ '[^A-Za-z\u00C0-\u024F ]')),
+  name_key          text check (name_key is null or char_length(name_key) <= 40),
+  calendar_event_id uuid,                                  -- first stay of the chain; no foreign key
+  stay_checkin      date,                                  -- check-in of that stay (the liveness rule compares it with the stay's current check-in)
+  stay_checkout     date,                                  -- check-out of the end of the chain
+  pass_hash         text not null unique check (pass_hash ~ '^[a-f0-9]{64}$'),
+  device_hash       text,
+  addr_key          text,
+  first_seen_at     timestamptz not null default now(),
+  last_seen_at      timestamptz,
+  checks_day        date,
+  checks_n          int not null default 0,
+  decided_at        timestamptz,
+  decided_by        uuid references auth.users(id) on delete set null,
+  block_until       timestamptz,
+  scrubbed_at       timestamptz
+);
+create index guide_name_signins_status_idx on public.guide_name_signins(status, first_seen_at);
+create index guide_name_signins_addr_idx on public.guide_name_signins(addr_key, name_key);
+create index guide_name_signins_device_idx on public.guide_name_signins(device_hash);
+create index guide_name_signins_event_idx on public.guide_name_signins(calendar_event_id);
+alter table public.guide_name_signins enable row level security;
+revoke all on public.guide_name_signins from public, anon, authenticated, service_role;
+-- no policies and no grants: only the SECURITY DEFINER functions below (they run as the owner) touch this table.
+
+alter table public.guide_sessions
+  add column via text check (via in ('name', 'approved')),
+  add column name_signin_id uuid references public.guide_name_signins(id) on delete cascade;
+alter table public.guide_sessions
+  add constraint guide_sessions_via_chk check ((via is null) = (name_signin_id is null));
+create index guide_sessions_name_signin_idx on public.guide_sessions(name_signin_id) where name_signin_id is not null;
+
+insert into public.app_settings(key, value) values ('guide_name_mode', '"on"'::jsonb) on conflict (key) do nothing;
+
+-- 3. internal helpers (postgres only) -------------------------------------------------------------------------------------------------------------------------------------------
+
+-- the cleaned words of a name, both sides: lower case, accents folded (guest_name_key), hyphen = space, everything but a-z and space dropped (dots, commas,
+-- apostrophes, digits), cut to 40 characters, titles (mr mrs ms dr engr atty) and suffixes (jr sr ii iii iv) dropped, a first word "ma" becomes "maria".
+create function public.guide_name_words_v1(p_text text) returns text[]
+language plpgsql immutable set search_path = '' as $fn$
+declare v_k text; v_out text[] := '{}'; w text;
+begin
+  v_k := public.guest_name_key(left(coalesce(p_text, ''), 200));
+  v_k := translate(v_k, '-', ' ');
+  v_k := regexp_replace(v_k, '[^a-z ]', '', 'g');
+  v_k := btrim(left(btrim(regexp_replace(v_k, '\s+', ' ', 'g')), 40));
+  foreach w in array string_to_array(v_k, ' ') loop
+    if w = '' or w = any (array['mr', 'mrs', 'ms', 'dr', 'engr', 'atty', 'jr', 'sr', 'ii', 'iii', 'iv']) then continue; end if;
+    v_out := v_out || w;
+  end loop;
+  if cardinality(v_out) > 0 and v_out[1] = 'ma' then v_out[1] := 'maria'; end if;
+  return v_out;
+end;
+$fn$;
+
+-- the sound-alike form of one cleaned word, used only to compare: ph = f, every h after the first letter dropped (Jhon = John, Cristine = Christine), c and q = k, z = s, y = i, doubled letters single.
+create function public.guide_name_sound_v1(p_word text) returns text
+language plpgsql immutable set search_path = '' as $fn$
+declare w text := lower(coalesce(p_word, ''));
+begin
+  w := replace(w, 'ph', 'f');
+  w := left(w, 1) || replace(substr(w, 2), 'h', '');
+  w := translate(w, 'cqzy', 'kksi');
+  return regexp_replace(w, '(.)\1+', '\1', 'g');
+end;
+$fn$;
+
+-- true when a and b differ by exactly one substitution, insertion, deletion or swap of two neighbours (plain plpgsql, no extension)
+create function public.guide_name_edit1_v1(a text, b text) returns boolean
+language plpgsql immutable set search_path = '' as $fn$
+declare la int := coalesce(char_length(a), 0); lb int := coalesce(char_length(b), 0); i int := 0;
+begin
+  if a is null or b is null or a = b or abs(la - lb) > 1 then return false; end if;
+  while i < least(la, lb) and substr(a, i + 1, 1) = substr(b, i + 1, 1) loop i := i + 1; end loop;
+  if la = lb then
+    if substr(a, i + 2) = substr(b, i + 2) then return true; end if;
+    return substr(a, i + 1, 1) = substr(b, i + 2, 1) and substr(a, i + 2, 1) = substr(b, i + 1, 1) and substr(a, i + 3) = substr(b, i + 3);
+  elsif la = lb + 1 then
+    return substr(a, i + 2) = substr(b, i + 1);
+  else
+    return substr(b, i + 2) = substr(a, i + 1);
+  end if;
+end;
+$fn$;
+
+-- true when the name has words and every word is a filler word (amendment A1: such a name is level none, never a match, never a name source)
+create function public.guide_name_filler_v1(p_words text[]) returns boolean
+language sql immutable set search_path = '' as $fn$
+  select cardinality(p_words) > 0 and not exists (
+    select 1 from unnest(p_words) w
+     where w <> all (array['reserved', 'airbnb', 'not', 'guest', 'user', 'traveler', 'traveller', 'visitor', 'test', 'admin']));
+$fn$;
+
+-- 2 = clear, 1 = near, 0 = none, of ONE typed text against ONE name (both cleaned here)
+create function public.guide_name_rate_v1(p_typed text, p_name text) returns int
+language plpgsql immutable set search_path = '' as $fn$
+declare
+  t text[] := public.guide_name_words_v1(p_typed);
+  n text[] := public.guide_name_words_v1(p_name);
+  k int := cardinality(n); m int := cardinality(t); gl int;
+  forms text[] := '{}'; anch boolean[] := '{}';
+  i int; j int; w text; x text; fit boolean; fit_a boolean;
+  all_fit boolean := true; any_a boolean := false; any_fit boolean := false;
+  -- nickname>formal pairs, either direction, compared by sound (a starting list, near level only)
+  v_nicks constant text[] := array[
+    'mike>michael', 'mikey>michael', 'jen>jennifer', 'jenny>jennifer', 'jun>junior', 'jun>juan', 'jun>jose', 'jhun>junior', 'bong>ramon', 'bong>ferdinand',
+    'bong>benjamin', 'bob>robert', 'rob>robert', 'bobby>robert', 'bill>william', 'will>william', 'billy>william', 'liz>elizabeth', 'beth>elizabeth', 'betty>elizabeth',
+    'tony>anthony', 'tony>antonio', 'joe>joseph', 'joey>joseph', 'nick>nicholas', 'nico>nicolas', 'ben>benjamin', 'dan>daniel', 'danny>daniel', 'kate>katherine',
+    'kat>katherine', 'katie>katherine', 'cathy>catherine', 'tess>teresa', 'ging>virginia', 'jay>jason', 'chris>christopher', 'chris>christian', 'chris>christine',
+    'rey>reynaldo', 'andy>andrew', 'drew>andrew', 'alex>alexander', 'alex>alexandra', 'sandy>alexandra', 'sam>samuel', 'sam>samantha', 'pat>patricia', 'pat>patrick',
+    'trish>patricia', 'ton>antonio'];
+begin
+  -- a placeholder or filler name matches nothing; a filler typed text never matches (A1)
+  if k = 0 or m = 0 or public.guide_name_filler_v1(array[n[1]]) or public.guide_name_filler_v1(t) then return 0; end if;
+  -- the forms of the name: each word (only the FIRST is an anchor), the given names joined (3 or more words), the whole name joined (2 or more words)
+  for i in 1..k loop forms := forms || n[i]; anch := anch || (i = 1); end loop;
+  if k >= 3 then forms := forms || array_to_string(n[1:k - 1], ''); anch := anch || true; end if;
+  if k >= 2 then forms := forms || array_to_string(n, ''); anch := anch || true; end if;
+  foreach w in array t loop
+    fit := false; fit_a := false;
+    for j in 1..cardinality(forms) loop
+      if w = forms[j] or public.guide_name_sound_v1(w) = public.guide_name_sound_v1(forms[j]) then
+        fit := true; if anch[j] then fit_a := true; end if;
+      end if;
+    end loop;
+    all_fit := all_fit and fit; any_a := any_a or fit_a; any_fit := any_fit or fit;
+  end loop;
+  if all_fit and any_a then return 2; end if;
+  if any_fit then return 1; end if;
+  -- no typed word fits a word of the name: the near rules, word by word
+  gl := case when k = 1 then 1 else k - 1 end;      -- given-name words
+  foreach w in array t loop
+    for i in 1..k loop
+      if char_length(w) >= 5 and char_length(n[i]) >= 5 and public.guide_name_edit1_v1(w, n[i]) then return 1; end if;
+      if i <= gl then
+        if char_length(w) >= 3 and char_length(n[i]) > char_length(w) and left(n[i], char_length(w)) = w then return 1; end if;
+        foreach x in array v_nicks loop
+          if (public.guide_name_sound_v1(split_part(x, '>', 1)) = public.guide_name_sound_v1(w) and public.guide_name_sound_v1(split_part(x, '>', 2)) = public.guide_name_sound_v1(n[i]))
+             or (public.guide_name_sound_v1(split_part(x, '>', 2)) = public.guide_name_sound_v1(w) and public.guide_name_sound_v1(split_part(x, '>', 1)) = public.guide_name_sound_v1(n[i])) then
+            return 1; end if;
+        end loop;
+      end if;
+    end loop;
+    if m = 1 and gl >= 2 and char_length(w) = 2 and w = left(n[1], 1) || left(n[2], 1) then return 1; end if;
+  end loop;
+  return 0;
+end;
+$fn$;
+
+-- the same-guest chain of a confirmed stay (walk back to its first stay, forward to its last), as guide_code_v1 reads it, plus the booking's first name.
+-- null when the stay is not a confirmed stay of the house.
+create function public.guide_name_chain_v1(p_id uuid) returns jsonb
+language plpgsql stable set search_path = '' as $fn$
+declare
+  v_prop constant uuid := '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+  v_ce record; v_head record; v_end date; v_nights int; v_end_time time; v_names text[]; w text; v_first text;
+  v_ph constant text[] := array['reserved', 'airbnb', 'not', 'guest', 'user', 'traveler', 'traveller', 'visitor', 'test', 'admin'];
+begin
+  select ce.id, ce.checkin_date into v_ce from public.calendar_events ce where ce.id = p_id and ce.property_id = v_prop and ce.status = 'confirmed';
+  if not found then return null; end if;
+  with recursive back as (
+    select v_ce.id as id, v_ce.checkin_date as checkin_date, 0 as depth
+    union all
+    select p.id, p.checkin_date, b.depth + 1
+      from back b
+      join lateral (
+        select ce.id, ce.checkin_date
+          from public.calendar_events ce
+         where ce.property_id = v_prop and ce.status = 'confirmed'
+           and ce.checkout_date = b.checkin_date and ce.checkin_date < b.checkin_date and ce.id <> b.id
+           and public.stay_same_guest_v1(ce.id, b.id)
+         order by ce.updated_at desc limit 1
+      ) p on true
+     where b.depth < 10)
+  select ce.id, ce.checkin_date, ce.checkin_time, ce.raw_summary into v_head
+    from back join public.calendar_events ce on ce.id = back.id
+   order by back.depth desc limit 1;
+  with recursive chain as (
+    select h.id as id, h.checkout_date as checkout_date, coalesce(h.nights, h.checkout_date - h.checkin_date) as nights, h.checkout_time as checkout_time, 0 as depth
+      from public.calendar_events h where h.id = v_head.id
+    union all
+    select n.id, n.checkout_date, coalesce(c.nights, 0) + n.nights, n.checkout_time, c.depth + 1
+      from chain c
+      join lateral (
+        select ce.id, ce.checkout_date, coalesce(ce.nights, ce.checkout_date - ce.checkin_date) as nights, ce.checkout_time
+          from public.calendar_events ce
+         where ce.property_id = v_prop and ce.status = 'confirmed'
+           and ce.checkin_date = c.checkout_date and ce.checkout_date > c.checkout_date and ce.id <> c.id
+           and public.stay_same_guest_v1(c.id, ce.id)
+         order by ce.updated_at desc limit 1
+      ) n on true
+     where c.depth < 10)
+  select checkout_date, nights, checkout_time into v_end, v_nights, v_end_time from chain order by depth desc limit 1;
+  -- the booking's first name: the first of calendar name, reservation name, direct inquiry name, guest record that is not a placeholder
+  select array[ce.guest_name, ar.guest_name, g.name] into v_names
+    from public.calendar_events ce
+    left join public.airbnb_reservations ar on ar.id = ce.linked_reservation_id
+    left join public.booking_inquiries bi on bi.id = public.stay_uid_inquiry_v1(ce.uid)
+    left join public.guests g on g.id = coalesce(ar.guest_id, bi.guest_id)
+   where ce.id = v_head.id;
+  foreach w in array coalesce(v_names, '{}') loop
+    w := nullif(btrim(split_part(coalesce(btrim(w), ''), ' ', 1)), '');
+    if w is not null and lower(w) <> all (v_ph) then v_first := left(w, 60); exit; end if;
+  end loop;
+  return jsonb_build_object('head_id', v_head.id, 'head_checkin', v_head.checkin_date, 'head_checkin_time', v_head.checkin_time, 'head_raw', v_head.raw_summary,
+    'end_checkout', v_end, 'nights', v_nights, 'end_time', v_end_time, 'first_name', v_first);
+end;
+$fn$;
+
+-- the stay keys of an active answer
+create function public.guide_name_keys_v1(p_chain jsonb) returns jsonb
+language sql immutable set search_path = '' as $fn$
+  select jsonb_build_object('first_name', p_chain->>'first_name', 'checkin_date', (p_chain->>'head_checkin')::date, 'checkout_date', (p_chain->>'end_checkout')::date,
+    'checkin_time', p_chain->>'head_checkin_time', 'checkout_time', p_chain->>'end_time', 'nights', (p_chain->>'nights')::int);
+$fn$;
+
+-- off | on | approve_all (a value nobody knows is read as approve_all: the safe side)
+create function public.guide_name_mode_v1() returns text
+language sql stable set search_path = '' as $fn$
+  select case coalesce((select a.value #>> '{}' from public.app_settings a where a.key = 'guide_name_mode'), 'on')
+           when 'on' then 'on' when 'off' then 'off' else 'approve_all' end;
+$fn$;
+
+-- the stays a cleaned name matches. Returns {open:[chain], future:chain|null, recent:boolean, near:chain|null}:
+--   open   = clear match on a chain open now (Manila today from check-in minus 3 to chain check-out plus 1), in the house first
+--   future = clear match on a chain more than 3 days away (the earliest), recent = clear match on a chain that ended within 14 days
+--   near   = the best near match among chains open now (in the house first, then the soonest)
+-- Name sources per stay: calendar name, linked reservation name, guest record (direct inquiries keep the name on their guest record), guest profile display name, companions on file, and names of rows of
+-- guide_name_signins with status approved on the same stay (never a filler name). Placeholder names match nothing.
+create function public.guide_name_classify_v1(p_key text) returns jsonb
+language plpgsql stable set search_path = '' as $fn$
+declare
+  v_prop constant uuid := '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+  c record; r record; v_chain jsonb; v_head uuid; v_best int; v_rows jsonb := '[]'::jsonb;
+  v_open jsonb := '[]'::jsonb; v_future jsonb; v_recent boolean := false; v_near jsonb; v_ci date; v_end date;
+begin
+  if public.guide_name_filler_v1(public.guide_name_words_v1(p_key)) or cardinality(public.guide_name_words_v1(p_key)) = 0 then
+    return jsonb_build_object('open', '[]'::jsonb, 'future', null, 'recent', false, 'near', null);
+  end if;
+  for c in
+    select ce.id, ce.guest_name as n1, ar.guest_name as n2, coalesce(ar.guest_id, bi.guest_id) as gid
+      from public.calendar_events ce
+      left join public.airbnb_reservations ar on ar.id = ce.linked_reservation_id
+      left join public.booking_inquiries bi on bi.id = public.stay_uid_inquiry_v1(ce.uid)
+     where ce.property_id = v_prop and ce.status = 'confirmed' and ce.checkout_date >= v_today - 14 and ce.checkin_date <= v_today + 400
+  loop
+    v_chain := public.guide_name_chain_v1(c.id);
+    if v_chain is null then continue; end if;
+    v_head := (v_chain->>'head_id')::uuid;
+    select max(public.guide_name_rate_v1(p_key, q.x)) into v_best from (
+      select c.n1 as x
+      union all select c.n2
+      union all select g.name from public.guests g where g.id = c.gid
+      union all select d.display_name from public.guest_profile_details d where d.guest_id = c.gid
+      union all select k.name from public.guest_companions k where k.guest_id = c.gid
+      union all select s.name_key from public.guide_name_signins s
+                 where s.status = 'approved' and s.calendar_event_id = v_head and s.name_key is not null
+                   and not public.guide_name_filler_v1(public.guide_name_words_v1(s.name_key))
+    ) q where q.x is not null;
+    if coalesce(v_best, 0) >= 1 then
+      v_rows := v_rows || jsonb_build_object('h', v_head, 'r', v_best, 'c', v_chain);
+    end if;
+  end loop;
+  for r in
+    select t.h, max(t.r) as rate, (array_agg(t.c))[1] as c
+      from jsonb_to_recordset(v_rows) as t(h uuid, r int, c jsonb)
+     group by t.h
+     order by (case when ((array_agg(t.c))[1]->>'head_checkin')::date <= v_today then 0 else 1 end), ((array_agg(t.c))[1]->>'head_checkin')::date, t.h
+  loop
+    v_ci := (r.c->>'head_checkin')::date; v_end := (r.c->>'end_checkout')::date;
+    if r.rate = 2 then
+      if v_today >= v_ci - 3 and v_today <= v_end + 1 then v_open := v_open || r.c;
+      elsif v_today < v_ci - 3 then
+        if v_future is null then v_future := r.c; end if;
+      elsif v_today > v_end + 1 then v_recent := true;
+      end if;
+    elsif r.rate = 1 and v_near is null and v_today >= v_ci - 3 and v_today <= v_end + 1 then
+      v_near := r.c;
+    end if;
+  end loop;
+  return jsonb_build_object('open', v_open, 'future', v_future, 'recent', v_recent, 'near', v_near);
+end;
+$fn$;
+
+-- thread + session for a sign-in row. Returns the token, or null when the stay already has 20 sessions today (guide_session_v1's cap).
+create function public.guide_name_mint_v1(p_row uuid, p_event uuid, p_checkin date, p_checkout date, p_label text, p_raw text, p_via text) returns text
+language plpgsql volatile set search_path = '' as $fn$
+declare
+  v_prop constant uuid := '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+  v_n int; v_thread uuid; v_token text; v_exp timestamptz := ((p_checkout + 2)::timestamp at time zone 'Asia/Manila');
+begin
+  perform pg_advisory_xact_lock(hashtext('guide_name_stay:' || p_event::text));
+  select count(*) into v_n from public.guide_sessions s join public.guide_threads t on t.id = s.thread_id
+   where t.calendar_event_id = p_event and s.created_at > now() - interval '1 day';
+  if v_n >= 20 then return null; end if;
+  insert into public.guide_threads(property_id, calendar_event_id, checkin_date, checkout_date, guest_label, channel)
+  values (v_prop, p_event, p_checkin, p_checkout, left(coalesce(nullif(p_label, ''), 'Guest'), 60), case when coalesce(p_raw, '') ilike 'direct%' then 'direct' else 'airbnb' end)
+  on conflict (calendar_event_id) do update
+     set checkout_date = excluded.checkout_date,
+         guest_label = case when nullif(p_label, '') is not null then excluded.guest_label else public.guide_threads.guest_label end,
+         channel = excluded.channel
+  returning id into v_thread;
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  insert into public.guide_sessions(token_hash, thread_id, expires_at, via, name_signin_id)
+  values (encode(extensions.digest(v_token, 'sha256'), 'hex'), v_thread, v_exp, p_via, p_row);
+  return v_token;
+end;
+$fn$;
+
+revoke all on function public.guide_name_words_v1(text), public.guide_name_sound_v1(text), public.guide_name_edit1_v1(text, text), public.guide_name_filler_v1(text[]),
+  public.guide_name_rate_v1(text, text), public.guide_name_chain_v1(uuid), public.guide_name_keys_v1(jsonb), public.guide_name_mode_v1(),
+  public.guide_name_classify_v1(text), public.guide_name_mint_v1(uuid, uuid, date, date, text, text, text)
+  from public, anon, authenticated, service_role;
+
+-- 4. the three replaced bodies ----------------------------------------------------------------------------------------------------------------------------------------------------
+-- guide_token_thread_v1: V8 body plus the liveness rule for sessions with via set. A session with via null behaves exactly as before.
+create or replace function public.guide_token_thread_v1(p_token text) returns uuid
+language sql stable security definer set search_path = '' as $fn$
+  select s.thread_id from public.guide_sessions s
+   where p_token is not null and char_length(p_token) between 32 and 128
+     and s.token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex')
+     and s.expires_at > now()
+     and (s.via is null or exists (
+           select 1 from public.guide_name_signins n join public.calendar_events ce on ce.id = n.calendar_event_id
+            where n.id = s.name_signin_id and n.status in ('matched', 'approved')
+              and ce.status = 'confirmed' and ce.checkin_date = n.stay_checkin
+              and (now() at time zone 'Asia/Manila')::date >= n.stay_checkin - 3))
+   limit 1;
+$fn$;
+revoke all on function public.guide_token_thread_v1(text) from public, anon, authenticated, service_role;
+
+-- guide_thread_v1: V8 body; a name sign-in session answers reason 'session' (messages stay with code and date sign-ins)
+create or replace function public.guide_thread_v1(p_token text, p_since timestamptz default null)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $fn$
+declare v_thread uuid := public.guide_token_thread_v1(p_token); v_t public.guide_threads%rowtype;
+begin
+  if v_thread is null then return jsonb_build_object('ok', false, 'reason', 'session'); end if;
+  if exists (select 1 from public.guide_sessions s where s.token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex') and s.via is not null) then
+    return jsonb_build_object('ok', false, 'reason', 'session'); end if;
+  update public.guide_threads set guest_read_at = now() where id = v_thread returning * into v_t;
+  return jsonb_build_object('ok', true, 'thread_id', v_t.id, 'status', v_t.status, 'staff_read_at', v_t.staff_read_at,
+    'messages', coalesce((select jsonb_agg(jsonb_build_object('id', m.id, 'from', m.sender, 'body', m.body,
+        'at', m.created_at, 'client_msg_id', m.client_msg_id) order by m.created_at)
+      from (select * from public.guide_messages
+             where thread_id = v_thread and (p_since is null or created_at > p_since)
+             order by created_at desc limit 200) m), '[]'::jsonb));
+end;
+$fn$;
+revoke all on function public.guide_thread_v1(text, timestamptz) from public, anon, authenticated, service_role;
+grant execute on function public.guide_thread_v1(text, timestamptz) to anon, authenticated;
+
+-- guide_send_v1: V8 body; a name sign-in session answers reason 'session'
+create or replace function public.guide_send_v1(p_token text, p_body text, p_client_msg_id text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $fn$
+declare v_thread uuid := public.guide_token_thread_v1(p_token); v_body text := btrim(coalesce(p_body, '')); v_id uuid; v_at timestamptz; v_recent int;
+begin
+  if v_thread is null then return jsonb_build_object('ok', false, 'reason', 'session'); end if;
+  if exists (select 1 from public.guide_sessions s where s.token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex') and s.via is not null) then
+    return jsonb_build_object('ok', false, 'reason', 'session'); end if;
+  if char_length(v_body) not between 1 and 2000 then return jsonb_build_object('ok', false, 'reason', 'length'); end if;
+  if p_client_msg_id is null or char_length(p_client_msg_id) not between 8 and 80 then
+    return jsonb_build_object('ok', false, 'reason', 'client_msg_id'); end if;
+  select id, created_at into v_id, v_at from public.guide_messages where thread_id = v_thread and client_msg_id = p_client_msg_id;
+  if found then return jsonb_build_object('ok', true, 'id', v_id, 'at', v_at, 'already', true); end if;
+  select count(*) into v_recent from public.guide_messages
+   where thread_id = v_thread and sender = 'guest' and created_at > now() - interval '1 hour';
+  if v_recent >= 30 then return jsonb_build_object('ok', false, 'reason', 'rate'); end if;
+  select count(*) into v_recent from public.guide_messages
+   where thread_id = v_thread and sender = 'guest' and created_at > now() - interval '24 hours';
+  if v_recent >= 200 then return jsonb_build_object('ok', false, 'reason', 'rate'); end if;
+  insert into public.guide_messages(thread_id, sender, body, client_msg_id)
+  values (v_thread, 'guest', v_body, p_client_msg_id) returning id, created_at into v_id, v_at;
+  update public.guide_threads set last_guest_at = v_at, status = 'open' where id = v_thread;
+  return jsonb_build_object('ok', true, 'id', v_id, 'at', v_at);
+end;
+$fn$;
+revoke all on function public.guide_send_v1(text, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.guide_send_v1(text, text, text) to anon, authenticated;
+
+-- 5. guest: type a name -----------------------------------------------------------------------------------------------------------------------------------------------------------
+-- Answers, and nothing else: {ok:true,state:'active',token,pass,first_name,checkin_date,checkout_date,checkin_time,checkout_time,nights} | {ok:true,state:'guest',pass}
+-- | {ok:true,state:'blocked'} | {ok:false,outcome:'slow_down'}. pass is 64 hex; when nothing was stored it is random and unknown to the server.
+create function public.guide_name_v1(p_name text, p_device text)
+returns jsonb language plpgsql volatile security definer set search_path = '' set lock_timeout = '2s' as $fn$
+declare
+  v_prop constant uuid := '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+  v_pass text := encode(extensions.gen_random_bytes(32), 'hex');
+  v_guest constant text := 'guest';
+  v_words text[]; v_key text; v_typed text; v_filler boolean;
+  v_addr text; v_dev text; v_nh text; v_mode text; v_n int; v_id uuid;
+  v_dev_known boolean := false; v_addr_known boolean := false; v_dev_n int := 0; v_addr_n int := 0; v_dm int := 0; v_am int := 0;
+  v_cls jsonb; v_open jsonb; v_chain jsonb; v_ev uuid; v_sci date; v_sco date;
+  v_level text := 'none'; v_status text := 'pending'; v_r text := 'm'; v_skip boolean := false; v_token text; v_first timestamptz;
+begin
+  -- 1. clean. Nothing checkable (an HM booking code goes to guide_code_v1, under 2 letters): guest, nothing stored, no key made.
+  if p_name is null or p_name ~* '^\s*HM[A-Za-z0-9]{8}\s*$' then
+    return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
+  v_words := public.guide_name_words_v1(p_name);
+  v_key := array_to_string(v_words, ' ');
+  if char_length(replace(v_key, ' ', '')) < 2 then
+    return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
+  v_filler := public.guide_name_filler_v1(v_words);            -- A1: level none, never matched
+  v_typed := left(btrim(regexp_replace(regexp_replace(translate(left(p_name, 200), '-', ' '), '[^A-Za-z\u00C0-\u024F ]', '', 'g'), '\s+', ' ', 'g')), 40);
+  v_addr := md5(coalesce('ip:' || public.guide_client_addr_v1(), 'dev:' || left(nullif(btrim(p_device), ''), 80), 'anon'));
+  v_dev := case when p_device ~ '^[A-Za-z0-9_-]{8,40}$' then md5(p_device) end;
+  v_nh := left(md5(v_key || v_addr), 16);
+  perform pg_advisory_xact_lock(hashtext('guide_name:' || v_addr));
+
+  -- retention by UPDATE (no delete in the expand phase): rows older than 30 days lose every personal field, 200 a call; a row whose stay is still running is kept
+  update public.guide_name_signins
+     set typed_name = null, name_key = null, device_hash = null, addr_key = null, status = 'ended', scrubbed_at = now()
+   where id in (select s.id from public.guide_name_signins s
+                 where s.scrubbed_at is null and s.first_seen_at < now() - interval '30 days' and (s.stay_checkout is null or s.stay_checkout + 2 < v_today)
+                 order by s.first_seen_at limit 200 for update skip locked);
+  -- the gn keys are trimmed by the existing sweep, only when a row older than 2 days exists (guide_sweep_v1 deletes attempts older than 2 days; the trim in guide_session_v1 stops once the page drops date + letter)
+  if exists (select 1 from public.guide_auth_attempts where left(client, 3) in ('gna', 'gnd', 'gnc') and at < now() - interval '2 days') then
+    begin
+      perform public.guide_sweep_v1();
+    exception when others then null;
+    end;
+  end if;
+
+  -- 2. blocked: a live block for this device, or for this address and name
+  if exists (select 1 from public.guide_name_signins b
+              where b.status = 'blocked' and b.block_until > now()
+                and ((v_dev is not null and b.device_hash = v_dev) or (b.addr_key = v_addr and b.name_key = v_key))) then
+    return jsonb_build_object('ok', true, 'state', 'blocked'); end if;
+
+  -- mode off: no name is checked, no row, no alert
+  v_mode := public.guide_name_mode_v1();
+  if v_mode = 'off' then return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
+
+  -- 3. caps before any match, hits included.
+  select count(*) into v_n from public.guide_auth_attempts where client = 'gnc:' || v_addr and at > now() - interval '15 minutes';
+  if v_n >= 30 then return jsonb_build_object('ok', false, 'outcome', 'slow_down'); end if;
+  -- fuse 2: 2,000 gn rows in 24 hours; past it an address with no row today is not checked
+  select count(*) into v_n from public.guide_auth_attempts where left(client, 4) in ('gna:', 'gnd:', 'gnc:') and at > now() - interval '24 hours';
+  if v_n >= 2000 and not exists (select 1 from public.guide_auth_attempts a where a.at > now() - interval '24 hours' and (a.client = 'gnc:' || v_addr or a.client like 'gna:' || v_addr || ':%')) then
+    return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
+  insert into public.guide_auth_attempts(client, tried_date, ok) values ('gnc:' || v_addr, null, false);
+  v_addr_known := exists (select 1 from public.guide_auth_attempts a where a.client like 'gna:' || v_addr || ':' || v_nh || ':_' and a.at > now() - interval '24 hours');
+  select count(distinct split_part(a.client, ':', 3)) into v_addr_n from public.guide_auth_attempts a
+   where a.client like 'gna:' || v_addr || ':%' and a.tried_date is null and a.at > now() - interval '24 hours';
+  if v_dev is not null then
+    v_dev_known := exists (select 1 from public.guide_auth_attempts a where a.client like 'gnd:' || v_dev || ':' || v_nh || ':_' and a.at > now() - interval '24 hours');
+    select count(distinct split_part(a.client, ':', 3)) into v_dev_n from public.guide_auth_attempts a
+     where a.client like 'gnd:' || v_dev || ':%' and a.tried_date is null and a.at > now() - interval '24 hours';
+  end if;
+  if (v_dev is not null and not v_dev_known and v_dev_n >= 3) or (not v_addr_known and v_addr_n >= 8) then
+    return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
+
+  -- match (a filler name is level none and never matched: A1)
+  if v_filler then
+    v_cls := jsonb_build_object('open', '[]'::jsonb, 'future', null, 'recent', false, 'near', null);
+  else
+    v_cls := public.guide_name_classify_v1(v_key);
+  end if;
+  v_open := v_cls->'open';
+  if jsonb_array_length(v_open) >= 2 then
+    v_level := 'two'; v_r := 'h';
+  elsif jsonb_array_length(v_open) = 1 then
+    v_chain := v_open->0; v_ev := (v_chain->>'head_id')::uuid; v_r := 'h';
+    if v_mode = 'approve_all' then
+      v_level := 'clear';
+    else
+      -- 5. guess tripwire: a clear match opens at once only when this device has under 2 and this address under 3 earlier names marked m in 24 hours
+      if v_dev is not null then
+        select count(distinct split_part(a.client, ':', 3)) into v_dm from public.guide_auth_attempts a
+         where a.client like 'gnd:' || v_dev || ':%:m' and a.at > now() - interval '24 hours';
+      end if;
+      select count(distinct split_part(a.client, ':', 3)) into v_am from public.guide_auth_attempts a
+       where a.client like 'gna:' || v_addr || ':%:m' and a.at > now() - interval '24 hours';
+      -- 6. stay cap: 6 name-session devices per stay per 24 hours, the 7th is held
+      perform pg_advisory_xact_lock(hashtext('guide_name_stay:' || v_ev::text));
+      select count(*) into v_n from public.guide_name_signins s
+       where s.calendar_event_id = v_ev and s.status in ('matched', 'approved') and s.first_seen_at > now() - interval '24 hours';
+      if v_dm >= 2 or v_am >= 3 or v_n >= 6 then
+        v_level := 'held';
+      else
+        -- the 20 sessions per thread per day of guide_session_v1: over it the answer is guest, never busy, nothing stored
+        select count(*) into v_n from public.guide_sessions s join public.guide_threads t on t.id = s.thread_id
+         where t.calendar_event_id = v_ev and s.created_at > now() - interval '1 day';
+        if v_n >= 20 then v_skip := true; else v_level := 'clear'; v_status := 'matched'; end if;
+      end if;
+    end if;
+  elsif jsonb_typeof(v_cls->'future') = 'object' then
+    v_chain := v_cls->'future'; v_ev := (v_chain->>'head_id')::uuid; v_r := 'h'; v_level := 'clear'; v_status := 'matched';   -- recognised, opens nothing early
+  elsif (v_cls->>'recent')::boolean then
+    v_r := 'h'; v_skip := true;                                                                                          -- ended within 14 days: nothing stored
+  elsif jsonb_typeof(v_cls->'near') = 'object' then
+    v_chain := v_cls->'near'; v_ev := (v_chain->>'head_id')::uuid; v_level := 'near'; v_r := 'n';
+  end if;
+  if v_chain is not null then v_sci := (v_chain->>'head_checkin')::date; v_sco := (v_chain->>'end_checkout')::date; end if;
+
+  -- the name now counts against the caps (one pair per new name; the same name again writes nothing)
+  if not v_addr_known then
+    insert into public.guide_auth_attempts(client, tried_date, ok) values ('gna:' || v_addr || ':' || v_nh || ':' || v_r, null, v_r = 'h'); end if;
+  if v_dev is not null and not v_dev_known then
+    insert into public.guide_auth_attempts(client, tried_date, ok) values ('gnd:' || v_dev || ':' || v_nh || ':' || v_r, null, v_r = 'h'); end if;
+  if v_skip then return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
+
+  if v_status = 'pending' and v_level <> 'clear' then
+    -- fuse 1: 40 pending rows in 24 hours; past it an unmatched name gets guest, no row, no push (a clear match was served above)
+    select count(*) into v_n from public.guide_name_signins s where s.first_seen_at > now() - interval '24 hours' and s.status <> 'matched';
+    if v_n >= 40 then return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass); end if;
+  end if;
+
+  if v_status = 'matched' then
+    insert into public.guide_name_signins(property_id, status, level, typed_name, name_key, calendar_event_id, stay_checkin, stay_checkout, pass_hash, device_hash, addr_key, last_seen_at)
+    values (v_prop, 'matched', 'clear', null, v_key, v_ev, v_sci, v_sco, encode(extensions.digest(v_pass, 'sha256'), 'hex'), v_dev, v_addr, now())
+    returning id into v_id;
+    if v_today < v_sci - 3 then
+      return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass);            -- more than 3 days away: matched, no token
+    end if;
+    v_token := public.guide_name_mint_v1(v_id, v_ev, v_sci, v_sco, v_chain->>'first_name', v_chain->>'head_raw', 'name');
+    if v_token is null then
+      update public.guide_name_signins set status = 'ended' where id = v_id;
+      return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass);
+    end if;
+    return jsonb_build_object('ok', true, 'state', 'active', 'token', v_token, 'pass', v_pass) || public.guide_name_keys_v1(v_chain);
+  end if;
+
+  -- a pending row. A new row for the same address and name copies the oldest pending sibling's clock (clearing the browser does not restart it)
+  select min(s.first_seen_at) into v_first from public.guide_name_signins s
+   where s.addr_key = v_addr and s.name_key = v_key and s.status = 'pending' and s.first_seen_at > now() - interval '24 hours';
+  insert into public.guide_name_signins(property_id, status, level, typed_name, name_key, calendar_event_id, stay_checkin, stay_checkout, pass_hash, device_hash, addr_key, first_seen_at, last_seen_at)
+  values (v_prop, 'pending', v_level, case when v_level = 'clear' then null else v_typed end, v_key, v_ev, v_sci, v_sco,
+          encode(extensions.digest(v_pass, 'sha256'), 'hex'), v_dev, v_addr, coalesce(v_first, now()), now());
+  return jsonb_build_object('ok', true, 'state', v_guest, 'pass', v_pass);
+exception when lock_not_available then
+  return jsonb_build_object('ok', false, 'outcome', 'slow_down');
+end;
+$fn$;
+revoke all on function public.guide_name_v1(text, text) from public, anon, authenticated, service_role;
+grant execute on function public.guide_name_v1(text, text) to anon, authenticated;
+
+-- 6. guest: the pass check ----------------------------------------------------------------------------------------------------------------------------------------------------------
+-- {ok:true,state:'guest'} (also an unknown pass) | {ok:true,state:'active',token,first_name,checkin_date,checkout_date,checkin_time,checkout_time,nights} (token null when the
+-- row already holds a live session) | {ok:true,state:'closed'} | {ok:true,state:'blocked'}. Each call re-reads the stay and re-runs the match for pending rows
+-- (level near or two may become a match; none and held never open by themselves). 120 checks per pass per Manila day, then the last state is repeated.
+create function public.guide_name_check_v1(p_pass text)
+returns jsonb language plpgsql volatile security definer set search_path = '' set lock_timeout = '2s' as $fn$
+declare
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+  v_guest constant jsonb := '{"ok": true, "state": "guest"}'::jsonb;
+  n public.guide_name_signins%rowtype; v_ce record; v_chain jsonb; v_end date; v_mode text; v_cls jsonb; v_open jsonb; v_token text;
+  v_over boolean := false; v_n int; v_dm int := 0; v_am int := 0; v_ev uuid; v_sci date; v_sco date; v_live boolean; v_exp timestamptz;
+begin
+  if p_pass is null or p_pass !~ '^[a-f0-9]{64}$' then return v_guest; end if;
+  select * into n from public.guide_name_signins where pass_hash = encode(extensions.digest(p_pass, 'sha256'), 'hex') for update;
+  if not found then return v_guest; end if;
+  if n.checks_day is distinct from v_today then
+    update public.guide_name_signins set checks_day = v_today, checks_n = 1, last_seen_at = now() where id = n.id;
+  elsif n.checks_n >= 120 then
+    v_over := true;
+  else
+    update public.guide_name_signins set checks_n = checks_n + 1, last_seen_at = now() where id = n.id;
+  end if;
+
+  if n.status = 'ended' then return jsonb_build_object('ok', true, 'state', 'closed'); end if;
+  if n.status = 'blocked' then
+    if n.block_until is null or n.block_until > now() then return jsonb_build_object('ok', true, 'state', 'blocked'); end if;
+    if not v_over then update public.guide_name_signins set status = 'ended' where id = n.id; end if;
+    return jsonb_build_object('ok', true, 'state', 'closed');
+  end if;
+
+  if n.status = 'pending' then
+    if v_over then return v_guest; end if;
+    if n.first_seen_at + interval '24 hours' <= now() then
+      update public.guide_name_signins set status = 'ended' where id = n.id;
+      return jsonb_build_object('ok', true, 'state', 'closed');
+    end if;
+    v_mode := public.guide_name_mode_v1();
+    if v_mode = 'off' or n.name_key is null then return v_guest; end if;
+    v_cls := public.guide_name_classify_v1(n.name_key);
+    v_open := v_cls->'open';
+    if jsonb_array_length(v_open) >= 2 then
+      update public.guide_name_signins set level = 'two', calendar_event_id = null, stay_checkin = null, stay_checkout = null where id = n.id and (level <> 'two' or calendar_event_id is not null);
+      return v_guest;
+    elsif jsonb_array_length(v_open) = 1 then
+      v_chain := v_open->0; v_ev := (v_chain->>'head_id')::uuid; v_sci := (v_chain->>'head_checkin')::date; v_sco := (v_chain->>'end_checkout')::date;
+      if v_mode = 'approve_all' or n.level in ('none', 'held', 'clear') then
+        -- none and held never open by themselves; approve_all waits for a tap. The booking picked is kept current.
+        update public.guide_name_signins set calendar_event_id = v_ev, stay_checkin = v_sci, stay_checkout = v_sco,
+               level = case when v_mode = 'approve_all' then 'clear' else level end
+         where id = n.id and (calendar_event_id is distinct from v_ev or stay_checkin is distinct from v_sci or stay_checkout is distinct from v_sco);
+        return v_guest;
+      end if;
+      -- level near or two: the same tripwire, stay cap and session cap as a typed name
+      if n.device_hash is not null then
+        select count(distinct split_part(a.client, ':', 3)) into v_dm from public.guide_auth_attempts a where a.client like 'gnd:' || n.device_hash || ':%:m' and a.at > now() - interval '24 hours'; end if;
+      select count(distinct split_part(a.client, ':', 3)) into v_am from public.guide_auth_attempts a where a.client like 'gna:' || n.addr_key || ':%:m' and a.at > now() - interval '24 hours';
+      perform pg_advisory_xact_lock(hashtext('guide_name_stay:' || v_ev::text));
+      select count(*) into v_n from public.guide_name_signins s where s.calendar_event_id = v_ev and s.status in ('matched', 'approved') and s.first_seen_at > now() - interval '24 hours';
+      if v_dm >= 2 or v_am >= 3 or v_n >= 6 then
+        update public.guide_name_signins set level = 'held', calendar_event_id = v_ev, stay_checkin = v_sci, stay_checkout = v_sco where id = n.id;
+        return v_guest;
+      end if;
+      update public.guide_name_signins set status = 'matched', level = 'clear', typed_name = null, calendar_event_id = v_ev, stay_checkin = v_sci, stay_checkout = v_sco where id = n.id;
+      v_token := public.guide_name_mint_v1(n.id, v_ev, v_sci, v_sco, v_chain->>'first_name', v_chain->>'head_raw', 'name');
+      if v_token is null then return v_guest; end if;
+      return jsonb_build_object('ok', true, 'state', 'active', 'token', v_token) || public.guide_name_keys_v1(v_chain);
+    elsif jsonb_typeof(v_cls->'future') = 'object' and n.level in ('near', 'two') and v_mode <> 'approve_all' then
+      v_chain := v_cls->'future';
+      update public.guide_name_signins set status = 'matched', level = 'clear', typed_name = null, calendar_event_id = (v_chain->>'head_id')::uuid,
+             stay_checkin = (v_chain->>'head_checkin')::date, stay_checkout = (v_chain->>'end_checkout')::date where id = n.id;
+      return v_guest;
+    elsif jsonb_typeof(v_cls->'near') = 'object' and n.level = 'none' then
+      v_chain := v_cls->'near';
+      update public.guide_name_signins set level = 'near', calendar_event_id = (v_chain->>'head_id')::uuid, stay_checkin = (v_chain->>'head_checkin')::date,
+             stay_checkout = (v_chain->>'end_checkout')::date where id = n.id;
+    end if;
+    return v_guest;
+  end if;
+
+  -- matched or approved: re-read the stay
+  select ce.status, ce.checkin_date into v_ce from public.calendar_events ce where ce.id = n.calendar_event_id;
+  v_chain := case when n.calendar_event_id is null then null else public.guide_name_chain_v1(n.calendar_event_id) end;
+  if v_chain is null or v_ce.checkin_date is null then return v_guest; end if;          -- cancelled, blocked or gone: the token is already dead (liveness rule)
+  v_end := (v_chain->>'end_checkout')::date;
+  if v_over then
+    return jsonb_build_object('ok', true, 'state', 'active', 'token', null) || public.guide_name_keys_v1(v_chain);
+  end if;
+  if v_end + 1 < v_today then
+    update public.guide_name_signins set status = 'ended' where id = n.id;
+    return jsonb_build_object('ok', true, 'state', 'closed');
+  end if;
+  v_exp := ((v_end + 2)::timestamp at time zone 'Asia/Manila');
+  if v_ce.checkin_date is distinct from n.stay_checkin then
+    -- the stay moved: its old sessions end, the row follows the new dates, a new session is minted when the new window is open
+    update public.guide_sessions set expires_at = now() where name_signin_id = n.id and expires_at > now();
+    update public.guide_name_signins set stay_checkin = v_ce.checkin_date, stay_checkout = v_end where id = n.id;
+    n.stay_checkin := v_ce.checkin_date;
+  elsif v_end is distinct from n.stay_checkout then
+    -- the stay got shorter or longer: live sessions follow it
+    update public.guide_sessions set expires_at = v_exp where name_signin_id = n.id and expires_at > now();
+    update public.guide_name_signins set stay_checkout = v_end where id = n.id;
+  end if;
+  if v_today < n.stay_checkin - 3 then return v_guest; end if;
+  select exists (select 1 from public.guide_sessions s where s.name_signin_id = n.id and s.expires_at > now()) into v_live;
+  if v_live then
+    return jsonb_build_object('ok', true, 'state', 'active', 'token', null) || public.guide_name_keys_v1(v_chain);
+  end if;
+  select count(*) into v_n from public.guide_sessions s where s.name_signin_id = n.id and s.created_at > now() - interval '1 day';
+  if v_n >= 3 then return v_guest; end if;
+  v_token := public.guide_name_mint_v1(n.id, n.calendar_event_id, v_ce.checkin_date, v_end, v_chain->>'first_name', v_chain->>'head_raw',
+                                       case when n.status = 'approved' then 'approved' else 'name' end);
+  if v_token is null then return v_guest; end if;
+  return jsonb_build_object('ok', true, 'state', 'active', 'token', v_token) || public.guide_name_keys_v1(v_chain);
+exception when lock_not_available then
+  return v_guest;
+end;
+$fn$;
+revoke all on function public.guide_name_check_v1(text) from public, anon, authenticated, service_role;
+grant execute on function public.guide_name_check_v1(text) to anon, authenticated;
+
+-- 7. staff ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- The pending names (one entry per name; a filler name is one entry per row), the stays an admin can pick, the fuse and the mode.
+create function public.staff_guide_names_v1(p_property_id uuid default '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd'::uuid)
+returns jsonb language plpgsql stable security definer set search_path = '' as $fn$
+declare
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+begin
+  if not coalesce(public.current_staff_authorized('manage_guest_inbox', p_property_id), false) then
+    raise exception using errcode = '42501', message = 'staff access denied'; end if;
+  if p_property_id is distinct from '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd'::uuid then
+    return jsonb_build_object('names', '[]'::jsonb, 'stays', '[]'::jsonb, 'fuse', false, 'mode', public.guide_name_mode_v1(), 'single_property', true); end if;
+  return jsonb_build_object(
+    'names', coalesce((
+      select jsonb_agg(e.j order by e.fs, e.id) from (
+        select x.first_seen_at as fs, x.id,
+               jsonb_build_object(
+                 'id', x.id,
+                 'typed_name', coalesce(x.typed_name, split_part(ce.guest_name, ' ', 1)),
+                 'level', x.level,
+                 'note', case x.level
+                           when 'clear' then 'Matches a booking. Approve-all mode is on.'
+                           when 'near' then 'Close to a name on a booking.'
+                           when 'two' then 'Matches two stays in the window.'
+                           when 'held' then 'Matched after ' || x.nm || ' other names.'
+                           else 'No booking name looks like this.' end,
+                 'first_seen_at', x.first_seen_at,
+                 'closes_at', x.first_seen_at + interval '24 hours',
+                 'phones', x.phones,
+                 'likely', case when ce.id is null then null else jsonb_build_object('calendar_event_id', ce.id, 'guest_name', ce.guest_name,
+                             'checkin_date', coalesce(x.stay_checkin, ce.checkin_date), 'checkout_date', coalesce(x.stay_checkout, ce.checkout_date),
+                             'in_house', v_today between coalesce(x.stay_checkin, ce.checkin_date) and coalesce(x.stay_checkout, ce.checkout_date)) end) as j
+          from (
+            select distinct on (p.gk) p.*,
+                   (select count(distinct coalesce(q.device_hash, q.id::text)) from (
+                      select s.* , case when public.guide_name_filler_v1(public.guide_name_words_v1(s.name_key)) then s.id::text else s.name_key end as gk
+                        from public.guide_name_signins s where s.property_id = p_property_id and s.status = 'pending' and s.first_seen_at + interval '24 hours' > now()) q
+                     where q.gk = p.gk) as phones,
+                   greatest(
+                     (select count(distinct split_part(a.client, ':', 3)) from public.guide_auth_attempts a
+                       where p.device_hash is not null and a.client like 'gnd:' || p.device_hash || ':%:m' and a.at between p.first_seen_at - interval '24 hours' and p.first_seen_at),
+                     (select count(distinct split_part(a.client, ':', 3)) from public.guide_auth_attempts a
+                       where p.addr_key is not null and a.client like 'gna:' || p.addr_key || ':%:m' and a.at between p.first_seen_at - interval '24 hours' and p.first_seen_at)) as nm
+              from (
+                select s.*, case when public.guide_name_filler_v1(public.guide_name_words_v1(s.name_key)) then s.id::text else s.name_key end as gk
+                  from public.guide_name_signins s
+                 where s.property_id = p_property_id and s.status = 'pending' and s.first_seen_at + interval '24 hours' > now()) p
+             order by p.gk, p.first_seen_at, p.id) x
+          left join public.calendar_events ce on ce.id = x.calendar_event_id
+         order by x.first_seen_at, x.id limit 20) e), '[]'::jsonb),
+    'stays', coalesce((
+      select jsonb_agg(z.j order by z.in_house desc, z.ci, z.id) from (
+        select ce.id, ce.checkin_date as ci, (v_today between ce.checkin_date and ce.checkout_date) as in_house,
+               jsonb_build_object('calendar_event_id', ce.id, 'guest_name', ce.guest_name, 'checkin_date', ce.checkin_date, 'checkout_date', ce.checkout_date,
+                 'in_house', v_today between ce.checkin_date and ce.checkout_date, 'opens_on', ce.checkin_date - 3) as j
+          from public.calendar_events ce
+         where ce.property_id = p_property_id and ce.status = 'confirmed' and ce.checkout_date + 1 >= v_today and ce.checkin_date <= v_today + 30
+           and not exists (select 1 from public.calendar_events a where a.property_id = ce.property_id and a.status = 'confirmed' and a.id <> ce.id
+                              and a.checkout_date = ce.checkin_date and public.stay_same_guest_v1(a.id, ce.id))
+         order by (v_today between ce.checkin_date and ce.checkout_date) desc, ce.checkin_date, ce.id limit 12) z), '[]'::jsonb),
+    'fuse', (select count(*) >= 40 from public.guide_name_signins s where s.property_id = p_property_id and s.first_seen_at > now() - interval '24 hours' and s.status <> 'matched'),
+    'mode', public.guide_name_mode_v1());
+end;
+$fn$;
+
+-- approve | block | reopen. Locks the row and every row with the same name (a filler name: that row only) in id order, acts on the rows each action applies to.
+create function public.staff_guide_name_decide_v1(p_id uuid, p_action text, p_calendar_event_id uuid default null)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $fn$
+declare
+  v_prop constant uuid := '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+  n public.guide_name_signins%rowtype; v_filler boolean; v_ids uuid[]; v_aff int := 0; v_new text; v_before text; v_chain jsonb; v_ev uuid; v_end date; v_head uuid; v_ci date;
+begin
+  if not coalesce(public.current_staff_authorized('manage_guest_inbox', v_prop), false) then
+    raise exception using errcode = '42501', message = 'staff access denied'; end if;
+  if p_action is null or p_action not in ('approve', 'block', 'reopen') then
+    raise exception using errcode = '22023', message = 'guide name action'; end if;
+  select * into n from public.guide_name_signins where id = p_id;
+  if not found or n.property_id <> v_prop then return jsonb_build_object('ok', false, 'reason', 'not_found', 'status', null); end if;
+  v_filler := n.name_key is not null and public.guide_name_filler_v1(public.guide_name_words_v1(n.name_key));
+  select array_agg(x.id order by x.id) into v_ids from (
+    select s.id from public.guide_name_signins s
+     where s.id = p_id or (not v_filler and n.name_key is not null and s.name_key = n.name_key and s.property_id = v_prop)
+     order by s.id for update) x;
+  select * into n from public.guide_name_signins where id = p_id;       -- re-read under the lock: a second admin may have decided first
+  v_before := n.status;
+  if (p_action = 'approve' and n.status = 'approved') or (p_action = 'block' and n.status = 'blocked') or (p_action = 'reopen' and n.status = 'pending') then
+    return jsonb_build_object('ok', true, 'status', n.status, 'affected', 0, 'already', true); end if;
+  if (p_action = 'approve' and n.status <> 'pending') or (p_action = 'block' and n.status not in ('pending', 'approved', 'matched'))
+     or (p_action = 'reopen' and n.status not in ('blocked', 'approved')) then
+    return jsonb_build_object('ok', false, 'reason', 'decided', 'status', n.status); end if;
+
+  if p_action = 'approve' then
+    if n.first_seen_at + interval '24 hours' <= now() then
+      update public.guide_name_signins set status = 'ended' where id = p_id;
+      return jsonb_build_object('ok', false, 'reason', 'decided', 'status', 'ended'); end if;
+    v_ev := coalesce(p_calendar_event_id, n.calendar_event_id);
+    v_chain := case when v_ev is null then null else public.guide_name_chain_v1(v_ev) end;
+    if v_chain is null or (v_chain->>'end_checkout')::date + 1 < v_today then
+      return jsonb_build_object('ok', false, 'reason', 'stay', 'status', n.status); end if;
+    v_head := (v_chain->>'head_id')::uuid; v_end := (v_chain->>'end_checkout')::date; v_ci := (v_chain->>'head_checkin')::date;
+    update public.guide_name_signins set status = 'approved', calendar_event_id = v_head, stay_checkin = v_ci, stay_checkout = v_end,
+           decided_at = now(), decided_by = auth.uid(), block_until = null
+     where id = any (v_ids) and status = 'pending';
+    get diagnostics v_aff = row_count;
+    v_new := 'approved'; v_ev := v_head;
+  elsif p_action = 'block' then
+    update public.guide_name_signins set status = 'blocked', block_until = now() + interval '7 days', decided_at = now(), decided_by = auth.uid()
+     where id = any (v_ids) and status in ('pending', 'approved', 'matched');
+    get diagnostics v_aff = row_count;
+    update public.guide_sessions set expires_at = now() where name_signin_id = any (v_ids) and expires_at > now();
+    v_new := 'blocked'; v_ev := n.calendar_event_id;
+  else
+    update public.guide_name_signins set status = 'pending', block_until = null, decided_at = null, decided_by = null
+     where id = any (v_ids) and status in ('blocked', 'approved');
+    get diagnostics v_aff = row_count;
+    update public.guide_sessions set expires_at = now() where name_signin_id = any (v_ids) and expires_at > now();
+    v_new := 'pending'; v_ev := n.calendar_event_id;
+  end if;
+  insert into public.admin_audit_log(property_id, entity_table, entity_id, action, before_state, after_state, reason, actor_user_id)
+  values (v_prop, 'guide_name_signins', p_id, 'update', jsonb_build_object('status', v_before),
+          jsonb_build_object('status', v_new, 'calendar_event_id', v_ev, 'affected', v_aff), 'Guide name ' || p_action, auth.uid());
+  return jsonb_build_object('ok', true, 'status', v_new, 'affected', v_aff, 'already', false);
+end;
+$fn$;
+
+-- the switch: on | approve_all | off. No screen in this build; it is run on the owner's word.
+create function public.staff_guide_name_mode_v1(p_mode text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $fn$
+declare
+  v_prop constant uuid := '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+  v_old text;
+begin
+  if not coalesce(public.current_staff_authorized('manage_guest_inbox', v_prop), false) then
+    raise exception using errcode = '42501', message = 'staff access denied'; end if;
+  if p_mode is null or p_mode not in ('on', 'approve_all', 'off') then
+    raise exception using errcode = '22023', message = 'guide name mode'; end if;
+  v_old := public.guide_name_mode_v1();
+  insert into public.app_settings(key, value) values ('guide_name_mode', to_jsonb(p_mode))
+  on conflict (key) do update set value = excluded.value;
+  insert into public.admin_audit_log(property_id, entity_table, entity_id, action, before_state, after_state, reason, actor_user_id)
+  values (v_prop, 'app_settings', md5('guide_name_mode')::uuid, 'update', jsonb_build_object('mode', v_old), jsonb_build_object('mode', p_mode), 'Guide name mode', auth.uid());
+  return jsonb_build_object('ok', true, 'mode', p_mode, 'previous', v_old);
+end;
+$fn$;
+revoke all on function public.staff_guide_names_v1(uuid), public.staff_guide_name_decide_v1(uuid, text, uuid), public.staff_guide_name_mode_v1(text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.staff_guide_names_v1(uuid), public.staff_guide_name_decide_v1(uuid, text, uuid), public.staff_guide_name_mode_v1(text) to authenticated;
+
+-- 8. push the owner and admin phones on a new pending name ---------------------------------------------------------------------------------------------------------------------
+-- Written like guide_messages_push_trg (V8). A second pending row for the same address and name (the same phone again, the browser cleared) raises no second alert.
+-- Until notify-staff-inbox is deployed with the kind guide_name it answers bad_kind and nothing is sent. At most one push per 15 minutes is enforced there.
+create function public.guide_name_signins_push_trg() returns trigger
+language plpgsql security definer set search_path = '' as $fn$
+declare v_secret text;
+begin
+  if new.status <> 'pending' then return null; end if;
+  if exists (select 1 from public.guide_name_signins s
+              where s.id <> new.id and s.status = 'pending' and s.addr_key = new.addr_key and s.name_key = new.name_key
+                and s.first_seen_at > now() - interval '24 hours') then return null; end if;
+  if to_regnamespace('net') is null or to_regclass('vault.decrypted_secrets') is null then return null; end if;
+  begin
+    execute $q$select decrypted_secret from vault.decrypted_secrets where name = 'cascade_cron_shared_secret' limit 1$q$ into v_secret;
+    if v_secret is null then return null; end if;
+    perform net.http_post(
+      url := 'https://qkgfhsdppslwunarczeq.supabase.co/functions/v1/notify-staff-inbox',
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-cascade-cron-secret', v_secret),
+      body := jsonb_build_object('kind', 'guide_name'));
+  exception when others then
+    raise warning 'guide_name_signins_push_trg: could not queue the push (%)', sqlstate;
+  end;
+  return null;
+end;
+$fn$;
+revoke all on function public.guide_name_signins_push_trg() from public, anon, authenticated, service_role;
+create trigger guide_name_signins_push after insert on public.guide_name_signins
+  for each row when (new.status = 'pending') execute function public.guide_name_signins_push_trg();
+
+-- 9. read-back: the release must have landed as written (a failure rolls everything back) --------------------------------------------------------------------------------------------
+do $$
+declare f text;
+begin
+  foreach f in array array['public.guide_name_v1(text,text)', 'public.guide_name_check_v1(text)', 'public.guide_thread_v1(text,timestamptz)', 'public.guide_send_v1(text,text,text)'] loop
+    if not has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute') or has_function_privilege('service_role', f, 'execute') then
+      raise exception 'guide_name: grants are wrong on %', f using errcode = '55000'; end if;
+  end loop;
+  foreach f in array array['public.staff_guide_names_v1(uuid)', 'public.staff_guide_name_decide_v1(uuid,text,uuid)', 'public.staff_guide_name_mode_v1(text)'] loop
+    if has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute') or has_function_privilege('service_role', f, 'execute') then
+      raise exception 'guide_name: grants are wrong on %', f using errcode = '55000'; end if;
+  end loop;
+  foreach f in array array['public.guide_token_thread_v1(text)', 'public.guide_name_words_v1(text)', 'public.guide_name_sound_v1(text)', 'public.guide_name_edit1_v1(text,text)',
+      'public.guide_name_filler_v1(text[])', 'public.guide_name_rate_v1(text,text)', 'public.guide_name_chain_v1(uuid)', 'public.guide_name_classify_v1(text)',
+      'public.guide_name_keys_v1(jsonb)', 'public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)', 'public.guide_name_mode_v1()', 'public.guide_name_signins_push_trg()'] loop
+    if has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute') or has_function_privilege('service_role', f, 'execute') then
+      raise exception 'guide_name: a client role can run the internal function %', f using errcode = '55000'; end if;
+  end loop;
+  if has_table_privilege('anon', 'public.guide_name_signins', 'select') or has_table_privilege('authenticated', 'public.guide_name_signins', 'select')
+     or has_table_privilege('service_role', 'public.guide_name_signins', 'select') or not (select relrowsecurity from pg_class where oid = 'public.guide_name_signins'::regclass) then
+    raise exception 'guide_name: the table is open to a client role or has no RLS' using errcode = '55000'; end if;
+  if has_function_privilege('anon', 'public.guide_session_v1(date,text,text,uuid)', 'execute') is not true or to_regprocedure('public.guide_code_v1(text,text)') is null then
+    raise exception 'guide_name: guide_session_v1 or guide_code_v1 changed' using errcode = '55000'; end if;
+end $$;
