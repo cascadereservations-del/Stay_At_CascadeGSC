@@ -204,7 +204,7 @@ Deno.test('meter_resend: userRecipients reads staff_push_subscriptions by user a
 
 // ---- D-471 lane D: guide_name, one push per 15-minute bucket to the inbox phones, no detail from the request ----
 const GN = { kind: 'guide_name' as const };
-const GN_BODY = 'A guest entered a name we could not match. Tap to check.';
+const GN_BODY = 'A guest name in the guide needs a check. Tap to open.';
 Deno.test('guide_name: parses from exactly {"kind":"guide_name"}; extra fields are ignored like the other kinds, never carried', () => {
   assertEquals(parseEvent({ kind: 'guide_name' }), { ok: true, value: { kind: 'guide_name' } });
   const x = parseEvent({ kind: 'guide_name', name: 'Maria Santos', phone: '09171234567', code: 'ABC123', psid: '1' });

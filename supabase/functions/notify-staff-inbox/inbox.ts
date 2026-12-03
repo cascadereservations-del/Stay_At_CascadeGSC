@@ -2,7 +2,7 @@
 // Called only by messenger-concierge (service-role bearer) or by the database (cron secret). Everything it needs arrives through `InboxDeps`, so the
 // order of events is unit-tested without a network.
 //   1. read the phones that turned the Inbox push on (staff_push_inbox_recipients_v1: active owner/admin only). None: nothing is claimed, nothing is sent.
-//   2. claim the event once (staff_push_claim_v1): `handover:<handoff_id>`, or `guest_wrote:<psid>:<15-minute bucket>`. A second ask sends nothing.
+//   2. claim the event once (staff_push_claim_v1): `handover:<handoff_id>`, `guest_wrote:<psid>:<15-minute bucket>`, or `guide_name:<15-minute bucket>`. A second ask sends nothing.
 //   3. Web Push to every phone. One retry for a transient answer (429, 5xx, no answer), none after that; a 404 or 410 deletes that subscription.
 // The lock-screen text carries no guest name, contact, message text or amount, ever. Same four keys as the paid notice: title, body, url, tag.
 import type { PushResult } from '../_shared/C_webpush.ts';
@@ -28,9 +28,9 @@ const PSID = /^[A-Za-z0-9_.:-]{1,64}$/;
 export type GuestEvent = { kind: InboxKind; psid: string; handoffId: string | null };
 /** s104: an admin asked the cleaner who submitted a report for a new photo of the meter (sent by admin_request_meter_resend_v1 through the database). */
 export type ResendEvent = { kind: 'meter_resend'; userId: string; readingId: string; stay: string | null };
-/** D-471: a guest entered a name the guide could not match. Carries nothing from the request: no name, phone or code. */
+/** D-471: a guest entered a name that needs a check (no match, or a match that hit a limit). Carries nothing from the request: no name, phone or code. */
 export type GuideNameEvent = { kind: 'guide_name' };
-export const GUIDE_NAME_BODY = 'A guest entered a name we could not match. Tap to check.';
+export const GUIDE_NAME_BODY = 'A guest name in the guide needs a check. Tap to open.';
 export const GUIDE_NAME_URL = './#home';
 export const GUIDE_NAME_TAG = 'guide-name';
 export type InboxEvent = GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent;
@@ -57,7 +57,7 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
   return { ok: true, value: { kind: b.kind, psid: b.psid, handoffId: b.kind === 'handover' ? handoffId!.toLowerCase() : null } };
 }
 
-/** The claim key. A handover is one event per handoff; a guest writing is one event per guest per 15 minutes. */
+/** The claim key. A handover is one event per handoff; a guest writing is one per guest per 15 minutes; guide_name is one per 15 minutes for everyone. */
 export function claimKey(e: InboxEvent, nowMs: number): string {
   if (e.kind === 'notice') return `notice:${e.noticeId}`;
   if (e.kind === 'rain') return rainKey(e.from);
