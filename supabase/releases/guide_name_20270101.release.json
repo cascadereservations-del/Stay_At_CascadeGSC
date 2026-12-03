@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "feat/guide-name",
-    "commit": "2bfefac0b0c4e8fb82346c1284363f59a5fcf76f"
+    "commit": "398e080fecbd3148f707a88c1d956c3574180166"
   },
   "migrations": [
     "20270101000000_guide_name.sql"
   ],
   "migration_sha256": {
-    "20270101000000_guide_name.sql": "4a37be3b50579f3a4234c821d29565e8463a2fecd989408a71975534fc1c419e"
+    "20270101000000_guide_name.sql": "d8bd10808e710645236d4d619e55e802b8e8a059fcf95316a109a64113052236"
   },
   "backup": {
     "required": true,
@@ -18,7 +18,7 @@
     "restore_point": "RESTAMP AT APPLY: the verified production backup taken within one hour of the apply (none exists for this lane: nothing live was read or touched)",
     "verified_at": "2026-12-04T00:00:00.000Z",
     "production_rule": "Replaces guide_token_thread_v1, guide_thread_v1 and guide_send_v1 (md5-guarded against the V8 bodies, 20261206000000), adds one table, two columns on guide_sessions, one app_settings row and the name sign-in functions. Name sessions are live only while their sign-in row is matched or approved and the stay is confirmed with the same check-in date.",
-    "notes": "Cut 2026-12-04 on branch feat/guide-name from base ca7fcf9a. Run on a throwaway PGlite only: 357 of 357 pgTAP checks, rollback and the guard refusal both verified there. NOT rehearsed on a restore copy, NOT applied to any live or shared database. The restore point above is a placeholder: restamp it at apply."
+    "notes": "Cut 2026-12-04 on branch feat/guide-name from base ca7fcf9a. Run on a throwaway PGlite only: 410 of 410 pgTAP checks, rollback and the guard refusal both verified there. NOT rehearsed on a restore copy, NOT applied to any live or shared database. The restore point above is a placeholder: restamp it at apply."
   },
   "forward_verification": [
     {
@@ -33,7 +33,7 @@
     },
     {
       "name": "internal_functions_closed_to_clients",
-      "query": "select bool_and(not has_function_privilege('anon', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_token_thread_v1(text)','public.guide_name_words_v1(text)','public.guide_name_sound_v1(text)','public.guide_name_edit1_v1(text,text)','public.guide_name_filler_v1(text[])','public.guide_name_rate_v1(text,text)','public.guide_name_chain_v1(uuid)','public.guide_name_classify_v1(text)','public.guide_name_keys_v1(jsonb)','public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)','public.guide_name_mode_v1()','public.guide_name_people_v1()','public.guide_name_devices_v1(uuid,text,uuid)','public.guide_name_signins_push_trg()']) f",
+      "query": "select bool_and(not has_function_privilege('anon', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_token_thread_v1(text)','public.guide_name_words_v1(text)','public.guide_name_sound_v1(text)','public.guide_name_edit1_v1(text,text)','public.guide_name_filler_v1(text[])','public.guide_name_fold_v1(text)','public.guide_name_rate_v1(text,text)','public.guide_name_chain_v1(uuid)','public.guide_name_classify_v1(text)','public.guide_name_keys_v1(jsonb)','public.guide_name_mint_v1(uuid,uuid,date,date,text,text,text)','public.guide_name_mode_v1()','public.guide_name_people_v1()','public.guide_name_devices_v1(uuid,text,uuid)','public.guide_name_signins_push_trg()']) f",
       "expect": true
     },
     {
@@ -89,7 +89,7 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time. Apply supabase/rollbacks/20270101_guide_name.sql. It ends and deletes every name session, restores the three V8 bodies (md5 5063f00a, 55fff46c, c65e132e) and their grants, then drops the trigger, the name functions (including the people and devices counters), the five restrictive policies on the mode row, the two guide_sessions columns, the table, the mode row and the gn cap rows. Date and code sessions (via null) are untouched.",
+    "safe_until": "any time. Apply supabase/rollbacks/20270101_guide_name.sql. It ends and deletes every name session, restores the three V8 bodies (md5 5063f00a, 55fff46c, c65e132e) and their grants, then drops the trigger, the name functions (including the people and devices counters and the fold helper), the five restrictive policies on the mode row, the two guide_sessions columns, the table, the mode row and the gn cap rows. Date and code sessions (via null) are untouched.",
     "steps": [
       {
         "name": "revert_release",
