@@ -261,7 +261,7 @@ insert into public.concierge_threads(psid, guest_name, history, human_until, upd
   -- t1: an open hand-off (two of them: the older sets the wait), the bot spoke last
   ('zz-cf-t1', 'Zz T1', jsonb_build_array(jsonb_build_object('role', 'guest', 'text', 'q', 'at', '2026-11-20T01:00:00Z'), jsonb_build_object('role', 'bot', 'text', 'a', 'at', '2026-11-20T01:00:05Z')), null, '2026-11-20T01:00:05Z'),
   -- t2: the host holds the chat and the guest wrote last
-  ('zz-cf-t2', 'Zz T2', jsonb_build_array(jsonb_build_object('role', 'host', 'text', 'hi', 'at', '2026-11-21T01:00:00Z'), jsonb_build_object('role', 'guest', 'text', 'when?', 'at', '2026-11-21T02:00:00Z')), now() + interval '1 day', '2026-11-21T02:00:00Z'),
+  ('zz-cf-t2', 'Zz T2', jsonb_build_array(jsonb_build_object('role', 'host', 'text', 'hi', 'at', '2026-11-21T01:00:00Z'), jsonb_build_object('role', 'guest', 'text', 'when?', 'at', date_trunc('second', now()) - interval '1 day')), now() + interval '1 day', '2026-11-21T02:00:00Z'),
   -- t3: the host holds the chat and the host wrote last
   ('zz-cf-t3', 'Zz T3', jsonb_build_array(jsonb_build_object('role', 'guest', 'text', 'when?', 'at', '2026-11-22T01:00:00Z'), jsonb_build_object('role', 'host', 'text', 'soon', 'at', '2026-11-22T02:00:00Z')), now() + interval '1 day', '2026-11-22T02:00:00Z'),
   -- t4: the bot answered, nobody holds the chat, no hand-off
@@ -285,7 +285,7 @@ select is((select array_agg(c.psid || ':' || c.needs_reply::text order by c.psid
   array['zz-cf-t1:true', 'zz-cf-t2:true', 'zz-cf-t3:false', 'zz-cf-t4:false', 'zz-cf-t5:false'],
   'needs_reply for five threads: open hand-off, host holds + guest last, host holds + host last, bot last, hold ended + guest last');
 select is((select waiting_since from public.concierge_conversations_v1(100) where psid = 'zz-cf-t1'), '2026-11-20T01:00:01Z'::timestamptz, 'waiting_since: the oldest open hand-off (not the newer, not the closed)');
-select is((select waiting_since from public.concierge_conversations_v1(100) where psid = 'zz-cf-t2'), '2026-11-21T02:00:00Z'::timestamptz, 'waiting_since: the guest''s last turn when the host holds the chat');
+select is((select waiting_since from public.concierge_conversations_v1(100) where psid = 'zz-cf-t2'), date_trunc('second', now()) - interval '1 day', 'waiting_since: the guest''s last turn when the host holds the chat');
 select is((select count(*)::int from public.concierge_conversations_v1(100) where psid in ('zz-cf-t3', 'zz-cf-t4', 'zz-cf-t5') and waiting_since is null), 3, 'waiting_since is null when no reply is needed');
 select is((select open_handoffs from public.concierge_conversations_v1(100) where psid = 'zz-cf-t1'), 2, 'open_handoffs still counts only the open ones');
 select is((select array_agg(c.psid order by n) from public.concierge_conversations_v1(100) with ordinality as c(psid, psid_short, guest_name, updated_at, last_role, last_text, last_guest_at, open_handoffs, human_until, last_risk, needs_reply, waiting_since, n)

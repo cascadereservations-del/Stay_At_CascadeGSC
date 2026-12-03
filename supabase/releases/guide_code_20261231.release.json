@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "release_id": "guide_code_20261231",
+  "phase": "expand",
+  "source": {
+    "branch": "qk/quirks-sql",
+    "commit": "b4d722671c11d6893b135cc4df4d5d60f1443395"
+  },
+  "migrations": [
+    "20261231000000_guide_code.sql"
+  ],
+  "migration_sha256": {
+    "20261231000000_guide_code.sql": "9897058e355b3df06c4a8442167aab31d8c1fbd2d54ab906e2a2de24e3288a07"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261203T062408Z",
+    "verified_at": "2026-12-03T06:30:59.008Z",
+    "production_rule": "Replaces public.verify_booking(date,text,uuid) with a wrapper over the live body (names only for service_role, try limits for anon and authenticated that raise PT429 / HTTP 429 and never answer found:false, placeholder names no longer match for servers) and adds guide_code_v1(text,text) plus three internal functions (the client address keys IPv6 by its /64). Guarded by the md5 of the live verify_booking and guide_session_v1 bodies. Adds no table and no column; it writes only guide_auth_attempts rows (md5 keys, a pseudonym not an anonymous value; trimmed by later guide_session_v1 calls, no schedule). No existing row is changed by the migration itself.",
+    "notes": "2026-12-03: rehearsed against cascade-supabase-20261203T062408Z after the inline delete was removed: guide_code.sql 131/131, 7 forward checks. Earlier round 1 rehearsals covered both releases, rollback and re-apply. Round 1 (audit K1-1 to K1-8) rehearsal 2026-12-03 on host alfred against restore set cascade-supabase-20261202T042644Z: the new suites failed red on the round-0 SQL (guide_code 22 of 131 not ok, quirks 5 of 88), then green: guide_code.sql 131/131 alone; quirks.sql 88/88 alone; both releases in order, then both rollbacks and a re-apply of both: 6 migrations applied, 13 forward checks passed, 131/131 and 88/88. restore_point and verified_at must be restamped at apply. Apply after quirks_20261230."
+  },
+  "forward_verification": [
+    {
+      "name": "guide_code_v1_exists_for_guests",
+      "query": "select to_regprocedure('public.guide_code_v1(text,text)') is not null and has_function_privilege('anon','public.guide_code_v1(text,text)','execute') and has_function_privilege('authenticated','public.guide_code_v1(text,text)','execute') and not has_function_privilege('service_role','public.guide_code_v1(text,text)','execute')",
+      "expect": true
+    },
+    {
+      "name": "verify_booking_keeps_its_three_grants",
+      "query": "select has_function_privilege('anon','public.verify_booking(date,text,uuid)','execute') and has_function_privilege('authenticated','public.verify_booking(date,text,uuid)','execute') and has_function_privilege('service_role','public.verify_booking(date,text,uuid)','execute')",
+      "expect": true
+    },
+    {
+      "name": "internal_functions_closed_to_clients",
+      "query": "select not exists (select 1 from unnest(array['public.guide_client_addr_v1()','public.verify_booking_core_v1(date,text,uuid,boolean)','public.guide_code_not_yet_v1(text)']::regprocedure[]) f, unnest(array['anon','authenticated','service_role']) r where has_function_privilege(r,f,'execute'))",
+      "expect": true
+    },
+    {
+      "name": "guide_session_v1_unchanged",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '5233ddc1f1233084b8c87ea60794e02f' from pg_proc where oid = 'public.guide_session_v1(date,text,text,uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "no_guest_text_stored_by_the_release",
+      "query": "select count(*) = 0 from public.guide_auth_attempts where (left(client,3) = 'gc:' or left(client,4) in ('gcy:','vbd:','vbf:','vbo:')) and client !~ '^(gc|gcy|vbd|vbf|vbo):[0-9a-f]{32}$'",
+      "expect": true
+    },
+    {
+      "name": "verify_booking_raises_429_and_has_no_handler",
+      "query": "select prosrc like '%PT429%' and prosrc not ilike '%lock_not_available%' and prosrc not ilike '%exception when%' and prosrc not like '%found'', false%' from pg_proc where oid = 'public.verify_booking(date,text,uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "client_address_keys_ipv6_by_64",
+      "query": "select (select public.guide_client_addr_v1() from (select set_config('request.headers', '{\"cf-connecting-ip\":\"2001:db8:5:6:7:8:9:a\"}', true)) s) = '2001:db8:5:6::/64'",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. Apply supabase/rollbacks/20261231_guide_code.sql with run-sql-on-host.sh. Restores the exact live verify_booking body (and its three grants), drops the four new functions and deletes the throttle rows this release wrote.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20261231_guide_code.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_guide_ships_after",
+      "required_state": "Apply before the K3 guide (code sign-in) ships; it must handle token null, outcome busy and outcome slow_down. The live guide v9.1 keeps working without it."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Rehearsal 2026-12-03 round 1 passed (each release alone; both in order with both rollbacks and re-apply). The live guide v9.1 treats a 429 from verify_booking as try later (reconcile ignores it, sign-in shows its connection message)."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite guide_code has not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed",
+    "the guard raises 55000 (verify_booking or guide_session_v1 changed since 2026-12-03): re-cut the migration from the new live body"
+  ],
+  "risks": [
+    "Without an address header a rotated device id escapes the per-address limit of guide_code_v1; the shared cap (200 bad attempts in 15 minutes) and the 8-character code space are the backstop, and a flood can make wrong or unknown codes answer slow_down for 15 minutes; a real code is always answered.",
+    "A flood of date-only or failing calls (300 in 15 minutes from many addresses) answers HTTP 429 to every anonymous verify_booking call; the live guide v9.1 reads that as try later, never as a cancelled stay.",
+    "One house Wi-Fi shares one address: ten failing initials, or forty matching calls, from it close verify_booking for 15 minutes.",
+    "guide_session_v1 stores the raw address in the same table (existing behaviour, not changed); the md5 keys of this release are a pseudonym an IPv4 address can be recovered from.",
+    "A reservation with no linked calendar stay, or one moved later than its calendar stay, answers not_yet (fail closed).",
+    "Restamp the restore point at apply."
+  ]
+}

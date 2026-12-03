@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "release_id": "quirks_20261230",
+  "phase": "expand",
+  "source": {
+    "branch": "qk/quirks-sql",
+    "commit": "799be58d7a0d33a40ce84a85304fb00bbeeaec84"
+  },
+  "migrations": [
+    "20261230000000_quirks.sql"
+  ],
+  "migration_sha256": {
+    "20261230000000_quirks.sql": "b288a8ea850ffc0ed39d2e87e48b31e9c4be86a4485954f01072a278d5015c59"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261203T062408Z",
+    "verified_at": "2026-12-03T06:30:59.008Z",
+    "production_rule": "Adds concierge_threads.no_reply_at (nullable) and four staff RPCs (concierge_no_reply_v1(text, timestamptz), staff_verifier_findings_v1, staff_site_funnel_v1, staff_app_facts_v1); replaces s_cf_waiting_v1 (only when its live body matches the guarded md5). concierge_no_reply_v1 closes open hand-offs with status dismissed when staff taps No reply needed (with the seen time it closes only hand-offs raised no later than the saved thread plus 60 seconds, and stores the last guest turn time as no_reply_at). No existing row is changed by the migration itself.",
+    "notes": "Round 1 (audit K1-5) rehearsal 2026-12-03 on host alfred against restore set cascade-supabase-20261202T042644Z: the new suites failed red on the round-0 SQL (quirks 5 of 88 not ok, guide_code 22 of 131), then green: quirks.sql 88/88 alone; guide_code.sql 131/131 alone; both releases in order, then both rollbacks and a re-apply of both: 6 migrations applied, 13 forward checks passed, 131/131 and 88/88. restore_point and verified_at must be restamped at apply."
+  },
+  "forward_verification": [
+    {
+      "name": "no_reply_at_column_exists",
+      "query": "select count(*) = 1 from information_schema.columns where table_schema = 'public' and table_name = 'concierge_threads' and column_name = 'no_reply_at'",
+      "expect": true
+    },
+    {
+      "name": "four_new_functions_exist",
+      "query": "select to_regprocedure('public.concierge_no_reply_v1(text,timestamp with time zone)') is not null and to_regprocedure('public.concierge_no_reply_v1(text)') is null and to_regprocedure('public.staff_verifier_findings_v1()') is not null and to_regprocedure('public.staff_site_funnel_v1(integer)') is not null and to_regprocedure('public.staff_app_facts_v1()') is not null",
+      "expect": true
+    },
+    {
+      "name": "s_cf_waiting_v1_keeps_its_columns",
+      "query": "select pg_get_function_result(to_regprocedure('public.s_cf_waiting_v1()')) = 'TABLE(psid text, needs_reply boolean, waiting_since timestamp with time zone)'",
+      "expect": true
+    },
+    {
+      "name": "concierge_threads_not_exposed_to_clients",
+      "query": "select not has_any_column_privilege('anon', 'public.concierge_threads', 'select') and not has_any_column_privilege('authenticated', 'public.concierge_threads', 'select')",
+      "expect": true
+    },
+    {
+      "name": "no_handoff_closed_by_the_migration",
+      "query": "select count(*) = 0 from public.concierge_handoffs where resolved_by = 'staff app (no reply needed)'",
+      "expect": true
+    },
+    {
+      "name": "no_reply_seen_mode_is_the_amended_one",
+      "query": "select prosrc like '%least(v_now, v_last)%' and prosrc like '%interval ''60 seconds''%' and prosrc like '%p_seen_at is null or created_at <= t.updated_at%' from pg_proc where oid = 'public.concierge_no_reply_v1(text,timestamp with time zone)'::regprocedure",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. Apply supabase/rollbacks/20261230_quirks.sql with run-sql-on-host.sh. Restores the s_cf_waiting_v1 body and drops only what this release added; hand-offs already closed by No reply needed stay closed.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20261230_quirks.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_callers_ship_after",
+      "required_state": "Apply before Staff 3.4.80 ships (it fails soft when a function is missing)."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Rehearsal 2026-12-03 round 1 passed (each release alone; both in order with both rollbacks and re-apply)."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite quirks has not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed"
+  ],
+  "risks": [
+    "The guard raises 55000 if s_cf_waiting_v1 changed since 2026-12-03.",
+    "Likely-automatic funnel rule is a heuristic measured on 2026-12-03 traffic."
+  ]
+}
