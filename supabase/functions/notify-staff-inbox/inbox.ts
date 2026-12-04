@@ -6,6 +6,7 @@
 //   3. Web Push to every phone. One retry for a transient answer (429, 5xx, no answer), none after that; a 404 or 410 deletes that subscription.
 // The lock-screen text carries no guest name, contact, message text or amount, ever. Same four keys as the paid notice: title, body, url, tag.
 import type { PushResult } from '../_shared/C_webpush.ts';
+import { ALERT_PUSH, alertClaimKey, validGuestAt, type AlertKind } from '../_shared/cascade-core/reply-alert.ts';
 import { dayLabel, HOUSE_PROPERTY_ID, isImportant, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
 // XS2 (s84): the same function also tells every active staff phone (topic `notices`) about a scheduled brownout or water interruption (kind `notice`)
 // and about rain during a brownout (kind `rain`); see notices.ts. The inbox kinds above are unchanged.
@@ -33,7 +34,9 @@ export type GuideNameEvent = { kind: 'guide_name' };
 export const GUIDE_NAME_BODY = 'A guest name in the guide needs a check. Tap to open.';
 export const GUIDE_NAME_URL = './#home';
 export const GUIDE_NAME_TAG = 'guide-name';
-export type InboxEvent = GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent;
+/** D-472: a person answered a waiting guest (guest_answered) or answered twice within ten minutes (reply_twice). guestAt = epoch ms of the guest's last message; it keys the claim, so one push per waiting message. */
+export type AnswerEvent = { kind: AlertKind; psid: string; guestAt: number };
+export type InboxEvent = GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent | AnswerEvent;
 export const RESEND_TAG = 'meter-resend';
 /** The lock-screen sentence: plain, no amount, no guest name, no admin note. The stay date is the checkout day ("Thu 22 Oct"). */
 export const resendBody = (stay: string | null): string => stay ? `New meter photo needed for the ${dayLabel(stay)} stay.` : 'New meter photo needed.';
@@ -50,6 +53,11 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
     if (b.stay != null && (typeof b.stay !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(b.stay))) return { ok: false, reason: 'bad_stay' };
     return { ok: true, value: { kind: 'meter_resend', userId: b.user_id.toLowerCase(), readingId: b.reading_id.toLowerCase(), stay: typeof b.stay === 'string' ? b.stay : null } };
   }
+  if (b.kind === 'guest_answered' || b.kind === 'reply_twice') {
+    if (typeof b.psid !== 'string' || !PSID.test(b.psid)) return { ok: false, reason: 'bad_psid' };
+    if (!validGuestAt(b.guest_at)) return { ok: false, reason: 'bad_guest_at' };
+    return { ok: true, value: { kind: b.kind, psid: b.psid, guestAt: b.guest_at } }; // nothing else from the request is carried
+  }
   if (b.kind !== 'handover' && b.kind !== 'guest_wrote') return { ok: false, reason: 'bad_kind' };
   if (typeof b.psid !== 'string' || !PSID.test(b.psid)) return { ok: false, reason: 'bad_psid' };
   const handoffId = typeof b.handoff_id === 'string' ? b.handoff_id : null;
@@ -62,6 +70,7 @@ export function claimKey(e: InboxEvent, nowMs: number): string {
   if (e.kind === 'notice') return `notice:${e.noticeId}`;
   if (e.kind === 'rain') return rainKey(e.from);
   if (e.kind === 'guide_name') return `guide_name:${Math.floor(nowMs / BUCKET_MS)}`; // one push per 15 minutes, any hour
+  if (e.kind === 'guest_answered' || e.kind === 'reply_twice') return alertClaimKey(e.kind, e.psid, e.guestAt);
   if (e.kind === 'meter_resend') return `meter_resend:${e.readingId}:${Math.floor(nowMs / BUCKET_MS)}`;
   return e.kind === 'handover' ? `handover:${e.handoffId}` : `guest_wrote:${e.psid}:${Math.floor(nowMs / BUCKET_MS)}`;
 }
@@ -117,6 +126,9 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
   } else if (e.kind === 'meter_resend') {
     subs = d.userRecipients ? await d.userRecipients(e.userId) : null;
     message = { title: INBOX_TITLE, body: resendBody(e.stay), url: NOTICE_URL, tag: RESEND_TAG };
+  } else if (e.kind === 'guest_answered' || e.kind === 'reply_twice') {
+    subs = await d.recipients(); // D-472: the inbox phones, with the lock-screen words from reply-alert.ts
+    message = { title: ALERT_PUSH[e.kind].title, body: ALERT_PUSH[e.kind].body, url: INBOX_URL, tag: INBOX_TAG };
   } else {
     subs = await d.recipients();
     message = { title: INBOX_TITLE, body: INBOX_BODY[e.kind], url: INBOX_URL, tag: INBOX_TAG };

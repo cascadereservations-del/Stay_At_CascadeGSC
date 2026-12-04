@@ -4,6 +4,7 @@
 // authorisation, the explicit-action rule, the reply window and the refused-send rule are tested without a network.
 import { bearerToken, StaffAuthError } from '../_shared/staff-auth.ts';
 import { maskMoney } from '../_shared/ops-money.ts'; // D-306: the OPS handoff card never shows money
+import { alertDecision, bounded, type AlertKind } from '../_shared/cascade-core/reply-alert.ts'; // D-472: shared rule and words; messenger-concierge is not imported
 
 export const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -20,13 +21,19 @@ export type Turn = { role: 'guest' | 'bot'; text: string; at: string; route?: Re
 export type Staff = { name: string };
 export type Handoff = { id: string; psid: string; status: string; guest_name?: string | null; guest_text?: string | null; tg_message_id?: number | string | null };
 export type Recorded = { thread: boolean };
+/** D-472: what the senders of a reply alert need. The words are built in reply-alert.ts. */
+export type ReplyAlert = { kind: AlertKind; psid: string; guestAt: number; nowMs: number; guestName: string | null; text: string; staffName: string };
 /** A reply to the same thread, word for word, inside this window is a double tap (no handoff row exists to claim). */
 export const DUPLICATE_MS = 2 * 60_000;
 
 export interface Deps {
   /** The caller's session -> an active owner/admin, or the HTTP status to refuse with. */
   authenticate(token: string): Promise<{ ok: true; staff: Staff } | { ok: false; status: number; error: string }>;
-  loadThread(psid: string): Promise<{ psid: string; history: Turn[] } | null>;
+  loadThread(psid: string): Promise<{ psid: string; history: Turn[]; guest_name?: string | null } | null>;
+  /** D-472: concierge_threads.last_host_at as it stands BEFORE this reply is recorded. null = never; undefined = the read failed or the column is missing (nothing fires). Optional so older callers still type-check. */
+  priorHostAt?(psid: string): Promise<string | null | undefined>;
+  /** D-472: fire and forget (phone push + OPS card). Returns at once and never throws into the reply. */
+  alert?(a: ReplyAlert): void;
   loadHandoff(id: string): Promise<Handoff | null>;
   /** The Messenger Send API with the HUMAN_AGENT tag. false = Meta did not accept it. */
   send(psid: string, text: string): Promise<boolean>;
@@ -123,6 +130,9 @@ export async function handleHostReply(req: Request, deps: Deps): Promise<Respons
 
   const final = withSignOff(text, who.staff.name);
   const nowIso = now.toISOString();
+  // D-472: the state the alert rule needs. The read STARTS here (beside the claim and the send, so it adds no wait before either), gives up after 1.5 s
+  // (nothing fires) and is awaited only after the send, before record() stamps last_host_at.
+  const priorRead = bounded((async () => (deps.priorHostAt ? await deps.priorHostAt(psid) : undefined))(), undefined as string | null | undefined);
   if (handoffId) {
     // Claim first: the row flips open -> sent in one statement, so of two taps only one gets a row and only that one sends.
     if (!(await deps.claim({ handoffId, final, name: who.staff.name, nowIso }))) return json({ ok: false, error: 'handoff_not_open' }, 409);
@@ -139,6 +149,11 @@ export async function handleHostReply(req: Request, deps: Deps): Promise<Respons
   }
 
   if (handoff?.tg_message_id) await deps.editCard(handoff.tg_message_id, handoffCardText(who.staff.name, handoff, text));
+  try { // fire and forget: a failed alert never touches the reply, the card edit or the history write
+    const prevHostAt = await priorRead;
+    const d = alertDecision(psid, { prevHostAt, history: thread.history, nowMs: now.getTime() });
+    if (d && deps.alert) deps.alert({ kind: d.kind, psid, guestAt: d.guestAt, nowMs: now.getTime(), guestName: thread.guest_name ?? handoff?.guest_name ?? null, text, staffName: who.staff.name });
+  } catch { /* nothing may reach the reply from here */ }
   const recorded = await deps.record({ psid, final, nowIso });
   return json({ ok: true, sent_text: final, recorded: recorded.thread, handoff_marked: !!handoffId });
 }
