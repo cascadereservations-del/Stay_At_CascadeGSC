@@ -4,7 +4,7 @@
 // authorisation, the explicit-action rule, the reply window and the refused-send rule are tested without a network.
 import { bearerToken, StaffAuthError } from '../_shared/staff-auth.ts';
 import { maskMoney } from '../_shared/ops-money.ts'; // D-306: the OPS handoff card never shows money
-import { alertDecision, type AlertKind } from '../_shared/cascade-core/reply-alert.ts'; // D-472: shared rule and words; messenger-concierge is not imported
+import { alertDecision, bounded, type AlertKind } from '../_shared/cascade-core/reply-alert.ts'; // D-472: shared rule and words; messenger-concierge is not imported
 
 export const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -130,9 +130,9 @@ export async function handleHostReply(req: Request, deps: Deps): Promise<Respons
 
   const final = withSignOff(text, who.staff.name);
   const nowIso = now.toISOString();
-  // D-472: the state the alert rule needs is read here, before the send and before record() stamps last_host_at.
-  let prevHostAt: string | null | undefined;
-  try { prevHostAt = deps.priorHostAt ? await deps.priorHostAt(psid) : undefined; } catch { prevHostAt = undefined; }
+  // D-472: the state the alert rule needs. The read STARTS here (beside the claim and the send, so it adds no wait before either), gives up after 1.5 s
+  // (nothing fires) and is awaited only after the send, before record() stamps last_host_at.
+  const priorRead = bounded((async () => (deps.priorHostAt ? await deps.priorHostAt(psid) : undefined))(), undefined as string | null | undefined);
   if (handoffId) {
     // Claim first: the row flips open -> sent in one statement, so of two taps only one gets a row and only that one sends.
     if (!(await deps.claim({ handoffId, final, name: who.staff.name, nowIso }))) return json({ ok: false, error: 'handoff_not_open' }, 409);
@@ -150,6 +150,7 @@ export async function handleHostReply(req: Request, deps: Deps): Promise<Respons
 
   if (handoff?.tg_message_id) await deps.editCard(handoff.tg_message_id, handoffCardText(who.staff.name, handoff, text));
   try { // fire and forget: a failed alert never touches the reply, the card edit or the history write
+    const prevHostAt = await priorRead;
     const d = alertDecision(psid, { prevHostAt, history: thread.history, nowMs: now.getTime() });
     if (d && deps.alert) deps.alert({ kind: d.kind, psid, guestAt: d.guestAt, nowMs: now.getTime(), guestName: thread.guest_name ?? handoff?.guest_name ?? null, text, staffName: who.staff.name });
   } catch { /* nothing may reach the reply from here */ }

@@ -1,7 +1,7 @@
 // deno test --no-lock --node-modules-dir=auto --allow-env --allow-read _shared/cascade-core/reply-alert.test.ts
 // D-472 contract sections 1-3: the alert rule edge by edge (hand-computed times), the claim key, the lock-screen words, the Telegram words. Frozen clock: NOW below.
 import { assert, assertEquals, assertFalse } from 'jsr:@std/assert@1';
-import { alertClaimKey, alertDecision, ALERT_PUSH, alertPushBody, alertTelegramText, firstName, manilaClock, quoteLine, validGuestAt, type AlertTurn } from './reply-alert.ts';
+import { alertClaimKey, alertDecision, ALERT_PUSH, alertPushBody, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, firstName, manilaClock, quoteLine, validGuestAt, type AlertTurn } from './reply-alert.ts';
 
 const NOW = Date.UTC(2026, 11, 4, 0, 5, 30); // 2026-12-04 00:05:30Z = 8:05 am Manila
 const G = '2026-12-04T00:00:00.000Z';            // the last guest turn: 5 min 30 s before NOW
@@ -110,4 +110,45 @@ Deno.test('Telegram: the quote is masked (an amount never reaches OPS) and the c
 });
 Deno.test('Telegram reply_twice: second reply line and the contract sentence', () => {
   assertEquals(alertTelegramText('reply_twice', { nowMs: NOW + 60_000, guestName: 'Ana', text: 'secret ₱5,000', source: { page: true } }), '💬 GUEST\n\n⚖️ A second reply, 8:06 am\nPlease check that both say the same thing.');
+});
+
+
+// ---- fix round (contract section 7): the quote hides phones, emails and runs of 4+ digits; the cut is by code points; claims; bounded reads ----
+Deno.test('s7 quote: "Door code is 4829" and "Your PIN: 482913" never reach OPS', () => {
+  assertEquals(quoteLine('Door code is 4829'), '“Door code is [hidden]”');
+  assertEquals(quoteLine('Your PIN: 482913'), '“Your PIN: [hidden]”');
+});
+Deno.test('s7 quote: a phone number in any spacing, and an email, are hidden', () => {
+  assertEquals(quoteLine('Call 0917 123 4567 po'), '“Call [hidden] po”');
+  assertEquals(quoteLine('Call 0917-123-4567'), '“Call [hidden]”');
+  assertEquals(quoteLine('Call +63 917 123 4567.'), '“Call [hidden].”');
+  assertEquals(quoteLine('Send it to maria.cruz+stay@example.com please'), '“Send it to [hidden] please”');
+  const t = alertTelegramText('guest_answered', { nowMs: NOW, guestName: 'Ana', text: 'Door code is 4829, call 0917 123 4567 or mail a@b.co', source: { staff: 'Lloyd' } });
+  assert(!/4829|0917|123 4567|a@b\.co/.test(t), t);
+});
+Deno.test('s7 quote: ordinary short numbers and dates survive (a day, 2 nights, 3 guests)', () => {
+  assertEquals(quoteLine('Dec 14 to 16, 2 nights for 3 guests'), '“Dec 14 to 16, 2 nights for 3 guests”');
+});
+Deno.test('s7 quote: the cut is by code points (an emoji at the cut is whole, never half), and the ellipsis is added only when cut', () => {
+  const emoji = '😀';
+  assertEquals(quoteLine('x'.repeat(59) + emoji + 'tail'), `“${'x'.repeat(59)}${emoji}…”`); // the emoji is code point 60: kept whole
+  assertEquals(quoteLine('x'.repeat(58) + emoji + emoji + 'tail'), `“${'x'.repeat(58)}${emoji}${emoji}…”`);
+  assertEquals(quoteLine(emoji.repeat(60)), `“${emoji.repeat(60)}”`);
+  assertEquals(Array.from(quoteLine(emoji.repeat(61))).length, 60 + 3); // two quotes and the ellipsis
+  assert(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(quoteLine('y'.repeat(59) + emoji.repeat(5))), 'no lone surrogate');
+});
+Deno.test('s7 claims: Telegram key has the tg: prefix, the echo key is per mid, a key over 200 characters is hashed and keeps its prefix', async () => {
+  assertEquals(alertTgClaimKey('guest_answered', '6543210', GMS), `tg:guest_answered:6543210:${GMS}`);
+  assertEquals(echoClaimKey('m_abc'), 'reply_echo:m_abc');
+  assertEquals(await claimKeyOf('reply_echo:m_abc'), 'reply_echo:m_abc');
+  const long = echoClaimKey('m'.repeat(300));
+  const h = await claimKeyOf(long);
+  assert(h.startsWith('reply_echo:') && h.length === 'reply_echo:'.length + 64 && h.length <= 200, h);
+  assertEquals(await claimKeyOf(long), h); // stable
+  assert(h !== await claimKeyOf(echoClaimKey('m'.repeat(301))));
+});
+Deno.test('s7 bounded: a read that never answers falls back after the bound, a rejection falls back, a fast answer is kept, no timer is left', async () => {
+  assertEquals(await bounded(new Promise<string | null>(() => {}), null, 30), null);
+  assertEquals(await bounded(Promise.reject(new Error('x')), 'fb', 30), 'fb');
+  assertEquals(await bounded(Promise.resolve('ok'), 'fb', 30), 'ok');
 });

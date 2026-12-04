@@ -68,11 +68,36 @@ export function manilaClock(nowMs: number): string {
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
 }
 export const firstName = (name: string | null | undefined): string => String(name ?? '').trim().split(/\s+/)[0] || 'a guest';
-/** The first 60 characters of the reply, masked first (so a cut never leaves half an amount), with an ellipsis only when cut. '' when there is no text. */
+/** Contract section 7: phones, emails and any run of 4 or more digits are hidden, before money is masked and before the cut. */
+const HIDDEN = '[hidden]';
+export const maskQuote = (text: string): string => maskMoney(String(text ?? '')
+  .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, HIDDEN)
+  .replace(/\+?\d(?:[\s().-]?\d){8,}/g, HIDDEN) // a phone number in any spacing: 9 or more digits
+  .replace(/\d{4,}/g, HIDDEN));
+/** The first 60 characters (code points, so an emoji is never cut in half) of the reply, masked first (so a cut never leaves half an amount), with an ellipsis only when cut. '' when there is no text. */
 export function quoteLine(text: string | null | undefined): string {
-  const t = maskMoney(String(text ?? '')).replace(/\s+/g, ' ').trim();
+  const t = maskQuote(String(text ?? '')).replace(/\s+/g, ' ').trim();
   if (!t) return '';
-  return `“${t.length > QUOTE_CHARS ? `${t.slice(0, QUOTE_CHARS)}…` : t}”`;
+  const cps = Array.from(t);
+  return `“${cps.length > QUOTE_CHARS ? `${cps.slice(0, QUOTE_CHARS).join('')}…` : t}”`;
+}
+// ---- Claims (section 7): one alert per echo mid, one Telegram line per <kind>:<psid>:<guest_at>. The claim itself is staff_push_claim_v1 (the callers hold the database). ----
+/** Telegram claim key for one waiting guest message (the phone push claims the unprefixed key in notify-staff-inbox). */
+export const alertTgClaimKey = (kind: AlertKind, psid: string, guestAt: number): string => `tg:${alertClaimKey(kind, psid, guestAt)}`;
+export const echoClaimKey = (mid: string): string => `reply_echo:${mid}`;
+/** A claim key over 200 characters is replaced by its SHA-256 (hex) with the same prefix. */
+export async function claimKeyOf(key: string): Promise<string> {
+  if (key.length <= 200) return key;
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return `${key.slice(0, key.indexOf(':') + 1)}${Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+/** Section 7: alert state reads give up after 1.5 s; the answer is then the fallback (nothing fires). Never throws; clears its timer. */
+export const ALERT_READ_MS = 1500;
+export async function bounded<T>(p: Promise<T>, fallback: T, ms = ALERT_READ_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p.catch(() => fallback), new Promise<T>((res) => { timer = setTimeout(() => res(fallback), ms); })]);
+  } catch { return fallback; } finally { if (timer !== undefined) clearTimeout(timer); }
 }
 export type AlertSource = { page: true } | { page?: false; staff: string };
 /** The whole OPS card text (header and body), every part through maskMoney like its neighbours. */

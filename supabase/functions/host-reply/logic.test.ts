@@ -1,4 +1,4 @@
-import { assertEquals } from 'jsr:@std/assert@1';
+import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { appendHostTurn, handleHostReply, handoffCardText, replyWindow, signOffName, staffNameFromUser, withSignOff, type Deps, type Handoff, type Turn } from './logic.ts';
 import { maskMoney } from '../_shared/ops-money.ts';
 
@@ -301,4 +301,23 @@ Deno.test('D-472: the guest name comes from the thread, else the handoff', async
   const f = alertDeps(null, waiting, { loadThread: (psid) => Promise.resolve({ psid, history: waiting, guest_name: 'Heather Smith' }) });
   await handleHostReply(post(send), f.deps);
   assertEquals((f.alerts[0] as { guestName: string }).guestName, 'Heather Smith');
+});
+
+// ---- D-472 fix round (section 7): the alert state read is bounded and never delays a send ----
+Deno.test('D-472 s7: a last_host_at read that never answers does not hold the send, gives up after 1.5 s, fires nothing and the reply stands', async () => {
+  const order0: string[] = [];
+  const { deps, order, alerts } = alertDeps(null, waiting, { priorHostAt: () => { order0.push('read'); return new Promise(() => {}); } });
+  const t0 = Date.now();
+  const res = await handleHostReply(post(send), deps);
+  assertEquals(res.status, 200);
+  assertEquals(alerts.length, 0);
+  assertEquals(order, ['send', 'record']); // the send did not wait for the read
+  assertEquals(order0, ['read']);
+  const took = Date.now() - t0;
+  assert(took >= 1400 && took < 4000, `took ${took} ms: the bound is 1.5 s`);
+});
+Deno.test('D-472 s7: the read starts before the send (beside it), so a slow read adds nothing in front of it', async () => {
+  const { deps, order } = alertDeps(null, waiting);
+  await handleHostReply(post(send), deps);
+  assert(order.indexOf('read') >= 0 && order.indexOf('read') < order.indexOf('send'), order.join(','));
 });

@@ -6,7 +6,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { fbSendText, HOST_HOLD_MS, laterOf } from '../_shared/cascade-core/messenger.ts';
-import { alertPushBody, alertTelegramText } from '../_shared/cascade-core/reply-alert.ts';
+import { alertPushBody, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf } from '../_shared/cascade-core/reply-alert.ts';
 import { appendHostTurn, handleHostReply, json, staffNameFromUser, type Deps, type Turn } from './logic.ts';
 
 function realDeps(): Deps | null {
@@ -46,10 +46,16 @@ function realDeps(): Deps | null {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${service}` },
           body: JSON.stringify(alertPushBody(a.kind, a.psid, a.guestAt)), signal: AbortSignal.timeout(10_000),
         }).then(async (r) => { await r.body?.cancel().catch(() => {}); if (!r.ok) console.warn(`reply_alert_push_${r.status}`); }),
-        token && chat ? fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10_000),
-          body: JSON.stringify({ chat_id: chat, text: alertTelegramText(a.kind, { nowMs: a.nowMs, guestName: a.guestName, text: a.text, source: { staff: a.staffName } }), disable_web_page_preview: true }),
-        }).then(async (r) => { await r.body?.cancel().catch(() => {}); if (!r.ok) console.warn(`reply_alert_tg_${r.status}`); }) : Promise.resolve(),
+        // Section 7: the Telegram line is claimed once per <kind>:<psid>:<guest_at> (staff_push_claim_v1, key prefix tg:); a failed claim = no line.
+        token && chat ? (async () => {
+          const { data, error } = await bounded(Promise.resolve(db.rpc('staff_push_claim_v1', { p_key: await claimKeyOf(alertTgClaimKey(a.kind, a.psid, a.guestAt)) })), { data: null, error: { message: 'timeout' } } as { data: unknown; error: unknown });
+          if (error || data !== true) return;
+          const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10_000),
+            body: JSON.stringify({ chat_id: chat, text: alertTelegramText(a.kind, { nowMs: a.nowMs, guestName: a.guestName, text: a.text, source: { staff: a.staffName } }), disable_web_page_preview: true }),
+          });
+          await r.body?.cancel().catch(() => {}); if (!r.ok) console.warn(`reply_alert_tg_${r.status}`);
+        })() : Promise.resolve(),
       ]).then((rs) => { for (const r of rs) if (r.status === 'rejected') console.warn('reply_alert_failed', String(r.reason).slice(0, 120)); });
       (globalThis as unknown as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime?.waitUntil?.(work);
     },

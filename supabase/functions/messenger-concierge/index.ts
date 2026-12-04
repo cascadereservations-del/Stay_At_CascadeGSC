@@ -43,8 +43,8 @@ import { noteTopics } from './note-topics.ts'; // SPEC-47 (own module: index.ts 
 import { bookingIdOf, idOpsLine, type IdPlan, mayRead, planId, stayNotOver } from './id-capture.ts';
 import { idThanks } from './persona.ts';
 import { fireInboxPush, type InboxKind } from './inbox-push.ts'; // s82 XS: the owner/admin Inbox push, fire and forget
-import { alertDecision, alertTelegramText, type AlertKind, type AlertSource } from '../_shared/cascade-core/reply-alert.ts'; // D-472: one rule, all the words
-import { cardBlock, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
+import { alertDecision, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, type AlertKind, type AlertSource } from '../_shared/cascade-core/reply-alert.ts'; // D-472: one rule, all the words
+import { cardAsked, cardBlock, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 /** s82 XS: ask notify-staff-inbox to tell the owner/admin phones. Returns at once, never throws, and runs after the webhook has answered. */
@@ -714,17 +714,30 @@ async function openHandoffByShort(db: Db, short: string): Promise<any | null> {
 
 /** D-472: what a reply alert needs. The rule and the words are in reply-alert.ts; this file only sends them. */
 export type ReplyAlert = { kind: AlertKind; psid: string; guestAt: number; nowMs: number; guestName: string | null; text: string; source: AlertSource };
-/** Fire and forget: the phone push and the OPS card. Returns at once, never throws, runs after the webhook has answered. */
-function sendReplyAlert(a: ReplyAlert): void {
+/** Section 7: one claim per key through staff_push_claim_v1 (the existing dedup). Only a clear true counts: a failed claim, an error or a missing database = no. */
+async function claimOnce(db: Db | undefined, key: string): Promise<boolean> {
+  try {
+    if (!db) return false;
+    const { data, error } = await bounded(Promise.resolve(db.rpc('staff_push_claim_v1', { p_key: await claimKeyOf(key) })), { data: null, error: { message: 'timeout' } } as { data: unknown; error: unknown });
+    return !error && data === true;
+  } catch { return false; }
+}
+/** Fire and forget: the phone push and the OPS card. Returns at once, never throws, runs after the webhook has answered.
+ *  The phone push claims its own key in notify-staff-inbox; the Telegram line is claimed here once per <kind>:<psid>:<guest_at> (prefix tg:). */
+function sendReplyAlert(a: ReplyAlert, db?: Db): void {
   try {
     inboxPush(a.kind, a.psid, null, a.guestAt);
     const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
-    const work = tgOps(alertTelegramText(a.kind, { nowMs: a.nowMs, guestName: a.guestName, text: a.text, source: a.source })).catch(() => {});
+    const work = (async () => { if (await claimOnce(db, alertTgClaimKey(a.kind, a.psid, a.guestAt))) await tgOps(alertTelegramText(a.kind, { nowMs: a.nowMs, guestName: a.guestName, text: a.text, source: a.source })); })().catch(() => {});
     if (edge?.waitUntil) edge.waitUntil(work);
   } catch (e) { console.warn('reply_alert_failed', String(e).slice(0, 120)); }
 }
 /** D-472: the state the alert rule needs, read BEFORE a host reply is recorded. A failed read, a missing last_host_at column or any error: null = nothing fires. */
 async function replyAlertFor(db: Db, psid: string, now: Date): Promise<{ kind: AlertKind; guestAt: number; guestName: string | null } | null> {
+  // Section 7: the read is bounded (1.5 s; a timeout = nothing fires) and callers start it beside their own reads, so it never adds wait before a hold or a send.
+  return await bounded(replyAlertRead(db, psid, now), null);
+}
+async function replyAlertRead(db: Db, psid: string, now: Date): Promise<{ kind: AlertKind; guestAt: number; guestName: string | null } | null> {
   try {
     const { data, error } = await db.from('concierge_threads').select('last_host_at, history, guest_name').eq('psid', psid).maybeSingle();
     if (error || !data) return null;
@@ -733,7 +746,7 @@ async function replyAlertFor(db: Db, psid: string, now: Date): Promise<{ kind: A
   } catch { return null; }
 }
 
-export async function sendHostReply(db: Db, short: string, text: string, from: any, cbId?: string, alert: (a: ReplyAlert) => void = sendReplyAlert): Promise<void> {
+export async function sendHostReply(db: Db, short: string, text: string, from: any, cbId?: string, alert: (a: ReplyAlert) => void = (a) => sendReplyAlert(a, db)): Promise<void> {
   const h = await openHandoffByShort(db, short);
   if (!h) { if (cbId) await tgCall('answerCallbackQuery', { callback_query_id: cbId, text: 'Already handled.' }); return; }
   const name = whoIs(from);
@@ -752,9 +765,9 @@ export async function sendHostReply(db: Db, short: string, text: string, from: a
     if (h.tg_message_id) await tgCall('editMessageText', { chat_id: env('TELEGRAM_CHAT_ID'), message_id: h.tg_message_id, text: maskMoney(`\u26a0\ufe0f Messenger refused the reply to ${h.guest_name ?? h.psid}, so nothing was sent and this is still open. Tap again in a minute.\n\nGuest wrote:\n> ${String(h.guest_text).slice(0, 300)}`) });
     return;
   }
-  const pending = await replyAlertFor(db, h.psid, new Date(now)); // D-472: read before the write below stamps last_host_at
+  // D-472: the alert state is read beside the history read (bounded, 1.5 s) and before the write below stamps last_host_at.
+  const [pending, { data: t }] = await Promise.all([replyAlertFor(db, h.psid, new Date(now)), db.from('concierge_threads').select('history, human_until').eq('psid', h.psid).maybeSingle()]);
   if (pending) alert({ ...pending, psid: h.psid, nowMs: Date.parse(now), guestName: pending.guestName ?? h.guest_name ?? null, text: text.trim(), source: { staff: name } });
-  const { data: t } = await db.from('concierge_threads').select('history, human_until').eq('psid', h.psid).maybeSingle();
   // D-317: a person just replied from the Telegram card - Cassy stays quiet on this chat from now on.
   const cardRow = { psid: h.psid, history: [...(t?.history ?? []), { role: 'bot', text: final, at: now }].slice(-HISTORY_KEEP * 2), human_until: laterOf(t?.human_until, Date.parse(now) + HOST_HOLD_MS), updated_at: now };
   { const r = await db.from('concierge_threads').upsert({ ...cardRow, last_host_at: now }); if (r.error) await db.from('concierge_threads').upsert(cardRow); } // Cassy inbox (H1): same fallback as the echo branch
@@ -939,7 +952,7 @@ type Effects = {
   /** s82 XS: tell the owner/admin phones a guest wrote while a host holds the chat. Fire and forget; returns at once. */
   inbox(kind: InboxKind, psid: string): void;
   /** D-472: a person answered a waiting guest (or twice): phone push and OPS card. Fire and forget; returns at once. */
-  alert(a: ReplyAlert): void;
+  alert(a: ReplyAlert, db?: Db): void;
   /** D-472: Cassy's booking card, once per conversation. 'skipped' = already sent, 'failed' = one log line (the reply stands). */
   card(db: Db, psid: string): Promise<'sent' | 'skipped' | 'failed'>;
   handoff(db: Db, thread: Thread, text: string, risk: RiskCode, link: string, note?: string, anyWording?: boolean): Promise<void>;
@@ -977,8 +990,8 @@ const liveEffects: Effects = {
     catch (e) { console.error('qr_amount_failed', String(e).slice(0, 200)); }
     if (!sent) await fbSendImage(psid, fallbackUrl);
   },
-  alert: sendReplyAlert,
-  // D-472: the marker is claimed first (insert, ignore a duplicate: one row per conversation, atomic), then the card goes out; a refused send releases the marker so a later answer can try again.
+  alert: (a, db) => sendReplyAlert(a, db),
+  // D-472 section 7: no open handoff, then book_card_at is claimed (update ... where book_card_at is null, one row back), then the card goes out; a refused send leaves the claim set.
   card: (db, psid) => sendCardOnce(db, psid, fbSendCard, new Date().toISOString(), (m) => console.error(m)),
   ops: tgOps, inbox: (kind, psid) => inboxPush(kind, psid), handoff: openHandoff, submit: submitFlow, receipt: forwardReceipt, name: fbName, bump: bumpRequestCard, idRead, idSave,
   // booking_inquiries is submit-booking's table; only a request still pending is touched.
@@ -1034,7 +1047,8 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
 
   // Staff replied from the Page inbox: hold the bot on this thread.
   if (msg.is_echo) {
-    if (env('META_APP_ID') && String(msg.app_id ?? '') === env('META_APP_ID')) return; // our own send
+    const ownAppId = env('META_APP_ID');
+    if (ownAppId && String(msg.app_id ?? '') === ownAppId) return; // our own send
     // Session 28 (live 2026-09-17 08:54): Messenger renders our GCash number and QR into its own
     // "Transfer with GCash" / "QR transfer" cards and echoes them as Page messages with no app_id and
     // no text. They are not a staff reply: an attachment-only echo within 3 min of our last bot turn
@@ -1045,9 +1059,11 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
       if (lastBot && now.getTime() - Date.parse(lastBot.at) < 3 * 60_000) { console.log('echo_ignored_meta_card', JSON.stringify({ psid: ev.recipient.id, types: msg.attachments.map((a: any) => a?.type) })); return; }
     }
     console.log('echo_hold', JSON.stringify({ psid: String(ev.recipient.id).slice(-6), app_id: msg.app_id ?? null, text: !!msg.text })); // D-317 review: a wrong echo source shows up here
-    const pending = await replyAlertFor(db, String(ev.recipient.id), now); // D-472: read before the upsert below stamps last_host_at
-    if (pending) fx.alert({ ...pending, psid: String(ev.recipient.id), nowMs: now.getTime(), text: String(msg.text ?? ''), source: { page: true } });
-    const { data: held } = await db.from('concierge_threads').select('human_until').eq('psid', ev.recipient.id).maybeSingle();
+    // D-472: the alert state is read beside the hold read (bounded, 1.5 s) and before the upsert below stamps last_host_at. Without META_APP_ID our own sends cannot be told from a person's: no alert.
+    const [pending, { data: held }] = await Promise.all([ownAppId ? replyAlertFor(db, String(ev.recipient.id), now) : Promise.resolve(null), db.from('concierge_threads').select('human_until').eq('psid', ev.recipient.id).maybeSingle()]);
+    if (!ownAppId) console.warn('reply_alert_off_no_meta_app_id');
+    // One alert per echo mid: a redelivery of the same echo, or two echoes at once, claim once (a failed claim = no alert). Telegram is claimed again per waiting guest message.
+    if (pending && msg.mid && await claimOnce(db, echoClaimKey(String(msg.mid)))) fx.alert({ ...pending, psid: String(ev.recipient.id), nowMs: now.getTime(), text: String(msg.text ?? ''), source: { page: true } }, db);
     // Cassy inbox (H1): last_host_at says a person answered in the Page inbox (no turn is written for it). A database without the column yet retries without it, so the hold is never lost.
     const echoRow = { psid: ev.recipient.id, human_until: laterOf(held?.human_until, now.getTime() + ECHO_HOLD_MS), updated_at: now.toISOString() };
     { const r = await db.from('concierge_threads').upsert({ ...echoRow, last_host_at: now.toISOString() }); if (r.error) await db.from('concierge_threads').upsert(echoRow); }
@@ -1195,6 +1211,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
   // thread's booking whatever its step, readable 8 days (lastRef); a card's risk and note are applied after flowReply.
   const booked = lastRef(thread.booking_flow, now);
   let card: { risk: RiskCode; note: string; anyWording: boolean } | null = null;
+  let cardDue = false; // D-472: the booking card is decided in the reply block and sent after the thread upsert
   let longStayTurn = false; // D-472: this turn is a 28-nights-or-more stay (the host arranges it): no booking card
   // s78 (TASKS #6, Angel replay turns 13-20): the booking that exists on this thread - the live pay hold, or (after the flow's 24 h)
   // a booking still awaiting or holding a receipt, or confirmed. Its guest gets answers from facts and the card's terms only.
@@ -1646,11 +1663,11 @@ Reply in Messenger: ${link}`));
         // it is. Sent only when a QR was sent, so it cannot leak into an ordinary answer.
         if (promiseAfterQr) await fx.send(psid, paymentPromise(flow?.lang));
       }
-      // D-472: Cassy's booking card, once per conversation, after her own answer to a price, date or booking question. One log line on a failure; the reply stands.
-      if (!urgentNow && !cardBlock({
-        mode, replySent: replyOk, text, asked: !!text && (priceAsked(text) || BOOK_RE.test(text) || AVAIL_WORD_RE.test(text) || datesOf(text, now).length > 0),
+      // D-472: Cassy's booking card, once per conversation, after her own answer to a stay question. Decided here, sent after the thread upsert below (section 7), never before it.
+      cardDue = !urgentNow && !cardBlock({
+        mode, replySent: replyOk, text, asked: !!text && cardAsked(text, now),
         staying: stayingNow, verified, hostHeld, handoff, hostOpen: hostOpen.length, risk, flowStep: flow?.step ?? null, hasBooking: !!booked?.ref, longStay: longStayTurn,
-      })) { try { await fx.card(db, psid); } catch (e) { console.error('book_card_failed', String(e).slice(0, 160)); } }
+      });
     }
     else { await fx.send(psid, ACK_SUGGEST, hostChip ? [hostChip] : []); await fx.ops(withHeader('guest', `draft · ${risk}`, `💬 Concierge draft (${risk})\nGuest: ${thread.guest_name ?? psid}\n> ${text.slice(0, 300)}\n\nSuggested reply:\n${reply}\n\n${link}`)); }
     if (handoff) {
@@ -1681,6 +1698,12 @@ Reply in Messenger: ${link}`));
     last_mid: msg.mid ?? thread.last_mid ?? null,
     ...(thread.verified_until !== undefined ? { verified_until: thread.verified_until } : {}),
   });
+  // D-472 section 7: the card goes after the thread upsert (its claim needs the row) and never delays it: waitUntil where the runtime has it, else awaited here after the history is stored. One log line on a failure; the reply stands.
+  if (cardDue) {
+    const work = (async () => { try { await fx.card(db, psid); } catch (e) { console.error('book_card_failed', String(e).slice(0, 160)); } })();
+    const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil?(p: Promise<unknown>): void } }).EdgeRuntime;
+    if (edge?.waitUntil) edge.waitUntil(work); else await work;
+  }
   // SPEC-47: notable topics (keys only) for the guest card. Not awaited: a slow or failed write never touches the reply or the history.
   noteTopics(db, psid, thread.booking_flow, text, jev);
   // D-285: one stats row per guest turn for the Monday card. Advisory: a failed write never costs the reply or the history.
