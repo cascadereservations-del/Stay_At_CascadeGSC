@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "release_id": "thread_last_host_20270102",
+  "phase": "expand",
+  "source": {
+    "branch": "feat/thread-last-host",
+    "commit": "b864eec65d0b694123bb97420798620b48ba34b8"
+  },
+  "migrations": [
+    "20270102000000_thread_last_host.sql"
+  ],
+  "migration_sha256": {
+    "20270102000000_thread_last_host.sql": "e380715e2f3364365b3fb4d33edaa26d802e40ea33695a89413d9f1f62a73744"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "STAMP-AT-APPLY",
+    "verified_at": "2026-12-03T23:10:01.000Z",
+    "production_rule": "Replaces concierge_thread_v1 (md5-guarded, one added read key) and adds one nullable column, concierge_threads.book_card_at. No data or grant change.",
+    "notes": "Cut 2026-12-04, base 3507d7ec. Rehearsed 2026-12-04 on backup 20261204T005746Z with the live grants restored first (CASCADE_REHEARSAL_PRE_SQL; the dump has no ACL): forward 4/4, concierge_conversations pgTAP 26/26, rollback 3/3. Without the grants step grants_kept failed; live ACL read the same day has no anon or PUBLIC."
+  },
+  "forward_verification": [
+    {
+      "name": "new_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '35e69934797ba5fa96f4d9d05d52122c' from pg_proc where oid = 'public.concierge_thread_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "grants_kept",
+      "query": "select has_function_privilege('authenticated','public.concierge_thread_v1(text)','execute') and not has_function_privilege('anon','public.concierge_thread_v1(text)','execute')",
+      "expect": true
+    },
+    {
+      "name": "card_column",
+      "query": "select count(*) = 1 from pg_attribute where attrelid = 'public.concierge_threads'::regclass and attname = 'book_card_at' and not attisdropped",
+      "expect": true
+    },
+    {
+      "name": "threads_closed_to_anon",
+      "query": "select relrowsecurity and not exists (select 1 from pg_policy p where p.polrelid = c.oid and (p.polroles @> array[0::oid] or p.polroles @> array['anon'::regrole::oid])) from pg_class c where c.oid = 'public.concierge_threads'::regclass",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. The Staff app works without the key.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270102_thread_last_host.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_functions_ship_after",
+      "required_state": "Apply before messenger-concierge deploys and before Staff 3.4.82. Older readers ignore the new key and column; without the column no card is sent."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "One added key. Old readers ignore it. Rehearsed 2026-12-04 on backup 20261204T005746Z with the live grants restored first (CASCADE_REHEARSAL_PRE_SQL; the dump has no ACL): forward 4/4, concierge_conversations pgTAP 26/26, rollback 3/3. Without the grants step grants_kept failed; live ACL read the same day has no anon or PUBLIC."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour or still the placeholder",
+    "the guard raises 55000",
+    "the Opus 5.5 audit of this SQL has not passed"
+  ],
+  "risks": [
+    "Restamp the restore point at apply."
+  ]
+}
