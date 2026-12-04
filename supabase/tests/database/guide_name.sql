@@ -611,9 +611,9 @@ update public.guide_name_signins set first_seen_at = now() - interval '23 hours'
 select pg_temp.as_user(pg_temp.id('01'));
 insert into _t values ('st', pg_temp.try('select public.staff_guide_names_v1()'));
 reset role;
-select is(pg_temp.keys(pg_temp.v('st')), 'fuse,mode,names,stays', 'staff_guide_names_v1: exact top-level keys');
+select is(pg_temp.keys(pg_temp.v('st')), 'fuse,mode,names,requests,stays', 'staff_guide_names_v1: exact top-level keys (requests added by guide_access_20270103)');
 select is(pg_temp.q($$select to_jsonb(jsonb_array_length(public.staff_guide_names_v1() -> 'names') between 1 and 20)$$), 'true'::jsonb, 'the list holds 1 to 20 names');
-select is((select string_agg(k, ',' order by k) from jsonb_object_keys(pg_temp.v('st') -> 'names' -> 0) k), 'closes_at,first_seen_at,id,level,likely,note,phones,typed_name', 'a names entry has exactly the contract keys');
+select is((select string_agg(k, ',' order by k) from jsonb_object_keys(pg_temp.v('st') -> 'names' -> 0) k), 'closed,closes_at,first_seen_at,id,level,likely,note,pass_n,pass_until,phones,typed_name', 'a names entry has exactly the contract keys (closed, pass_n, pass_until added by guide_access_20270103)');
 select ok((select bool_and(jsonb_typeof(e -> 'likely') in ('object', 'null')) from jsonb_array_elements(pg_temp.v('st') -> 'names') e), 'likely is an object or null');
 select ok((select string_agg(k, ',' order by k) from jsonb_object_keys(pg_temp.v('st') -> 'stays' -> 0) k) = 'calendar_event_id,checkin_date,checkout_date,guest_name,in_house,opens_on', 'a stays entry has exactly the contract keys');
 select ok(jsonb_array_length(pg_temp.v('st') -> 'stays') between 1 and 12, 'at most 12 stays');
