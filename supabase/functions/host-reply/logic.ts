@@ -155,5 +155,5 @@ export async function handleHostReply(req: Request, deps: Deps): Promise<Respons
     if (d && deps.alert) deps.alert({ kind: d.kind, psid, guestAt: d.guestAt, nowMs: now.getTime(), guestName: thread.guest_name ?? handoff?.guest_name ?? null, text, staffName: who.staff.name });
   } catch { /* nothing may reach the reply from here */ }
   const recorded = await deps.record({ psid, final, nowIso });
-  return json({ ok: true, sent_text: final, recorded: recorded.thread, handoff_marked: !!handoffId });
+  return json({ ok: true, sent_text: final, sent_at: nowIso, recorded: recorded.thread, handoff_marked: !!handoffId });
 }
