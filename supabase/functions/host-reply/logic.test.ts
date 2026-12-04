@@ -236,3 +236,69 @@ Deno.test('card: no tg_message_id -> no card edit and no error', async () => {
   assertEquals((await handleHostReply(post({ ...send, handoff_id: HID }), deps)).status, 200);
   assertEquals(calls.cards.length, 0);
 });
+
+// ---- D-472: reply alerts from the Staff app send. The previous state is read BEFORE record() writes; failures never touch the reply. ----
+const T0 = Date.parse('2026-10-06T00:00:00Z');
+const alertDeps = (prev: string | null | undefined, history: Turn[], over: Partial<Deps> = {}) => {
+  const order: string[] = [], alerts: unknown[] = [];
+  const f = fake({
+    priorHostAt: () => { order.push('read'); return Promise.resolve(prev); },
+    alert: (a) => { order.push('alert'); alerts.push(a); },
+    record: (a) => { order.push('record'); return Promise.resolve({ thread: !!a }); },
+    send: () => { order.push('send'); return Promise.resolve(true); },
+    ...over,
+  }, history, null);
+  return { ...f, order, alerts };
+};
+const waiting: Turn[] = [guest('2026-10-05T23:58:00Z')]; // the guest wrote 2 min before NOW and nobody has answered
+
+Deno.test('D-472: a first reply to a waiting guest fires guest_answered; the previous state was read before the send and the record', async () => {
+  const { deps, order, alerts } = alertDeps(null, waiting);
+  const res = await handleHostReply(post(send), deps);
+  assertEquals(res.status, 200);
+  assertEquals(order, ['read', 'send', 'alert', 'record']);
+  assertEquals(alerts, [{ kind: 'guest_answered', psid: PSID, guestAt: Date.parse('2026-10-05T23:58:00Z'), nowMs: T0, guestName: null, text: send.text, staffName: 'Lloyd' }]);
+});
+Deno.test('D-472: a second reply 60 s after a person answered fires reply_twice', async () => {
+  const { deps, alerts } = alertDeps(new Date(T0 - 60_000).toISOString(), [...waiting, { role: 'bot', text: 'earlier reply', at: new Date(T0 - 60_000).toISOString() }]);
+  await handleHostReply(post(send), deps);
+  assertEquals((alerts[0] as { kind: string }).kind, 'reply_twice');
+});
+Deno.test('D-472: a second bubble within 20 s, or after more than 10 minutes, fires nothing', async () => {
+  for (const ago of [10_000, 20_000, 601_000]) {
+    const { deps, alerts } = alertDeps(new Date(T0 - ago).toISOString(), [guest('2026-10-05T10:00:00Z'), { role: 'bot', text: 'x', at: new Date(T0 - ago).toISOString() }]);
+    assertEquals((await handleHostReply(post(send), deps)).status, 200);
+    assertEquals(alerts.length, 0, `ago ${ago}`);
+  }
+});
+Deno.test('D-472: a failed or missing last_host_at read fires nothing and the reply, the card edit and the record are unchanged', async () => {
+  for (const mk of [() => Promise.resolve(undefined), () => Promise.reject(new Error('read failed'))]) {
+    const { deps, alerts, order } = alertDeps(null, waiting, { priorHostAt: mk as Deps['priorHostAt'] });
+    const res = await handleHostReply(post(send), deps);
+    assertEquals(res.status, 200);
+    assertEquals(alerts.length, 0);
+    assertEquals(order, ['send', 'record']);
+    assertEquals((await res.json()).recorded, true);
+  }
+});
+Deno.test('D-472: an alert that throws never changes the reply result or skips the record', async () => {
+  const { deps, order } = alertDeps(null, waiting, { alert: () => { throw new Error('push down'); } });
+  const res = await handleHostReply(post(send), deps);
+  assertEquals(res.status, 200);
+  assertEquals(order, ['read', 'send', 'record']);
+});
+Deno.test('D-472: a refused send fires nothing', async () => {
+  const { deps, alerts } = alertDeps(null, waiting, { send: () => Promise.resolve(false) });
+  assertEquals((await handleHostReply(post(send), deps)).status, 502);
+  assertEquals(alerts.length, 0);
+});
+Deno.test('D-472: no guest turn in the history fires nothing (the window check refuses first)', async () => {
+  const { deps, alerts } = alertDeps(null, [{ role: 'bot', text: 'x', at: '2026-10-05T23:00:00Z' }]);
+  assertEquals((await handleHostReply(post(send), deps)).status, 409);
+  assertEquals(alerts.length, 0);
+});
+Deno.test('D-472: the guest name comes from the thread, else the handoff', async () => {
+  const f = alertDeps(null, waiting, { loadThread: (psid) => Promise.resolve({ psid, history: waiting, guest_name: 'Heather Smith' }) });
+  await handleHostReply(post(send), f.deps);
+  assertEquals((f.alerts[0] as { guestName: string }).guestName, 'Heather Smith');
+});

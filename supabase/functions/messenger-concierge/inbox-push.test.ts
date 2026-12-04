@@ -73,3 +73,17 @@ Deno.test('no URL or no key (a probe or a test): nothing is called', () => {
   fireInboxPush('guest_wrote', '', null, d);
   assertEquals(seen.length, 0);
 });
+
+Deno.test('D-472: guest_answered and reply_twice carry exactly kind, psid, guest_at (an integer ms); without a guest_at nothing is called', async () => {
+  for (const kind of ['guest_answered', 'reply_twice'] as const) {
+    const { d, seen, waits } = deps();
+    fireInboxPush(kind, '1234567890', null, d, 1_796_342_400_000);
+    await Promise.all(waits);
+    assertEquals(JSON.parse(String(seen[0].init.body)), { kind, psid: '1234567890', guest_at: 1_796_342_400_000 });
+  }
+  for (const bad of [undefined, NaN, 1.5]) {
+    const { d, seen } = deps();
+    fireInboxPush('guest_answered', '1234567890', null, d, bad as number);
+    assertEquals(seen.length, 0);
+  }
+});

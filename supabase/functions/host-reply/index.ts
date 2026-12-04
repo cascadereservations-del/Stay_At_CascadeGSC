@@ -6,6 +6,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { fbSendText, HOST_HOLD_MS, laterOf } from '../_shared/cascade-core/messenger.ts';
+import { alertPushBody, alertTelegramText } from '../_shared/cascade-core/reply-alert.ts';
 import { appendHostTurn, handleHostReply, json, staffNameFromUser, type Deps, type Turn } from './logic.ts';
 
 function realDeps(): Deps | null {
@@ -28,8 +29,29 @@ function realDeps(): Deps | null {
       return { ok: true, staff: { name: staffNameFromUser(u) } };
     },
     async loadThread(psid) {
-      const { data } = await db.from('concierge_threads').select('psid, history').eq('psid', psid).maybeSingle();
-      return data ? { psid: data.psid as string, history: (Array.isArray(data.history) ? data.history : []) as Turn[] } : null;
+      const { data } = await db.from('concierge_threads').select('psid, history, guest_name').eq('psid', psid).maybeSingle();
+      return data ? { psid: data.psid as string, history: (Array.isArray(data.history) ? data.history : []) as Turn[], guest_name: (data.guest_name ?? null) as string | null } : null;
+    },
+    async priorHostAt(psid) {
+      // D-472: a separate read, so a database without the last_host_at column never breaks loadThread. Any error = undefined = nothing fires.
+      const { data, error } = await db.from('concierge_threads').select('last_host_at').eq('psid', psid).maybeSingle();
+      if (error) return undefined;
+      return (data?.last_host_at ?? null) as string | null;
+    },
+    alert(a) {
+      // D-472: phone push (notify-staff-inbox) and the OPS card, both after the response. Every failure is one log line.
+      const token = Deno.env.get('TELEGRAM_BOT_TOKEN'), chat = Deno.env.get('TELEGRAM_CHAT_ID');
+      const work = Promise.allSettled([
+        fetch(`${url}/functions/v1/notify-staff-inbox`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${service}` },
+          body: JSON.stringify(alertPushBody(a.kind, a.psid, a.guestAt)), signal: AbortSignal.timeout(10_000),
+        }).then(async (r) => { await r.body?.cancel().catch(() => {}); if (!r.ok) console.warn(`reply_alert_push_${r.status}`); }),
+        token && chat ? fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({ chat_id: chat, text: alertTelegramText(a.kind, { nowMs: a.nowMs, guestName: a.guestName, text: a.text, source: { staff: a.staffName } }), disable_web_page_preview: true }),
+        }).then(async (r) => { await r.body?.cancel().catch(() => {}); if (!r.ok) console.warn(`reply_alert_tg_${r.status}`); }) : Promise.resolve(),
+      ]).then((rs) => { for (const r of rs) if (r.status === 'rejected') console.warn('reply_alert_failed', String(r.reason).slice(0, 120)); });
+      (globalThis as unknown as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime?.waitUntil?.(work);
     },
     async loadHandoff(id) {
       const { data } = await db.from('concierge_handoffs').select('id, psid, status, guest_name, guest_text, tg_message_id').eq('id', id).maybeSingle();

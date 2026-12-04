@@ -292,3 +292,38 @@ Deno.test('existing kinds unchanged beside guide_name', async () => {
   await runInbox(ev('guest_wrote'), f.deps);
   assertEquals(f.sent[0].m, { title: 'Cascade Staff', body: 'A guest wrote on Messenger', url: './#inbox', tag: 'inbox' });
 });
+
+// ---- D-472: guest_answered and reply_twice. Body { kind, psid, guest_at }; claim key <kind>:<psid>:<guest_at>; recipients, url and tag as the inbox kinds. ----
+const GA = Date.UTC(2026, 11, 4, 0, 0, 0);
+Deno.test('D-472 parse: both kinds read kind, psid and an integer guest_at; nothing else is carried', () => {
+  for (const kind of ['guest_answered', 'reply_twice'] as const) {
+    const r = parseEvent({ kind, psid: '1234567890', guest_at: GA, text: 'secret', name: 'Ana' });
+    assertEquals(r, { ok: true, value: { kind, psid: '1234567890', guestAt: GA } });
+  }
+});
+Deno.test('D-472 parse: a bad psid, a missing, fractional, string or out-of-range guest_at is refused with a short code', () => {
+  assertEquals(parseEvent({ kind: 'guest_answered', psid: 'bad psid!', guest_at: GA }), { ok: false, reason: 'bad_psid' });
+  for (const g of [undefined, null, 1.5, String(GA), 0, -1, 5, 9e15]) assertEquals(parseEvent({ kind: 'reply_twice', psid: '12', guest_at: g }), { ok: false, reason: 'bad_guest_at' });
+});
+Deno.test('D-472 claim key: once per waiting guest message, and the existing keys are unchanged', () => {
+  assertEquals(claimKey({ kind: 'guest_answered', psid: '12', guestAt: GA }, NOW), `guest_answered:12:${GA}`);
+  assertEquals(claimKey({ kind: 'reply_twice', psid: '12', guestAt: GA }, NOW + 3_600_000), `reply_twice:12:${GA}`); // the clock does not move the key
+  assertEquals(claimKey(ev('handover'), NOW), `handover:${H}`);
+  assertEquals(claimKey(ev('guest_wrote'), NOW), `guest_wrote:1234567890:${Math.floor(NOW / 900_000)}`);
+});
+Deno.test('D-472 push: title and body per kind, inbox url and tag, inbox recipients; no name, contact, text or amount', async () => {
+  const f = fake();
+  await runInbox({ kind: 'guest_answered', psid: '1234567890', guestAt: GA }, f.deps);
+  assertEquals(f.sent[0].m, { title: '💬 A guest has been answered', body: 'Please read the reply before adding another.', url: './#inbox', tag: 'inbox' });
+  assertEquals(f.calls, ['recipients', `claim:guest_answered:1234567890:${GA}`, 'touch:s1', 'touch:s2']);
+  const g = fake();
+  await runInbox({ kind: 'reply_twice', psid: '1234567890', guestAt: GA }, g.deps);
+  assertEquals(g.sent[0].m, { title: '⚖️ Two replies were sent', body: 'Please check that both say the same thing.', url: './#inbox', tag: 'inbox' });
+  assert(!JSON.stringify(g.sent[0].m).includes('1234567890'));
+});
+Deno.test('D-472 push: a second ask for the same waiting message sends nothing (claim lost)', async () => {
+  const f = fake({ claim: async () => false });
+  const out = await runInbox({ kind: 'reply_twice', psid: '12', guestAt: GA }, f.deps);
+  assertEquals(out.skipped, 'already_sent');
+  assertEquals(f.sent.length, 0);
+});

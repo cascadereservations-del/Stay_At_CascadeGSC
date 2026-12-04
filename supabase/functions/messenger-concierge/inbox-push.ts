@@ -2,7 +2,8 @@
 // never waits for this, never sees an error from it, and a failure here is one log line. The function de-duplicates (claim keys), so calling it for
 // every host-hold message or handover is safe. The lock-screen text is written there and carries no guest name, contact, message text or amount;
 // only the kind, the Messenger id (for the claim key) and the handoff id are sent.
-export type InboxKind = 'handover' | 'guest_wrote';
+import { alertPushBody, type AlertKind } from '../_shared/cascade-core/reply-alert.ts';
+export type InboxKind = 'handover' | 'guest_wrote' | AlertKind; // D-472: guest_answered / reply_twice carry { kind, psid, guest_at } (epoch ms of the last guest turn)
 
 export type InboxPushDeps = {
   base: string;                              // SUPABASE_URL
@@ -13,10 +14,11 @@ export type InboxPushDeps = {
 };
 
 /** Returns at once. Never throws. */
-export function fireInboxPush(kind: InboxKind, psid: string, handoffId: string | null, d: InboxPushDeps): void {
+export function fireInboxPush(kind: InboxKind, psid: string, handoffId: string | null, d: InboxPushDeps, guestAt?: number): void {
   try {
     if (!d.base || !d.key || !psid) return;
-    const body = JSON.stringify(kind === 'handover' ? { kind, psid, handoff_id: handoffId } : { kind, psid });
+    if ((kind === 'guest_answered' || kind === 'reply_twice') && !Number.isInteger(guestAt)) return; // no guest_at, no claim key: nothing is sent
+    const body = JSON.stringify(kind === 'handover' ? { kind, psid, handoff_id: handoffId } : kind === 'guest_answered' || kind === 'reply_twice' ? alertPushBody(kind, psid, guestAt!) : { kind, psid });
     const work = Promise.resolve()
       .then(() => d.fetch(`${d.base}/functions/v1/notify-staff-inbox`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${d.key}` }, body, signal: AbortSignal.timeout(10_000),
