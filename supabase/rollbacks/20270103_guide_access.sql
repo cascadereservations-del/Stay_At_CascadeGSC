@@ -355,6 +355,7 @@ drop function if exists public.guide_device_open_v1(text);
 drop function if exists public.guide_device_enrol_v1(text);
 drop function if exists public.guide_device_scrub_v1();
 drop function if exists public.guide_device_end_v1(uuid);
+drop function if exists public.guide_addr_limited_v1();
 drop function if exists public.guide_name_reach_v1(public.guide_name_signins);
 drop function if exists public.guide_name_window_v1(timestamptz, timestamptz);
 drop function if exists public.guide_staff_pin_fp_v1();

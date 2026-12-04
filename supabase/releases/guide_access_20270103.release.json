@@ -10,7 +10,7 @@
     "20270103000000_guide_access.sql"
   ],
   "migration_sha256": {
-    "20270103000000_guide_access.sql": "81876ce8babcfb4825dbe16ae6c8fdd711fe03024a1db6b41138c5f91bea533a"
+    "20270103000000_guide_access.sql": "cb9b26a041ba14f321e546e5241687dbb2afc15ca8de9543364a08c371b0104b"
   },
   "backup": {
     "required": true,
@@ -18,7 +18,7 @@
     "restore_point": "RESTAMP-AT-APPLY",
     "verified_at": "2026-12-04T00:00:00.000Z",
     "production_rule": "Replaces guide_name_check_v1, staff_guide_names_v1, staff_guide_name_decide_v1 (md5-guarded against the 20270101000000 bodies) and guide_secrets_v1 (md5-guarded against the 20261207000000 body); adds one table, four columns on guide_name_signins, one app_settings row with five restrictive policies, and the device and pass functions. All three switches start off.",
-    "notes": "Cut 2026-12-04 on branch feat/guide-access from base 0194edf8. NOT run against any Postgres: no runner existed where it was cut. pglast syntax parse only. The restore_point is a placeholder: run scripts/migrations/fill-restore-point.mjs right before the apply."
+    "notes": "Cut 2026-12-04 on branch feat/guide-access from base 0194edf8. Fix round 1 (audit GA-1..GA-12) rehearsed on a throwaway restore of the 20261204T012824Z backup. The restore_point is a placeholder: run scripts/migrations/fill-restore-point.mjs right before the apply."
   },
   "forward_verification": [
     {
@@ -33,7 +33,7 @@
     },
     {
       "name": "internal_functions_closed_to_clients",
-      "query": "select bool_and(not has_function_privilege('anon', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_access_on_v1(text)','public.guide_staff_pin_fp_v1()','public.guide_name_window_v1(timestamptz,timestamptz)','public.guide_name_reach_v1(public.guide_name_signins)','public.guide_device_end_v1(uuid)','public.guide_device_scrub_v1()']) f",
+      "query": "select bool_and(not has_function_privilege('anon', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute')) from unnest(array['public.guide_access_on_v1(text)','public.guide_staff_pin_fp_v1()','public.guide_name_window_v1(timestamptz,timestamptz)','public.guide_name_reach_v1(public.guide_name_signins)','public.guide_device_end_v1(uuid)','public.guide_device_scrub_v1()','public.guide_addr_limited_v1()']) f",
       "expect": true
     },
     {
@@ -53,17 +53,17 @@
     },
     {
       "name": "guide_name_check_v1_is_the_new_body",
-      "query": "select md5(replace(prosrc, chr(13), '')) = '715776458c5aa32fcff8a8d3c66a1b4a' from pg_proc where oid = to_regprocedure('public.guide_name_check_v1(text,boolean)')",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '1c1ffd339918909bee71c68b0f77c374' from pg_proc where oid = to_regprocedure('public.guide_name_check_v1(text,boolean)')",
       "expect": true
     },
     {
       "name": "staff_guide_names_v1_is_the_new_body",
-      "query": "select md5(replace(prosrc, chr(13), '')) = 'd489d572f0935bcaddbdb3d81f11c07c' from pg_proc where oid = to_regprocedure('public.staff_guide_names_v1(uuid)')",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'd8405d5c4cd58de17e8ada1f85f5e3ad' from pg_proc where oid = to_regprocedure('public.staff_guide_names_v1(uuid)')",
       "expect": true
     },
     {
       "name": "staff_guide_name_decide_v1_is_the_new_body",
-      "query": "select md5(replace(prosrc, chr(13), '')) = '871adfcf503065899042838ce4bbd873' from pg_proc where oid = to_regprocedure('public.staff_guide_name_decide_v1(uuid,text,uuid)')",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '090c55feb65804193f5621b454be4266' from pg_proc where oid = to_regprocedure('public.staff_guide_name_decide_v1(uuid,text,uuid)')",
       "expect": true
     },
     {
@@ -93,7 +93,7 @@
     "steps": [
       {
         "name": "revert_release",
-        "action": "apply supabase/rollbacks/20270103_guide_access.sql with run-sql-on-host.sh"
+        "action": "apply supabase/rollbacks/20270103_guide_access.sql with scripts/migrations/run-sql-on-host.sh"
       }
     ]
   },
@@ -116,7 +116,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": false,
-    "evidence": "With all switches off every answer of the replaced functions is the 20270101 answer: a guest answer gains pass_until only while pass24 is on and a pass is live; staff names gain fields (pass_until, pass_n, closed) and a requests list the old Staff app ignores; guide_secrets_v1 keeps its three-part contract. Not run: verified false until the pgTAP suite passes on a Postgres."
+    "evidence": "With all three switches off the replaced functions reach the same rows and answer as the 20270101 bodies (pgTAP section 11.1, fix round 1): staff_guide_names_v1 lists only live pending rows (20 names, window 24 hours, closed always false) and staff_guide_name_decide_v1 approves only a pending row inside its 24 hours (ended or past-window rows answer decided/ended); the closed-name list, the 30-name list, Approve on ended rows and the pass action all sit behind pass24. Additive fields the old Staff app ignores: pass_until, pass_n, closed on each name and an empty requests list. A guest answer gains pass_until only while pass24 is on and a pass is live. guide_secrets_v1 keeps its three-part contract; key opens obey the name mode and the live block. Keep verified false until the orchestrator records the green rehearsal on the final commit."
   },
   "approvals": {
     "production_required": true,
@@ -132,9 +132,11 @@
     "the live md5 of the four replaced bodies and the live guide_sessions columns have not been read by the orchestrator before the apply"
   ],
   "risks": [
-    "Never run against Postgres or pgTAP: syntax parsed with pglast only; every behaviour claim is unproven until a runner passes the suite.",
+    "Rehearsed on a throwaway restore (fix round 1 logs in docs/guide-access-20261204/runs/rehearsal-N.log); production behaviour is unproven until the apply.",
     "Live md5 of the four replaced bodies was not read; the guards use the repo bodies. Live counts (bookings without a guest record, guide_sessions via) were not read: a code sign-in cannot be told from a date sign-in, so both are soft keys.",
-    "Soft-key tripwire is address-only (gna rows); a device-level tripwire is not applied to keys.",
+    "Soft-key tripwire is address-only (gna rows); a device-level tripwire is not applied to keys. A soft key stores the guest record of its stay, else the cleaned full booking name (never the typed text): two different guests with the same full name and no guest record on their bookings still share a key.",
+    "Rollback: name rows a key open inserted stay approved or matched and keep minting until their stay ends; a key itself stops at once.",
+    "staff_guide_names_v1 is now volatile (it runs the 200-row key scrub); its signature and grants are unchanged.",
     "Staff session rows (guide_staff_sessions) are never removed by this release; a removed key only ends them by expiry.",
     "Extra columns beyond the plan: signin_id, open_signin_id, session_hash, staff_session_hash, last_event_id, last_checkout on guide_devices; granted_by and granted_at on guide_name_signins.",
     "The key-open active answer carries first_name and dates, the same as guide_name_v1.",
