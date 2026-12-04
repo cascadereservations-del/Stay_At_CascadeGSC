@@ -43,7 +43,7 @@ import { noteTopics } from './note-topics.ts'; // SPEC-47 (own module: index.ts 
 import { bookingIdOf, idOpsLine, type IdPlan, mayRead, planId, stayNotOver } from './id-capture.ts';
 import { idThanks } from './persona.ts';
 import { fireInboxPush, type InboxKind } from './inbox-push.ts'; // s82 XS: the owner/admin Inbox push, fire and forget
-import { alertDecision, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, type AlertKind, type AlertSource } from '../_shared/cascade-core/reply-alert.ts'; // D-472: one rule, all the words
+import { alertDecision, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, readOpenDatesLine, type AlertKind, type AlertSource } from '../_shared/cascade-core/reply-alert.ts'; // D-472: one rule, all the words
 import { CARD, cardBlock, cardWanted, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
 
 const env = (k: string) => Deno.env.get(k) ?? '';
@@ -728,7 +728,7 @@ function sendReplyAlert(a: ReplyAlert, db?: Db): void {
   try {
     inboxPush(a.kind, a.psid, null, a.guestAt);
     const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
-    const work = (async () => { if (await claimOnce(db, alertTgClaimKey(a.kind, a.psid, a.guestAt))) await tgOps(alertTelegramText(a.kind, { nowMs: a.nowMs, guestName: a.guestName, text: a.text, source: a.source })); })().catch(() => {});
+    const work = (async () => { if (await claimOnce(db, alertTgClaimKey(a.kind, a.psid, a.guestAt))) { const openDates = a.kind === 'reply_twice' ? await readOpenDatesLine(db, Date.now()) : null; await tgOps(alertTelegramText(a.kind, { nowMs: a.nowMs, guestName: a.guestName, text: a.text, source: a.source, openDates })); } })().catch(() => {});
     if (edge?.waitUntil) edge.waitUntil(work);
   } catch (e) { console.warn('reply_alert_failed', String(e).slice(0, 120)); }
 }
@@ -1705,7 +1705,7 @@ Reply in Messenger: ${link}`));
     last_mid: msg.mid ?? thread.last_mid ?? null,
     ...(thread.verified_until !== undefined ? { verified_until: thread.verified_until } : {}),
   });
-  if (threadUpErr) { cardDue = false; console.error('book_card_skipped_upsert_failed', String(threadUpErr.message ?? threadUpErr).slice(0, 160)); } // section 8: a failed upsert = no card (the claim needs the row)
+  if (threadUpErr) { cardDue = false; console.error('thread_upsert_failed', String(threadUpErr.message ?? threadUpErr).slice(0, 160)); } // section 8: a failed upsert = no card (the claim needs the row)
   // D-472 section 7: the card goes after the thread upsert (its claim needs the row) and never delays it: waitUntil where the runtime has it, else awaited here after the history is stored. One log line on a failure; the reply stands.
   if (cardDue) {
     const work = (async () => { try { await fx.card(db, psid); } catch (e) { console.error('book_card_failed', String(e).slice(0, 160)); } })();

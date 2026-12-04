@@ -463,7 +463,7 @@ Deno.test('card s8: a failed thread upsert means no card (the claim needs the ro
     await handle(db as any, { sender: { id: 'probe:upfail' }, recipient: { id: 'page' }, message: { mid: 'm-uf', text: 'I want to book' } }, 'auto', probeEffects(calls as any, 'Heather', now), now);
   } finally { console.error = err; }
   assertEquals(calls.filter((c) => c.fx === 'card').length, 0, JSON.stringify(calls));
-  assert(lines.some((l) => l.includes('book_card_skipped_upsert_failed')), lines.join('|'));
+  assert(lines.some((l) => l.includes('thread_upsert_failed')), lines.join('|'));
 });
 Deno.test('card s8 handle: an existing-stay turn earlier this week gives no card through handle() even on a clean booking message', async () => {
   const hist = [{ role: 'guest', text: 'We are staying here, the wifi is slow', at: '2026-12-02T00:00:00.000Z' }, { role: 'bot', text: 'Sorry po, checking.', at: '2026-12-02T00:00:10.000Z' }];

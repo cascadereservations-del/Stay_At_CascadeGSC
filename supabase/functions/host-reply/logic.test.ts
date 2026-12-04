@@ -321,3 +321,15 @@ Deno.test('D-472 s7: the read starts before the send (beside it), so a slow read
   await handleHostReply(post(send), deps);
   assert(order.indexOf('read') >= 0 && order.indexOf('read') < order.indexOf('send'), order.join(','));
 });
+
+Deno.test('sent_at: the response carries the exact time written to the turn, and still does when recorded is false', async () => {
+  for (const thread of [true, false]) {
+    let rec: { nowIso: string } | null = null;
+    const { deps } = fake({ record: (a) => { rec = a; return Promise.resolve({ thread }); } });
+    const j = await (await handleHostReply(post(send), deps)).json();
+    assertEquals(j.recorded, thread);
+    assertEquals(j.sent_at, NOW.toISOString());
+    assertEquals(j.sent_at, rec!.nowIso);
+    assertEquals(appendHostTurn(fresh, j.sent_text, j.sent_at).at(-1)!.at, j.sent_at);
+  }
+});

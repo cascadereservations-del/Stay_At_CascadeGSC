@@ -1,7 +1,8 @@
 // deno test --no-lock --node-modules-dir=auto --allow-env --allow-read _shared/cascade-core/reply-alert.test.ts
 // D-472 contract sections 1-3: the alert rule edge by edge (hand-computed times), the claim key, the lock-screen words, the Telegram words. Frozen clock: NOW below.
 import { assert, assertEquals, assertFalse } from 'jsr:@std/assert@1';
-import { alertClaimKey, alertDecision, ALERT_PUSH, alertPushBody, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, firstName, manilaClock, quoteLine, validGuestAt, type AlertTurn } from './reply-alert.ts';
+import { maskMoney } from '../ops-money.ts';
+import { alertClaimKey, alertDecision, ALERT_PUSH, alertPushBody, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, firstName, manilaClock, openDatesLine, bookedNightsOf, openNightsWindow, readOpenDatesLine, OPEN_NIGHTS_NONE, quoteLine, validGuestAt, type AlertTurn } from './reply-alert.ts';
 
 const NOW = Date.UTC(2026, 11, 4, 0, 5, 30); // 2026-12-04 00:05:30Z = 8:05 am Manila
 const G = '2026-12-04T00:00:00.000Z';            // the last guest turn: 5 min 30 s before NOW
@@ -151,4 +152,84 @@ Deno.test('s7 bounded: a read that never answers falls back after the bound, a r
   assertEquals(await bounded(new Promise<string | null>(() => {}), null, 30), null);
   assertEquals(await bounded(Promise.reject(new Error('x')), 'fb', 30), 'fb');
   assertEquals(await bounded(Promise.resolve('ok'), 'fb', 30), 'ok');
+});
+
+// ---- Open nights block (owner tick 11): reply_twice card only; window = tonight in Manila + 59 more nights (Dec 4 to Feb 1 at NOW). ----
+const WIN = openNightsWindow(NOW);
+const booked = (...spans: Array<[string, string]>) => bookedNightsOf(spans.map(([a, b]) => ({ checkin_date: a, checkout_date: b })), WIN.from, WIN.endExclusive);
+const line = (b: Set<string> | null, now = NOW) => openDatesLine(b, now);
+const CARD = '💬 GUEST\n\n⚖️ A second reply, 8:06 am\nPlease check that both say the same thing.';
+Deno.test('open nights: window is tonight in Manila through 60 nights (Dec 4 to Feb 1)', () => {
+  assertEquals(WIN, { from: '2026-12-04', endExclusive: '2027-02-02' });
+});
+Deno.test('open nights: the approved example, 3 ranges, nights inclusive, a single night is one label, month crossing', () => {
+  const b = booked(['2026-12-04', '2026-12-14'], ['2026-12-23', '2026-12-26'], ['2026-12-27', '2026-12-28'], ['2027-01-26', '2027-02-03']);
+  assertEquals(line(b), 'Dec 14 to 22 · Dec 26 · Dec 28 to Jan 25');
+});
+Deno.test('open nights: more than 3 ranges shows the first 3 and " · more later"', () => {
+  const b = booked(['2026-12-05', '2026-12-06'], ['2026-12-07', '2026-12-08'], ['2026-12-09', '2026-12-10'], ['2026-12-11', '2026-12-12']);
+  assertEquals(line(b), 'Dec 4 · Dec 6 · Dec 8 · more later');
+});
+Deno.test('open nights: exactly 3 ranges has no "more later"', () => {
+  const b = booked(['2026-12-05', '2026-12-06'], ['2026-12-07', '2026-12-08'], ['2026-12-09', '2027-02-03']);
+  assertEquals(line(b), 'Dec 4 · Dec 6 · Dec 8');
+});
+Deno.test('open nights: a range that reaches the window end stops at the last night read (Feb 1), no claim beyond it', () => {
+  assertEquals(line(booked(['2026-12-04', '2027-01-01'])), 'Jan 1 to Feb 1');
+  assertEquals(line(booked()), 'Dec 4 to Feb 1'); // nothing booked: all 60 nights open
+});
+Deno.test('open nights: a stay that began before tonight and one that runs past the window both clip to the window', () => {
+  assertEquals(line(booked(['2026-11-30', '2026-12-10'], ['2027-01-30', '2027-03-01'])), 'Dec 10 to Jan 29');
+});
+Deno.test('open nights: none open = the one sentence; unreadable (null) is NOT all open', () => {
+  assertEquals(line(booked([WIN.from, WIN.endExclusive])), OPEN_NIGHTS_NONE);
+  assertEquals(OPEN_NIGHTS_NONE, 'No open nights in the next 60 nights');
+  assertEquals(line(null), null);
+  assertEquals(bookedNightsOf([{ checkin_date: 'x', checkout_date: '2026-12-05' }], WIN.from, WIN.endExclusive), null); // an unusable row: never a partial list
+  assertEquals(bookedNightsOf(null, WIN.from, WIN.endExclusive), null);
+});
+Deno.test('open nights: Manila midnight boundary (16:00:00Z is the next Manila day), single-night year crossing', () => {
+  const before = Date.UTC(2026, 11, 4, 15, 59, 59), at = Date.UTC(2026, 11, 4, 16, 0, 0);
+  assertEquals(openNightsWindow(before).from, '2026-12-04');
+  assertEquals(openNightsWindow(at).from, '2026-12-05');
+  const b = (n: number) => bookedNightsOf([{ checkin_date: '2026-12-04', checkout_date: '2026-12-05' }, { checkin_date: '2026-12-31', checkout_date: '2027-01-01' }], openNightsWindow(n).from, openNightsWindow(n).endExclusive);
+  assertEquals(line(b(before), before), 'Dec 5 to 30 · Jan 1 to Feb 1'); // Dec 4 booked, Dec 31 booked
+  assertEquals(line(b(at), at), 'Dec 5 to 30 · Jan 1 to Feb 2');
+});
+Deno.test('Telegram reply_twice: dates block after the sentence, digits and month names survive maskMoney', () => {
+  const dates = 'Dec 14 to 22 · Dec 26 · Dec 28 to Jan 25';
+  assertEquals(alertTelegramText('reply_twice', { nowMs: NOW + 60_000, guestName: 'Ana', text: 'x', source: { page: true }, openDates: dates }), `${CARD}\n\n📅 Open nights now\n${dates}`);
+  const none = alertTelegramText('reply_twice', { nowMs: NOW + 60_000, source: { page: true }, openDates: OPEN_NIGHTS_NONE });
+  assertEquals(none, `${CARD}\n\n📅 Open nights now\nNo open nights in the next 60 nights`);
+  assertEquals(maskMoney(dates), dates); // not mangled even by the money mask itself
+});
+Deno.test('Telegram reply_twice: null / missing / empty dates = today exact card; guest_answered never carries dates', () => {
+  for (const openDates of [undefined, null, '']) assertEquals(alertTelegramText('reply_twice', { nowMs: NOW + 60_000, source: { page: true }, openDates }), CARD);
+  const base = alertTelegramText('guest_answered', { nowMs: NOW, guestName: 'Ana', text: 'Hello', source: { page: true } });
+  assertEquals(alertTelegramText('guest_answered', { nowMs: NOW, guestName: 'Ana', text: 'Hello', source: { page: true }, openDates: 'Dec 14 to 22' }), base);
+  assertFalse(base.includes('Open nights'));
+});
+Deno.test('probe psid stays silent: no alert decision, so no dates read is ever started', () => {
+  assertEquals(decide({ psid: 'probe:abc', prevHostAt: iso(NOW - 60_000) }), null);
+});
+const fakeDb = (res: () => Promise<{ data: unknown; error: unknown }>, seen: string[] = []) => ({
+  from: (t: string) => { seen.push(t); const q: any = { select: () => q, neq: () => q, lt: () => q, gt: () => q, limit: () => res() }; return q; },
+});
+Deno.test('readOpenDatesLine: reads calendar_events once and formats; error, partial (row cap), unusable row, no db = null', async () => {
+  const seen: string[] = [];
+  assertEquals(await readOpenDatesLine(fakeDb(() => Promise.resolve({ data: [{ checkin_date: '2026-12-04', checkout_date: '2026-12-14' }], error: null }), seen), NOW), 'Dec 14 to Feb 1');
+  assertEquals(seen, ['calendar_events']);
+  assertEquals(await readOpenDatesLine(fakeDb(() => Promise.resolve({ data: [{ checkin_date: '2026-12-04', checkout_date: '2026-12-14' }], error: { message: 'boom' } })), NOW), null);
+  assertEquals(await readOpenDatesLine(fakeDb(() => Promise.resolve({ data: Array.from({ length: 400 }, () => ({ checkin_date: '2026-12-04', checkout_date: '2026-12-05' })), error: null })), NOW), null);
+  assertEquals(await readOpenDatesLine(fakeDb(() => Promise.resolve({ data: [{ checkin_date: null, checkout_date: '2026-12-05' }], error: null })), NOW), null);
+  assertEquals(await readOpenDatesLine(fakeDb(() => Promise.reject(new Error('net'))), NOW), null);
+  assertEquals(await readOpenDatesLine({ from: () => { throw new Error('x'); } }, NOW), null);
+  assertEquals(await readOpenDatesLine(null, NOW), null);
+});
+Deno.test('readOpenDatesLine: a read slower than 1.5 s total = null (today card), and it returns at about 1.5 s', async () => {
+  const t0 = Date.now();
+  const r = await readOpenDatesLine(fakeDb(() => new Promise(() => {})), NOW);
+  const dt = Date.now() - t0;
+  assertEquals(r, null);
+  assert(dt >= 1400 && dt < 2500, `took ${dt} ms`);
 });

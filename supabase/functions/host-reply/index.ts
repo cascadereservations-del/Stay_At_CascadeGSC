@@ -6,7 +6,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { fbSendText, HOST_HOLD_MS, laterOf } from '../_shared/cascade-core/messenger.ts';
-import { alertPushBody, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf } from '../_shared/cascade-core/reply-alert.ts';
+import { alertPushBody, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, readOpenDatesLine } from '../_shared/cascade-core/reply-alert.ts';
 import { appendHostTurn, handleHostReply, json, staffNameFromUser, type Deps, type Turn } from './logic.ts';
 
 function realDeps(): Deps | null {
@@ -50,9 +50,10 @@ function realDeps(): Deps | null {
         token && chat ? (async () => {
           const { data, error } = await bounded(Promise.resolve(db.rpc('staff_push_claim_v1', { p_key: await claimKeyOf(alertTgClaimKey(a.kind, a.psid, a.guestAt)) })), { data: null, error: { message: 'timeout' } } as { data: unknown; error: unknown });
           if (error || data !== true) return;
+          const openDates = a.kind === 'reply_twice' ? await readOpenDatesLine(db, Date.now()) : null; // after the claim is won; null = today's card
           const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10_000),
-            body: JSON.stringify({ chat_id: chat, text: alertTelegramText(a.kind, { nowMs: a.nowMs, guestName: a.guestName, text: a.text, source: { staff: a.staffName } }), disable_web_page_preview: true }),
+            body: JSON.stringify({ chat_id: chat, text: alertTelegramText(a.kind, { nowMs: a.nowMs, guestName: a.guestName, text: a.text, source: { staff: a.staffName }, openDates }), disable_web_page_preview: true }),
           });
           await r.body?.cancel().catch(() => {}); if (!r.ok) console.warn(`reply_alert_tg_${r.status}`);
         })() : Promise.resolve(),

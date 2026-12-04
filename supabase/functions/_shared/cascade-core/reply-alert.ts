@@ -1,6 +1,6 @@
 // D-472 (contract section 1-3): when a person answers a waiting guest, two phones and the OPS chat are told, so nobody adds a second reply
 // without reading the first. The rule and every word live here; the three senders (Page inbox echo, Telegram card send, Staff app host-reply)
-// and notify-staff-inbox import this one file. Pure: no env, no I/O. Shared by two bundles (messenger-concierge, host-reply), so it imports only other shared files.
+// and notify-staff-inbox import this one file. Pure: no env; the only I/O is readOpenDatesLine's one calendar read through a db handed in. Shared by two bundles (messenger-concierge, host-reply), so it imports only other shared files.
 import { maskMoney } from '../ops-money.ts';
 import { withHeader } from './format.ts';
 
@@ -99,11 +99,78 @@ export async function bounded<T>(p: Promise<T>, fallback: T, ms = ALERT_READ_MS)
     return await Promise.race([p.catch(() => fallback), new Promise<T>((res) => { timer = setTimeout(() => res(fallback), ms); })]);
   } catch { return fallback; } finally { if (timer !== undefined) clearTimeout(timer); }
 }
+// ---- Open nights block (owner tick 11, 2026-12-04): reply_twice card only. Same source Cassy reads (calendar_events, cancelled excluded; holds and the synced Airbnb calendar live there too). ----
+export const OPEN_NIGHTS_WINDOW = 60;
+export const OPEN_NIGHTS_MAX_RANGES = 3;
+export const OPEN_NIGHTS_HEADER = '📅 Open nights now';
+export const OPEN_NIGHTS_NONE = `No open nights in the next ${OPEN_NIGHTS_WINDOW} nights`;
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayAfter = (d: string): string => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+/** Today in Manila (YYYY-MM-DD) for an epoch ms. */
+export const manilaDay = (nowMs: number): string => new Date(nowMs + 8 * 3_600_000).toISOString().slice(0, 10);
+/** The window: first night = tonight in Manila, endExclusive = 60 nights later. */
+export function openNightsWindow(nowMs: number): { from: string; endExclusive: string } {
+  const from = manilaDay(nowMs);
+  return { from, endExclusive: new Date(Date.parse(`${from}T00:00:00Z`) + OPEN_NIGHTS_WINDOW * 86_400_000).toISOString().slice(0, 10) };
+}
+/** Booked nights from calendar rows (check-in night through the night before check-out). null when any row is unusable: never a partial list. */
+export function bookedNightsOf(rows: unknown, from: string, endExclusive: string): Set<string> | null {
+  if (!Array.isArray(rows)) return null;
+  const booked = new Set<string>();
+  for (const r of rows as Array<{ checkin_date?: unknown; checkout_date?: unknown }>) {
+    const a = r?.checkin_date, b = r?.checkout_date;
+    if (typeof a !== 'string' || typeof b !== 'string' || !YMD.test(a) || !YMD.test(b)) return null;
+    for (let d = a < from ? from : a; d < b && d < endExclusive; d = dayAfter(d)) booked.add(d);
+  }
+  return booked;
+}
+const nightLabel = (a: string, b: string): string => {
+  const [, am, ad] = a.split('-').map(Number), [, bm, bd] = b.split('-').map(Number);
+  const x = `${MONTHS[am - 1]} ${ad}`;
+  if (a === b) return x;
+  return am === bm ? `${x} to ${bd}` : `${x} to ${MONTHS[bm - 1]} ${bd}`;
+};
+/** The one dates line: open NIGHTS, inclusive, earliest first, at most 3 ranges (+ ' · more later'). A range that reaches the window end stops at the last night read.
+ *  null = the booked set could not be read (never "all open"); a read set with no open night = OPEN_NIGHTS_NONE. */
+export function openDatesLine(booked: Set<string> | null | undefined, nowMs: number): string | null {
+  try {
+    if (!booked || !Number.isFinite(nowMs)) return null;
+    const { from, endExclusive } = openNightsWindow(nowMs);
+    const ranges: Array<[string, string]> = [];
+    let start: string | null = null, last = from;
+    for (let d = from; d < endExclusive; d = dayAfter(d)) {
+      if (booked.has(d)) { if (start) { ranges.push([start, last]); start = null; } }
+      else { if (!start) start = d; last = d; }
+    }
+    if (start) ranges.push([start, last]);
+    if (!ranges.length) return OPEN_NIGHTS_NONE;
+    const shown = ranges.slice(0, OPEN_NIGHTS_MAX_RANGES).map(([a, b]) => nightLabel(a, b)).join(' · ');
+    return ranges.length > OPEN_NIGHTS_MAX_RANGES ? `${shown} · more later` : shown;
+  } catch { return null; }
+}
+export type CalendarDb = { from(table: string): any };
+/** One bounded read (1.5 s in all, query included) of the calendar, then the line. Any error, partial result (row cap hit), unreadable row or timeout = null = no block. Never throws. */
+export const OPEN_NIGHTS_ROW_CAP = 400;
+export async function readOpenDatesLine(db: CalendarDb | null | undefined, nowMs: number): Promise<string | null> {
+  try {
+    if (!db) return null;
+    const { from, endExclusive } = openNightsWindow(nowMs);
+    const read = (async () => {
+      const { data, error } = await db.from('calendar_events').select('checkin_date, checkout_date').neq('status', 'cancelled').lt('checkin_date', endExclusive).gt('checkout_date', from).limit(OPEN_NIGHTS_ROW_CAP);
+      if (error || !Array.isArray(data) || data.length >= OPEN_NIGHTS_ROW_CAP) return null;
+      return openDatesLine(bookedNightsOf(data, from, endExclusive), nowMs);
+    })();
+    return await bounded<string | null>(read, null);
+  } catch { return null; }
+}
+
 export type AlertSource = { page: true } | { page?: false; staff: string };
 /** The whole OPS card text (header and body), every part through maskMoney like its neighbours. */
-export function alertTelegramText(kind: AlertKind, o: { nowMs: number; guestName?: string | null; text?: string | null; source: AlertSource }): string {
+export function alertTelegramText(kind: AlertKind, o: { nowMs: number; guestName?: string | null; text?: string | null; source: AlertSource; openDates?: string | null }): string {
   const at = manilaClock(o.nowMs);
-  if (kind === 'reply_twice') return maskMoney(withHeader('guest', '', `⚖️ A second reply, ${at}\n${ALERT_PUSH.reply_twice.body}`));
+  // The dates block is appended AFTER maskMoney: it holds only night labels (no money), and masking must not touch its digits. Only reply_twice carries it.
+  if (kind === 'reply_twice') return maskMoney(withHeader('guest', '', `⚖️ A second reply, ${at}\n${ALERT_PUSH.reply_twice.body}`)) + (o.openDates ? `\n\n${OPEN_NIGHTS_HEADER}\n${o.openDates}` : '');
   const from = o.source.page ? 'From the Page inbox' : `From ${String(o.source.staff ?? '').trim() || 'Cascade host'}`;
   const q = quoteLine(o.text);
   return maskMoney(withHeader('guest', '', [`💬 Replied to ${firstName(o.guestName)}, ${at}`, from, ...(q ? [q] : [])].join('\n')));
