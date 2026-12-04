@@ -1,5 +1,6 @@
 -- 20270102000000_thread_last_host.sql (D-472): concierge_thread_v1 also returns last_host_at, so the Staff Inbox sees a reply typed in Facebook.
--- Read only, same access rule; create or replace keeps the grants. No begin/commit: the apply runner wraps it.
+-- Same access rule; create or replace keeps the grants. Also adds concierge_threads.book_card_at: when Cassy sent this chat its one booking card (null = never).
+-- No begin/commit: the apply runner wraps it.
 -- To undo: supabase/rollbacks/20270102_thread_last_host.sql.
 
 do $guard$
@@ -13,6 +14,9 @@ begin
     raise exception 'thread last host: concierge_thread_v1 is not the body this release was cut from (md5 %)', v_got using errcode = '55000';
   end if;
 end $guard$;
+
+alter table public.concierge_threads add column if not exists book_card_at timestamptz;
+comment on column public.concierge_threads.book_card_at is 'D-472: when Cassy sent this chat its one booking card. Null = never. Written by messenger-concierge only.';
 
 create or replace function public.concierge_thread_v1(p_psid text)
 returns jsonb

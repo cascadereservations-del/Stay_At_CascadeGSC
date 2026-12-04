@@ -1,4 +1,4 @@
--- Undo 20270102000000_thread_last_host.sql: the 20261006130000 body again.
+-- Undo 20270102000000_thread_last_host.sql: the 20261006130000 body again. The book_card_at column stays (dropping it would let old chats get a second card).
 do $guard$
 declare v_got text;
 begin

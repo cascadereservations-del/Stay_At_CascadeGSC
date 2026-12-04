@@ -3,7 +3,7 @@
 -- Synthetic rows only (psid zz-conv-*, users e7200000-*), every assertion about rows filters on them, so a restored production copy
 -- never interferes. Everything goes with the closing rollback.
 begin;
-select plan(23);
+select plan(26);
 
 select has_function('public', 'concierge_conversations_v1', array['integer'], 'concierge_conversations_v1(int) exists');
 select has_function('public', 'concierge_thread_v1', array['text'], 'concierge_thread_v1(text) exists');
@@ -73,6 +73,14 @@ set local request.jwt.claims = '{"sub":"e7200000-0000-4000-8000-0000000006a2","a
 select is((select count(*)::int from public.concierge_conversations_v1(100) where psid like 'zz-conv-%'), 3, 'an active admin can list the conversations too');
 select is((select jsonb_array_length(public.concierge_thread_v1('zz-conv-new') -> 'history')), 4, 'the admin gets the whole history');
 select is((select array_agg(h ->> 'status') from jsonb_array_elements(public.concierge_thread_v1('zz-conv-old-open') -> 'handoffs') h), array['sent', 'open'], 'the thread carries its handoffs, oldest first');
+select ok(public.concierge_thread_v1('zz-conv-new') ? 'last_host_at' and public.concierge_thread_v1('zz-conv-new') ->> 'last_host_at' is null, 'last_host_at is null when no person has answered');
+reset role;
+update public.concierge_threads set last_host_at = '2026-10-02T04:00:00Z' where psid = 'zz-conv-new';
+set local role authenticated;
+select is((public.concierge_thread_v1('zz-conv-new') ->> 'last_host_at')::timestamptz, '2026-10-02T04:00:00Z'::timestamptz, 'last_host_at comes back when set');
+reset role;
+select has_column('public', 'concierge_threads', 'book_card_at', 'the booking card marker exists');
+set local role authenticated;
 select is(public.concierge_thread_v1('zz-conv-no-such-thread'), null, 'an unknown thread is null, not an error');
 reset role;
 

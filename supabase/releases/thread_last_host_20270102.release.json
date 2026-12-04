@@ -10,14 +10,14 @@
     "20270102000000_thread_last_host.sql"
   ],
   "migration_sha256": {
-    "20270102000000_thread_last_host.sql": "d2a1d6d3ae56d7fa7cab00265d171615f0dbcd1aa78d5c97b4fd726b479f1d77"
+    "20270102000000_thread_last_host.sql": "e380715e2f3364365b3fb4d33edaa26d802e40ea33695a89413d9f1f62a73744"
   },
   "backup": {
     "required": true,
     "scope": "production",
     "restore_point": "STAMP-AT-APPLY",
     "verified_at": "2026-12-03T23:10:01.000Z",
-    "production_rule": "Replaces concierge_thread_v1 (md5-guarded). Adds one read key, last_host_at. No table, data or grant change.",
+    "production_rule": "Replaces concierge_thread_v1 (md5-guarded, one added read key) and adds one nullable column, concierge_threads.book_card_at. No data or grant change.",
     "notes": "Cut 2026-12-04, base 3507d7ec. Not rehearsed yet."
   },
   "forward_verification": [
@@ -29,6 +29,16 @@
     {
       "name": "grants_kept",
       "query": "select has_function_privilege('authenticated','public.concierge_thread_v1(text)','execute') and not has_function_privilege('anon','public.concierge_thread_v1(text)','execute')",
+      "expect": true
+    },
+    {
+      "name": "card_column",
+      "query": "select count(*) = 1 from pg_attribute where attrelid = 'public.concierge_threads'::regclass and attname = 'book_card_at' and not attisdropped",
+      "expect": true
+    },
+    {
+      "name": "threads_closed_to_anon",
+      "query": "select relrowsecurity and not exists (select 1 from pg_policy p where p.polrelid = c.oid and (p.polroles @> array[0::oid] or p.polroles @> array['anon'::regrole::oid])) from pg_class c where c.oid = 'public.concierge_threads'::regclass",
       "expect": true
     }
   ],
@@ -42,7 +52,12 @@
       }
     ]
   },
-  "feature_flags": [],
+  "feature_flags": [
+    {
+      "name": "no_flag_functions_ship_after",
+      "required_state": "Apply before messenger-concierge deploys and before Staff 3.4.82. Older readers ignore the new key and column; without the column no card is sent."
+    }
+  ],
   "compatibility": {
     "mode": "additive",
     "old_reader": true,
