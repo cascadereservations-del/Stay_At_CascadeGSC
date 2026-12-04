@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "RESTAMP-AT-APPLY",
-    "verified_at": "2026-12-04T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261204T062103Z",
+    "verified_at": "2026-12-04T06:26:14.116Z",
     "production_rule": "Replaces guide_name_check_v1, staff_guide_names_v1, staff_guide_name_decide_v1, guide_name_classify_v1 (md5-guarded against the 20270101000000 bodies) and guide_secrets_v1 (md5-guarded against the 20261207000000 body); adds one table, four columns on guide_name_signins, one app_settings row with five restrictive policies, and the device and pass functions. All three switches start off.",
     "notes": "Cut 2026-12-04 on branch feat/guide-access from base 0194edf8. Fix round 1 (audit GA-1..GA-12) rehearsed on a throwaway restore of the 20261204T012824Z backup. The restore_point is a placeholder: run scripts/migrations/fill-restore-point.mjs right before the apply."
   },
@@ -120,8 +120,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "With all three switches off the replaced functions reach the same rows and answer as the 20270101 bodies (pgTAP section 11.1, fix round 1): staff_guide_names_v1 lists only live pending rows (20 names, window 24 hours, closed always false) and staff_guide_name_decide_v1 approves only a pending row inside its 24 hours (ended or past-window rows answer decided/ended); the closed-name list, the 30-name list, Approve on ended rows and the pass action all sit behind pass24. Additive fields the old Staff app ignores: pass_until, pass_n, closed on each name and an empty requests list. A guest answer gains pass_until only while pass24 is on and a pass is live. guide_secrets_v1 keeps its three-part contract; key opens obey the name mode and the live block. Keep verified false until the orchestrator records the green rehearsal on the final commit."
+    "verified": true,
+    "evidence": "With all three switches off the replaced functions reach the same rows and answer as the 20270101 bodies (pgTAP section 11.1, fix round 1): staff_guide_names_v1 lists only live pending rows (20 names, window 24 hours, closed always false) and staff_guide_name_decide_v1 approves only a pending row inside its 24 hours (ended or past-window rows answer decided/ended); the closed-name list, the 30-name list, Approve on ended rows and the pass action all sit behind pass24. Additive fields the old Staff app ignores: pass_until, pass_n, closed on each name and an empty requests list. A guest answer gains pass_until only while pass24 is on and a pass is live. guide_secrets_v1 keeps its three-part contract; key opens obey the name mode and the live block. Verified: rehearsal-10 on the final commit 800725b5 green (14/14 forward, pgTAP 175/175)."
   },
   "approvals": {
     "production_required": true,
