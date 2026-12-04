@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "feat/thread-last-host",
-    "commit": "a3f10d7b61497f591728654c4df1e230d84f9b59"
+    "commit": "b864eec65d0b694123bb97420798620b48ba34b8"
   },
   "migrations": [
     "20270102000000_thread_last_host.sql"
