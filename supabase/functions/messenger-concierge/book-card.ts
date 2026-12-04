@@ -1,6 +1,6 @@
 // D-472 (contract sections 4 and 5): Cassy's one booking card and the chat menu. Pure: the words, the Messenger bodies and the gate; the sends live in index.ts.
 // The card is one Messenger button template after Cassy's own answer to a price, date or booking question, once per conversation, English only for every guest.
-import { AVAIL_WORD_RE, datesOf } from './booking.ts';
+import { datesOf } from './booking.ts';
 
 export const SITE_BOOK_URL = 'https://cascadereservations-del.github.io/Stay_At_CascadeGSC/';
 export const CARD_TEXT = 'You may view open dates and our direct rate here, whenever you are ready. 🌿';
@@ -13,38 +13,48 @@ export const GET_STARTED_PAYLOAD = 'GET_STARTED'; // priority.ts postbackText re
 // Contract section 7: the once-per-conversation marker is the column concierge_threads.book_card_at (never app_settings, which the public key can read).
 // No writer resets it: every thread upsert in index.ts lists its columns, none spreads a whole row.
 
-// ---- Does the guest want to book a NEW stay? (contract section 8: three independent conditions, all required) ----
-// A missed card is fine; a card to a guest who already has a stay is not. Every list is matched on whole words.
+// ---- Does the guest want to book a NEW stay? (contract section 9: a closed vocabulary; an unknown word = no card) ----
+// A blocklist cannot close an open language, so the veto list is gone. Every token of every guest turn on the thread (any age) and of this message must be on CARD_ALLOWED.
+// A missed card is fine; a card to a guest who already has a stay is not. Words deliberately absent, never to be added: we us our my kami kita mi namo namin nako ko akin; already still pa na more another
+// extra add additional one dugang dagdag isa; booked reserved booking reservation nag naka nakapag nagpa; check out; paid balance bayad gcash deposit; arrive here inside andito; car driver towel.
+const MONTHS = 'january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec';
+const DAYS = 'monday tuesday wednesday thursday friday saturday sunday mon tue tues wed thu thur thurs fri sat sun';
+const WHENS = 'today tonight tomorrow bukas ugma next this';
+export const CARD_ALLOWED: ReadonlySet<string> = Object.freeze(new Set((
+  'hi hello good morning afternoon evening day maam sir po opo please thanks thank salamat kumusta ' + // greetings and politeness ("thank you": see tokens())
+  'how much hm magkano pila price rate rates is are there the a an for per on from to until and or of in at ba ang ng sa what can i want would like may pwede mag ' + // asking words; "mag" only for "pwede po mag book"
+  'night nights stay unit room place house overnight weekend week month pax person people adults kids guest guests gabi gabii ' + // stay nouns
+  'available availability open vacant vacancy bakante libre ' + 'book reserve ' + MONTHS + ' ' + DAYS + ' ' + WHENS
+).split(' ')));
+const MONTH_SET = new Set(MONTHS.split(' '));
+const isNumber = (w: string) => /^\d{1,4}$/.test(w);
+const isOrdinal = (w: string) => /^\d{1,2}(?:st|nd|rd|th)$/.test(w);
+/** NFKC, lower case, curly quotes, emoji and punctuation to spaces; `12-14`, `12/10`, `2pax` split into pieces ("24th" stays one token). */
+function tokens(s: string): string[] {
+  const t = String(s).normalize('NFKC').toLowerCase().replace(/[\u2018\u2019\u201B\u2032]/g, "'").replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/(\d)(?!(?:st|nd|rd|th)(?:\s|$))(\p{L})/gu, '$1 $2').replace(/(\p{L})(\d)/gu, '$1 $2').replace(/\bthank you\b/g, 'thank').trim();
+  return t ? t.split(/\s+/) : [];
+}
+/** Every token is allowed ("in" only after a month or before a number, ordinal or month); an empty list is not. */
+function allAllowed(tk: string[]): boolean {
+  if (!tk.length) return false;
+  return tk.every((w, i) => {
+    if (w === 'in') return MONTH_SET.has(tk[i - 1] ?? '') || isNumber(tk[i + 1] ?? '') || isOrdinal(tk[i + 1] ?? '') || MONTH_SET.has(tk[i + 1] ?? '');
+    return CARD_ALLOWED.has(w) || isNumber(w) || isOrdinal(w);
+  });
+}
+const AVAIL_SET = new Set('available availability open vacant vacancy bakante libre'.split(' '));
+const PRICE_SET = new Set('hm magkano pila price rate rates'.split(' '));
+const WHEN_SET = new Set([...MONTHS.split(' '), ...DAYS.split(' '), ...WHENS.split(' '), ...'night nights gabi gabii weekend week month room unit'.split(' ')]);
+/** Section 9 (3): the current message holds one ask: availability beside a date/night/weekend/week/month/room/unit word; a price word; or book|reserve inside a request phrase. */
+function oneAsk(tk: string[]): boolean {
+  if (tk.some((w) => AVAIL_SET.has(w)) && tk.some((w) => WHEN_SET.has(w) || isNumber(w) || isOrdinal(w))) return true;
+  const s = tk.join(' ');
+  if (tk.some((w) => PRICE_SET.has(w)) || /\bhow much\b/.test(s)) return true;
+  return /\b(?:(?:i )?(?:want|would like) to|can i|how to|how can i|pwede(?: po)?(?: ba)?(?: mag)?) (?:book|reserve)\b/.test(s);
+}
 const MONTH_DAY_RE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b/i;
 const hasDate = (t: string, now: Date): boolean => { try { return datesOf(t, now).length > 0; } catch { return false; } };
-/** A date, a range, a night, a week, a month or a weekday (English, Tagalog, Bisaya). */
-const WHEN_WORD_RE = /\b(?:nights?|gabi|gabii|gabe|weeks?|weekend|months?|buwan|semana|linggo|sabado|domingo|lunes|martes|miyerkules|miyerkoles|huwebes|biyernes|byernes|sab|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
-const AVAIL_EXTRA_RE = /\b(?:vacant|vacancy|libre|walang laman)\b/i;
-/** About a night, a stay, a unit or the dates (a price ask needs one of these unless it is a bare first-message ask). */
-const STAY_WORD_RE = /\b(?:nights?|gabi|gabii|gabe|stay|stays|staying|rooms?|units?|dates?|weekend|weeks?|months?|per night|nightly)\b/i;
-const PRICE_ASK_RE = /\b(?:how much|magkano|tagpila|pila|price|prices|pricing|rates?|cost|costs|hm|presyo|bayad)\b/i;
-/** "Magkano po?", "hm po", "pila?": the whole message is the price ask. */
-const BARE_PRICE_RE = /^\W*(?:(?:how much|magkano|tagpila|pila|price|rate|hm)\b[\s,.!?]*(?:(?:po|ba|ang|naman|na|is it|please|pls)\b[\s,.!?]*)*)$/i;
-const GREETING_RE = /^\W*(?:(?:hi+|hello+|hey+|helo|good\s+(?:morning|afternoon|evening|day)|magandang\s+\w+|maayong\s+\w+|kumusta|kamusta|musta|po|there|cassy|cascade|everyone|team|guys|get started)\b[\s,.!?]*)+$/i;
-/** Something other than the stay: the gate, the pool, a fare, food, a kitchen, a massage, a van and the like. It vetoes the reading of THIS message. */
-const OTHER_TOPIC_RE = /\b(?:gate|pool|fare|tricycle|trike|taxi|grab|jeepney|van|vans|food|restaurants?|menu|wi-?fi|parking|laundry|airport|mall|pharmacy|hospital|doctor|clinic|atm|garbage|trash|elevator|lights?|water|electricity|noise|neighbou?rs?|kitchen|massage|spa|smoke|alarm|tour|tours|rental|delivery)\b/i;
-/** Section 8 (3): a guest turn that shows an existing stay or booking, in English, Tagalog and Bisaya. Whole words; it vetoes the card whichever turn of the last 7 days holds it. */
-const VETO_RE = new RegExp(String.raw`\b(?:` + [
-  'extend|extends|extended|extension|extending',
-  '(?:late|early)\\W?(?:check\\W?(?:in|out)|checkin|checkout)',
-  'check\\W?in\\W+today|checking\\W?in|check\\W?out\\W+today',
-  'extra\\W+(?:pax|person|persons|people|bed|beds|towel|towels|guest|guests|mattress|pillow|pillows)',
-  '(?:my|our)\\W+(?:stay|booking|reservation|room|unit|aircon|reserve)',
-  '(?:booking|reservation|reserve|stay)\\W+(?:ko|namo|namin|nako|nila|ni)',
-  'booked\\W+already|already\\W+(?:booked|reserved|paid)|nakabook|naka\\W?book|nag\\W?book\\W+na|nakareserve|na\\W?book\\W+na',
-  'confirmed|confirmation',
-  'airbnb|agoda|expedia|booking\\.com',
-  'door\\W+code|door\\W+lock|passcode|pin|code|wi-?fi\\W+password|wi-?fi|password',
-  'naa\\W+mi|naa\\W+ko|nasa\\W+mi|andito|nandito|dito\\W+na|we\\W+are\\W+here|we\\W?re\\W+here|i\\W+am\\W+here|we\\W+arrived|we\\W+arrive|arriving|arrive|arrival|dumating|nakarating|naabot',
-  'broken|sira|guba|aircon|air\\W?con|ac|no\\W+water|brownout|blackout|walang\\W+tubig|walay\\W+tubig|walay\\W+kuryente|walang\\W+kuryente|leak|leaking|clogged',
-  'refund|refunds|cancel|cancelled|canceled|cancellation|change\\W+(?:the\\W+|our\\W+|my\\W+)?dates?|reschedule|rebook',
-  'complaint|complain|complaints|doctor|smoke|emergency|gate',
-].join('|') + String.raw`)\b`, 'i');
 /** Section 8 (2): Cassy's own reply states a rate or nightly amount, open or booked dates, or asks for the dates or guest count of a new stay. */
 const REPLY_MONEY_RE = /(?:₱|\bphp\b|\bpesos?\b|\bp(?=\d))\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s*(?:pesos?|php|per night|\/\s?night|a night|nightly)\b/i;
 const REPLY_STATE_RE = /\b(?:available|availability|open|vacant|bakante|bakanti|libre|booked|fully booked|taken|occupied|wala na|no vacancy)\b/i;
@@ -56,25 +66,23 @@ export function replyStates(reply: string, now: Date = new Date()): boolean {
   if (REPLY_ASK_RE.test(r)) return true;
   return REPLY_STATE_RE.test(r) && (MONTH_DAY_RE.test(r) || hasDate(r, now)); // open or booked dates: the state word beside a date
 }
-/** Section 8 (1): a NEW-stay question by an allowlist of intent shapes. `priorGuest` = the guest's earlier turns on this thread (before this one). */
-export function newStayAsk(text: string, priorGuest: string[], now: Date = new Date()): boolean {
-  const t = String(text ?? '').trim();
-  if (!t || OTHER_TOPIC_RE.test(t)) return false;
-  const dated = hasDate(t, now) || MONTH_DAY_RE.test(t) || WHEN_WORD_RE.test(t);
-  if ((AVAIL_WORD_RE.test(t) || AVAIL_EXTRA_RE.test(t)) && dated) return true; // (a) availability word with a date, range, night, week or month
-  if (PRICE_ASK_RE.test(t) && (STAY_WORD_RE.test(t) || hasDate(t, now) || MONTH_DAY_RE.test(t))) return true; // (b) a price ask about a night, stay, unit or dates
-  if (BARE_PRICE_RE.test(t) && priorGuest.every((p) => GREETING_RE.test(p))) return true; // (b) a bare price ask on a first message (only greetings before)
-  return /\b(?:book|reserve|magpa-?book|pa-?book|mag-?book|mag-?reserve|i-?book)\b/i.test(t); // (c) book or reserve as a verb in a request (the noun "booking" and the past "booked" never match; a possessive is vetoed)
+/** Section 9 (1) and (3): the history (every guest turn, any age) and this message are all on the allowed list, and this message holds one ask. */
+export function newStayAsk(text: string, priorGuest: string[]): boolean {
+  const tk = tokens(text);
+  return allAllowed(tk) && oneAsk(tk) && priorGuest.every((p) => allAllowed(tokens(p)));
 }
-/** The three conditions, all required: the guest's text asks about a NEW stay, Cassy's reply carries the rate or dates (or asks for them), and no guest turn of the last
- *  7 days (this one included) shows an existing stay. `history` is the thread's turns BEFORE this one; anything but an array = a failed read = no card. */
+/** The conditions, all required: every word of the guest's turns is on the allowed list, this message asks about a stay, and Cassy's reply carries the rate or dates (or asks for them).
+ *  `history` is the thread's turns BEFORE this one. No card for an unreadable history, an empty or attachment turn, or a history at the 32-entry cap (older turns are unseen). */
+export const HISTORY_CAP = 32;
 export function cardWanted(text: string, reply: string, history: unknown, now: Date = new Date()): boolean {
   const t = String(text ?? '');
-  if (!t.trim() || !Array.isArray(history)) return false;
-  const guest = (history as Array<{ role?: unknown; text?: unknown; at?: unknown }>).filter((h) => h && h.role === 'guest').map((h) => ({ text: String(h.text ?? ''), at: Date.parse(String(h.at ?? '')) }));
-  const weekAgo = now.getTime() - 7 * 86_400_000;
-  if (VETO_RE.test(t) || guest.some((g) => (Number.isNaN(g.at) || g.at >= weekAgo) && VETO_RE.test(g.text))) return false; // 3: the veto wins
-  return newStayAsk(t, guest.map((g) => g.text), now) && replyStates(reply, now);
+  if (!t.trim() || !Array.isArray(history) || history.length >= HISTORY_CAP) return false;
+  const prior: string[] = [];
+  for (const h of history as Array<{ role?: unknown; text?: unknown } | null>) {
+    if (!h || typeof h !== 'object') return false; // unreadable
+    if (h.role === 'guest') { if (typeof h.text !== 'string') return false; prior.push(h.text); }
+  }
+  return newStayAsk(t, prior) && replyStates(reply, now);
 }
 
 /** The Send API body: a button template with one web_url button. RESPONSE window: it follows Cassy's reply to the guest's own message. */

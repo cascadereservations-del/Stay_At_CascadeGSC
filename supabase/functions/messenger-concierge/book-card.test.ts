@@ -2,7 +2,7 @@
 // D-472 contract sections 3-5 on the messenger-concierge side: the booking card (words, body, gates, once per conversation, probe), the chat menu bodies,
 // the Page-inbox echo alert and the Telegram card send alert. Frozen clock: `now`. No network: probeEffects and a fake db.
 import { assert, assertEquals, assertFalse } from 'jsr:@std/assert@1';
-import { CARD_BUTTON, CARD_TEXT, CARD_URL, cardBlock, cardWanted, cardPayload, type CardGate, GET_STARTED_PAYLOAD, MENU_TITLE, MENU_URL, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts';
+import { CARD_BUTTON, CARD_TEXT, CARD_URL, cardBlock, CARD_ALLOWED, cardWanted, cardPayload, type CardGate, GET_STARTED_PAYLOAD, MENU_TITLE, MENU_URL, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts';
 import { postbackText } from './priority.ts';
 
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
@@ -63,33 +63,68 @@ Deno.test('card gate: each blocker alone closes it, with its reason', () => {
   for (const [o, why] of cases) assertEquals(cardBlock({ ...open, ...o }), why, JSON.stringify(o));
 });
 
-// ---- the card trigger (contract section 8): guest text + Cassy's reply + the last 7 days of guest turns, all three ----
+// ---- the card trigger (contract section 9): a closed vocabulary. Every token of every guest turn (any age) and of this message must be on the frozen allowed list ----
 const T0 = new Date('2026-12-04T00:05:30Z');
-const QUOTE = 'Our direct rate is ₱3,500 per night for 2 guests po.'; // a reply that quotes a rate, so only the veto or the question can stop the card
+const QUOTE = 'Our direct rate starts at PHP 1,780 per night. Which dates?'; // a reply that quotes a rate and asks for dates, so only the guest text can stop the card
 const NOTHING = 'Salamat po, we will be glad to help you.'; // a reply that quotes and asks for nothing
 const day = (n: number) => new Date(T0.getTime() - n * 86_400_000).toISOString();
 const g = (text: string, ago = 0.01) => ({ role: 'guest', text, at: day(ago) });
 const want = (text: string, reply = QUOTE, history: unknown = []) => cardWanted(text, reply, history, T0);
-Deno.test('trigger: MUST be no card, with a reply that quotes a rate (the veto or the missing new-stay ask is what stops it)', () => {
+Deno.test('trigger: MUST be no card (the third audit findings), alone and after a greeting', () => {
   const no = [
-    'Can I extend one more night? how much', 'Pwede pa extend tonight, magkano?', 'Magkano po ang late checkout fee for our stay?',
-    'Naa mi karon sa inyong room, pila ang extra pax?', 'My aircon in the room is not cold, how much time to fix?', 'Reservation ko po ay Dec 10, saan po ang location?',
-    'Booking Airbnb confirmed, we arrive at 3pm', 'Is the gate open po? We are here', 'Can you open the gate?', 'Is the pool open?', 'How much is the tricycle fare?',
-    'I have a booking via Airbnb for Dec 10, what time is check in?', 'How much is a smoke alarm?', 'How much is the doctor on call?', 'Magkano ang kitchen use for 2 nights?',
-    'How much is a massage?', 'Magkano ang van to the airport?', 'Is the van available Dec 14?', 'I want a refund', 'How much if I cancel?', 'Can I change dates? how much',
+    'I already book Dec 10 to 12', 'nag book ako for Dec 10, magkano per night', 'Nagbook ko Dec 10, pila per night', 'Nakapag-book na kami Dec 10-12, available ba maaga ang unit?',
+    'naa na mi diri, open ba ang unit karong gabii', 'we have a booking on Dec 10, how much per night po ulit?', 'I have a reservation Dec 10-12, how much is the remaining balance for the stay?',
+    'We booked Dec 10 to 12. Is Dec 13 available too?', 'We booked two nights, how much for a third night?', 'naka reserve na po kami Dec 10, available po ba ang unit ng 10am?',
+    'Can we stay one more night? How much po?', 'How much for another night?', 'How much for an extra night?', 'Pwede pa ba kami mag stay ng isa pang gabi? Magkano po?',
+    'magkano po additional 1 night', 'pila ang dugang usa ka gabii', 'Is tonight still available? we want to stay longer', 'Is Dec 6 still available? We check out tomorrow and want to stay longer',
+    'Please book us a car for tomorrow', 'Can you book a driver for us tomorrow?', 'pwede pa book ng motor?', 'I want to book island hopping', 'Is the host available tonight? we need help',
+    'May available bang towel ngayong gabi', 'The Netflix is not available tonight', 'How much is the damage for the unit?',
   ];
   for (const t of no) for (const hist of [[], [g('Hi')]]) assertFalse(want(t, QUOTE, hist), t);
 });
-Deno.test('trigger: MUST be card, with a reply that quotes a rate', () => {
-  const yes = ['Available po ba Dec 14 to 16?', 'How much per night?', 'magkano po 2 nights', 'can I book a stay next week?', 'open pa ba Dec 28?', 'May vacant ba sa Dec 24?', 'Naa bay bakante karong Sabado?', 'Pila ang isa ka gabii?'];
-  for (const t of yes) assert(want(t), t);
-  assert(want('Magkano po?', QUOTE, [])); assert(want('hm po', QUOTE, [])); // a first message
-  assert(want('Magkano po?', QUOTE, [g('Hi'), g('Hello po good morning')])); // only greetings before it
-  assertFalse(want('Magkano po?', QUOTE, [g('Do you have a pool?')]), 'a bare price ask after a real question is not a first-message ask');
+Deno.test('trigger: MUST be no card, a bad EARLIER turn of the history (any age, even 10 days old) closes it for a clean ask now', () => {
+  const bad = [
+    ['We just checked in', 'How much per night if we stay until Sunday?'], ['Nakapasok na po kami, thank you', 'Is Sunday available?'], ['nakacheck in na kami', 'magkano per night?'],
+    ['We are inside now', 'Is tomorrow night available?'], ['Nakasulod na mi', 'Is Sunday available?'],
+    ['I booked your place Dec 10', 'magkano per night'], ['May booking po kami Dec 10', 'magkano per night'], ['naa koy booking Dec 10', 'magkano per night'], ['nagpa reserve po ako kahapon', 'magkano per night'],
+    ['I sent the GCash payment yesterday', 'How much per night?'], ['Nagbayad na po ako ng downpayment', 'Is Dec 14 available?'],
+    ['What time can we check in tomorrow?', 'Is Sunday available?'], ['papunta na po kami', 'Is Sunday available?'], ['Nag check out na kami', 'Is Sunday available?'],
+  ];
+  for (const [earlier, now] of bad) for (const ago of [0.01, 3, 10, 400]) assertFalse(want(now, QUOTE, [g(earlier, ago)]), `${earlier} -> ${now} (${ago} d)`);
 });
-Deno.test('trigger: whole words only ("van" must not hit "vacant"; "ac" not "back"; "pin" not "spin")', () => {
-  assert(want('May vacant ba sa Dec 24?')); assert(want('Is there a vacancy Dec 24 to 26? Will be back soon, spinning plans'));
-  assertFalse(want('Is the van vacant Dec 24?'));
+Deno.test('trigger: no card for an attachment or empty turn, an unreadable history, or a history at the 32-entry cap', () => {
+  for (const hist of [[g('')], [g('   ')], [{ role: 'guest', at: day(1) }], [{ role: 'guest', text: null, at: day(1) }], [g('Hi'), g('')], [g('Hi'), g('👍')], [null], ['x'], [{ role: 'guest', text: 42, at: day(1) }]]) assertFalse(want('How much per night?', QUOTE, hist), JSON.stringify(hist));
+  for (const bad of [undefined, null, 'x', {}]) assertFalse(cardWanted('How much per night?', QUOTE, bad, T0), String(bad));
+  assertFalse(want('', QUOTE)); assertFalse(want('   ', QUOTE)); assertFalse(want('👍', QUOTE)); assertFalse(want('How much per night? 🙂 (see photo)', QUOTE)); // an unknown word (photo) or only an emoji
+  const turn = (i: number) => (i % 2 ? { role: 'bot', text: 'Hello po', at: day(1) } : g('Hi'));
+  assert(want('How much per night?', QUOTE, Array.from({ length: 31 }, (_, i) => turn(i))), '31 entries is under the cap');
+  assertFalse(want('How much per night?', QUOTE, Array.from({ length: 32 }, (_, i) => turn(i))), '32 entries = at the cap');
+  assertFalse(want('How much per night?', QUOTE, Array.from({ length: 40 }, (_, i) => turn(i))));
+});
+Deno.test('trigger: MUST be a card (empty or greeting-only history)', () => {
+  const yes = ['How much per night?', 'hm po', 'magkano po?', 'pila per night?', 'Is Dec 14 available?', 'Is the unit available Dec 10-12?', 'available po ba tonight?', 'I want to book Dec 14', 'pwede po mag book Dec 20?',
+    'Hello po, how much for 2 nights for 4 pax?', 'rates po?', 'Available po ba Dec 14 to 16?', 'magkano po 2 nights', 'can I book a stay next week?', 'May vacant ba sa Dec 24?', 'Is there a vacancy Dec 24 to 26?', 'Good morning, how much for the weekend in December?', 'Hi po, is Saturday open?'];
+  for (const t of yes) for (const hist of [[], [g('Hi')], [g('Hello po good morning', 20), g('hi')]]) assert(want(t, QUOTE, hist), t);
+  assert(want('how much is the unit for Dec 28 to 30?', QUOTE, [g('hi')]));
+  assert(want('Dec 28 2pax how much per night?', QUOTE, [])); assert(want('Is the 24th available?', QUOTE, []));
+});
+Deno.test('trigger: the current message needs ONE ask: availability beside a date/night/room word, a price word, or book/reserve in a request phrase', () => {
+  assertFalse(want('Good morning po')); assertFalse(want('Dec 14 to 16')); assertFalse(want('available po')); // no ask, or availability with nothing to be available for
+  assertFalse(want('Hello, is the place available?'), 'availability with no date, night, room or unit word is not an ask'); // "place" is not one of them
+  assertFalse(want('I want to stay Dec 14')); assertFalse(want('book Dec 14 po')); assertFalse(want('Dec 14 book'), 'book/reserve only inside a request phrase');
+  assert(want('how can I reserve Dec 14?')); assert(want('how to book po?')); assert(want('would like to book Dec 14')); assert(want('can i book Dec 14')); assert(want('pwede ba mag reserve Dec 14'));
+  assert(want('Is a room open?')); assert(want('open ba ang unit?'));
+});
+Deno.test('trigger: "in" may follow a month or stand before a date, otherwise no card', () => {
+  assert(want('how much in December?')); assert(want('Is the unit available in 2 nights?')); assert(want('available Dec in 14'));
+  assertFalse(want('how much in the unit?')); assertFalse(want('Is the unit available in?')); assertFalse(want('is in the unit available Dec 14?'));
+});
+Deno.test('trigger: the allowed set is frozen and holds none of the deliberately absent words', () => {
+  assert(Object.isFrozen(CARD_ALLOWED));
+  const absent = ('we us our my kami kita mi namo namin nako ko akin already still pa na more another extra add additional one dugang dagdag isa booked reserved booking reservation nag naka nakapag nagpa check out ' +
+    'paid balance bayad gcash deposit arrive here inside andito car driver towel').split(' ');
+  for (const w of absent) assertFalse(CARD_ALLOWED.has(w), `"${w}" must never be allowed`);
+  for (const w of ['hi', 'how', 'much', 'magkano', 'pila', 'available', 'book', 'reserve', 'dec', 'tonight', 'night', 'unit', 'mag', 'in']) assert(CARD_ALLOWED.has(w), w);
 });
 Deno.test('trigger: Cassy reply must state a rate, open or booked dates, or ask for the dates or guests of a new stay', () => {
   assertFalse(want('Available po ba Dec 14 to 16?', NOTHING));
@@ -98,18 +133,6 @@ Deno.test('trigger: Cassy reply must state a rate, open or booked dates, or ask 
   assert(want('Available po ba Dec 14 to 16?', 'Sorry po, Dec 14 to 16 is fully booked.')); // booked dates
   assert(want('How much per night?', 'Sure po! What dates and how many guests will it be?')); // asks for a new stay's dates and guests
   assert(want('How much per night?', 'It is PHP 3500 a night.')); assert(want('How much per night?', '3,500 pesos po'));
-});
-Deno.test('trigger: veto reads the last 7 days of guest turns, not only this one; an old turn or a bot turn does not veto', () => {
-  assertFalse(want('How much per night?', QUOTE, [g('We are staying here, wifi is slow', 3)]), 'an existing-stay turn 3 days ago vetoes a clean price ask');
-  assertFalse(want('How much per night?', QUOTE, [g('I booked via Airbnb', 6.5)]));
-  assertFalse(want('Available po ba Dec 14 to 16?', QUOTE, [g('Naa mi sa room, guba ang aircon', 1)]));
-  assert(want('How much per night?', QUOTE, [g('I booked via Airbnb', 8)]), 'older than 7 days: no veto');
-  assert(want('How much per night?', QUOTE, [{ role: 'bot', text: 'Your booking is confirmed, door code 1234', at: day(1) }]), 'only the guest turns count');
-  assertFalse(want('How much per night?', QUOTE, [{ role: 'guest', text: 'booking confirmed' }]), 'a guest turn with no time is treated as recent');
-});
-Deno.test('trigger: a failed history read (not an array) or an empty message means no card', () => {
-  for (const bad of [undefined, null, 'x', {}]) assertFalse(cardWanted('How much per night?', QUOTE, bad, T0), String(bad));
-  assertFalse(want('', QUOTE));
 });
 
 // ---- once per conversation: the column concierge_threads.book_card_at, claimed by an update (section 7) ----
