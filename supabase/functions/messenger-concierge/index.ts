@@ -44,7 +44,7 @@ import { bookingIdOf, idOpsLine, type IdPlan, mayRead, planId, stayNotOver } fro
 import { idThanks } from './persona.ts';
 import { fireInboxPush, type InboxKind } from './inbox-push.ts'; // s82 XS: the owner/admin Inbox push, fire and forget
 import { alertDecision, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, type AlertKind, type AlertSource } from '../_shared/cascade-core/reply-alert.ts'; // D-472: one rule, all the words
-import { cardAsked, cardBlock, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
+import { cardBlock, cardWanted, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 /** s82 XS: ask notify-staff-inbox to tell the owner/admin phones. Returns at once, never throws, and runs after the webhook has answered. */
@@ -732,16 +732,11 @@ function sendReplyAlert(a: ReplyAlert, db?: Db): void {
     if (edge?.waitUntil) edge.waitUntil(work);
   } catch (e) { console.warn('reply_alert_failed', String(e).slice(0, 120)); }
 }
-/** D-472: the state the alert rule needs, read BEFORE a host reply is recorded. A failed read, a missing last_host_at column or any error: null = nothing fires. */
-async function replyAlertFor(db: Db, psid: string, now: Date): Promise<{ kind: AlertKind; guestAt: number; guestName: string | null } | null> {
-  // Section 7: the read is bounded (1.5 s; a timeout = nothing fires) and callers start it beside their own reads, so it never adds wait before a hold or a send.
-  return await bounded(replyAlertRead(db, psid, now), null);
-}
-async function replyAlertRead(db: Db, psid: string, now: Date): Promise<{ kind: AlertKind; guestAt: number; guestName: string | null } | null> {
+/** D-472 section 8: the alert rule applied to a thread row that was read BEFORE the host reply is recorded (last_host_at, history, guest_name came in the same select as human_until). A row without them, or any error: null = nothing fires. */
+function alertPendingOf(data: any, psid: string, nowMs: number): { kind: AlertKind; guestAt: number; guestName: string | null } | null {
   try {
-    const { data, error } = await db.from('concierge_threads').select('last_host_at, history, guest_name').eq('psid', psid).maybeSingle();
-    if (error || !data) return null;
-    const d = alertDecision(psid, { prevHostAt: (data.last_host_at ?? null) as string | null, history: data.history as Turn[], nowMs: now.getTime() });
+    if (!data || !Array.isArray(data.history)) return null;
+    const d = alertDecision(psid, { prevHostAt: (data.last_host_at ?? null) as string | null, history: data.history as Turn[], nowMs });
     return d ? { kind: d.kind, guestAt: d.guestAt, guestName: (data.guest_name ?? null) as string | null } : null;
   } catch { return null; }
 }
@@ -765,8 +760,11 @@ export async function sendHostReply(db: Db, short: string, text: string, from: a
     if (h.tg_message_id) await tgCall('editMessageText', { chat_id: env('TELEGRAM_CHAT_ID'), message_id: h.tg_message_id, text: maskMoney(`\u26a0\ufe0f Messenger refused the reply to ${h.guest_name ?? h.psid}, so nothing was sent and this is still open. Tap again in a minute.\n\nGuest wrote:\n> ${String(h.guest_text).slice(0, 300)}`) });
     return;
   }
-  // D-472: the alert state is read beside the history read (bounded, 1.5 s) and before the write below stamps last_host_at.
-  const [pending, { data: t }] = await Promise.all([replyAlertFor(db, h.psid, new Date(now)), db.from('concierge_threads').select('history, human_until').eq('psid', h.psid).maybeSingle()]);
+  // D-472 section 8: the alert state (last_host_at, guest_name) comes in the SAME select as history and human_until, before the write below stamps last_host_at; on an error the old select runs and nothing alerts.
+  let pending: ReturnType<typeof alertPendingOf> = null;
+  let { data: t, error: tErr } = await db.from('concierge_threads').select('history, human_until, last_host_at, guest_name').eq('psid', h.psid).maybeSingle();
+  if (tErr) ({ data: t } = await db.from('concierge_threads').select('history, human_until').eq('psid', h.psid).maybeSingle());
+  else pending = alertPendingOf(t, h.psid, Date.parse(now));
   if (pending) alert({ ...pending, psid: h.psid, nowMs: Date.parse(now), guestName: pending.guestName ?? h.guest_name ?? null, text: text.trim(), source: { staff: name } });
   // D-317: a person just replied from the Telegram card - Cassy stays quiet on this chat from now on.
   const cardRow = { psid: h.psid, history: [...(t?.history ?? []), { role: 'bot', text: final, at: now }].slice(-HISTORY_KEEP * 2), human_until: laterOf(t?.human_until, Date.parse(now) + HOST_HOLD_MS), updated_at: now };
@@ -1059,18 +1057,27 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
       if (lastBot && now.getTime() - Date.parse(lastBot.at) < 3 * 60_000) { console.log('echo_ignored_meta_card', JSON.stringify({ psid: ev.recipient.id, types: msg.attachments.map((a: any) => a?.type) })); return; }
     }
     console.log('echo_hold', JSON.stringify({ psid: String(ev.recipient.id).slice(-6), app_id: msg.app_id ?? null, text: !!msg.text })); // D-317 review: a wrong echo source shows up here
-    // D-472: the alert state is read beside the hold read (bounded, 1.5 s) and before the upsert below stamps last_host_at. Without META_APP_ID our own sends cannot be told from a person's: no alert.
-    const [pending, { data: held }] = await Promise.all([ownAppId ? replyAlertFor(db, String(ev.recipient.id), now) : Promise.resolve(null), db.from('concierge_threads').select('human_until').eq('psid', ev.recipient.id).maybeSingle()]);
+    // D-472 section 8: ONE select carries the hold (human_until) and the alert state (last_host_at, history, guest_name), read before the upsert below stamps last_host_at. On an error it falls back to the old human_until select and nothing alerts.
+    // The hold upsert comes first, with no added await: the mid claim, the rule's send and the rest run after it (waitUntil). Without META_APP_ID our own sends cannot be told from a person's: no alert.
+    const ownPsid = String(ev.recipient.id);
+    let held: { human_until?: string | null } | null = null; let pending: ReturnType<typeof alertPendingOf> = null;
+    { const r = await db.from('concierge_threads').select('human_until, last_host_at, history, guest_name').eq('psid', ev.recipient.id).maybeSingle();
+      if (r.error) held = (await db.from('concierge_threads').select('human_until').eq('psid', ev.recipient.id).maybeSingle()).data ?? null;
+      else { held = r.data ?? null; if (ownAppId) pending = alertPendingOf(r.data, ownPsid, now.getTime()); } }
     if (!ownAppId) console.warn('reply_alert_off_no_meta_app_id');
-    // One alert per echo mid: a redelivery of the same echo, or two echoes at once, claim once (a failed claim = no alert). Telegram is claimed again per waiting guest message.
-    if (pending && msg.mid && await claimOnce(db, echoClaimKey(String(msg.mid)))) fx.alert({ ...pending, psid: String(ev.recipient.id), nowMs: now.getTime(), text: String(msg.text ?? ''), source: { page: true } }, db);
     // Cassy inbox (H1): last_host_at says a person answered in the Page inbox (no turn is written for it). A database without the column yet retries without it, so the hold is never lost.
     const echoRow = { psid: ev.recipient.id, human_until: laterOf(held?.human_until, now.getTime() + ECHO_HOLD_MS), updated_at: now.toISOString() };
     { const r = await db.from('concierge_threads').upsert({ ...echoRow, last_host_at: now.toISOString() }); if (r.error) await db.from('concierge_threads').upsert(echoRow); }
+    // One alert per echo mid: a redelivery of the same echo, or two echoes at once, claim once (a failed claim = no alert). Telegram is claimed again per waiting guest message. Runs after the hold; a hanging claim only costs its 1.5 s bound.
+    let alertWork: Promise<unknown> | null = null;
+    if (pending && msg.mid) { const p = pending; const mid = String(msg.mid); alertWork = (async () => { try { if (await claimOnce(db, echoClaimKey(mid))) fx.alert({ ...p, psid: ownPsid, nowMs: now.getTime(), text: String(msg.text ?? ''), source: { page: true } }, db); } catch (e) { console.warn('reply_alert_failed', String(e).slice(0, 120)); } })(); }
+    const echoEdge = (globalThis as unknown as { EdgeRuntime?: { waitUntil?(p: Promise<unknown>): void } }).EdgeRuntime;
+    if (alertWork && echoEdge?.waitUntil) echoEdge.waitUntil(alertWork);
     // Session 58 (live 2026-09-28): the host answered the lockout from the page inbox, and the handoff stayed 'open' - only
     // a Telegram card send closed one. With D-274 an open access handoff turns the guest's next question into a follow-up,
     // so a typed staff reply now closes this guest's open handoffs.
     if (msg.text) await db.from('concierge_handoffs').update({ status: 'sent', resolved_by: 'page inbox', resolved_at: now.toISOString() }).eq('psid', ev.recipient.id).eq('status', 'open');
+    if (alertWork && !echoEdge?.waitUntil) await alertWork; // no waitUntil (a local run, a test): finish it here, after the hold and the handoff close
     return;
   }
 
@@ -1665,7 +1672,7 @@ Reply in Messenger: ${link}`));
       }
       // D-472: Cassy's booking card, once per conversation, after her own answer to a stay question. Decided here, sent after the thread upsert below (section 7), never before it.
       cardDue = !urgentNow && !cardBlock({
-        mode, replySent: replyOk, text, asked: !!text && cardAsked(text, now),
+        mode, replySent: replyOk, text, asked: !!text && cardWanted(text, reply, thread.history, now), // section 8: the guest's text, Cassy's reply and the last 7 days of the guest's turns
         staying: stayingNow, verified, hostHeld, handoff, hostOpen: hostOpen.length, risk, flowStep: flow?.step ?? null, hasBooking: !!booked?.ref, longStay: longStayTurn,
       });
     }
@@ -1690,7 +1697,7 @@ Reply in Messenger: ${link}`));
 
   const turns: Turn[] = [{ role: 'guest', text: said || attachmentMarker(msg.attachments), at: now.toISOString(), ...(jev ? { route: { re: g0.risk, jev: jev.intent, c: +jev.confidence.toFixed(2), h: +jev.needsHost.toFixed(2), l: jev.lang, rl: guestLang(text), up: jevRisk !== g0.risk } } : {}) }];
   if (sentToGuest) turns.push({ role: 'bot', text: reply, at: now.toISOString(), ...(hostChip ? { route: { chip: hostChip.payload } } : houseAskSent ? { route: { house: 1, q: text } } : {}) });
-  await db.from('concierge_threads').upsert({
+  const { error: threadUpErr } = await db.from('concierge_threads').upsert({
     psid, guest_name: thread.guest_name, human_until: thread.human_until,
     bot_turns: priorTurns + (sentToGuest && !handoff && !flowReply ? 1 : 0),
     history: [...thread.history, ...turns].slice(-HISTORY_KEEP * 2), last_risk: risk, updated_at: now.toISOString(),
@@ -1698,6 +1705,7 @@ Reply in Messenger: ${link}`));
     last_mid: msg.mid ?? thread.last_mid ?? null,
     ...(thread.verified_until !== undefined ? { verified_until: thread.verified_until } : {}),
   });
+  if (threadUpErr) { cardDue = false; console.error('book_card_skipped_upsert_failed', String(threadUpErr.message ?? threadUpErr).slice(0, 160)); } // section 8: a failed upsert = no card (the claim needs the row)
   // D-472 section 7: the card goes after the thread upsert (its claim needs the row) and never delays it: waitUntil where the runtime has it, else awaited here after the history is stored. One log line on a failure; the reply stands.
   if (cardDue) {
     const work = (async () => { try { await fx.card(db, psid); } catch (e) { console.error('book_card_failed', String(e).slice(0, 160)); } })();

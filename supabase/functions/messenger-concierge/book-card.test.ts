@@ -2,7 +2,7 @@
 // D-472 contract sections 3-5 on the messenger-concierge side: the booking card (words, body, gates, once per conversation, probe), the chat menu bodies,
 // the Page-inbox echo alert and the Telegram card send alert. Frozen clock: `now`. No network: probeEffects and a fake db.
 import { assert, assertEquals, assertFalse } from 'jsr:@std/assert@1';
-import { CARD_BUTTON, CARD_TEXT, CARD_URL, cardAsked, cardBlock, cardPayload, type CardGate, GET_STARTED_PAYLOAD, MENU_TITLE, MENU_URL, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts';
+import { CARD_BUTTON, CARD_TEXT, CARD_URL, cardBlock, cardWanted, cardPayload, type CardGate, GET_STARTED_PAYLOAD, MENU_TITLE, MENU_URL, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts';
 import { postbackText } from './priority.ts';
 
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
@@ -63,21 +63,53 @@ Deno.test('card gate: each blocker alone closes it, with its reason', () => {
   for (const [o, why] of cases) assertEquals(cardBlock({ ...open, ...o }), why, JSON.stringify(o));
 });
 
-// ---- the question test (section 7): a stay meaning, not just a word ----
-const asked = (t: string) => cardAsked(t, new Date('2026-12-04T00:05:30Z'));
-Deno.test('cardAsked: gate, pool, fare, an existing booking and the like are not stay questions', () => {
-  for (const t of ['Is the gate open po? We are here', 'Can you open the gate?', 'Is the pool open?', 'How much is the tricycle fare?', 'I have a booking via Airbnb for Dec 10, what time is check in?', 'open ba ang gate'])
-    assertFalse(asked(t), t);
+// ---- the card trigger (contract section 8): guest text + Cassy's reply + the last 7 days of guest turns, all three ----
+const T0 = new Date('2026-12-04T00:05:30Z');
+const QUOTE = 'Our direct rate is ₱3,500 per night for 2 guests po.'; // a reply that quotes a rate, so only the veto or the question can stop the card
+const NOTHING = 'Salamat po, we will be glad to help you.'; // a reply that quotes and asks for nothing
+const day = (n: number) => new Date(T0.getTime() - n * 86_400_000).toISOString();
+const g = (text: string, ago = 0.01) => ({ role: 'guest', text, at: day(ago) });
+const want = (text: string, reply = QUOTE, history: unknown = []) => cardWanted(text, reply, history, T0);
+Deno.test('trigger: MUST be no card, with a reply that quotes a rate (the veto or the missing new-stay ask is what stops it)', () => {
+  const no = [
+    'Can I extend one more night? how much', 'Pwede pa extend tonight, magkano?', 'Magkano po ang late checkout fee for our stay?',
+    'Naa mi karon sa inyong room, pila ang extra pax?', 'My aircon in the room is not cold, how much time to fix?', 'Reservation ko po ay Dec 10, saan po ang location?',
+    'Booking Airbnb confirmed, we arrive at 3pm', 'Is the gate open po? We are here', 'Can you open the gate?', 'Is the pool open?', 'How much is the tricycle fare?',
+    'I have a booking via Airbnb for Dec 10, what time is check in?', 'How much is a smoke alarm?', 'How much is the doctor on call?', 'Magkano ang kitchen use for 2 nights?',
+    'How much is a massage?', 'Magkano ang van to the airport?', 'Is the van available Dec 14?', 'I want a refund', 'How much if I cancel?', 'Can I change dates? how much',
+  ];
+  for (const t of no) for (const hist of [[], [g('Hi')]]) assertFalse(want(t, QUOTE, hist), t);
 });
-Deno.test('cardAsked: availability with a date, a price for the stay and a booking intent are', () => {
-  for (const t of ['Available po ba Dec 14 to 16?', 'How much per night?', 'magkano po 2 nights', 'can I book a stay next week?', 'open pa ba Dec 28?'])
-    assert(asked(t), t);
+Deno.test('trigger: MUST be card, with a reply that quotes a rate', () => {
+  const yes = ['Available po ba Dec 14 to 16?', 'How much per night?', 'magkano po 2 nights', 'can I book a stay next week?', 'open pa ba Dec 28?', 'May vacant ba sa Dec 24?', 'Naa bay bakante karong Sabado?', 'Pila ang isa ka gabii?'];
+  for (const t of yes) assert(want(t), t);
+  assert(want('Magkano po?', QUOTE, [])); assert(want('hm po', QUOTE, [])); // a first message
+  assert(want('Magkano po?', QUOTE, [g('Hi'), g('Hello po good morning')])); // only greetings before it
+  assertFalse(want('Magkano po?', QUOTE, [g('Do you have a pool?')]), 'a bare price ask after a real question is not a first-message ask');
 });
-Deno.test('cardAsked: more cases either way (empty, a bare "available", a pool question that also books, food, an existing reference)', () => {
-  assertFalse(asked('')); assertFalse(asked('Is it available?')); assertFalse(asked('What is the wifi password?')); assertFalse(asked('Is there food nearby?'));
-  assertFalse(asked('My booking ref is ABC123, can we check in early?'));
-  assert(asked('Is there a pool? We want to book Dec 14 to 16')); // a booking intent still counts beside another topic
-  assert(asked('What is your rate for 3 nights?'));
+Deno.test('trigger: whole words only ("van" must not hit "vacant"; "ac" not "back"; "pin" not "spin")', () => {
+  assert(want('May vacant ba sa Dec 24?')); assert(want('Is there a vacancy Dec 24 to 26? Will be back soon, spinning plans'));
+  assertFalse(want('Is the van vacant Dec 24?'));
+});
+Deno.test('trigger: Cassy reply must state a rate, open or booked dates, or ask for the dates or guests of a new stay', () => {
+  assertFalse(want('Available po ba Dec 14 to 16?', NOTHING));
+  assertFalse(want('How much per night?', ''));
+  assert(want('Available po ba Dec 14 to 16?', 'Yes po, Dec 14 to 16 is available.')); // open dates
+  assert(want('Available po ba Dec 14 to 16?', 'Sorry po, Dec 14 to 16 is fully booked.')); // booked dates
+  assert(want('How much per night?', 'Sure po! What dates and how many guests will it be?')); // asks for a new stay's dates and guests
+  assert(want('How much per night?', 'It is PHP 3500 a night.')); assert(want('How much per night?', '3,500 pesos po'));
+});
+Deno.test('trigger: veto reads the last 7 days of guest turns, not only this one; an old turn or a bot turn does not veto', () => {
+  assertFalse(want('How much per night?', QUOTE, [g('We are staying here, wifi is slow', 3)]), 'an existing-stay turn 3 days ago vetoes a clean price ask');
+  assertFalse(want('How much per night?', QUOTE, [g('I booked via Airbnb', 6.5)]));
+  assertFalse(want('Available po ba Dec 14 to 16?', QUOTE, [g('Naa mi sa room, guba ang aircon', 1)]));
+  assert(want('How much per night?', QUOTE, [g('I booked via Airbnb', 8)]), 'older than 7 days: no veto');
+  assert(want('How much per night?', QUOTE, [{ role: 'bot', text: 'Your booking is confirmed, door code 1234', at: day(1) }]), 'only the guest turns count');
+  assertFalse(want('How much per night?', QUOTE, [{ role: 'guest', text: 'booking confirmed' }]), 'a guest turn with no time is treated as recent');
+});
+Deno.test('trigger: a failed history read (not an array) or an empty message means no card', () => {
+  for (const bad of [undefined, null, 'x', {}]) assertFalse(cardWanted('How much per night?', QUOTE, bad, T0), String(bad));
+  assertFalse(want('', QUOTE));
 });
 
 // ---- once per conversation: the column concierge_threads.book_card_at, claimed by an update (section 7) ----
@@ -157,18 +189,18 @@ const now = new Date('2026-12-04T00:05:30Z');
 const GUEST_AT = '2026-12-04T00:00:00.000Z';
 type Call = { fx: string; text?: string; detail?: Record<string, unknown> };
 type Row = { psid: string; guest_name: string | null; human_until: string | null; bot_turns: number; history: unknown[]; last_risk: null; last_mid: null; booking_flow: unknown; verified_until?: string; last_host_at?: string | null };
-function fakeDb(row: Row, o: { readError?: boolean; claims?: Set<string>; order?: string[]; handoffs?: unknown[] } = {}) {
+function fakeDb(row: Row, o: { readError?: boolean; claims?: Set<string>; order?: string[]; handoffs?: unknown[]; upsertError?: boolean; hangClaim?: boolean } = {}) {
   const writes: Array<{ table: string; v: unknown }> = [];
   const claims = o.claims ?? new Set<string>();
   // deno-lint-ignore no-explicit-any
-  const q = (table: string): any => new Proxy({}, { get(_t, k) {
-    if (k === 'then') return (res: (x: unknown) => void) => res({ data: table === 'concierge_handoffs' ? (o.handoffs ?? []) : [], error: null });
+  const q = (table: string, up = false): any => new Proxy({}, { get(_t, k) {
+    if (k === 'then') return (res: (x: unknown) => void) => res({ data: table === 'concierge_handoffs' ? (o.handoffs ?? []) : [], error: o.upsertError && table === 'concierge_threads' && up ? { message: 'upsert failed' } : null });
     if (k === 'maybeSingle' || k === 'single') return () => Promise.resolve(o.readError && table === 'concierge_threads' ? { data: null, error: { message: 'boom' } } : { data: table === 'concierge_threads' ? row : null, error: null });
-    if (k === 'upsert' || k === 'insert' || k === 'update') return (v: unknown) => { writes.push({ table, v }); if (table === 'concierge_threads') o.order?.push('thread-write'); return q(table); };
-    return () => q(table);
+    if (k === 'upsert' || k === 'insert' || k === 'update') return (v: unknown) => { writes.push({ table, v }); if (table === 'concierge_threads') o.order?.push('thread-write'); return q(table, k === 'upsert'); };
+    return () => q(table, up);
   } });
   // staff_push_claim_v1: true once per key (the existing dedup), false after
-  const rpc = (fn: string, a: { p_key: string }) => { if (fn !== 'staff_push_claim_v1') return Promise.resolve({ data: [], error: null }); const fresh = !claims.has(a.p_key); claims.add(a.p_key); return Promise.resolve({ data: fresh, error: null }); };
+  const rpc = (fn: string, a: { p_key: string }) => { if (fn !== 'staff_push_claim_v1') return Promise.resolve({ data: [], error: null }); o.order?.push('claim'); if (o.hangClaim) return new Promise(() => {}); const fresh = !claims.has(a.p_key); claims.add(a.p_key); return Promise.resolve({ data: fresh, error: null }); };
   return { db: { from: (t: string) => q(t), rpc }, writes, claims };
 }
 const base = (over: Partial<Row> = {}): Row => ({ psid: '6543210', guest_name: 'Heather Smith', human_until: null, bot_turns: 0, last_risk: null, last_mid: null, booking_flow: null,
@@ -356,4 +388,57 @@ Deno.test('card s7: no thread upsert of the turn carries book_card_at (no writer
   const thread = writes.filter((w) => w.table === 'concierge_threads');
   assert(thread.length > 0);
   for (const w of thread) assertFalse('book_card_at' in (w.v as object), JSON.stringify(Object.keys(w.v as object)));
+});
+
+// ---- section 8: alert timing and the card after a failed upsert ----
+Deno.test('echo s8: the hold upsert runs BEFORE any claim or send, and a hanging claim never delays or loses the hold', async () => {
+  const order: string[] = []; const { db } = fakeDb(base(), { order }); const calls: Call[] = [];
+  const fx = probeEffects(calls as any, 'Heather', now);
+  Deno.env.set('META_APP_ID', 'app-1');
+  try {
+    // deno-lint-ignore no-explicit-any
+    await handle(db as any, { sender: { id: 'page' }, recipient: { id: '6543210' }, message: { mid: 'm-ord', is_echo: true, text: 'Upon checking, we are open.', app_id: 263902037430900 } }, 'auto', { ...fx, alert: (...a: Parameters<typeof fx.alert>) => { order.push('alert'); return fx.alert(...a); } }, now);
+  } finally { Deno.env.delete('META_APP_ID'); }
+  assert(order.includes('thread-write') && order.includes('claim') && order.includes('alert'), order.join(','));
+  assert(order.indexOf('thread-write') < order.indexOf('claim') && order.indexOf('claim') < order.indexOf('alert'), order.join(','));
+  // a claim that never answers: the hold is written first, nothing fires, and the call still returns (bounded)
+  const hang = fakeDb(base(), { order: [], hangClaim: true }); const hc: Call[] = []; const t0 = Date.now();
+  Deno.env.set('META_APP_ID', 'app-1');
+  try {
+    // deno-lint-ignore no-explicit-any
+    await handle(hang.db as any, { sender: { id: 'page' }, recipient: { id: '6543210' }, message: { mid: 'm-hang', is_echo: true, text: 'Hello again', app_id: 263902037430900 } }, 'auto', probeEffects(hc as any, 'Heather', now), now);
+  } finally { Deno.env.delete('META_APP_ID'); }
+  assert(Date.now() - t0 < 5000);
+  assert(hang.writes.some((w) => w.table === 'concierge_threads' && (w.v as { human_until?: string }).human_until));
+  assertEquals(hc.filter((c) => c.fx === 'alert').length, 0);
+});
+Deno.test('echo s8: the alert state rides the same select as human_until, and a failed select falls back to the old human_until select', async () => {
+  const selects: string[] = []; const row = base();
+  // deno-lint-ignore no-explicit-any
+  const q = (table: string, fail: boolean): any => new Proxy({}, { get(_t, k) {
+    if (k === 'then') return (res: (x: unknown) => void) => res({ data: [], error: null });
+    if (k === 'maybeSingle') return () => Promise.resolve(fail ? { data: null, error: { message: 'column missing' } } : { data: table === 'concierge_threads' ? row : null, error: null });
+    if (k === 'select') return (cols: string) => { if (table === 'concierge_threads') selects.push(String(cols)); return q(table, fail && String(cols).includes('last_host_at')); };
+    return () => q(table, fail);
+  } });
+  const run = async (fail: boolean) => { selects.length = 0; const calls: Call[] = []; Deno.env.set('META_APP_ID', 'app-1');
+    // deno-lint-ignore no-explicit-any
+    try { await handle({ from: (t: string) => q(t, fail), rpc: () => Promise.resolve({ data: true, error: null }) } as any, { sender: { id: 'page' }, recipient: { id: '6543210' }, message: { mid: 'm-s' + fail, is_echo: true, text: 'Open po.', app_id: 263902037430900 } }, 'auto', probeEffects(calls as any, 'Heather', now), now); } finally { Deno.env.delete('META_APP_ID'); }
+    return calls.filter((c) => c.fx === 'alert').length; };
+  assertEquals(await run(false), 1); assertEquals(selects, ['human_until, last_host_at, history, guest_name']);
+  assertEquals(await run(true), 0); assertEquals(selects, ['human_until, last_host_at, history, guest_name', 'human_until']);
+});
+Deno.test('card s8: a failed thread upsert means no card (the claim needs the row), with one log line', async () => {
+  const { db } = fakeDb({ ...base({ history: [] }), psid: 'probe:upfail' }, { upsertError: true }); const calls: Call[] = [];
+  const err = console.error; const lines: string[] = []; console.error = (...a: unknown[]) => { lines.push(a.join(' ')); };
+  try {
+    // deno-lint-ignore no-explicit-any
+    await handle(db as any, { sender: { id: 'probe:upfail' }, recipient: { id: 'page' }, message: { mid: 'm-uf', text: 'I want to book' } }, 'auto', probeEffects(calls as any, 'Heather', now), now);
+  } finally { console.error = err; }
+  assertEquals(calls.filter((c) => c.fx === 'card').length, 0, JSON.stringify(calls));
+  assert(lines.some((l) => l.includes('book_card_skipped_upsert_failed')), lines.join('|'));
+});
+Deno.test('card s8 handle: an existing-stay turn earlier this week gives no card through handle() even on a clean booking message', async () => {
+  const hist = [{ role: 'guest', text: 'We are staying here, the wifi is slow', at: '2026-12-02T00:00:00.000Z' }, { role: 'bot', text: 'Sorry po, checking.', at: '2026-12-02T00:00:10.000Z' }];
+  assertEquals((await guestTurn('I want to book', { ...base({ history: hist }), psid: 'probe:veto1' })).filter((c) => c.fx === 'card').length, 0);
 });
