@@ -2,7 +2,7 @@
 // D-472 contract sections 3-5 on the messenger-concierge side: the booking card (words, body, gates, once per conversation, probe), the chat menu bodies,
 // the Page-inbox echo alert and the Telegram card send alert. Frozen clock: `now`. No network: probeEffects and a fake db.
 import { assert, assertEquals, assertFalse } from 'jsr:@std/assert@1';
-import { CARD_BUTTON, CARD_TEXT, CARD_URL, cardBlock, CARD_ALLOWED, cardWanted, cardPayload, type CardGate, GET_STARTED_PAYLOAD, MENU_TITLE, MENU_URL, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts';
+import { CARD, CARD_BUTTON, CARD_TEXT, CARD_URL, cardBlock, CARD_ALLOWED, cardWanted, cardPayload, type CardGate, GET_STARTED_PAYLOAD, MENU_TITLE, MENU_URL, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts';
 import { postbackText } from './priority.ts';
 
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
@@ -70,6 +70,10 @@ const NOTHING = 'Salamat po, we will be glad to help you.'; // a reply that quot
 const day = (n: number) => new Date(T0.getTime() - n * 86_400_000).toISOString();
 const g = (text: string, ago = 0.01) => ({ role: 'guest', text, at: day(ago) });
 const want = (text: string, reply = QUOTE, history: unknown = []) => cardWanted(text, reply, history, T0);
+const SHIPPED_ON = CARD.on; // read before the tests below turn it on
+Deno.test('card ships OFF', () => { if (SHIPPED_ON !== false) throw new Error('the booking card must ship off'); });
+CARD.on = true; // the tests below cover the dormant card
+
 Deno.test('trigger: MUST be no card (the third audit findings), alone and after a greeting', () => {
   const no = [
     'I already book Dec 10 to 12', 'nag book ako for Dec 10, magkano per night', 'Nagbook ko Dec 10, pila per night', 'Nakapag-book na kami Dec 10-12, available ba maaga ang unit?',
@@ -464,4 +468,12 @@ Deno.test('card s8: a failed thread upsert means no card (the claim needs the ro
 Deno.test('card s8 handle: an existing-stay turn earlier this week gives no card through handle() even on a clean booking message', async () => {
   const hist = [{ role: 'guest', text: 'We are staying here, the wifi is slow', at: '2026-12-02T00:00:00.000Z' }, { role: 'bot', text: 'Sorry po, checking.', at: '2026-12-02T00:00:10.000Z' }];
   assertEquals((await guestTurn('I want to book', { ...base({ history: hist }), psid: 'probe:veto1' })).filter((c) => c.fx === 'card').length, 0);
+});
+
+Deno.test('card off: the message that gets a card when on gets none through handle() when off', async () => {
+  CARD.on = false;
+  try {
+    const fx = (await guestTurn('I want to book', { ...base({ history: [] }), psid: 'probe:off1' })).map((c) => c.fx);
+    assert(fx.includes('send') && !fx.includes('card'), JSON.stringify(fx));
+  } finally { CARD.on = true; }
 });

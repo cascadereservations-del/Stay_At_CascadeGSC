@@ -44,7 +44,7 @@ import { bookingIdOf, idOpsLine, type IdPlan, mayRead, planId, stayNotOver } fro
 import { idThanks } from './persona.ts';
 import { fireInboxPush, type InboxKind } from './inbox-push.ts'; // s82 XS: the owner/admin Inbox push, fire and forget
 import { alertDecision, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, type AlertKind, type AlertSource } from '../_shared/cascade-core/reply-alert.ts'; // D-472: one rule, all the words
-import { cardBlock, cardWanted, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
+import { CARD, cardBlock, cardWanted, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 /** s82 XS: ask notify-staff-inbox to tell the owner/admin phones. Returns at once, never throws, and runs after the webhook has answered. */
@@ -1671,8 +1671,8 @@ Reply in Messenger: ${link}`));
         if (promiseAfterQr) await fx.send(psid, paymentPromise(flow?.lang));
       }
       // D-472: Cassy's booking card, once per conversation, after her own answer to a stay question. Decided here, sent after the thread upsert below (section 7), never before it.
-      cardDue = !urgentNow && !cardBlock({
-        mode, replySent: replyOk, text, asked: !!text && cardWanted(text, reply, thread.history, now), // section 8: the guest's text, Cassy's reply and the last 7 days of the guest's turns
+      cardDue = CARD.on && !urgentNow && !cardBlock({
+        mode, replySent: replyOk, text, asked: !!text && cardWanted(text, reply, thread.history, now), // section 9: every guest turn and Cassy's reply
         staying: stayingNow, verified, hostHeld, handoff, hostOpen: hostOpen.length, risk, flowStep: flow?.step ?? null, hasBooking: !!booked?.ref, longStay: longStayTurn,
       });
     }

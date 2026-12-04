@@ -74,6 +74,9 @@ export function newStayAsk(text: string, priorGuest: string[]): boolean {
 /** The conditions, all required: every word of the guest's turns is on the allowed list, this message asks about a stay, and Cassy's reply carries the rate or dates (or asks for them).
  *  `history` is the thread's turns BEFORE this one. No card for an unreadable history, an empty or attachment turn, or a history at the 32-entry cap (older turns are unseen). */
 export const HISTORY_CAP = 32;
+/** D-472 section 9: the booking card SHIPS OFF (audit of fe79c992: a photo sent with text is not seen by the trigger). Turn on only after that is fixed and re-audited. */
+export const CARD = { on: false };
+
 export function cardWanted(text: string, reply: string, history: unknown, now: Date = new Date()): boolean {
   const t = String(text ?? '');
   if (!t.trim() || !Array.isArray(history) || history.length >= HISTORY_CAP) return false;
