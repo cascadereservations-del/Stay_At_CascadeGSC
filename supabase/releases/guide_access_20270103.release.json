@@ -10,14 +10,14 @@
     "20270103000000_guide_access.sql"
   ],
   "migration_sha256": {
-    "20270103000000_guide_access.sql": "cb9b26a041ba14f321e546e5241687dbb2afc15ca8de9543364a08c371b0104b"
+    "20270103000000_guide_access.sql": "6b3b02adaee86bb3ba3e351287f17e833b9344ee6b0e80e535209c47f6b7911d"
   },
   "backup": {
     "required": true,
     "scope": "production",
     "restore_point": "RESTAMP-AT-APPLY",
     "verified_at": "2026-12-04T00:00:00.000Z",
-    "production_rule": "Replaces guide_name_check_v1, staff_guide_names_v1, staff_guide_name_decide_v1 (md5-guarded against the 20270101000000 bodies) and guide_secrets_v1 (md5-guarded against the 20261207000000 body); adds one table, four columns on guide_name_signins, one app_settings row with five restrictive policies, and the device and pass functions. All three switches start off.",
+    "production_rule": "Replaces guide_name_check_v1, staff_guide_names_v1, staff_guide_name_decide_v1, guide_name_classify_v1 (md5-guarded against the 20270101000000 bodies) and guide_secrets_v1 (md5-guarded against the 20261207000000 body); adds one table, four columns on guide_name_signins, one app_settings row with five restrictive policies, and the device and pass functions. All three switches start off.",
     "notes": "Cut 2026-12-04 on branch feat/guide-access from base 0194edf8. Fix round 1 (audit GA-1..GA-12) rehearsed on a throwaway restore of the 20261204T012824Z backup. The restore_point is a placeholder: run scripts/migrations/fill-restore-point.mjs right before the apply."
   },
   "forward_verification": [
@@ -67,6 +67,11 @@
       "expect": true
     },
     {
+      "name": "guide_name_classify_v1_is_the_new_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '120f70f977e62838351bc62abc58b974' from pg_proc where oid = to_regprocedure('public.guide_name_classify_v1(text)')",
+      "expect": true
+    },
+    {
       "name": "guide_secrets_v1_is_the_new_body",
       "query": "select md5(replace(prosrc, chr(13), '')) = 'c71990e92115d7aee12cc6b8794beb3f' from pg_proc where oid = to_regprocedure('public.guide_secrets_v1(text)')",
       "expect": true
@@ -89,7 +94,7 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time. Apply supabase/rollbacks/20270103_guide_access.sql. It restores the four old bodies verbatim (md5 70d85736, 084aeeee, 0561cdd1, 01aa2786) with their grants, then drops the new functions, the device table, the four pass columns, the five policies and the switch row, and reads back the four md5 values. Sessions already minted stay valid under the old rules until they expire.",
+    "safe_until": "any time. Apply supabase/rollbacks/20270103_guide_access.sql. It restores the five old bodies verbatim (md5 70d85736, 084aeeee, 0561cdd1, 01aa2786 and ed284e5c for guide_name_classify_v1) with their grants, then drops the new functions, the device table, the four pass columns, the five policies and the switch row, and reads back the five md5 values. Sessions already minted stay valid under the old rules until they expire.",
     "steps": [
       {
         "name": "revert_release",
@@ -126,10 +131,10 @@
   "stop_conditions": [
     "any forward verification query returns anything other than its expected value",
     "the restore point is older than one hour or still the placeholder",
-    "the guard raises 55000 (one of the four replaced functions differs from the body this was cut from): re-cut the migration from the live body",
+    "the guard raises 55000 (one of the five replaced functions differs from the body this was cut from): re-cut the migration from the live body",
     "the pgTAP suite guide_access has not passed on this commit on a real Postgres",
     "the Opus 5.5 audit of this SQL has not passed",
-    "the live md5 of the four replaced bodies and the live guide_sessions columns have not been read by the orchestrator before the apply"
+    "the live md5 of the five replaced bodies and the live guide_sessions columns have not been read by the orchestrator before the apply"
   ],
   "risks": [
     "Rehearsed on a throwaway restore (fix round 1 logs in docs/guide-access-20261204/runs/rehearsal-N.log); production behaviour is unproven until the apply.",
@@ -141,6 +146,9 @@
     "Extra columns beyond the plan: signin_id, open_signin_id, session_hash, staff_session_hash, last_event_id, last_checkout on guide_devices; granted_by and granted_at on guide_name_signins.",
     "The key-open active answer carries first_name and dates, the same as guide_name_v1.",
     "Retention is by scrub (UPDATE), never DELETE; scrubbed rows stay in guide_devices until a later contract release.",
+    "Owner rule 2026-12-04 (fix round 2): names and reservations are only looked at from Manila today minus 7 days onwards. guide_name_classify_v1 (a fifth replaced function, old body md5 ed284e5c9d6a80dc2936e2e13a7fb389, new 120f70f977e62838351bc62abc58b974) and guide_device_open_v1 moved from 14 to 7 days. The Staff booking-pick list keeps 120 days (staff only; Approve refuses ended stays). Effect on the guest path that is live today: guide_name_v1 and the two Staff functions that call classify also see 7 days, so a guest who returns 8 to 14 days after check-out is no longer matched by name (intended by the owner rule; the 20270101 behaviour was 14).",
+    "Retention (GA-R1): by UPDATE plus the existing guide_sweep_v1 (rows older than 2/30/95 days), called the same way guide_name_v1 calls it; no row of guide_devices is ever deleted.",
+    "GA-R4 (Opus re-check of fix round 1): accepted, no change made.",
     "Restamp the restore point at apply."
   ]
 }

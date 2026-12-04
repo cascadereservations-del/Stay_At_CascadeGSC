@@ -3,7 +3,7 @@
 -- NOT APPLIED. Release id guide_access_20270103, phase expand, contract supabase/releases/guide_access_20270103.release.json,
 -- rollback supabase/rollbacks/20270103_guide_access.sql, pgTAP supabase/tests/database/guide_access.sql.
 -- No begin/commit here (the apply runner wraps the file with the ledger row). Expand phase: no row or object is removed anywhere in this file, function bodies included;
--- retention is done by UPDATE (scrub). The status and via check lists of 20270101 stay as they are.
+-- retention is done by UPDATE (scrub) plus the existing guide_sweep_v1 (it deletes guide_auth_attempts rows older than 2/30/95 days; guide_device_scrub_v1 calls it the way guide_name_v1 does). The status and via check lists of 20270101 stay as they are.
 --
 -- WHAT IT ADDS
 --   cols   guide_name_signins.grant_until, grant_n, granted_by, granted_at     a staff-given pass is a pending row with grant_until in the future (no new status)
@@ -12,7 +12,8 @@
 --   guest  guide_device_enrol_v1(token), guide_device_open_v1(key), guide_device_forget_v1(key)                                   anon + authenticated
 --   staff phone (anon side)  guide_staff_device_request_v1(staff token, name), guide_staff_device_v1(key)                         anon + authenticated
 --   staff  staff_guide_devices_v1, staff_guide_device_decide_v1, staff_guide_access_flag_v1                                       authenticated, owner or admin (manage_guest_inbox)
---   REPLACED (same signatures, md5 guards in section 1): guide_name_check_v1, staff_guide_names_v1, staff_guide_name_decide_v1 (sources: 20270101000000_guide_name.sql), guide_secrets_v1 (source: 20261207000000_guide_v9_secrets.sql)
+--   REPLACED (same signatures, md5 guards in section 1): guide_name_check_v1, staff_guide_names_v1, staff_guide_name_decide_v1, guide_name_classify_v1 (sources: 20270101000000_guide_name.sql), guide_secrets_v1 (source: 20261207000000_guide_v9_secrets.sql)
+--   OWNER RULE 2026-12-04: names and reservations are only looked at within the current date (check-out on or after Manila today minus 7 days, and every future date): guide_name_classify_v1 and guide_device_open_v1 use 7 days (20270101 used 14).
 --   internal (postgres only): guide_access_on_v1, guide_staff_pin_fp_v1, guide_name_window_v1, guide_name_reach_v1, guide_device_end_v1, guide_device_scrub_v1, guide_addr_limited_v1
 --   SWITCHES OFF = 20270101: the Earlier names list, approve on an ended or past-window row and the 30-name list all sit behind pass24; with all three switches off staff_guide_names_v1 and
 --   staff_guide_name_decide_v1 reach the same rows and give the same answers as the 20270101 bodies (plus the new empty fields).
@@ -50,11 +51,12 @@ begin
     raise exception 'guide_access: a function this release calls is missing' using errcode = '55000'; end if;
 end $$;
 
--- 1. md5 guards on the four bodies this file replaces: md5 of the text between the dollar quotes with CR removed (the way 20270101000000_guide_name.sql section 1 works).
+-- 1. md5 guards on the five bodies this file replaces: md5 of the text between the dollar quotes with CR removed (the way 20270101000000_guide_name.sql section 1 works).
 --    guide_name_check_v1 / staff_guide_names_v1 / staff_guide_name_decide_v1: 20270101000000_guide_name.sql lines 743-899, 906-969, 977-1059 (no later migration replaces them).
+--    guide_name_classify_v1: 20270101000000_guide_name.sql lines 352-422 (no later migration replaces it).
 --    guide_secrets_v1: 20261207000000_guide_v9_secrets.sql lines 98-121 (no later migration replaces it).
 do $$
-declare v_c text; v_n text; v_d text; v_s text;
+declare v_c text; v_n text; v_d text; v_s text; v_k text;
 begin
   select md5(replace(p.prosrc, E'\r', '')) into v_c from pg_proc p where p.oid = to_regprocedure('public.guide_name_check_v1(text,boolean)');
   if v_c is distinct from '70d85736fff93035e7e55f6098927034' then
@@ -65,6 +67,9 @@ begin
   select md5(replace(p.prosrc, E'\r', '')) into v_d from pg_proc p where p.oid = to_regprocedure('public.staff_guide_name_decide_v1(uuid,text,uuid)');
   if v_d is distinct from '0561cdd15db0c8c283d6f1892aa751ff' then
     raise exception 'guide_access: public.staff_guide_name_decide_v1 is not the body this release was cut from (md5 %)', v_d using errcode = '55000'; end if;
+  select md5(replace(p.prosrc, E'\r', '')) into v_k from pg_proc p where p.oid = to_regprocedure('public.guide_name_classify_v1(text)');
+  if v_k is distinct from 'ed284e5c9d6a80dc2936e2e13a7fb389' then
+    raise exception 'guide_access: public.guide_name_classify_v1 is not the body this release was cut from (md5 %)', v_k using errcode = '55000'; end if;
   select md5(replace(p.prosrc, E'\r', '')) into v_s from pg_proc p where p.oid = to_regprocedure('public.guide_secrets_v1(text)');
   if v_s is distinct from '01aa27865586bbdc3fd6918269448586' then
     raise exception 'guide_access: public.guide_secrets_v1 is not the body this release was cut from (md5 %)', v_s using errcode = '55000'; end if;
@@ -254,7 +259,7 @@ begin
     end loop;
     if v_nk is null or char_length(replace(v_nk, ' ', '')) < 2 then return v_none; end if;                        -- nothing to match on later: no key
   end if;
-  -- (soft with a guest record keeps only that record: it opens only stays of that guest, and still obeys the name mode and the guess limit as a soft key)
+  -- (soft with a guest record keeps only that record: it opens only stays of that guest and obeys the name mode as a soft key, so approve_all answers guest; the guess limit applies to name keys only, a guest-record key has no name to guess)
   v_key := encode(extensions.gen_random_bytes(32), 'hex');
   insert into public.guide_devices(property_id, kind, key_hash, status, proof, guest_id, name_key, signin_id, session_hash, last_event_id, last_checkout, last_used_at, expires_at)
   values (v_prop, 'guest', encode(extensions.digest(v_key, 'sha256'), 'hex'), 'active', v_proof,
@@ -311,7 +316,7 @@ begin
         from public.calendar_events ce
         left join public.airbnb_reservations ar on ar.id = ce.linked_reservation_id
         left join public.booking_inquiries bi on bi.id = public.stay_uid_inquiry_v1(ce.uid)
-       where ce.property_id = v_prop and ce.status = 'confirmed' and ce.checkout_date >= v_today - 14 and ce.checkin_date <= v_today + 3
+       where ce.property_id = v_prop and ce.status = 'confirmed' and ce.checkout_date >= v_today - 7 and ce.checkin_date <= v_today + 3
          and coalesce(ar.guest_id, bi.guest_id) = d.guest_id
     loop
       v_chain := public.guide_name_chain_v1(c.id);
@@ -557,7 +562,7 @@ begin
 end;
 $fn$;
 
--- 7. the four replaced bodies -------------------------------------------------------------------------------------------------------------------------------------------------------
+-- 7. the replaced bodies (classify first, then the four) -------------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- guide_secrets_v1: V9 body plus a third kind. p_token is a staff-given pass (the 64 hex a name sign-in holds) whose row is pending with a live grant_until, while the pass24 switch is on.
 -- The answer is the same four values with kind 'pass'. A guest token and a staff token are read exactly as before.
@@ -591,6 +596,66 @@ end;
 $fn$;
 revoke all on function public.guide_secrets_v1(text) from public, anon, authenticated, service_role;
 grant execute on function public.guide_secrets_v1(text) to anon, authenticated;
+
+-- guide_name_classify_v1: the 20270101 body with one change (owner rule 2026-12-04, only names and reservations within the current date are looked at): a stay counts only when its check-out is on or after
+-- Manila today minus 7 days (20270101: 14), so "recent" now means a chain that ended within 7 days. Every future stay still matches. Signature, language, volatility, search_path and grants are as in 20270101 (internal: postgres only).
+create or replace function public.guide_name_classify_v1(p_key text) returns jsonb
+language plpgsql stable set search_path = '' as $fn$
+declare
+  v_prop constant uuid := '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+  c record; r record; v_chain jsonb; v_head uuid; v_best int; v_rows jsonb := '[]'::jsonb;
+  v_open jsonb := '[]'::jsonb; v_future jsonb; v_recent boolean := false; v_near jsonb; v_ci date; v_end date;
+begin
+  if public.guide_name_filler_v1(public.guide_name_words_v1(p_key)) or cardinality(public.guide_name_words_v1(p_key)) = 0 then
+    return jsonb_build_object('open', '[]'::jsonb, 'future', null, 'recent', false, 'near', null);
+  end if;
+  for c in
+    select ce.id, ce.guest_name as n1, ar.guest_name as n2, bi.guest_name as n3, coalesce(ar.guest_id, bi.guest_id) as gid
+      from public.calendar_events ce
+      left join public.airbnb_reservations ar on ar.id = ce.linked_reservation_id
+      left join public.booking_inquiries bi on bi.id = public.stay_uid_inquiry_v1(ce.uid)
+     where ce.property_id = v_prop and ce.status = 'confirmed' and ce.checkout_date >= v_today - 7 and ce.checkin_date <= v_today + 400
+  loop
+    v_chain := public.guide_name_chain_v1(c.id);
+    if v_chain is null then continue; end if;
+    v_head := (v_chain->>'head_id')::uuid;
+    select max(public.guide_name_rate_v1(p_key, q.x)) into v_best from (
+      select c.n1 as x
+      union all select c.n2
+      union all select c.n3
+      union all select g.name from public.guests g where g.id = c.gid
+      union all select d.display_name from public.guest_profile_details d where d.guest_id = c.gid
+      union all select k.name from public.guest_companions k where k.guest_id = c.gid
+      union all select s.name_key from public.guide_name_signins s
+                 where s.status = 'approved' and s.calendar_event_id = v_head and s.name_key ~ '^[a-z ]+$'
+                   and not public.guide_name_filler_v1(public.guide_name_words_v1(s.name_key))
+    ) q where q.x is not null;
+    if coalesce(v_best, 0) >= 1 then
+      v_rows := v_rows || jsonb_build_object('h', v_head, 'r', v_best, 'c', v_chain);
+    end if;
+  end loop;
+  for r in
+    select t.h, max(t.r) as rate, (array_agg(t.c))[1] as c
+      from jsonb_to_recordset(v_rows) as t(h uuid, r int, c jsonb)
+     group by t.h
+     order by (case when ((array_agg(t.c))[1]->>'head_checkin')::date <= v_today then 0 else 1 end), ((array_agg(t.c))[1]->>'head_checkin')::date, t.h
+  loop
+    v_ci := (r.c->>'head_checkin')::date; v_end := (r.c->>'end_checkout')::date;
+    if r.rate = 2 then
+      if v_today >= v_ci - 3 and v_today <= v_end + 1 then v_open := v_open || r.c;
+      elsif v_today < v_ci - 3 then
+        if v_future is null then v_future := r.c; end if;
+      elsif v_today > v_end + 1 then v_recent := true;
+      end if;
+    elsif r.rate = 1 and v_near is null and v_today >= v_ci - 3 and v_today <= v_end + 1 then
+      v_near := r.c;
+    end if;
+  end loop;
+  return jsonb_build_object('open', v_open, 'future', v_future, 'recent', v_recent, 'near', v_near);
+end;
+$fn$;
+revoke all on function public.guide_name_classify_v1(text) from public, anon, authenticated, service_role;
 
 -- guide_name_check_v1: the 20270101 body with two changes. A pending row closes at guide_name_window_v1 (24 hours after first seen, or the end of a live staff pass), not at first seen + 24 hours,
 -- and a pending row with a live pass answers {ok:true,state:'guest',pass_until} (every other answer is unchanged, state names too). An ended row that staff reopened is pending again and answers again.
@@ -761,7 +826,7 @@ $fn$;
 -- Only while pass24 is on: closed names are listed and the list holds 30 names (live first); with it off the list is the 20270101 list (live pending rows, 20 names, window 24 hours).
 -- The function is volatile (it runs the key scrub, 200 rows a call, so retention does not wait for a guest to open a key). Everything else is as before.
 create or replace function public.staff_guide_names_v1(p_property_id uuid default '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd'::uuid)
-returns jsonb language plpgsql volatile security definer set search_path = '' as $fn$
+returns jsonb language plpgsql volatile security definer set search_path = '' set lock_timeout = '2s' as $fn$
 declare
   v_today date := (now() at time zone 'Asia/Manila')::date;
   v_mode text := public.guide_name_mode_v1();
@@ -982,7 +1047,7 @@ begin
       raise exception 'guide_access: grants are wrong on %', f using errcode = '55000'; end if;
   end loop;
   foreach f in array array['public.guide_access_on_v1(text)', 'public.guide_staff_pin_fp_v1()', 'public.guide_name_window_v1(timestamptz,timestamptz)',
-      'public.guide_name_reach_v1(public.guide_name_signins)', 'public.guide_device_end_v1(uuid)', 'public.guide_device_scrub_v1()', 'public.guide_addr_limited_v1()'] loop
+      'public.guide_name_reach_v1(public.guide_name_signins)', 'public.guide_device_end_v1(uuid)', 'public.guide_device_scrub_v1()', 'public.guide_addr_limited_v1()', 'public.guide_name_classify_v1(text)'] loop
     if has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute') or has_function_privilege('service_role', f, 'execute') then
       raise exception 'guide_access: a client role can run the internal function %', f using errcode = '55000'; end if;
   end loop;

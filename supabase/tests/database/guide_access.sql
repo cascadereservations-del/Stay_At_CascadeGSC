@@ -4,7 +4,7 @@
 -- Synthetic fixtures only (uuids e4730000-..., invented names, addresses 10.73.x.x, devices "zzk..."); everything rolls back. The house is the default property.
 -- Needs guide v8, v9, the guide code release, the stay chains, guide_name_20270101 and this release applied first.
 begin;
-select plan(165);
+select plan(175);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt(), auth.role() to anon, authenticated, service_role;
@@ -763,6 +763,56 @@ insert into _t values ('hor_pass', pg_temp.c(format('select public.staff_guide_n
 reset role;
 select is((pg_temp.v('win_ap') ->> 'affected')::int, 3, 'GA-4: Approve reaches exactly the 3 phones the card showed');
 select is(pg_temp.v('hor_pass') ->> 'reason', 'limit', 'GA-11: a name that already had 2 passes on an older row gets no third');
+select pg_temp.flag('pass24', false);
+
+-- =============================================================================================================================================
+-- 12. Fix round 2: owner rule 2026-12-04, only names and reservations within the current date are looked at (check-out on or after Manila today minus 7 days, and every future date).
+--     State here: guest_dev and staff_dev on, pass24 off, name mode on.
+-- =============================================================================================================================================
+insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary) values
+  (pg_temp.dp(), 'zzk-r8', 'airbnb', pg_temp.today() - 11, pg_temp.today() - 8, 'Zebulon Quillgrave', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzk-r7', 'airbnb', pg_temp.today() - 10, pg_temp.today() - 7, 'Ignatius Pemberton', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzk-r6', 'airbnb', pg_temp.today() - 9, pg_temp.today() - 6, 'Barnaby Thistlewick', 'confirmed', 'Reserved'),
+  (pg_temp.dp(), 'zzk-f10', 'airbnb', pg_temp.today() + 10, pg_temp.today() + 12, 'Cordelia Fenwhistle', 'confirmed', 'Reserved');
+select is(public.guide_name_classify_v1('zebulon quillgrave'), '{"open": [], "future": null, "recent": false, "near": null}'::jsonb, 'GR-1: a booking that checked out 8 days ago never matches a typed name');
+select is(public.guide_name_classify_v1('ignatius pemberton') ->> 'recent', 'true', 'GR-1: a booking that checked out exactly 7 days ago still counts as recent');
+select is(public.guide_name_classify_v1('barnaby thistlewick') ->> 'recent', 'true', 'GR-1: a booking that checked out 6 days ago still counts as recent');
+select ok((public.guide_name_classify_v1('cordelia fenwhistle') -> 'future') is not null and public.guide_name_classify_v1('cordelia fenwhistle') -> 'open' = '[]'::jsonb, 'GR-1: a future booking still matches (future, not open)');
+select pg_temp.as_anon();
+insert into _t values ('r8_nm', pg_temp.nm('Zebulon Quillgrave', 'zzkdev0040', '10.73.20.1'));
+insert into _t values ('none_nm', pg_temp.nm('Xanthippe Nobookingatall', 'zzkdev0041', '10.73.20.2'));
+reset role;
+select ok(pg_temp.v('r8_nm') ->> 'state' is distinct from 'active' and pg_temp.v('r8_nm') ->> 'state' is not distinct from pg_temp.v('none_nm') ->> 'state', 'GR-1: typing the name of an 8-day-old booking answers exactly like a name with no booking');
+-- a key: a stay open now gives a key; the same booking moved to 8 days ago opens nothing
+insert into public.guests(id, property_id, name) values (pg_temp.id('c4'), pg_temp.dp(), 'Leopold Ashgrove');
+insert into public.airbnb_reservations(id, property_id, confirmation_code, guest_id, guest_name, checkin_date, checkout_date) values
+  (pg_temp.id('d7'), pg_temp.dp(), 'HMZZ473S07', pg_temp.id('c4'), null, pg_temp.today() - 1, pg_temp.today() + 2);
+insert into public.calendar_events(property_id, uid, source, checkin_date, checkout_date, guest_name, status, raw_summary, linked_reservation_id) values
+  (pg_temp.dp(), 'zzk-l', 'airbnb', pg_temp.today() - 1, pg_temp.today() + 2, 'Leopold Ashgrove', 'confirmed', 'Reserved', pg_temp.id('d7'));
+select pg_temp.as_anon();
+insert into _t values ('w_n', pg_temp.nm('Leopold Ashgrove', 'zzkdev0042', '10.73.20.3'));
+reset role;
+select pg_temp.as_anon();
+insert into _t values ('en_w', pg_temp.c(format('select public.guide_device_enrol_v1(%L)', pg_temp.v('w_n') ->> 'token'), '10.73.20.4'));
+reset role;
+select ok(pg_temp.v('en_w') ->> 'ok' = 'true' and (select guest_id = pg_temp.id('c4') from public.guide_devices where key_hash = pg_temp.sh(pg_temp.v('en_w') ->> 'dev')), 'fixture: a key with the guest record of Leopold');
+select pg_temp.as_anon();
+insert into _t values ('w_op1', pg_temp.c(format('select public.guide_device_open_v1(%L)', pg_temp.v('en_w') ->> 'dev'), '10.73.20.5'));
+reset role;
+select is(pg_temp.v('w_op1') ->> 'state', 'active', 'GR-1: the key opens the stay while it is open now');
+update public.calendar_events set checkin_date = pg_temp.today() - 11, checkout_date = pg_temp.today() - 8 where uid = 'zzk-l';
+select pg_temp.as_anon();
+insert into _t values ('w_op2', pg_temp.c(format('select public.guide_device_open_v1(%L)', pg_temp.v('en_w') ->> 'dev'), '10.73.20.6'));
+reset role;
+select is(pg_temp.v('w_op2'), '{"ok": true, "state": "guest"}'::jsonb, 'GR-1: the key never opens a booking that checked out 8 days ago');
+-- a name key (no guest record) over the same old booking: the match window is the same 7 days
+update public.guide_devices set guest_id = null, name_key = 'leopold ashgrove', proof = 'soft' where key_hash = pg_temp.sh(pg_temp.v('en_w') ->> 'dev');
+select pg_temp.as_anon();
+insert into _t values ('w_op3', pg_temp.c(format('select public.guide_device_open_v1(%L)', pg_temp.v('en_w') ->> 'dev'), '10.73.20.7'));
+reset role;
+select is(pg_temp.v('w_op3'), '{"ok": true, "state": "guest"}'::jsonb, 'GR-1: a name key never matches a booking that checked out 8 days ago');
+-- the Staff booking-pick list keeps its own wider window (staff only; Approve refuses ended stays)
+select is((select count(*)::int from public.calendar_events where uid = 'zzk-l' and checkout_date >= pg_temp.today() - 120), 1, 'GR-1: the Staff pick list window (120 days) is unchanged');
 select pg_temp.flag('pass24', false);
 
 select * from finish();

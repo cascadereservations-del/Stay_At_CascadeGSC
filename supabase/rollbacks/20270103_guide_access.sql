@@ -1,11 +1,11 @@
 -- Rollback of 20270103000000_guide_access.sql (guide access: staff pass, phone keys, D-guide-access). Run by hand, only on the owner's word.
--- Restores the four replaced bodies verbatim (guide_name_check_v1 md5 70d85736, staff_guide_names_v1 084aeeee, staff_guide_name_decide_v1 0561cdd1 from 20270101000000_guide_name.sql;
+-- Restores the five replaced bodies verbatim (guide_name_classify_v1 md5 ed284e5c from 20270101000000_guide_name.sql lines 352-422; guide_name_check_v1 md5 70d85736, staff_guide_names_v1 084aeeee, staff_guide_name_decide_v1 0561cdd1 from 20270101000000_guide_name.sql;
 -- guide_secrets_v1 md5 01aa2786 from 20261207000000_guide_v9_secrets.sql), then removes the objects of the release.
 -- Sessions already minted from a key stay valid under the old rules until they expire (they are ordinary guide_sessions / guide_staff_sessions rows). Phone keys stop working at once.
 -- Rows that carried a pass go back to plain pending rows (the pass columns go away with the columns).
 begin;
 
--- 1. the four old bodies
+-- 1. the five old bodies
 create or replace function public.guide_name_check_v1(p_pass text, p_need boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path = '' set lock_timeout = '2s' as $fn$
 declare
@@ -344,6 +344,65 @@ $$;
 revoke all on function public.guide_secrets_v1(text) from public, anon, authenticated, service_role;
 grant execute on function public.guide_secrets_v1(text) to anon, authenticated;
 
+-- guide_name_classify_v1: the 20270101 body (recent = a chain that ended within 14 days; internal, postgres only)
+create or replace function public.guide_name_classify_v1(p_key text) returns jsonb
+language plpgsql stable set search_path = '' as $fn$
+declare
+  v_prop constant uuid := '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+  c record; r record; v_chain jsonb; v_head uuid; v_best int; v_rows jsonb := '[]'::jsonb;
+  v_open jsonb := '[]'::jsonb; v_future jsonb; v_recent boolean := false; v_near jsonb; v_ci date; v_end date;
+begin
+  if public.guide_name_filler_v1(public.guide_name_words_v1(p_key)) or cardinality(public.guide_name_words_v1(p_key)) = 0 then
+    return jsonb_build_object('open', '[]'::jsonb, 'future', null, 'recent', false, 'near', null);
+  end if;
+  for c in
+    select ce.id, ce.guest_name as n1, ar.guest_name as n2, bi.guest_name as n3, coalesce(ar.guest_id, bi.guest_id) as gid
+      from public.calendar_events ce
+      left join public.airbnb_reservations ar on ar.id = ce.linked_reservation_id
+      left join public.booking_inquiries bi on bi.id = public.stay_uid_inquiry_v1(ce.uid)
+     where ce.property_id = v_prop and ce.status = 'confirmed' and ce.checkout_date >= v_today - 14 and ce.checkin_date <= v_today + 400
+  loop
+    v_chain := public.guide_name_chain_v1(c.id);
+    if v_chain is null then continue; end if;
+    v_head := (v_chain->>'head_id')::uuid;
+    select max(public.guide_name_rate_v1(p_key, q.x)) into v_best from (
+      select c.n1 as x
+      union all select c.n2
+      union all select c.n3
+      union all select g.name from public.guests g where g.id = c.gid
+      union all select d.display_name from public.guest_profile_details d where d.guest_id = c.gid
+      union all select k.name from public.guest_companions k where k.guest_id = c.gid
+      union all select s.name_key from public.guide_name_signins s
+                 where s.status = 'approved' and s.calendar_event_id = v_head and s.name_key ~ '^[a-z ]+$'
+                   and not public.guide_name_filler_v1(public.guide_name_words_v1(s.name_key))
+    ) q where q.x is not null;
+    if coalesce(v_best, 0) >= 1 then
+      v_rows := v_rows || jsonb_build_object('h', v_head, 'r', v_best, 'c', v_chain);
+    end if;
+  end loop;
+  for r in
+    select t.h, max(t.r) as rate, (array_agg(t.c))[1] as c
+      from jsonb_to_recordset(v_rows) as t(h uuid, r int, c jsonb)
+     group by t.h
+     order by (case when ((array_agg(t.c))[1]->>'head_checkin')::date <= v_today then 0 else 1 end), ((array_agg(t.c))[1]->>'head_checkin')::date, t.h
+  loop
+    v_ci := (r.c->>'head_checkin')::date; v_end := (r.c->>'end_checkout')::date;
+    if r.rate = 2 then
+      if v_today >= v_ci - 3 and v_today <= v_end + 1 then v_open := v_open || r.c;
+      elsif v_today < v_ci - 3 then
+        if v_future is null then v_future := r.c; end if;
+      elsif v_today > v_end + 1 then v_recent := true;
+      end if;
+    elsif r.rate = 1 and v_near is null and v_today >= v_ci - 3 and v_today <= v_end + 1 then
+      v_near := r.c;
+    end if;
+  end loop;
+  return jsonb_build_object('open', v_open, 'future', v_future, 'recent', v_recent, 'near', v_near);
+end;
+$fn$;
+revoke all on function public.guide_name_classify_v1(text) from public, anon, authenticated, service_role;
+
 -- 2. the new functions (callers first)
 drop function if exists public.staff_guide_access_flag_v1(text, boolean);
 drop function if exists public.staff_guide_device_decide_v1(uuid, text);
@@ -381,7 +440,8 @@ begin
   if md5(replace((select prosrc from pg_proc where oid = 'public.guide_name_check_v1(text,boolean)'::regprocedure), E'\r', '')) <> '70d85736fff93035e7e55f6098927034'
      or md5(replace((select prosrc from pg_proc where oid = 'public.staff_guide_names_v1(uuid)'::regprocedure), E'\r', '')) <> '084aeeee604bd1097659bad80a242202'
      or md5(replace((select prosrc from pg_proc where oid = 'public.staff_guide_name_decide_v1(uuid,text,uuid)'::regprocedure), E'\r', '')) <> '0561cdd15db0c8c283d6f1892aa751ff'
-     or md5(replace((select prosrc from pg_proc where oid = 'public.guide_secrets_v1(text)'::regprocedure), E'\r', '')) <> '01aa27865586bbdc3fd6918269448586' then
+     or md5(replace((select prosrc from pg_proc where oid = 'public.guide_secrets_v1(text)'::regprocedure), E'\r', '')) <> '01aa27865586bbdc3fd6918269448586'
+     or md5(replace((select prosrc from pg_proc where oid = 'public.guide_name_classify_v1(text)'::regprocedure), E'\r', '')) <> 'ed284e5c9d6a80dc2936e2e13a7fb389' then
     raise exception 'guide_access rollback: an old body was not restored exactly' using errcode = '55000'; end if;
 end $$;
 
