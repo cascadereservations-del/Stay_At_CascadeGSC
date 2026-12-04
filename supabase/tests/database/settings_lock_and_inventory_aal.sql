@@ -4,7 +4,7 @@ select plan(13);
 select is((select count(*)::int from pg_policies where schemaname='public' and tablename='app_settings' and policyname='auth all'), 0, 'the open staff policy is gone');
 -- s127 (20261128000000_s127_bill_reminders.sql) added two restrictive policies that close the bill_schedule key to anon and to staff.
 -- s141 (20261209000000_s141_wifi_password_closed_anon.sql) added one restrictive policy that closes the wifi_password key to anon.
-select is((select count(*)::int from pg_policies where schemaname='public' and tablename='app_settings'), 16, 'sixteen policies: anon read, staff read, admin write, the two restrictive bill_schedule closers (s127), the restrictive wifi_password closer for anon (s141) and the five restrictive booking_policy closers (booking_folio_20261227) and the five restrictive guide_name_mode closers (guide_name_20270101)');
+select is((select count(*)::int from pg_policies where schemaname='public' and tablename='app_settings'), 21, 'twenty-one policies: anon read, staff read, admin write, the two restrictive bill_schedule closers (s127), the restrictive wifi_password closer for anon (s141) and the five restrictive booking_policy closers (booking_folio_20261227) and the five restrictive guide_name_mode closers (guide_name_20270101) and the five restrictive guide_access closers (guide_access_20270103)');
 
 -- Fixtures: an admin with the property, a cleaner with the property, two settings rows of our own.
 insert into auth.users(id) values('f3000000-0000-4000-8000-0000000000a1'),('f3000000-0000-4000-8000-0000000000a2');
