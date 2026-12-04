@@ -18,7 +18,7 @@
     "restore_point": "STAMP-AT-APPLY",
     "verified_at": "2026-12-03T23:10:01.000Z",
     "production_rule": "Replaces concierge_thread_v1 (md5-guarded, one added read key) and adds one nullable column, concierge_threads.book_card_at. No data or grant change.",
-    "notes": "Cut 2026-12-04, base 3507d7ec. Not rehearsed yet."
+    "notes": "Cut 2026-12-04, base 3507d7ec. Rehearsed 2026-12-04 on backup 20261204T005746Z with the live grants restored first (CASCADE_REHEARSAL_PRE_SQL; the dump has no ACL): forward 4/4, concierge_conversations pgTAP 26/26, rollback 3/3. Without the grants step grants_kept failed; live ACL read the same day has no anon or PUBLIC."
   },
   "forward_verification": [
     {
@@ -62,8 +62,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "One added key. Old readers ignore it. Not rehearsed yet."
+    "verified": true,
+    "evidence": "One added key. Old readers ignore it. Rehearsed 2026-12-04 on backup 20261204T005746Z with the live grants restored first (CASCADE_REHEARSAL_PRE_SQL; the dump has no ACL): forward 4/4, concierge_conversations pgTAP 26/26, rollback 3/3. Without the grants step grants_kept failed; live ACL read the same day has no anon or PUBLIC."
   },
   "approvals": {
     "production_required": true,
@@ -77,6 +77,6 @@
     "the Opus 5.5 audit of this SQL has not passed"
   ],
   "risks": [
-    "Not run against live or restore data yet. Restamp the restore point at apply."
+    "Restamp the restore point at apply."
   ]
 }
