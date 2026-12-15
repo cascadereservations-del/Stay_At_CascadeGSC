@@ -207,7 +207,7 @@ Deno.test('s78 #4 (G10): a Taglish thread keeps Taglish on an English-with-po tu
   const m = stub('Check-in po ay from 2:00 PM, at iche-check namin kung ready na ang unit nang mas maaga.');
   try {
     await turn("We're here na po, waiting for confirmation", { flow: held('receipt_sent', 26 * 60), history: [['Hi po, anong oras po pwde makacheckin??', 'Check-in po ay from 2:00 PM.']] });
-    assert(m.seen[0].includes('natural conversational Taglish'), m.seen[0].slice(0, 200));
+    assert(m.seen[0].includes('The guest wrote Taglish'), m.seen[0].slice(0, 200)); // 2026-12-15: model replies to Taglish are English + one po
   } finally { m.restore(); }
 });
 
@@ -312,7 +312,7 @@ Deno.test('s79 #4: before confirmation no "discreetly" and no ready PIN / go-in-
     assert(!/discreet/i.test(r.reply), r.reply);
     assert(!/PIN[^.]*ready/i.test(r.reply), r.reply);
     assert(/receipt is with us|host/i.test(r.reply), r.reply);
-    assertEquals(m.seen.length, 1, 'the model answered; code cleaned it');
+    assertEquals(m.seen.length, 2, 'the model answered; the Tagalog-heavy draft got one English rewrite (2026-12-15); code cleaned it');
   } finally { m.restore(); }
   // the PIN fact itself (how it works) stays; only a ready / go-in-now claim becomes the status line
   const status = 'STATUS.';
@@ -345,3 +345,17 @@ Deno.test('s138 F3: a legacy flow with a half-total deposit is told the amount t
   const terms = await turn('We will pay the deposit when we arrive', { flow: legacy });
   assert(/2,536/.test(terms.reply) && !/5,073/.test(terms.reply), terms.reply);
 });
+
+// ---- 2026-12-15 (Lloyd): a Taglish first inquiry got stiff Tagalog plus "the unit is being prepared" before any booking ----
+for (const [label, say] of [['Taglish', 'hello! how much po for 2 pax? and available po for 20-21?'], ['English', 'Hello! How much for 2 guests, and is Oct 20 to 21 available?'], ['Tagalog', 'Magandang araw po! Magkano po para sa dalawa, at available po ba sa Oct 20 hanggang 21?']]) {
+  Deno.test(`2026-12-15 ${label} inquiry: no "being prepared" claim, a next step, English-first`, async () => {
+    const m = stub('Yes po, available ang Oct 20 to 21. For 1 night, our direct rate po is PHP 1,780, with no extra charges for 2 guests. Inaayos na namin ang unit para ready na ang soft linens at cold aircon bago kayo dumating, so you can settle in right away.');
+    try {
+      const r = await turn(say, { history: [], name: 'Ana' });
+      console.log(`[${label}] ${r.reply.replace(/\n+/g, ' | ')}`);
+      assert(!/inaayos|soft linens|cold aircon|getting the unit/i.test(r.reply), r.reply);
+      assert(/1,780/.test(r.reply), r.reply);
+      assert(/hold|book|reserve|dates/i.test(r.reply), 'a next step: ' + r.reply);
+    } finally { m.restore(); }
+  });
+}

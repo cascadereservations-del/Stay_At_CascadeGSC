@@ -236,7 +236,18 @@ export function stayFromPhrase(text: string, now = new Date()): { checkin: strin
 }
 const dayStrOf = (now: Date) => new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10); // Manila
 /** The dates a message names: a "<N> days from <date>" stay as its check-in and check-out, else parseDates. */
-export const datesOf = (text: string, now = new Date()): string[] => { const s = stayFromPhrase(text, now); return s ? [s.checkin, s.checkout] : parseDates(text, now); };
+/** 2026-12-15 (live: "available po for 17-18?" named no month, so no dates were read, no hold question followed and the reply ended on
+ *  the price): "for 17-18" is the next 17th to 18th. Only after "for|on|sa", and never a party or length ("for 2-3 adults"). */
+export function bareDayRange(text: string, now = new Date()): string[] {
+  const m = /\b(?:for|on|sa)\s+(\d{1,2})\s*(?:-|to|hanggang|until|til|till)\s*(\d{1,2})\b(?!\s*(?:adults?|pax|guests?|people|persons?|kids?|children|nights?|days?|hours?|hrs?|am|pm|po\s+(?:adults?|pax)|[:/%\d]))/i.exec(text);
+  if (!m) return [];
+  const a = +m[1], b = +m[2], today = dayStrOf(now);
+  if (a < 1 || b <= a || b > 31 || b - a > 14) return [];
+  let y = +today.slice(0, 4), mo = +today.slice(5, 7);
+  if (a < +today.slice(8, 10)) { mo++; if (mo > 12) { mo = 1; y++; } }
+  return valid(y, mo, a) && valid(y, mo, b) ? [iso(y, mo, a), iso(y, mo, b)] : [];
+}
+export const datesOf = (text: string, now = new Date()): string[] => { const s = stayFromPhrase(text, now); if (s) return [s.checkin, s.checkout]; const p = parseDates(text, now); return p.length ? p : bareDayRange(text, now); };
 /** s74 G1: a past stay told about ("last time we stayed Sep 5 to 7") whose date parseDates rolled into NEXT year (this year's
  *  Sep 5 is gone). Not rolled = still ahead ("same as last year, Oct 19 to 21" in October) and a typed year is taken as said. */
 export function rolledPastStay(text: string, now = new Date()): boolean {

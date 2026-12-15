@@ -37,7 +37,7 @@ Deno.test('warmth: the follow-up (compact) prompt keeps the reply shape and the 
   assertEquals(compact.includes('THE SHAPE OF EVERY REPLY'), true);
   assertEquals(compact.includes('MID-CONVERSATION EXAMPLES'), true);
   // THE regression of 2026-09-13 to 17: the cut landed in VOICE's first paragraph and follow-ups lost the whole voice.
-  for (const must of ['PERSONA - CASSY', 'NATIVE ENGLISH CONCIERGE RULE', 'NATIVE FILIPINO CONCIERGE LANGUAGE RULE', 'NATIVE BISAYA/CEBUANO CONCIERGE RULE', 'HARD LINES', 'BEFORE YOU ANSWER - five checks', '(5) LANGUAGE']) assertEquals(compact.includes(must), true, must);
+  for (const must of ['PERSONA - CASSY', 'NATIVE ENGLISH CONCIERGE RULE', 'NATIVE FILIPINO CONCIERGE LANGUAGE RULE', 'NATIVE BISAYA/CEBUANO CONCIERGE RULE', 'HARD LINES', 'BEFORE YOU ANSWER - seven checks', '(5) LANGUAGE']) assertEquals(compact.includes(must), true, must);
   assertEquals(compact.length > 15_000, true);
   assertEquals(compact.includes('Q: Good evening'), false); // first-contact replies stay out of follow-ups
   assertEquals(/1-3 short sentences/.test(VOICE), false);
