@@ -1418,7 +1418,7 @@ Reply in Messenger: ${link}`));
       // First exchange gets the full model (voice, warmth, facts); follow-ups run on the lite tier.
       // Follow-ups: compact prompt (no exemplars) on the full model - cheaper than the old full
       // prompt AND better behaved than lite; the language hint rides on the guest's own turn.
-      const lang = turnLang, l3 = l3Of(turnLang);
+      const lang = turnLang, l3: L3 = turnLang === 'taglish' ? 'en' : l3Of(turnLang); // Lloyd 2026-12-15: Taglish guests get English code-owned lines too (greeting, flow asks)
       const mL3: L3 = lang === 'taglish' ? 'en' : l3; // 2026-12-15: the MODEL's paragraphs for a Taglish guest are English + one "po"; code-owned lines keep l3
       // Live 2026-09-28 (Suzanne): "How much?" was answered for Oct 30 from a message two days old. Dates the model reads
       // come from the guest's last 24 hours only.
@@ -1499,7 +1499,7 @@ Reply in Messenger: ${link}`));
       // is decided in code, so it is checked in code: one rewrite, the same pattern as the negative opener.
       if (offRegister(out.reply, mL3)) {
         console.warn('off_register_retry', mL3, out.reply.slice(0, 160));
-        const fix = mL3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : 'The guest wrote in English and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'english_po' || lang === 'taglish' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
+        const fix = mL3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : (lang === 'taglish' ? 'The guest wrote Taglish; Cascade answers Taglish guests in English' : 'The guest wrote in English') + ' and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'english_po' || lang === 'taglish' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
           : mL3 === 'bis' ? `[REWRITE REQUIRED. The guest writes Bisaya and your draft used Tagalog words. Write it in natural Bislish: no "po", no "kayo", "namin", "dito", "hindi". Keep every fact.] `
           : `[REWRITE REQUIRED. The guest wrote in Tagalog / Taglish and your draft was plain English. Write it in natural Taglish with "po" once or twice, English for the hospitality and money terms. Keep every fact.] `;
         out = await draft(thread, fix + hints + langHint + asked, context, 'full', followUp).catch(() => out);

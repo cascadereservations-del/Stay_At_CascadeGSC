@@ -243,7 +243,7 @@ export function bareDayRange(text: string, now = new Date()): string[] {
   // Opus audit 2026-12-15: "for 2-3 weeks", "call me on 9-10" are not stays: only read a bare range in an availability or booking ask.
   if (!m || !(AVAIL_WORD_RE.test(text) || /\b(book|reserve|stay|vacant|bakante|open|pwede|puwede|may\s+slot|meron)\b/i.test(text))) return [];
   const a = +m[1], b = +m[2], today = dayStrOf(now);
-  if (a < 1 || b <= a || b > 31 || b - a > 14) return [];
+  if (a < 1 || b <= 4 || b <= a || b > 31 || b - a > 14) return []; // Fable 2026-12-15: "for 2-3 po" is a party size, not Jan 2-3
   let y = +today.slice(0, 4), mo = +today.slice(5, 7);
   if (a < +today.slice(8, 10)) { mo++; if (mo > 12) { mo = 1; y++; } }
   return valid(y, mo, a) && valid(y, mo, b) ? [iso(y, mo, a), iso(y, mo, b)] : [];

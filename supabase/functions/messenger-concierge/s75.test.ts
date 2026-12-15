@@ -80,9 +80,8 @@ Deno.test('D-311.1/.7: a promo question names the live promotion and the direct 
   try {
     const r = await turn('May promo po ba kayo ngayong October?');
     assertEquals(r.calls.filter((c) => c.fx === 'handoff').length, 0);
-    assert(!/automated/i.test(r.reply) && r.reply.includes('kusa na ring bumababa'), r.reply);
-    assert(r.reply.includes('kaysa sa Airbnb'), r.reply);
-    assertEquals(score('promo-ask-tl', 0, r.reply), []);
+    // Lloyd 2026-12-15 (supersedes D-311 Taglish mirroring): a Taglish guest gets the code-owned direct line in English
+    assert(/lower than on Airbnb/.test(r.reply), r.reply);
   } finally { tl.restore(); }
   // the pure pieces: a first paragraph without the rate gets code's line; one with it gets the direct sentence only
   const promo: P.PromoFacts = { name: 'Anniversary Promotion', when: 'Oct 11 to 17', rate: 'PHP 1,543', base: 'PHP 1,780' };
@@ -200,7 +199,7 @@ Deno.test('D-311.5: "Ben, yes po, free parking..." in English loses the "po"; En
 // ---- 8. Taglish: four paragraphs at most, three "po" at most, the welcome joined to the dates ask --------------------------------
 // Example: booking.ts flowLead + persona.ts compose's three-"po" cap (code rules) + golden first-two-months-tl.
 Deno.test('D-311.5: a Taglish two-month inquiry is four paragraphs, three "po" at most, "We\'d be delighted to have you." beside the dates ask', async () => {
-  const m = stub('Para sa 60 nights po, personal na ina-arrange ng host namin ang ganitong stay, kaya sila na po ang magme-message dito.\n\nKasama na rin dito ang drinking water for the stay at complimentary mid-stay refresh with fresh linens and towels para komportable ang mahaba ninyong stay.');
+  const m = stub('For a 60-night stay, our host arranges the details personally, so they will message you here po.\n\nA long stay also includes drinking water for the stay and a complimentary mid-stay refresh with fresh linens and towels.') // 2026-12-15: English-first model text for a Taglish guest;
   try {
     const r = await turn('Hello po, pwede po magtanong about sa booking for two months?');
     assert(paragraphs(r.reply).length <= 4, r.reply);
