@@ -6896,6 +6896,9 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
                 linear-gradient(90deg, rgb(10 6 2 / .78) 0, rgb(10 6 2 / .78) 30%, rgb(10 6 2 / .36) 44%, rgb(10 6 2 / 0) 58%);
   }
 }
+/* rule 7: phone, account and reference numbers get slashed zeros so 0 and O never read alike.
+   font-variant-numeric, not font-feature-settings, so the body's kern/liga/calt settings stay intact. */
+#gcashNumber, #bankAcctNumber, #bsAcctB, #bsRef, #bsPhone, #bsDoneRef, .phone-number-input { font-variant-numeric: slashed-zero tabular-nums; }
 </style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
 </head>
