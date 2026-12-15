@@ -6897,9 +6897,6 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
                 linear-gradient(90deg, rgb(10 6 2 / .78) 0, rgb(10 6 2 / .78) 30%, rgb(10 6 2 / .36) 44%, rgb(10 6 2 / 0) 58%);
   }
 }
-/* rule 7: phone, account and reference numbers get slashed zeros so 0 and O never read alike.
-   font-variant-numeric, not font-feature-settings, so the body's kern/liga/calt settings stay intact. */
-#gcashNumber, #bankAcctNumber, #bsAcctB, #bsRef, #bsPhone, #bsDoneRef, .phone-number-input { font-variant-numeric: slashed-zero tabular-nums; }
 /* rule 12: a long receipt file name breaks inside the sheet instead of making it scroll sideways */
 #bsFileName { overflow-wrap: anywhere; }
 /* rule 17: left-aligned quotes that open with a curly mark hang it outside the text edge, so every line starts on one edge.
