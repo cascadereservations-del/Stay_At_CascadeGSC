@@ -71,6 +71,7 @@
      already has slack, but lets the box grow to its own intrinsic minimum
      (now driven by the min-content row tracks above) whenever content needs
      more room than that floor provides. */
+  min-height: max(min-content, min(100vh, 58rem));
   min-height: max(min-content, min(100svh, 58rem));
   padding: clamp(7rem, 11vw, 9rem) 1.25rem clamp(3rem, 6vw, 4.5rem);
   margin: 0;
@@ -365,6 +366,7 @@
     /* Small residual nudge inside row 3 only — breathing room above the card,
        not the mechanism that puts it in the lower third. */
     margin-top: clamp(0.5rem, 1.5vh, 1rem);
+    margin-top: clamp(0.5rem, 1.5svh, 1rem);
   }
 }
 

@@ -90,6 +90,7 @@
   <meta name="twitter:title"       content="Cascade Hideaway — Book Direct | General Santos City">
   <meta name="twitter:description" content="Hotel comfort. Home warmth. A spotless studio in General Santos City. Book direct: no platform fees, a personal host.">
   <meta name="twitter:image"       content="https://cascadereservations-del.github.io/Stay_At_CascadeGSC/og-image.jpg">
+  <meta name="twitter:image:alt"   content="Cascade Hideaway studio in Bria Homes, General Santos City">
 
   <!-- ── STRUCTURED DATA (LodgingBusiness) ────────────────────── -->
   <script type="application/ld+json">
@@ -558,6 +559,7 @@
     .hero {
       position: relative;
       width: 100%;
+      height: 100vh;
       height: 100svh;
       min-height: 580px;
       display: flex;
@@ -737,7 +739,7 @@
     }
     .hero-trust-badge svg { width: 11px; height: 11px; opacity: 0.85; flex-shrink: 0; }
     .hero-trust-badge-sep {
-      font-size: 0.75em; color: rgba(201,150,58,0.55); font-weight: 300;
+      font-size: 0.75em; color: rgba(201,150,58,0.55); font-weight: 400;
     }
     /* Row 2: Star rating — same pattern */
     .hero-trust-rating {
@@ -1719,7 +1721,7 @@
       color: var(--ch-cream);
       font-family: var(--ch-font-body);
       font-size: var(--step--1);
-      font-weight: 300;
+      font-weight: 400;
       line-height: 1.5;
       letter-spacing: 0.02em;
       border-radius: 0;
@@ -1814,7 +1816,7 @@
       border: none;
       color: var(--ch-cream);
       font-family: var(--ch-font-body);
-      font-size: var(--step--1); font-weight: 300;
+      font-size: var(--step--1); font-weight: 400;
       letter-spacing: 0.02em;
       outline: none;
     }
@@ -1862,7 +1864,7 @@
       border-inline-start: 2px solid var(--ch-error);
       color: rgb(247 242 232 / 0.82);
       font-family: var(--ch-font-body);
-      font-size: var(--step--1); font-weight: 300; line-height: 1.55;
+      font-size: var(--step--1); font-weight: 400; line-height: 1.55;
     }
 
     /* ── Loading state ── */
@@ -2084,7 +2086,7 @@
     /* host signature line */
     .success-signature {
       font-family: var(--ch-font-display); font-size: var(--step--1);
-      font-style: italic; font-weight: 300;
+      font-style: italic; font-weight: 400;
       color: rgb(28 16 6 / 0.65); text-align: center;
       margin-top: 0.15em;
     }
@@ -2332,7 +2334,7 @@
       border-inline-start: 2px solid var(--ch-error);
       color: rgb(247 242 232 / 0.72);
       font-size: var(--step--1);
-      font-weight: 300;
+      font-weight: 400;
       line-height: 1.55;
       margin-bottom: var(--space-m);
     }
@@ -2347,7 +2349,7 @@
       border-inline-start: 2px solid var(--ch-gold);
       color: rgb(247 242 232 / 0.78);
       font-size: var(--step--1);
-      font-weight: 300;
+      font-weight: 400;
       line-height: 1.55;
       margin-bottom: var(--space-m);
     }
@@ -2517,7 +2519,7 @@
       font-family: var(--ch-font-display);
       font-size: var(--step--1);
       font-style: italic;
-      font-weight: 300;
+      font-weight: 400;
       color: var(--ch-gold);
       letter-spacing: 0.02em;
       margin-top: 0.25em;
@@ -4015,7 +4017,7 @@
     }
     .faq-tier-note {
       font-family: var(--ch-font-display);
-      font-size: var(--step--1); font-style: italic; font-weight: 300;
+      font-size: var(--step--1); font-style: italic; font-weight: 400;
       color: rgba(201,150,58,0.70); letter-spacing: 0.02em;
       margin-top: 0.6em;
     }
@@ -4245,7 +4247,7 @@
       color: var(--ch-cream);
       font-family: var(--ch-font-body);
       font-size: var(--step--1);
-      font-weight: 300;
+      font-weight: 400;
       line-height: 1.4;
       appearance: none;
       -webkit-appearance: none;
@@ -4634,7 +4636,7 @@
     }
     .qbw-month-notice-date {
       font-family: var(--ch-font-display); font-size: 0.82rem;
-      font-weight: 300; color: rgb(224 185 106); letter-spacing: -0.01em;
+      font-weight: 400; color: rgb(224 185 106); letter-spacing: -0.01em;
     }
     .qbw-month-notice-btn {
       flex-shrink: 0;
@@ -4973,7 +4975,7 @@
 
   <!-- Quiet Urban Luxury design system — loaded last so its rules win the
        cascade over the legacy inline styles above without needing !important. -->
-  <link rel="stylesheet" href="assets/css/cascade-luxury.css?v=20261008a">
+  <link rel="stylesheet" href="assets/css/cascade-luxury.css?v=20261215a">
 
   <!-- gs-core: RATING is the ONLY place the score, review count and verified date live; every [data-rating] node renders from it. -->
   <script id="gs-core">
@@ -5454,7 +5456,7 @@
   dialog.bs::backdrop { background: rgb(40 24 10 / 0.5); }
   .bs-panel { position: fixed; left: 0; right: 0; bottom: 0; top: 3rem; max-width: 34rem; margin-inline: auto; box-sizing: border-box; display: flex; flex-direction: column; padding: 0.6rem 1.25rem 0; border-radius: 1.875rem 1.875rem 0 0; background: color-mix(in srgb, var(--gs-bg) 84%, transparent); -webkit-backdrop-filter: var(--gs-blur); backdrop-filter: var(--gs-blur); box-shadow: 0 -12px 40px rgb(40 24 10 / 0.18); overflow: hidden; }
   @media (max-width: 374px) { .bs-panel { padding-inline: 0.75rem; } }  /* 360: seven 44 px day cells need a 336 px grid */
-  @media (min-width: 700px) { .bs-panel { top: 50%; bottom: auto; height: min(46rem, 92dvh); transform: translateY(-50%); border-radius: 1.875rem; } }
+  @media (min-width: 700px) { .bs-panel { top: 50%; bottom: auto; height: min(46rem, 92vh); height: min(46rem, 92dvh); transform: translateY(-50%); border-radius: 1.875rem; } }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .bs-panel { background: var(--gs-bg); -webkit-backdrop-filter: none; backdrop-filter: none; } }
   .bs-grab { width: 2.75rem; height: 0.3rem; border-radius: 0.2rem; background: var(--gs-rule); align-self: center; margin-bottom: 0.4rem; flex-shrink: 0; }
   .bs-top { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
@@ -5571,7 +5573,7 @@
   /* ---------- Hero ---------- */
   .theme-quiet-luxury .hero-overlay { background: linear-gradient(180deg, rgb(var(--gs-scrim-top) / 0.34) 0%, rgb(var(--gs-scrim-top) / 0) 16%); }
   .theme-quiet-luxury .luxury-hero-media img, .theme-quiet-luxury .luxury-hero-media .hero-slide img { object-position: 64% 50%; }
-  .theme-quiet-luxury .luxury-hero-grid { min-height: max(min-content, min(100svh, 60rem)); }
+  .theme-quiet-luxury .luxury-hero-grid { min-height: max(min-content, min(100vh, 60rem)); min-height: max(min-content, min(100svh, 60rem)); }
   .theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy { position: relative; z-index: 2; isolation: isolate; gap: 0.5rem; }
   .theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy::before { content: ""; position: absolute; z-index: -1; inset: -5rem -100vw -60rem -100vw; pointer-events: none;
     background: linear-gradient(180deg, rgb(var(--gs-scrim-rgb) / 0) 0, rgb(var(--gs-scrim-rgb) / 0.6) 2.5rem, rgb(var(--gs-scrim-rgb) / 0.74) 5rem, rgb(var(--gs-scrim-rgb) / 0.78) 8rem, rgb(var(--gs-scrim-rgb) / 0.78) 100%); }
@@ -5585,6 +5587,12 @@
   @media (max-width: 600px) and (max-height: 700px) {
     .theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote { font-size: 2rem; }
     .theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy::before { inset-block-start: -3rem; }
+  }
+  /* Phones under 800 px tall: the hero is one screen tall, so the booking card ends on the first screen.
+     The max(min-content, ...) heights above are not valid CSS, so the old 50rem (800 px) phone height
+     from cascade-luxury.css was pushing the card below the fold. Height grows if content ever needs it. */
+  @media (max-width: 600px) and (max-height: 800px) {
+    :root body.theme-quiet-luxury .luxury-hero-grid { height: auto; min-height: 100vh; min-height: 100svh; }
   }
   @media (min-width: 1024px) {
     .theme-quiet-luxury .luxury-hero-grid { align-items: end; }
@@ -5752,11 +5760,11 @@
   .gs-zoomable { cursor: zoom-in; }
   .gs-zoomable:focus-visible { outline: 2px solid var(--gs-accent-text); outline-offset: 3px; }
   html.gs-lb-open { overflow: hidden; }
-  .gs-lb { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(20 14 9 / 0.94); color: #fff; }
+  .gs-lb { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(20 14 9 / 0.94); color: #fff; }
   .gs-lb[open] { display: grid; place-items: center; }
   .gs-lb::backdrop { background: transparent; }
   .gs-lb-fig { margin: 0; display: grid; justify-items: center; gap: 0.75rem; width: 100%; padding: 4.5rem 1rem 5rem; box-sizing: border-box; }
-  .gs-lb-img { width: min(100%, 90rem); height: calc(100dvh - 11rem); object-fit: contain; border-radius: 0; touch-action: pinch-zoom; user-select: none; -webkit-user-drag: none; }
+  .gs-lb-img { width: min(100%, 90rem); height: calc(100vh - 11rem); height: calc(100dvh - 11rem); object-fit: contain; border-radius: 0; touch-action: pinch-zoom; user-select: none; -webkit-user-drag: none; }
   .gs-lb-cap { font-size: 0.9375rem; color: #F1E8DC; text-align: center; }
   .gs-lb-btn { position: fixed; width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgb(255 255 255 / .35); background: rgb(20 14 9 / .55); color: #fff; font-size: 1.75rem; line-height: 1; cursor: pointer; }
   .gs-lb-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
@@ -5891,7 +5899,7 @@
     --glass-blur: 18px; --glass-sat: 150%;
     --glass-dark: rgb(22 17 11 / .84); --glass-dark-border: rgb(255 240 215 / .16);
     --d-float: 0 1px 2px rgb(28 16 6 / .05), 0 12px 28px -14px rgb(28 16 6 / .24);
-    --glass-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 16px 34px -18px rgb(0 0 0 / .7);
+    --glass-shadow: 0 1px 2px rgb(28 16 6 / .3), 0 16px 34px -18px rgb(28 16 6 / .7);   /* rule 16: mahogany-tinted, not black, on the cream page */
     --lg-rim: none;
     --lg-shadow: var(--d-float);
     /* legacy --ch-* tokens remapped to the guide (the pinned values in cascade-luxury.css stay as written) */
@@ -5916,7 +5924,7 @@
     --gs-on-deep-muted: #C9BBA8; --gs-accent: #C9963A; --gs-on-accent: #14100B; --gs-accent-text: #DCB062; --gs-highlight: #DCB062;
     --gs-soft: #2A2219; --gs-rule: #3A3026; --gs-line2: #3A3026; --gs-pri-h: #DCB062; --gs-ring: transparent;
     --gs-gold-line: #C9963A;
-    --glass-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 16px 34px -18px rgb(0 0 0 / .7);
+    --glass-shadow: 0 1px 2px rgb(8 5 2 / .3), 0 16px 34px -18px rgb(8 5 2 / .7);   /* rule 16: espresso-tinted, as the night scrims */
   }
   /* round 2: body paper follows the theme (see the round 2 block) */
   .gs-orb { display: none !important; }   /* F5: no colour washes or blurred orbs */
@@ -6145,7 +6153,7 @@
   .iv-prose > .gs-bd, .iv-prose > .gs-honest { margin-top: 1.5rem; }
   .iv-fig { margin: 0; }
   .iv-fig img, #photos .gs-strip-img { display: block; width: 100%; max-width: none; height: auto; border-radius: 0; box-shadow: none; margin: 0; object-fit: cover; scale: none; }
-  .iv-fig--bleed img { aspect-ratio: 4 / 5; max-height: 82vh; }
+  .iv-fig--bleed img { aspect-ratio: 4 / 5; max-height: 82vh; max-height: 82svh; }
   .iv-fig figcaption { font-family: var(--gs-display); font-style: italic; font-size: 1rem; line-height: 1.4; color: var(--gs-muted); text-align: center; padding: .75rem var(--iv-gut) 0; }
   .iv-ch > .iv-prose { padding-top: 2.5rem; }
   .iv-duo { display: grid; gap: 1.5rem; }
@@ -6154,7 +6162,7 @@
   @media (min-width: 760px) {
     .iv-fig--bleed img { aspect-ratio: 3 / 2; }
     .iv-duo { grid-template-columns: 1fr 1fr; max-width: var(--iv-max); margin-inline: auto; padding-inline: var(--iv-gut); box-sizing: border-box; gap: 1.5rem; }
-    .iv-duo .iv-fig img { aspect-ratio: 4 / 5; max-height: 76vh; }
+    .iv-duo .iv-fig img { aspect-ratio: 4 / 5; max-height: 76vh; max-height: 76svh; }
   }
   .iv-h { font-size: var(--iv-h2); font-weight: 600; line-height: 1.08; margin: 0; text-wrap: balance; color: var(--gs-ink); }
   .iv-rule { display: block; width: 4.5rem; height: 1px; background: var(--gs-gold-line); margin-top: 1.25rem; transform-origin: left center; }
@@ -6482,11 +6490,13 @@ dialog.bs::backdrop { background: rgb(18 10 4 / .74); }
 .bs-dots li[aria-current="step"] { background: var(--gs-accent); color: var(--gs-on-accent); box-shadow: 0 0 0 2px var(--gs-paper), 0 0 0 3px var(--gs-gold-line); }
 .bs-day.is-end { background: var(--gs-accent); color: var(--gs-on-accent); }
 .bs-ghost { background: transparent; }
+/* rule 5: the two half-width buttons after a request ("Add to calendar", "Open in Messenger") keep one line on a 360 px phone */
+.bs-two .bs-ghost { padding-inline: .75rem; }
 /* an empty status line keeps its place in the accessibility tree but takes no room */
 .bs-step { --bs-g: .9rem; gap: var(--bs-g); }
 .bs-actions { --bs-g: .4rem; gap: var(--bs-g); }
 .bs-sub:empty { margin-top: calc(-1 * var(--bs-g)); }
-@media (min-width: 700px) { .bs-panel { height: min(48rem, 94dvh); } .bs-step { --bs-g: .7rem; } }
+@media (min-width: 700px) { .bs-panel { height: min(48rem, 94vh); height: min(48rem, 94dvh); } .bs-step { --bs-g: .7rem; } }
 /* ============================================================
    ROUND C (s137 fix C): motion audit. Hero settles once, print and no-JS show everything,
    the booking sheet moves, hovers fade, touch gets no sticky hover, nothing loops unseen.
@@ -6587,7 +6597,7 @@ body.theme-quiet-luxury .loc-cta-btn { transition-duration: 200ms; }
   --iv-glass: rgb(44 33 21 / .60); --iv-glass-strong: rgb(22 17 11 / .86);
   --iv-glass-line: rgb(255 240 215 / .16); --iv-glass-inner: rgb(255 240 215 / .10); --iv-hair: rgb(255 240 215 / .26);
   --iv-field-line: #BBAF9B; --iv-glass-photo: rgb(44 33 21 / .78); --iv-glass-solid: #16110B;
-  --iv-glass-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 16px 34px -18px rgb(0 0 0 / .7);
+  --iv-glass-shadow: 0 1px 2px rgb(8 5 2 / .3), 0 16px 34px -18px rgb(8 5 2 / .7);
   --iv-glass-filter: blur(18px) saturate(150%);
 }
 /* no backdrop-filter support, or the visitor asked for less transparency: the near opaque fill, no blur */
@@ -6785,7 +6795,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
   -webkit-mask: none; mask: none; backdrop-filter: none; -webkit-backdrop-filter: none;
   /* the older rim rule sets `background: ... !important`; the longhands below beat it, and the shift is a custom property because an !important longhand would also beat an animation of background-position */
   background-color: transparent !important; background-repeat: no-repeat !important; background-size: 100% 100%, 220% 220% !important; background-position: 0 0, var(--gs-g-shift) var(--gs-g-shift) !important;
-  background-image: radial-gradient(circle 150px at var(--gs-px, -400px) var(--gs-py, -400px), rgb(255 236 200 / .14), transparent 100%), linear-gradient(var(--gs-g-angle, 135deg), rgb(255 236 200 / .16), transparent 45%, rgb(201 150 58 / .10)) !important;
+  background-image: radial-gradient(circle 150px at var(--gs-px, -400px) var(--gs-py, -400px), rgb(255 236 200 / .14) 0%, rgb(255 236 200 / .1) 25%, rgb(255 236 200 / .05) 55%, rgb(255 236 200 / .015) 80%, transparent 100%), linear-gradient(var(--gs-g-angle, 135deg), rgb(255 236 200 / .16), transparent 45%, rgb(201 150 58 / .10)) !important;
 }
 @keyframes gs-g-drift { from { --gs-g-angle: 185deg; } to { --gs-g-angle: 135deg; } }
 @keyframes gs-g-scroll { from { --gs-g-shift: 50%; } to { --gs-g-shift: 100%; } }
@@ -6890,6 +6900,14 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     background: linear-gradient(180deg, rgb(8 5 2 / .58) 0, rgb(8 5 2 / .28) 45px, rgb(8 5 2 / 0) 112px),
                 linear-gradient(90deg, rgb(10 6 2 / .78) 0, rgb(10 6 2 / .78) 30%, rgb(10 6 2 / .36) 44%, rgb(10 6 2 / 0) 58%);
   }
+}
+/* rule 12: a long receipt file name breaks inside the sheet instead of making it scroll sideways */
+#bsFileName { overflow-wrap: anywhere; }
+/* rule 17: left-aligned quotes that open with a curly mark hang it outside the text edge, so every line starts on one edge.
+   Safari does this natively; other browsers get a negative first-line indent about the width of the mark. Centred pull quotes are left as they are. */
+.theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote, .iv-pull--side blockquote { hanging-punctuation: first last; }
+@supports not (hanging-punctuation: first) {
+  .theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote, .iv-pull--side blockquote { text-indent: -0.38em; }
 }
 </style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
@@ -7412,7 +7430,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
               <div class="form-field form-field--sr" id="srField" hidden>
                 <label class="form-label" for="message">
                   Special Requests
-                  <span style="font-weight:300;font-size:var(--step--2);opacity:0.52;letter-spacing:0.03em;font-family:var(--ch-font-display);font-style:italic;">&mdash; optional</span>
+                  <span style="font-weight:400;font-size:var(--step--2);opacity:0.52;letter-spacing:0.03em;font-family:var(--ch-font-display);font-style:italic;">&mdash; optional</span>
                 </label>
                 <textarea class="form-input form-textarea" id="message" name="message"
                   rows="3"
@@ -11360,7 +11378,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
         (past ? ' disabled' : bk ? ' aria-disabled="true"' : '') + (end ? ' aria-pressed="true"' : '') + '>' + d + '</button>';
     }
     grid.innerHTML = html;
-    setText('bsAvailNote', !a.loaded ? 'Checking availability…' : a.failed ? 'Live availability could not be loaded. Our team will double-check before confirming.' : '');
+    setText('bsAvailNote', !a.loaded ? 'Checking availability…' : a.failed ? 'Live availability could not be loaded. Our team will double-check before confirming.' : 'Crossed-out dates are booked.');
     setText('bsGuests', S.guests); $('bsFewer').disabled = S.guests <= MIN_GUESTS; $('bsMore').disabled = S.guests >= MAX_GUESTS;
     var has = S.ci && S.co, mn = has ? money() : null, ready = !!mn, longStay = !!has && isLong(nightsOf(S.ci, S.co)), failed = has && !mn && !longStay && qFail === S.ci + '|' + S.co;
     setText('bsRange', has ? rangeLabel() : S.ci ? 'Now tap your check-out date' : 'Tap your check-in date');
