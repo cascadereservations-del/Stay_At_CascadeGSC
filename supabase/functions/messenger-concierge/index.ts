@@ -11,7 +11,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { classify, draftFailureNote, gate, houseRuleKind, modeFrom, needsDatesFirst, statedName, stayLines, type RiskCode, type StayRow } from './policy.ts';
-import { ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
+import { ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
 import { JEV_INTENTS, jevRoute, primaryLang, routeRisk, type JevRoute } from './jev.ts'; // D-271
 import { turnStats } from './stats.ts'; // D-285
 import { needsCalendarCheck } from './booking.ts';
@@ -1507,12 +1507,12 @@ Reply in Messenger: ${link}`));
       // 2026-12-15: before a booking exists nothing is being prepared. One rewrite, then the sentence goes.
       if (!heldFlow && !stayingNow && claimsPreparation(out.reply)) {
         console.warn('prep_claim_retry', out.reply.slice(0, 160));
-        out = await draft(thread, `[REWRITE REQUIRED. Your draft said the unit is being prepared or made ready. Nothing is arranged until a booking is confirmed: availability is only what the calendar shows. Remove that, keep every fact, and end on the next step (hold the dates, or how to book).] ` + hints + langHint + asked, context, 'full', followUp).catch(() => out);
+        out = await draft(thread, `[REWRITE REQUIRED. Your draft said the unit is being prepared now. Nothing is arranged until a booking is confirmed: availability is only what the calendar shows. Remove that claim and keep every fact; a warm future line ("we'd be glad to have you") is welcome.] ` + hints + langHint + asked, context, 'full', followUp).catch(() => out);
         if (claimsPreparation(out.reply) && dropPreparation(out.reply).trim()) out = { ...out, reply: dropPreparation(out.reply) }; // never empty a reply
       }
       if (!flowFollowUp && isCold(out.reply)) {
         console.warn('cold_reply_retry', out.reply.slice(0, 160));
-        const warm = `[REWRITE REQUIRED. Your draft was correct but read as blunt and transactional. Keep every fact. Write it the way a calm boutique-hotel concierge would type it in chat: the answer first; then one sentence that shows care for the guest ("we'd be glad to have you", "so you can settle in without a second thought"). Never say or imply the unit is being prepared or made ready - nothing is arranged until a booking is confirmed. Natural contractions. No sales language, no "no pressure", no exclamation words, no second invitation.] `;
+        const warm = `[REWRITE REQUIRED. Your draft was correct but read as blunt and transactional. Keep every fact. Write it the way a calm boutique-hotel concierge would type it in chat: the answer first; then one sentence that shows care for the guest ("we'd be glad to have you", "so you can settle in without a second thought"). Never say the unit is being prepared now - nothing is arranged until a booking is confirmed. Natural contractions. No sales language, no "no pressure", no exclamation words, no second invitation.] `;
         out = await draft(thread, warm + hints + langHint + asked, context, 'full', followUp).catch(() => out);
         // D-311.8 (golden reg-bot-bis: a short rate answer stayed cold after the rewrite): one warm clause, from code.
         if (isCold(out.reply)) out.reply = `${out.reply.trimEnd()} ${warmClause(mL3, !!heldFlow)}`; // s78: never a booking-flow line to a booked guest
@@ -1601,8 +1601,11 @@ Reply in Messenger: ${link}`));
       // s73 F5 (D-297.3; golden fu-chat-yes-en: a dated price answer closed on nothing, so "Yes please" had no offer to accept):
       // it closes on the flow's own hold question, which bookingStart's CHAT_OFFER_RE knows - only while the calendar shows
       // the stay open (never an offer to hold a taken night).
+      // Lloyd 2026-12-15 ("very transactional"; playbook reference reply): the two routes and the link, then compose()'s warm
+      // close; the bare hold question only once the site was shown in this stretch. Both are CHAT_OFFER_RE offers, so "yes" books.
+      const holdAsk = (l: L3) => siteShown ? holdOffer(sq!.nights === 1, l) : nudgeReady(l);
       let holdQ = stay && sq && sq.nights <= 60 && !capHint && !flow && !hostAsk && !promoAsk && !quiet && priceAsked(text) ? // R2-5, R2-8
-         holdOffer(sq.nights === 1, mL3, false) : null; // 2026-12-15: English hold question for a Taglish guest
+         holdAsk(mL3) : null; // 2026-12-15: English for a Taglish guest
       if (holdQ) { const n = await bookedNightsFor(db, { ...stay } as Flow); if (!n || n.size) holdQ = null; }
       let composed = compose({ answer, ask: holdQ ?? out.ask ?? null }, frame(l3));
       // Lloyd 2026-09-30 ("if it's too long then use the english reply"; D-245: English passes for a Taglish guest): a Taglish
@@ -1613,7 +1616,7 @@ Reply in Messenger: ${link}`));
         const en = await draft(thread, `[Your Taglish answer made the message too long for chat. Write the whole answer in warm, natural English with contractions and no "po". Keep every fact and figure exactly.] ${hints}${asked}`, context, 'full', followUp).catch(() => null);
         const enAnswer = en ? guard(fixEarlyFee(dropBankUnlessAsked(en.reply, text), text), true) : '';
         if (en && enAnswer && !turnoverFixed && !claimsOpen(enAnswer) && !offersEarlyCheckin(enAnswer)) {
-          const c2 = compose({ answer: enAnswer, ask: holdQ ? holdOffer(sq!.nights === 1, 'en', false) : en.ask ?? null }, frame('en'));
+          const c2 = compose({ answer: enAnswer, ask: holdQ ? holdAsk('en') : en.ask ?? null }, frame('en'));
           if (c2.reply.length < composed.reply.length) { console.warn('tl_too_long_english', JSON.stringify({ psid, tl: composed.reply.length, en: c2.reply.length })); composed = c2; }
         }
       }

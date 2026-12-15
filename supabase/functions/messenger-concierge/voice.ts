@@ -96,8 +96,10 @@ export function offRegister(reply: string, lang: 'en' | 'tl' | 'bis'): boolean {
 }
 
 /** Lloyd 2026-12-15 (live Taglish inquiry: "Inaayos na namin ang unit para ready na ang soft linens at cold aircon bago kayo dumating"):
- *  before a booking exists nothing is being prepared; availability is only a calendar fact. True when a reply says otherwise. */
-const PREP_RE = /\b(inaayos|inihahanda|ihahanda|hinahanda|inihanda)\b[^.!?\n]{0,40}\b(unit|bahay|room|place)\b|\b(getting|making|setting)\s+(the\s+|your\s+)?(unit|home|place|room)\s+(ready|up)\b|\b(unit|place|room)\s+(is|will\s+be)\s+(being\s+)?(prepared|made\s+ready|ready\s+for\s+you)\b|\b(soft\s+linens|fresh\s+(linens|sheets)|cold\s+aircon)\b[^.!?\n]{0,60}\b(ready|waiting|bago\s+kayo|before\s+you)/i;
+ *  before a booking exists nothing is being prepared NOW; availability is only a calendar fact. True when a reply says otherwise.
+ *  Lloyd 2026-12-15 later ("very transactional"): the future, conditional close ("We'll have everything prepared before you
+ *  arrive", "fresh linens will be waiting") is on-brand and passes; only the present or done claim is caught. */
+const PREP_RE = /\b(inaayos|inihahanda|hinahanda|inihanda)\b[^.!?\n]{0,40}\b(unit|bahay|room|place)\b|\b(we'?re|we are|currently|now)\s+(getting|making|setting|preparing)\s+(the\s+|your\s+)?(unit|home|place|room)\b|\b(unit|place|room|home)\s+is\s+(being\s+)?(prepared|made\s+ready|ready\s+for\s+you)\b/i;
 export const claimsPreparation = (reply: string): boolean => PREP_RE.test(reply);
 /** The same claim, removed sentence by sentence (the fallback when the one rewrite still carries it). */
 export const dropPreparation = (reply: string): string =>
