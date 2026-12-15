@@ -11368,7 +11368,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
         (past ? ' disabled' : bk ? ' aria-disabled="true"' : '') + (end ? ' aria-pressed="true"' : '') + '>' + d + '</button>';
     }
     grid.innerHTML = html;
-    setText('bsAvailNote', !a.loaded ? 'Checking availability…' : a.failed ? 'Live availability could not be loaded. Our team will double-check before confirming.' : '');
+    setText('bsAvailNote', !a.loaded ? 'Checking availability…' : a.failed ? 'Live availability could not be loaded. Our team will double-check before confirming.' : 'Crossed-out dates are booked.');
     setText('bsGuests', S.guests); $('bsFewer').disabled = S.guests <= MIN_GUESTS; $('bsMore').disabled = S.guests >= MAX_GUESTS;
     var has = S.ci && S.co, mn = has ? money() : null, ready = !!mn, longStay = !!has && isLong(nightsOf(S.ci, S.co)), failed = has && !mn && !longStay && qFail === S.ci + '|' + S.co;
     setText('bsRange', has ? rangeLabel() : S.ci ? 'Now tap your check-out date' : 'Tap your check-in date');
