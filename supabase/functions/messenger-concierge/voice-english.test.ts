@@ -58,3 +58,20 @@ Deno.test('bareDayRange: counts, lengths and non-booking asks are not dates', ()
   if (bdr('pwede po ba for 20-22?', now).join() !== '2026-12-20,2026-12-22') throw new Error('pwede ask not read');
   if (d.join() !== '2026-12-17,2026-12-18') throw new Error(`live inquiry: ${d.join()}`);
 });
+
+// Opus audit 2026-12-16 (PR #59): curly apostrophe, the welcome said once, no welcome after a closing question.
+Deno.test('a curly-apostrophe present claim is still caught', () => {
+  assert(claimsPreparation('We’re getting the unit ready for you.'));
+});
+Deno.test('warm hold offer and invite welcome are said once', async () => {
+  const P = await import('./persona.ts');
+  const c = { lang: 'en' as const, name: 'Ben', greet: false, followUp: true, flowFollowUp: null, hostLine: '', quiet: false, look: '',
+    decision: false, linkTurn: false, siteShown: true, datesKnown: true, held: { dates: true, pax: true, name: true }, prevBot: '', greetNow: false };
+  const welcomed = P.compose({ answer: 'Yes, Oct 17 to 18 is open, and we would be glad to have you. The rate is PHP 1,780.', ask: P.holdOffer(true, 'en') }, c).reply;
+  assertEquals((welcomed.match(/glad/g) ?? []).length, 1);
+  const bare = P.compose({ answer: 'Yes, Oct 17 to 18 is open. The rate is PHP 1,780.', ask: P.holdOffer(true, 'en') }, c).reply;
+  assert(bare.includes(`We'd be so glad to have you with us.`));
+  const q = P.compose({ answer: 'Yes, Oct 17 to 18 is open at PHP 1,780. How many guests will be joining you?', ask: P.nudgeReady('en') },
+    { ...c, siteShown: false, greet: true, greetNow: true, followUp: false }).reply;
+  assert(!q.includes('delighted to welcome you'), q);
+});

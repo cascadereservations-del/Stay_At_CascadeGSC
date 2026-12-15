@@ -907,6 +907,9 @@ const CLOSES: Record<Lang, string[]> = {
 /** Lloyd 2026-12-15 (playbook reference "Available Oct 30? How much?"): open dates and a price answered close on what we will do
  *  for the guest, in the future - never a claim that the unit is being prepared now (D-474 / voice.ts PREP_RE). English in
  *  every register (D-474). */
+const WELCOME_RE = /\b(glad|delighted|welcom|look(?:ing)? forward|love to have)/i;
+/** The warm tail of holdOffer (all three languages). */
+const HOLD_WARM_RE = /\s+(We'd be so glad to have you(?: with us)?\.|Looking forward mi to have you\.)\s*$/;
 export const ARRIVE_CLOSE = `We'll have everything prepared before you arrive. 🌿`;
 /** The close under a link, never the one our previous reply ended on. */
 export function closeLine(lang: Lang, prevBot: string): string {
@@ -983,15 +986,17 @@ const joinLast = (answer: string, s: string) => {
 export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx): { reply: string; stripped: string[]; fitted: boolean } {
   // SPEC-39 3.1 (Q2: the dates alone): on a first reply with no dates, code asks for them - the model's own question (dates or
   // name) would be a second one, and two read like a form.
-  const ask = c.greet && !c.datesKnown ? null : m.ask?.trim() || null;
+  // Audit 2026-12-16: the warm hold offer drops its welcome when the model's answer already welcomes the guest (said once).
+  const ask = c.greet && !c.datesKnown ? null
+    : (WELCOME_RE.test(m.answer) ? m.ask?.replace(HOLD_WARM_RE, '') : m.ask)?.trim() || null;
   // Lloyd 2026-12-15 ("very transactional"): open dates with a price answered get the two routes and the link as their own
   // paragraph (index.ts passes nudgeReady as the ask), then the warm close - first reply or not.
   const invite = !!ask && !c.flowFollowUp && !c.quiet && ask.includes(SITE_URL);
   // A first reply with dates known asks inside the answer; a quiet turn's own question stays.
   const askInAnswer = !!ask && !invite && !c.flowFollowUp && (c.greet || c.quiet) && !asksHeld(ask, c.held);
   const step = invite ? ask! : nextStep(c, askInAnswer ? null : ask);
-  const lastLine = c.prevBot.trim().split('\n').pop()?.trim() ?? '';
-  const close = invite ? (lastLine === ARRIVE_CLOSE ? closeLine(c.lang, c.prevBot) : ARRIVE_CLOSE)
+  // An invite needs the link unseen in the last 4 replies, so the close never repeats on consecutive replies.
+  const close = invite ? ARRIVE_CLOSE
     : !c.greet && /https?:\/\/\S+\s*$/.test(step) ? closeLine(c.lang, c.prevBot) : '';
   // The model's sentence of care stays unless code closes the message (golden AFTER 2026-09-30: stripped, replies read cold).
   const datesAsked = (!!ask && !asksHeld(ask, c.held) && asksDates(ask)) || asksDates(step);
@@ -1000,7 +1005,8 @@ export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx
   if (c.hostLine) answer = joinLast(answer, c.hostLine);
   if (askInAnswer) answer = joinLast(answer, ask!);
   // The playbook's "and we'd be glad to have you": an invited answer that welcomes nobody gets the welcome from code.
-  if (invite && answer && !/\b(glad|delighted|welcom|look(?:ing)? forward|love to have)/i.test(answer)) answer = joinLast(answer, `We'd be delighted to welcome you.`);
+  // Not after a closing question: the question must stay last in its paragraph.
+  if (invite && answer && !/\?\s*$/.test(answer) && !WELCOME_RE.test(answer)) answer = joinLast(answer, `We'd be delighted to welcome you.`);
   const fit = fitParagraphs(answer, 2);
   // D-299.10: no introduction sentence. SPEC-39 3.1 (s73 F3, golden s63-month: a stay quote shared the greeting's paragraph and
   // the reply read as one block): the greeting is its own paragraph - greeting, answer (at most two), next step = four at most.
