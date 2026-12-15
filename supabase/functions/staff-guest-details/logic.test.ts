@@ -84,6 +84,14 @@ Deno.test('a stay with no guest record is 409; unknown stay 404', async () => {
   assertEquals((await handle(post({ action: 'context', uid: 'u' }), b.deps)).status, 404);
 });
 
+Deno.test('a failed stay lookup is 503 stay_lookup_failed, never 409 no_guest_record', async () => {
+  const { deps, rec } = fake({ stay: () => Promise.reject(new Error('permission denied for function x')) });
+  const res = await handle(post({ action: 'context', uid: 'u' }), deps);
+  assertEquals(res.status, 503);
+  assertEquals((await res.json()).error, 'stay_lookup_failed');
+  assertEquals(rec.logs.some((l: string) => l.includes('permission denied')), true);
+});
+
 Deno.test('extract writes nothing and returns the proposal', async () => {
   const { deps, rec } = fake({}, {}, GUEST, '{"kind":"chat","names":["Carla Dizon"],"phone":"09171234567","email":null,"guests":2}');
   const res = await handle(post({ action: 'extract', uid: 'u', text: 'We are 2, Carla Dizon, 09171234567', images: [IMG] }), deps);

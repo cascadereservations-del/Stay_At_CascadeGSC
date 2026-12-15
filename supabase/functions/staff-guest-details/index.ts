@@ -60,10 +60,13 @@ function realDeps(): Deps | null {
       };
     },
     async stay(uid) {
-      const { data: e } = await db.from('calendar_events').select('uid, property_id, guest_name, source, checkin_date, checkout_date, linked_reservation_id')
+      const { data: e, error: eErr } = await db.from('calendar_events').select('uid, property_id, guest_name, source, checkin_date, checkout_date, linked_reservation_id')
         .eq('uid', uid).eq('status', 'confirmed').maybeSingle();
+      if (eErr) throw new Error(`calendar_events: ${eErr.message}`);
       if (!e) return null;
-      const { data: gid } = await db.rpc('staff_stay_guest_id_v1', { p_property_id: e.property_id, p_uid: e.uid, p_linked: e.linked_reservation_id, p_checkin: e.checkin_date, p_checkout: e.checkout_date });
+      // A failed lookup must not read as "no guest record" (2026-12-15: a missing grant did exactly that).
+      const { data: gid, error: gErr } = await db.rpc('staff_stay_guest_id_v1', { p_property_id: e.property_id, p_uid: e.uid, p_linked: e.linked_reservation_id, p_checkin: e.checkin_date, p_checkout: e.checkout_date });
+      if (gErr) throw new Error(`staff_stay_guest_id_v1: ${gErr.message}`);
       return { uid: e.uid, propertyId: e.property_id, guestId: (gid as string | null) ?? null, guestName: e.guest_name, checkin: e.checkin_date, checkout: e.checkout_date, source: e.source };
     },
     async guestProperty(guestId) {
