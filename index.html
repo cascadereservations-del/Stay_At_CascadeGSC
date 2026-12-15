@@ -6485,6 +6485,8 @@ dialog.bs::backdrop { background: rgb(18 10 4 / .74); }
 .bs-dots li[aria-current="step"] { background: var(--gs-accent); color: var(--gs-on-accent); box-shadow: 0 0 0 2px var(--gs-paper), 0 0 0 3px var(--gs-gold-line); }
 .bs-day.is-end { background: var(--gs-accent); color: var(--gs-on-accent); }
 .bs-ghost { background: transparent; }
+/* rule 5: the two half-width buttons after a request ("Add to calendar", "Open in Messenger") keep one line on a 360 px phone */
+.bs-two .bs-ghost { padding-inline: .75rem; }
 /* an empty status line keeps its place in the accessibility tree but takes no room */
 .bs-step { --bs-g: .9rem; gap: var(--bs-g); }
 .bs-actions { --bs-g: .4rem; gap: var(--bs-g); }
