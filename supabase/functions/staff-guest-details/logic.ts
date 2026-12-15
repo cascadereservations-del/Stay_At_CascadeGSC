@@ -242,7 +242,8 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     propertyId = prop;
   } else {
     if (typeof body.uid !== 'string' || !body.uid.trim() || body.uid.length > 300) return fail('bad_stay', 400);
-    stay = await deps.stay(body.uid.trim());
+    try { stay = await deps.stay(body.uid.trim()); }
+    catch (e) { deps.log(`stay lookup failed: ${(e as Error).message}`); return fail('stay_lookup_failed', 503); }
     if (!stay) return fail('stay_not_found', 404);
     guestId = stay.guestId; propertyId = stay.propertyId;
   }
