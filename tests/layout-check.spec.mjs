@@ -116,6 +116,13 @@ for (const sz of SIZES) {
     mkdirSync(OUT, { recursive: true });
     await page.screenshot({ path: `${OUT}/${sz.w}x${sz.h}-first-screen.png` });
     await page.screenshot({ path: `${OUT}/${sz.w}x${sz.h}-full-page.png`, fullPage: true });
+    // CI can print the short-phone first screen into the log, for reviews that can't open CI downloads
+    if (process.env.LAYOUT_SHOT_LOG && sz.h < 700) {
+      const b64 = (await page.screenshot({ type: 'jpeg', quality: 60 })).toString('base64');
+      console.log(`SHOT-BEGIN ${sz.w}x${sz.h}`);
+      for (let i = 0; i < b64.length; i += 2000) console.log('SHOT ' + b64.slice(i, i + 2000));
+      console.log('SHOT-END');
+    }
     // Where each part sits, so a failure can be fixed from the log alone
     const where = await page.evaluate(() => {
       const sel = { header: '.site-header', eyebrow: '#hero .gs-eb--hero', headline: '#hero .hero-title', attribution: '#hero .gs-attrib',
@@ -126,6 +133,16 @@ for (const sz of SIZES) {
         if (!el) { out.push(`${k}: missing`); continue; }
         const b = el.getBoundingClientRect();
         out.push(`${k}: top ${Math.round(b.top)}, bottom ${Math.round(b.bottom)}, height ${Math.round(b.height)}`);
+      }
+      const hero = document.getElementById('hero');
+      if (hero) {
+        const cs = getComputedStyle(hero);
+        out.push(`hero box: height ${Math.round(hero.getBoundingClientRect().height)}, css height ${cs.height}, min-height ${cs.minHeight}, rows ${cs.gridTemplateRows}, padding ${cs.paddingTop} / ${cs.paddingBottom}`);
+        for (const c of hero.children) {
+          const cc = getComputedStyle(c);
+          if (cc.display === 'none' || cc.position === 'absolute' || cc.position === 'fixed') continue;
+          out.push(`in-flow child ${c.tagName.toLowerCase()}.${[...c.classList].join('.')}: height ${Math.round(c.getBoundingClientRect().height)}, row ${cc.gridRowStart}`);
+        }
       }
       return out;
     });
