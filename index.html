@@ -6923,6 +6923,15 @@ body.theme-quiet-luxury .hero-grain {
     background-size: 160px 160px, 100% 100%; background-repeat: repeat, no-repeat;
   }
 }
+/* rule 1: the hero eyebrow (Guest Favorite, General Santos City) restated the headline's place, so it becomes one bordered pill
+   badge instead of a second line of heading. Mahogany tint behind it keeps the white text above 4.5:1 on any photo pixel. */
+body.theme-quiet-luxury .luxury-hero-copy .gs-eb--hero {
+  display: inline-flex; align-items: center; align-self: flex-start; box-sizing: border-box;
+  padding: .4rem .76rem .4rem .9rem; border: 1px solid rgb(247 242 232 / .5); border-radius: var(--r-pill);
+  background: rgb(28 16 6 / .4); line-height: 1.4;
+}
+/* rule 1: the FAQ eyebrow said "Questions" right above "Frequently asked questions"; it is decorative (aria-hidden), so it goes */
+body.theme-quiet-luxury .faq-header .section-label { display: none; }
 </style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
 </head>
@@ -7122,7 +7131,7 @@ body.theme-quiet-luxury .hero-grain {
       <figure class="iv-fig"><img class="gs-photo" src="assets/images/stay/bathroom-960.webp" srcset="assets/images/stay/bathroom-480.webp 480w, assets/images/stay/bathroom-960.webp 960w" sizes="(min-width:1024px) 38rem, 100vw" alt="Bathroom with a stone wall" width="960" height="720" loading="lazy" decoding="async"><figcaption>Bright, clean bathroom with a stone wall</figcaption></figure>
     </div>
     <div class="iv-wrap iv-prose">
-      <p class="gs-eb">Spotless &middot; Cleanliness rated 5.0</p>
+      <p class="gs-eb">Cleanliness rated 5.0</p>
       <h2 class="gs-disp iv-h" id="gs-spot-h">Spotless, every single arrival.</h2>
       <span class="iv-rule" aria-hidden="true"></span>
       <p class="gs-bd">Fresh, pressed linens and a full reset before every guest. Second only to hospitality in what guests mention on Airbnb: 25 of 64 reviews.</p>
@@ -7147,7 +7156,7 @@ body.theme-quiet-luxury .hero-grain {
   <section class="iv-sec iv-ch" id="location" aria-labelledby="gs-ch5-h">
     <figure class="iv-fig iv-fig--bleed"><img class="gs-photo" src="assets/images/stay/gensan-coast.webp" srcset="assets/images/stay/gensan-coast-480.webp 480w, assets/images/stay/gensan-coast-960.webp 960w, assets/images/stay/gensan-coast.webp 1200w" sizes="(min-width:1024px) 1280px, 100vw" alt="General Santos coastline from above" width="1200" height="680" loading="lazy" decoding="async"><figcaption><span id="gsGreet">Welcome to GenSan</span></figcaption></figure>
     <div class="iv-wrap iv-prose">
-      <p class="gs-eb">Quiet GenSan &middot; Location 4.8</p>
+      <p class="gs-eb">GenSan &middot; Location 4.8</p>
       <h2 class="gs-disp iv-h" id="gs-ch5-h">A quiet place to be.</h2>
       <span class="iv-rule" aria-hidden="true"></span>
       <ul class="gs-rows">
