@@ -6900,6 +6900,12 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
 /* rule 7: phone, account and reference numbers get slashed zeros so 0 and O never read alike.
    font-variant-numeric, not font-feature-settings, so the body's kern/liga/calt settings stay intact. */
 #gcashNumber, #bankAcctNumber, #bsAcctB, #bsRef, #bsPhone, #bsDoneRef, .phone-number-input { font-variant-numeric: slashed-zero tabular-nums; }
+/* rule 17: left-aligned quotes that open with a curly mark hang it outside the text edge, so every line starts on one edge.
+   Safari does this natively; other browsers get a negative first-line indent about the width of the mark. Centred pull quotes are left as they are. */
+.theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote, .iv-pull--side blockquote { hanging-punctuation: first last; }
+@supports not (hanging-punctuation: first) {
+  .theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote, .iv-pull--side blockquote { text-indent: -0.38em; }
+}
 </style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
 </head>
