@@ -5587,6 +5587,10 @@
   @media (max-width: 600px) and (max-height: 700px) {
     .theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote { font-size: 2rem; }
     .theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy::before { inset-block-start: -3rem; }
+    /* Short phones: the hero is one screen tall, so the booking card ends on the first screen.
+       The max(min-content, ...) heights above are not valid CSS, so the old 50rem (800 px) phone height
+       from cascade-luxury.css was pushing the card 140 px below the fold. Height grows if content ever needs it. */
+    :root body.theme-quiet-luxury .luxury-hero-grid { height: auto; min-height: 100vh; min-height: 100svh; }
   }
   @media (min-width: 1024px) {
     .theme-quiet-luxury .luxury-hero-grid { align-items: end; }
