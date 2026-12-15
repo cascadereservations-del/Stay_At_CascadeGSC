@@ -46,6 +46,8 @@
   .st-grid dd { margin: 0; color: var(--ch-ink); font-weight: 500; font-variant-numeric: tabular-nums; }
   /* rule 7: the booking reference and the stay details use slashed zeros so 0 and O never read alike */
   .st-ref, .st-grid dd { font-variant-numeric: slashed-zero tabular-nums; }
+  /* rule 12: a long email or name in the details breaks instead of pushing the page sideways on a phone */
+  .st-grid dd { overflow-wrap: anywhere; }
   .st-steps { list-style: none; margin: 0; padding: 0; }
   .st-steps li { display: flex; gap: 0.75rem; align-items: baseline; margin: 0.45rem 0; color: var(--ch-muted); }
   .st-steps li::before { content: ""; flex: none; width: 0.7rem; height: 0.7rem; border: 2px solid var(--ch-warm-stone); border-radius: 50%; transform: translateY(0.05rem); }
