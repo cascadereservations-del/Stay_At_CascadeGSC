@@ -7004,6 +7004,15 @@ body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-
   html.gs-intro body.theme-quiet-luxury #heroBookBar .hero-bk-inner { animation: gs-intro-in .7s cubic-bezier(.16, 1, .3, 1) .81s both; }
   html.gs-intro body.theme-quiet-luxury .site-header .header-inner { animation: gs-intro-fade .6s cubic-bezier(.16, 1, .3, 1) .89s both; }
 }
+/* rule 10: hero depth for a fine pointer only (set by heroDepth in #gs-nudge-v1, which also checks reduced motion). The photo
+   moves up to 8 px across and 6 px down against the pointer, the text group up to 5 px and 4 px with it; translate only.
+   The photo is scaled 3 percent so its edges never show. Touch, phones and reduced motion get none of it. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html.gs-depth body.theme-quiet-luxury #heroPhoto .hero-slide img {
+    scale: 1.03; translate: calc(var(--gs-dx, 0) * -8px) calc(var(--gs-dy, 0) * -6px); transition: scale .6s cubic-bezier(.16, 1, .3, 1);
+  }
+  html.gs-depth body.theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy { translate: calc(var(--gs-dx, 0) * 5px) calc(var(--gs-dy, 0) * 4px); }
+}
 </style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
 </head>
@@ -12100,10 +12109,37 @@ body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-
     }, { passive: true });
   }
 
+  /* unslop rule 10: depth on the hero for a fine pointer. The photo drifts up to 8 px against the pointer and the text group up to
+     5 px with it, eased out (each frame closes 12 percent of the gap). Same gate and pattern as the card light above: fine pointer,
+     motion allowed, passive listeners, one rAF; it writes two numbers on #hero and the CSS turns them into translate. The date card
+     itself stays still, so the fields never move under the pointer. */
+  function heroDepth(hero) {
+    var fine = false;
+    try { fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches; } catch (e) { /* no matchMedia */ }
+    if (!hero || !fine || !motionOk()) return;
+    var raf = 0, px = null, py = null, tx = 0, ty = 0, cx = 0, cy = 0;
+    function frame() {
+      raf = 0;
+      if (px !== null) { var r = hero.getBoundingClientRect(); if (r.width && r.height) { tx = Math.max(-1, Math.min(1, ((px - r.left) / r.width) * 2 - 1)); ty = Math.max(-1, Math.min(1, ((py - r.top) / r.height) * 2 - 1)); } px = null; }
+      cx += (tx - cx) * 0.12; cy += (ty - cy) * 0.12;
+      if (Math.abs(tx - cx) < 0.002 && Math.abs(ty - cy) < 0.002) { cx = tx; cy = ty; }
+      hero.style.setProperty('--gs-dx', cx.toFixed(3)); hero.style.setProperty('--gs-dy', cy.toFixed(3));
+      if (cx !== tx || cy !== ty) raf = requestAnimationFrame(frame);
+    }
+    function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+    hero.addEventListener('pointermove', function (e) {
+      if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+      px = e.clientX; py = e.clientY; kick();
+    }, { passive: true });
+    hero.addEventListener('pointerleave', function () { px = null; tx = 0; ty = 0; kick(); }, { passive: true });
+    document.documentElement.classList.add('gs-depth');
+  }
+
   function boot() {
     dlg = $('bookSheet');
     var bar = $('heroBookBar');
     followPointer(bar);
+    heroDepth($('hero'));
     var s0 = read(KEY); lastKey = ready(s0) ? s0.ci + '|' + s0.co : ''; if (ready(s0)) cur = { ci: s0.ci, co: s0.co };
     track('view_item', { currency: 'PHP' });
 
