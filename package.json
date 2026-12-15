@@ -12,7 +12,8 @@
     "recovery:n8n": "node scripts/recovery/verify-n8n-restore.mjs",
     "recovery:supabase": "node scripts/recovery/verify-supabase-reset.mjs",
     "test:e2e": "playwright test",
-    "test": "npm run test:content && npm run test:e2e"
+    "test": "npm run test:content && npm run test:e2e",
+    "check:layout": "playwright test tests/layout-check.spec.mjs --project=desktop --workers=1"
   },
   "devDependencies": {
     "@axe-core/playwright": "latest",
