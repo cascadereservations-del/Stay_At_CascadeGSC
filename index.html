@@ -367,11 +367,6 @@
       }
     }
 
-    @keyframes pulse-dot {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50%       { opacity: 0.55; transform: scale(0.85); }
-    }
-
     /* ── 3. UTILITIES ── */
     .sr-only {
       position: absolute; width: 1px; height: 1px; padding: 0;
@@ -6511,7 +6506,7 @@ body.theme-quiet-luxury .hero-slide.is-active img { animation: none; }
   .iv-rule { animation: none !important; transform: none !important; }
 }
 /* C7 nothing loops where it is not shown (the booking section and the orbs are hidden or display:none) */
-.gs-orb, .gs-tone, #booking .cal-loading-bar, #booking [style*="pulse-dot"] { animation: none !important; }
+.gs-orb, .gs-tone, #booking .cal-loading-bar { animation: none !important; }
 /* C3 the booking sheet moves: rises on phone, lifts 16 px on desktop, backdrop fades; exit 180 ms from CSS alone */
 @media (prefers-reduced-motion: no-preference) {
   dialog.bs { transition: display 180ms allow-discrete, overlay 180ms allow-discrete; }
@@ -7203,9 +7198,8 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
           </p>
 
           <!-- Psychology: Social proof + scarcity — stacked for maximum impact -->
-          <!-- 1. Live availability signal (green dot = real-time calendar sync) -->
-          <p class="ch-reveal" style="display:flex; align-items:center; gap:0.5em; font-family:var(--ch-font-body); font-size:var(--step--2); font-weight:500; letter-spacing:0.06em; color:rgb(160 210 170 / 0.80); margin-bottom:0.5em;">
-            <span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:rgb(100 200 120); box-shadow:0 0 6px rgb(100 200 120 / 0.7); animation:pulse-dot 2s ease-in-out infinite;" aria-hidden="true"></span>
+          <!-- 1. Calendar sync note: a static text label (no pulsing dot) -->
+          <p class="ch-reveal" style="font-family:var(--ch-font-body); font-size:var(--step--2); font-weight:500; letter-spacing:0.06em; color:rgb(247 242 232 / 0.62); margin-bottom:0.5em;">
             Calendar synced live with all bookings
           </p>
           <!-- 2. Soft urgency — evidenced, not fabricated -->
