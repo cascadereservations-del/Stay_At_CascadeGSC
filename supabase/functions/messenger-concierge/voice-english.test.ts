@@ -53,5 +53,6 @@ Deno.test('bareDayRange: counts, lengths and non-booking asks are not dates', ()
     if (bdr(t, now).length) throw new Error(`read dates from: ${t}`);
   }
   const d = dOf('hello! how much po for 2 pax? and available po for 17-18?', now);
+  if (bdr('pwede po ba for 20-22?', now).join() !== '2026-12-20,2026-12-22') throw new Error('pwede ask not read');
   if (d.join() !== '2026-12-17,2026-12-18') throw new Error(`live inquiry: ${d.join()}`);
 });

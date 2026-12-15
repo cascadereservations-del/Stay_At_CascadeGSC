@@ -241,7 +241,7 @@ const dayStrOf = (now: Date) => new Date(now.getTime() + 8 * 3_600_000).toISOStr
 export function bareDayRange(text: string, now = new Date()): string[] {
   const m = /\b(?:for|on|sa)\s+(\d{1,2})\s*(?:-|to|hanggang|until|til|till)\s*(\d{1,2})\b(?!\s*(?:adults?|pax|guests?|people|persons?|kids?|children|nights?|days?|weeks?|months?|hours?|hrs?|mins?|minutes?|am|pm|tao|katao|araw|gabi|gabii|of\s+us|po\s+(?:adults?|pax|tao|katao)|[:/%\d]))/i.exec(text);
   // Opus audit 2026-12-15: "for 2-3 weeks", "call me on 9-10" are not stays: only read a bare range in an availability or booking ask.
-  if (!m || !(AVAIL_WORD_RE.test(text) || /\b(book|reserve|stay|vacant|bakante|open)\b/i.test(text))) return [];
+  if (!m || !(AVAIL_WORD_RE.test(text) || /\b(book|reserve|stay|vacant|bakante|open|pwede|puwede|may\s+slot|meron)\b/i.test(text))) return [];
   const a = +m[1], b = +m[2], today = dayStrOf(now);
   if (a < 1 || b <= a || b > 31 || b - a > 14) return [];
   let y = +today.slice(0, 4), mo = +today.slice(5, 7);
