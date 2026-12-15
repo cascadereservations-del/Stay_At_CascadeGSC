@@ -825,15 +825,16 @@
     .section-nav-pill::after {
       content: '';
       position: absolute;
-      bottom: 0; left: 50%; right: 50%;
+      bottom: 0; left: 0.8em; right: 0.8em;
       height: 1.5px;
       background: var(--ch-gold);
-      transition: left 0.22s ease, right 0.22s ease;
+      transform: scaleX(0);
+      transition: transform 0.22s ease;
     }
     .section-nav-pill:hover,
     .section-nav-pill.is-active { color: var(--ch-cream); }
     .section-nav-pill:hover::after,
-    .section-nav-pill.is-active::after { left: 0.8em; right: 0.8em; }
+    .section-nav-pill.is-active::after { transform: scaleX(1); }
     .section-nav-pill--book {
       color: var(--ch-gold);
       border-inline-start: 1px solid rgb(247 242 232 / 0.08);
@@ -3974,15 +3975,15 @@
       transform: rotate(180deg);
       border-color: rgb(201 150 58 / 0.70);
     }
-    /* Grid-row expand — smooth, no JS, cross-browser modern */
+    /* Answer fades and settles in on open (opacity and transform only, rule 3) */
     .faq-body-wrap {
       display: grid;
-      grid-template-rows: 0fr;
-      transition: grid-template-rows 320ms var(--ch-ease);
-    }
-    .faq-item[open] .faq-body-wrap {
       grid-template-rows: 1fr;
     }
+    .faq-item[open] .faq-body-wrap {
+      animation: faq-open 320ms var(--ch-ease) both;
+    }
+    @keyframes faq-open { from { opacity: 0; transform: translateY(-0.375rem); } to { opacity: 1; transform: none; } }
     .faq-body {
       overflow: hidden;
     }
@@ -4961,14 +4962,15 @@
 
     /* ── Skip link — WCAG 2.4.1 ── */
     .skip-link {
-      position: absolute; top: -100%; left: 1rem; z-index: 9999;
+      position: absolute; top: 0; left: 1rem; z-index: 9999;
+      transform: translateY(-110%);
       background: var(--ch-mahogany); color: var(--ch-gold);
       font-family: var(--ch-font-body); font-size: 0.875rem; font-weight: 500;
       text-decoration: none; padding: 0.5rem 1.25rem;
       border: 1px solid var(--ch-gold); border-radius: 0 0 4px 4px;
-      transition: top 0.15s var(--ch-ease);
+      transition: transform 0.15s var(--ch-ease);
     }
-    .skip-link:focus { top: 0; outline: 2px solid var(--ch-gold); outline-offset: 2px; }
+    .skip-link:focus { transform: none; outline: 2px solid var(--ch-gold); outline-offset: 2px; }
 
   </style>
 
@@ -6540,7 +6542,7 @@ body.theme-quiet-luxury .hero-slide.is-active img { animation: none; }
 .bs-day:active:not([aria-disabled="true"]):not(:disabled), .bs-stepper button:active:not(:disabled), .bs-cta:active:not(:disabled), .bs-ghost:active:not(:disabled),
 .bs-link:active:not(:disabled), .bs-ico:active:not(:disabled) { transform: scale(.97); }
 /* C6 quicker folds and links; named properties instead of "all" */
-.faq-body-wrap { transition-duration: 220ms; }
+.faq-item[open] .faq-body-wrap { animation-duration: 220ms; }
 body.theme-quiet-luxury .loc-cta-btn { transition-duration: 200ms; }
 .contact-type-pill { transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out; }
 /* C5 touch gets the resting style: older ungated hover rules are undone where no hover exists */
