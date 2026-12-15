@@ -5430,9 +5430,6 @@
     .theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy { grid-row: 1; grid-column: 1; }
     .theme-quiet-luxury .luxury-hero-grid .hero-bk { grid-row: 1; grid-column: 2; max-width: none; margin: 0; }
     .theme-quiet-luxury .luxury-hero-media img, .theme-quiet-luxury .luxury-hero-media .hero-slide img { object-position: 50% 50%; }
-    .gs-orb { display: block; position: absolute; z-index: 1; border-radius: 50%; filter: blur(46px); pointer-events: none; mix-blend-mode: soft-light; }
-    .gs-o1 { width: 26rem; height: 26rem; left: -5rem; top: 30%; background: radial-gradient(circle, rgb(255 214 160 / 0.85), transparent 70%); }
-    .gs-o2 { width: 24rem; height: 24rem; right: -4rem; top: 12%; background: radial-gradient(circle, rgb(190 214 230 / 0.75), transparent 70%); }
     .gs-proof { column-gap: 6rem; }
     .gs-scores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .gs-strip-img { width: 22rem; height: 16rem; }
@@ -6904,6 +6901,29 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
   .theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote, .iv-pull--side blockquote { text-indent: -0.38em; }
 }
 </style>
+<style id="gs-style-unslop">
+/* ============================================================
+   UNSLOP (2026-12-15): ten finishing rules for the hero and landing page, one last layer, patch only.
+   Colours are the site's own: Mahogany 28 16 6, Champagne Gold 201 150 58, Warm Cream 247 242 232 and the theme tokens.
+   ============================================================ */
+/* rule 6 + 7: the blurred amber and blue orbs are gone from the markup. The hero keeps its Mahogany scrims; this layer adds
+   a fine Mahogany grain (about 4 percent on screen: rect .08 times the noise's own alpha, which averages about half) and,
+   on desktop, a faint Champagne Gold warmth in the clear lower-right corner of the photo, away from all text.
+   The layer sits under the text (copy z 2, card z 3); Mahogany grain only darkens, so cream text never loses contrast. */
+:root {
+  --gs-hero-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .06 0 0 0 0 .02 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.08'/%3E%3C/svg%3E");
+}
+body.theme-quiet-luxury .hero-grain {
+  z-index: 1; opacity: 1; mix-blend-mode: normal; pointer-events: none;
+  background-image: var(--gs-hero-grain); background-size: 160px 160px; background-repeat: repeat;
+}
+@media (min-width: 1024px) {
+  body.theme-quiet-luxury .hero-grain {
+    background-image: var(--gs-hero-grain), radial-gradient(60% 70% at 100% 100%, rgb(201 150 58 / .14) 0%, rgb(201 150 58 / .06) 40%, rgb(201 150 58 / 0) 70%);
+    background-size: 160px 160px, 100% 100%; background-repeat: repeat, no-repeat;
+  }
+}
+</style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
 </head>
 
@@ -6969,7 +6989,6 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     </div>
 
     <div class="hero-overlay" aria-hidden="true"></div>
-    <div class="gs-orb gs-o1" aria-hidden="true"></div><div class="gs-orb gs-o2" aria-hidden="true"></div>
     <div class="hero-grain" aria-hidden="true"></div>
 
     <div class="hero-content luxury-hero-copy">
