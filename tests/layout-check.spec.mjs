@@ -116,6 +116,20 @@ for (const sz of SIZES) {
     mkdirSync(OUT, { recursive: true });
     await page.screenshot({ path: `${OUT}/${sz.w}x${sz.h}-first-screen.png` });
     await page.screenshot({ path: `${OUT}/${sz.w}x${sz.h}-full-page.png`, fullPage: true });
+    // Where each part sits, so a failure can be fixed from the log alone
+    const where = await page.evaluate(() => {
+      const sel = { header: '.site-header', eyebrow: '#hero .gs-eb--hero', headline: '#hero .hero-title', attribution: '#hero .gs-attrib',
+        card: '#heroBookBar', cardTitle: '#heroBookBar .hero-bk-eyebrow', dates: '#heroBookBar .hero-bk-fields', button: '#qbwSubmit', cardNote: '#heroBookBar .gs-dock-sub' };
+      const out = [];
+      for (const [k, q] of Object.entries(sel)) {
+        const el = document.querySelector(q);
+        if (!el) { out.push(`${k}: missing`); continue; }
+        const b = el.getBoundingClientRect();
+        out.push(`${k}: top ${Math.round(b.top)}, bottom ${Math.round(b.bottom)}, height ${Math.round(b.height)}`);
+      }
+      return out;
+    });
+    console.log(`positions at ${sz.w}x${sz.h}:\n  ` + where.join('\n  '));
     if (r.note.length) console.log(`notes at ${sz.w}x${sz.h}:\n  ` + r.note.join('\n  '));
     if (r.note.length) info.annotations.push({ type: 'note', description: `${sz.w}x${sz.h}: ` + r.note.join('; ') });
     if (errors.length) r.fail.push('page error: ' + errors[0]);

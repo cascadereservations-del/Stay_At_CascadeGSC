@@ -40,6 +40,14 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --workers=1 --project=desktop
+      - name: Keep the layout check screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-check-screenshots
+          path: layout-check/
+          retention-days: 14
+          if-no-files-found: ignore
 
   database:
     runs-on: ubuntu-latest
