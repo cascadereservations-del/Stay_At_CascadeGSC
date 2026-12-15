@@ -7013,6 +7013,8 @@ body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-
   }
   html.gs-depth body.theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy { translate: calc(var(--gs-dx, 0) * 5px) calc(var(--gs-dy, 0) * 4px); }
 }
+/* rule 8: the counting figures use equal-width digits so the number does not jitter while it counts */
+#proof [data-rating] { font-variant-numeric: lining-nums tabular-nums; }
 </style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
 </head>
@@ -12135,11 +12137,38 @@ body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-
     document.documentElement.classList.add('gs-depth');
   }
 
+  /* unslop rule 8: the rating line counts up once, the first time it is 60 percent in view. The final figures are already in the
+     HTML (and set from RATING by #gs-core), so no-JS and reduced motion show them as they are; the last frame writes the exact
+     original text back. The width is held while it counts, so the line never reflows. */
+  function countUp() {
+    var els = document.querySelectorAll('#proof [data-rating="fiveStar"], #proof [data-rating="count"]');
+    if (!els.length || !motionOk() || !('IntersectionObserver' in window) || !window.requestAnimationFrame) return;
+    function run(el) {
+      var final = el.textContent, m = final.match(/^(\D*)(\d+)(\D*)$/);
+      if (!m) return;
+      var to = Number(m[2]), t0 = 0, DUR = 1200, w = el.getBoundingClientRect().width;
+      el.style.display = 'inline-block'; el.style.minWidth = w + 'px'; el.style.textAlign = 'right';
+      function step(t) {
+        if (!t0) t0 = t;
+        var p = Math.min(1, (t - t0) / DUR), k = 1 - Math.pow(1 - p, 3);
+        if (p < 1) { el.textContent = m[1] + Math.round(to * k) + m[3]; requestAnimationFrame(step); return; }
+        el.textContent = final;
+        el.style.removeProperty('display'); el.style.removeProperty('min-width'); el.style.removeProperty('text-align');
+      }
+      requestAnimationFrame(step);
+    }
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); run(e.target); } });
+    }, { threshold: 0.6 });
+    Array.prototype.forEach.call(els, function (el) { io.observe(el); });
+  }
+
   function boot() {
     dlg = $('bookSheet');
     var bar = $('heroBookBar');
     followPointer(bar);
     heroDepth($('hero'));
+    countUp();
     var s0 = read(KEY); lastKey = ready(s0) ? s0.ci + '|' + s0.co : ''; if (ready(s0)) cur = { ci: s0.ci, co: s0.co };
     track('view_item', { currency: 'PHP' });
 
