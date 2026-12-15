@@ -17,7 +17,7 @@
 // Env: CASCADE_BACKUP_DIR, CASCADE_SUPABASE_PASSPHRASE_FILE, CASCADE_SSH_BIN, CASCADE_SSH_HOST (alfred), CASCADE_TAR_BIN.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -497,4 +497,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && norm(process.argv[1]) === norm(fileURLToPath(import.meta.url))) await main();
+// Real paths: the scheduled task starts it under C:\Users\Lloyd\Claude, a link to D:\Claude, and import.meta.url is the D: path (2026-12-15: main never ran).
+const real = (p) => { try { return norm(realpathSync.native(p)); } catch { return norm(p); } };
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) await main();
