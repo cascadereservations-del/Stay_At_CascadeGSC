@@ -43,3 +43,15 @@ Deno.test('a month-less "for 17-18" is the next 17th to 18th; a party or a lengt
   assertEquals(bareDayRange('available po for 3-5?', now), ['2027-01-03', '2027-01-05']);
   for (const t of ['rooms for 2-3 adults', 'for 10-12 nights', 'we are for 2-3 po pax', 'Dec 17 to 18']) assertEquals(bareDayRange(t, now), [], t);
 });
+
+// Opus audit 2026-12-15: counts, lengths and phone fragments are never read as a bare day range.
+import { bareDayRange as bdr, datesOf as dOf } from './booking.ts';
+Deno.test('bareDayRange: counts, lengths and non-booking asks are not dates', () => {
+  const now = new Date('2026-12-15T05:00:00Z');
+  for (const t of ['for 2-3 weeks available?', 'long stay for 1-2 months, available?', 'available ba para sa 2-3 tao?', 'available sa 3-4 katao?',
+    'kasya po ba for 3-4?', 'good for 2-3 of us?', 'available sa 2-3 araw?', 'available for 2-3 gabi?', 'for 10-15 mins', 'call me on 9-10']) {
+    if (bdr(t, now).length) throw new Error(`read dates from: ${t}`);
+  }
+  const d = dOf('hello! how much po for 2 pax? and available po for 17-18?', now);
+  if (d.join() !== '2026-12-17,2026-12-18') throw new Error(`live inquiry: ${d.join()}`);
+});

@@ -1508,7 +1508,7 @@ Reply in Messenger: ${link}`));
       if (!heldFlow && !stayingNow && claimsPreparation(out.reply)) {
         console.warn('prep_claim_retry', out.reply.slice(0, 160));
         out = await draft(thread, `[REWRITE REQUIRED. Your draft said the unit is being prepared or made ready. Nothing is arranged until a booking is confirmed: availability is only what the calendar shows. Remove that, keep every fact, and end on the next step (hold the dates, or how to book).] ` + hints + langHint + asked, context, 'full', followUp).catch(() => out);
-        if (claimsPreparation(out.reply)) out = { ...out, reply: dropPreparation(out.reply) };
+        if (claimsPreparation(out.reply) && dropPreparation(out.reply).trim()) out = { ...out, reply: dropPreparation(out.reply) }; // never empty a reply
       }
       if (!flowFollowUp && isCold(out.reply)) {
         console.warn('cold_reply_retry', out.reply.slice(0, 160));
