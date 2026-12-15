@@ -6932,6 +6932,19 @@ body.theme-quiet-luxury .luxury-hero-copy .gs-eb--hero {
 }
 /* rule 1: the FAQ eyebrow said "Questions" right above "Frequently asked questions"; it is decorative (aria-hidden), so it goes */
 body.theme-quiet-luxury .faq-header .section-label { display: none; }
+/* rule 4 + 5 (hero): the headline is the clear first read at every width (on phones it was 36 px against 34 px pull quotes
+   further down; now 40 px), with 1.2 leading; the attribution under it is the second read; the Reserve pill is the
+   obvious next step (56 px tall, 17 px label, a soft Mahogany drop). Desktop headline size is unchanged. */
+body.theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy { gap: .75rem; }
+body.theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote { font-size: clamp(2.5rem, 1.3rem + 3.9vw, 5rem); line-height: 1.2; }
+@media (max-width: 600px) and (max-height: 700px) {
+  body.theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote { font-size: 2rem; }
+}
+body.theme-quiet-luxury .luxury-hero-copy .gs-attrib { font-size: 1.0625rem; font-weight: 500; line-height: 1.6; }
+body.theme-quiet-luxury .hero-bk .gs-dock-sub { line-height: 1.6; }
+:root body.theme-quiet-luxury #heroBookBar #qbwSubmit { min-height: 56px; padding-inline: 2rem; font-size: 1.0625rem; letter-spacing: .01em; }
+:root:not([data-theme="espresso"]) body.theme-quiet-luxury #heroBookBar #qbwSubmit { box-shadow: inset 0 0 0 1px rgb(28 16 6 / .10), 0 12px 24px -14px rgb(28 16 6 / .6); }
+[data-theme="espresso"] body.theme-quiet-luxury #heroBookBar #qbwSubmit { box-shadow: 0 12px 24px -14px rgb(8 5 2 / .7); }
 </style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
 </head>
