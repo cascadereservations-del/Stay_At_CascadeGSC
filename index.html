@@ -367,6 +367,11 @@
       }
     }
 
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.55; transform: scale(0.85); }
+    }
+
     /* ── 3. UTILITIES ── */
     .sr-only {
       position: absolute; width: 1px; height: 1px; padding: 0;
@@ -5430,6 +5435,9 @@
     .theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy { grid-row: 1; grid-column: 1; }
     .theme-quiet-luxury .luxury-hero-grid .hero-bk { grid-row: 1; grid-column: 2; max-width: none; margin: 0; }
     .theme-quiet-luxury .luxury-hero-media img, .theme-quiet-luxury .luxury-hero-media .hero-slide img { object-position: 50% 50%; }
+    .gs-orb { display: block; position: absolute; z-index: 1; border-radius: 50%; filter: blur(46px); pointer-events: none; mix-blend-mode: soft-light; }
+    .gs-o1 { width: 26rem; height: 26rem; left: -5rem; top: 30%; background: radial-gradient(circle, rgb(255 214 160 / 0.85), transparent 70%); }
+    .gs-o2 { width: 24rem; height: 24rem; right: -4rem; top: 12%; background: radial-gradient(circle, rgb(190 214 230 / 0.75), transparent 70%); }
     .gs-proof { column-gap: 6rem; }
     .gs-scores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .gs-strip-img { width: 22rem; height: 16rem; }
@@ -6503,7 +6511,7 @@ body.theme-quiet-luxury .hero-slide.is-active img { animation: none; }
   .iv-rule { animation: none !important; transform: none !important; }
 }
 /* C7 nothing loops where it is not shown (the booking section and the orbs are hidden or display:none) */
-.gs-orb, .gs-tone, #booking .cal-loading-bar { animation: none !important; }
+.gs-orb, .gs-tone, #booking .cal-loading-bar, #booking [style*="pulse-dot"] { animation: none !important; }
 /* C3 the booking sheet moves: rises on phone, lifts 16 px on desktop, backdrop fades; exit 180 ms from CSS alone */
 @media (prefers-reduced-motion: no-preference) {
   dialog.bs { transition: display 180ms allow-discrete, overlay 180ms allow-discrete; }
@@ -6901,121 +6909,6 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
   .theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote, .iv-pull--side blockquote { text-indent: -0.38em; }
 }
 </style>
-<script id="gs-intro">
-/* rule 9 (unslop): turn on the hero load-in only when motion is allowed. Without this script nothing is hidden.
-   The class comes off once the six entrance animations end (or after 4.5 s), so they can never replay. */
-(function () {
-  try {
-    if (!window.matchMedia || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
-    var root = document.documentElement, left = 6, done = false;
-    function end() { if (done) return; done = true; root.classList.remove('gs-intro'); document.removeEventListener('animationend', seen, true); }
-    function seen(e) { if (e.animationName === 'gs-intro-in' || e.animationName === 'gs-intro-fade') { left -= 1; if (left <= 0) end(); } }
-    root.classList.add('gs-intro');
-    document.addEventListener('animationend', seen, true);
-    setTimeout(end, 4500);
-  } catch (e) { /* never block the page */ }
-}());
-</script>
-<style id="gs-style-unslop">
-/* ============================================================
-   UNSLOP (2026-12-15): ten finishing rules for the hero and landing page, one last layer, patch only.
-   Colours are the site's own: Mahogany 28 16 6, Champagne Gold 201 150 58, Warm Cream 247 242 232 and the theme tokens.
-   ============================================================ */
-/* rule 6 + 7: the blurred amber and blue orbs are gone from the markup. The hero keeps its Mahogany scrims; this layer adds
-   a fine Mahogany grain (about 4 percent on screen: rect .08 times the noise's own alpha, which averages about half) and,
-   on desktop, a faint Champagne Gold warmth in the clear lower-right corner of the photo, away from all text.
-   The layer sits under the text (copy z 2, card z 3); Mahogany grain only darkens, so cream text never loses contrast. */
-:root {
-  --gs-hero-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .06 0 0 0 0 .02 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.08'/%3E%3C/svg%3E");
-}
-body.theme-quiet-luxury .hero-grain {
-  z-index: 1; opacity: 1; mix-blend-mode: normal; pointer-events: none;
-  background-image: var(--gs-hero-grain); background-size: 160px 160px; background-repeat: repeat;
-}
-@media (min-width: 1024px) {
-  body.theme-quiet-luxury .hero-grain {
-    background-image: var(--gs-hero-grain), radial-gradient(60% 70% at 100% 100%, rgb(201 150 58 / .14) 0%, rgb(201 150 58 / .06) 40%, rgb(201 150 58 / 0) 70%);
-    background-size: 160px 160px, 100% 100%; background-repeat: repeat, no-repeat;
-  }
-}
-/* rule 1: the hero eyebrow (Guest Favorite, General Santos City) restated the headline's place, so it becomes one bordered pill
-   badge instead of a second line of heading. Mahogany tint behind it keeps the white text above 4.5:1 on any photo pixel. */
-body.theme-quiet-luxury .luxury-hero-copy .gs-eb--hero {
-  display: inline-flex; align-items: center; align-self: flex-start; box-sizing: border-box;
-  padding: .4rem .76rem .4rem .9rem; border: 1px solid rgb(247 242 232 / .5); border-radius: var(--r-pill);
-  background: rgb(28 16 6 / .4); line-height: 1.4;
-}
-/* rule 1: the FAQ eyebrow said "Questions" right above "Frequently asked questions"; it is decorative (aria-hidden), so it goes */
-body.theme-quiet-luxury .faq-header .section-label { display: none; }
-/* rule 4 + 5 (hero): the headline is the clear first read at every width (on phones it was 36 px against 34 px pull quotes
-   further down; now 40 px), with 1.2 leading; the attribution under it is the second read; the Reserve pill is the
-   obvious next step (56 px tall, 17 px label, a soft Mahogany drop). Desktop headline size is unchanged. */
-body.theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy { gap: .75rem; }
-body.theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote { font-size: clamp(2.5rem, 1.3rem + 3.9vw, 5rem); line-height: 1.2; }
-@media (max-width: 600px) and (max-height: 700px) {
-  body.theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote { font-size: 2rem; }
-}
-body.theme-quiet-luxury .luxury-hero-copy .gs-attrib { font-size: 1.0625rem; font-weight: 500; line-height: 1.6; }
-body.theme-quiet-luxury .hero-bk .gs-dock-sub { line-height: 1.6; }
-:root body.theme-quiet-luxury #heroBookBar #qbwSubmit { min-height: 56px; padding-inline: 2rem; font-size: 1.0625rem; letter-spacing: .01em; }
-:root:not([data-theme="espresso"]) body.theme-quiet-luxury #heroBookBar #qbwSubmit { box-shadow: inset 0 0 0 1px rgb(28 16 6 / .10), 0 12px 24px -14px rgb(28 16 6 / .6); }
-[data-theme="espresso"] body.theme-quiet-luxury #heroBookBar #qbwSubmit { box-shadow: 0 12px 24px -14px rgb(8 5 2 / .7); }
-/* rule 2: each landing section's text sits in one clear paper card (theme paper, one rule-colour border, 20 px radius, the
-   site's float shadow). Decorative hairlines go: the short gold rule under every heading, the second inner frame on the hero
-   card and the book-direct card, the rules above the FAQ and contact sections, the rule over "Good to know" (now a soft
-   inset box) and the amenity grid lines. Row dividers inside real lists (steps, contact rows, FAQ items) stay. */
-:root { --iv-card-pad: clamp(1.5rem, 5vw, 2.5rem); }
-body.theme-quiet-luxury .iv-ch > .iv-prose, body.theme-quiet-luxury #proof .iv-proof-in, body.theme-quiet-luxury #photos .gs-space-info,
-body.theme-quiet-luxury .location-contact, body.theme-quiet-luxury .faq-section > .container {
-  box-sizing: border-box; margin-inline: auto; padding: var(--iv-card-pad);
-  background: var(--gs-paper); border: 1px solid var(--gs-rule); border-radius: var(--r-card); box-shadow: var(--d-float);
-}
-body.theme-quiet-luxury .iv-ch > .iv-prose, body.theme-quiet-luxury #proof .iv-proof-in, body.theme-quiet-luxury #photos .gs-space-info {
-  width: min(calc(100% - 2 * var(--iv-gut)), calc(var(--iv-prose) + 2 * var(--iv-card-pad))); max-width: none;
-}
-body.theme-quiet-luxury .iv-ch > .iv-prose { margin-top: 2rem; }
-body.theme-quiet-luxury .location-contact, body.theme-quiet-luxury .faq-section > .container { width: min(calc(100% - 2 * var(--iv-gut)), var(--iv-max)); max-width: none; }
-body.theme-quiet-luxury .faq-header { margin-top: 0; }
-body.theme-quiet-luxury .iv-rule, body.theme-quiet-luxury .faq-heading::after { display: none; }
-:root body.theme-quiet-luxury #heroBookBar.hero-bk.gs-lg.gs-lg--dark::after, body.theme-quiet-luxury .iv-card::after { display: none !important; }
-body.theme-quiet-luxury .faq-section, body.theme-quiet-luxury .location-section { border-top: 0; }
-body.theme-quiet-luxury #location .gs-honest { border-top: 0; border-radius: var(--ch-radius-s); background: var(--gs-soft); padding: 1rem 1.25rem; }
-body.theme-quiet-luxury .gs-chip, body.theme-quiet-luxury .gs-chip:last-child, body.theme-quiet-luxury .gs-chip:nth-last-child(2) { border: 0; }
-
-/* rule 5: room to breathe. Sections are 96 px apart on phones and 144 px on desktop (were 80 and 120); display headings
-   lead at 1.2 (were 1.06 to 1.12); small body text at 1.6 (was 1.45 to 1.5). */
-:root { --iv-gap: 6rem; }
-@media (min-width: 1024px) { :root { --iv-gap: 9rem; } }
-body.theme-quiet-luxury .iv-h, body.theme-quiet-luxury .iv-card-h, body.theme-quiet-luxury .faq-heading, body.theme-quiet-luxury .loc-heading,
-body.theme-quiet-luxury .iv-proof-line, body.theme-quiet-luxury .iv-proof-line span, body.theme-quiet-luxury .iv-pull blockquote, body.theme-quiet-luxury .iv-pull--side blockquote { line-height: 1.2; }
-body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-quiet-luxury .iv-note { line-height: 1.6; }
-/* rule 9: the hero arrives in order. The headline first (from 100 ms), a short hold, then the eyebrow pill, the attribution,
-   the date card and the header 80 ms apart; opacity and a 14 px rise only, ease-out. The html.gs-intro class is added only by
-   the gs-intro script and only when motion is allowed, and every animation ends visible, so no-JS, reduced motion and a
-   script failure all show the hero at once. The photo's own 2.4 s settle is unchanged. */
-@keyframes gs-intro-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@keyframes gs-intro-fade { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: no-preference) {
-  html.gs-intro body.theme-quiet-luxury .luxury-hero-copy .hero-title.gs-quote { animation: gs-intro-in .9s cubic-bezier(.16, 1, .3, 1) .1s both; }
-  html.gs-intro body.theme-quiet-luxury .luxury-hero-copy .gs-eb--hero { animation: gs-intro-in .7s cubic-bezier(.16, 1, .3, 1) .65s both; }
-  html.gs-intro body.theme-quiet-luxury .luxury-hero-copy .gs-attrib { animation: gs-intro-in .7s cubic-bezier(.16, 1, .3, 1) .73s both; }
-  /* the card shell only fades (it owns layout, not transform); its inner node rises */
-  html.gs-intro body.theme-quiet-luxury #heroBookBar.hero-bk { animation: gs-intro-fade .7s cubic-bezier(.16, 1, .3, 1) .81s both; }
-  html.gs-intro body.theme-quiet-luxury #heroBookBar .hero-bk-inner { animation: gs-intro-in .7s cubic-bezier(.16, 1, .3, 1) .81s both; }
-  html.gs-intro body.theme-quiet-luxury .site-header .header-inner { animation: gs-intro-fade .6s cubic-bezier(.16, 1, .3, 1) .89s both; }
-}
-/* rule 10: hero depth for a fine pointer only (set by heroDepth in #gs-nudge-v1, which also checks reduced motion). The photo
-   moves up to 8 px across and 6 px down against the pointer, the text group up to 5 px and 4 px with it; translate only.
-   The photo is scaled 3 percent so its edges never show. Touch, phones and reduced motion get none of it. */
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  html.gs-depth body.theme-quiet-luxury #heroPhoto .hero-slide img {
-    scale: 1.03; translate: calc(var(--gs-dx, 0) * -8px) calc(var(--gs-dy, 0) * -6px); transition: scale .6s cubic-bezier(.16, 1, .3, 1);
-  }
-  html.gs-depth body.theme-quiet-luxury .luxury-hero-grid .luxury-hero-copy { translate: calc(var(--gs-dx, 0) * 5px) calc(var(--gs-dy, 0) * 4px); }
-}
-/* rule 8: the counting figures use equal-width digits so the number does not jitter while it counts */
-#proof [data-rating] { font-variant-numeric: lining-nums tabular-nums; }
-</style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
 </head>
 
@@ -7081,6 +6974,7 @@ body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-
     </div>
 
     <div class="hero-overlay" aria-hidden="true"></div>
+    <div class="gs-orb gs-o1" aria-hidden="true"></div><div class="gs-orb gs-o2" aria-hidden="true"></div>
     <div class="hero-grain" aria-hidden="true"></div>
 
     <div class="hero-content luxury-hero-copy">
@@ -7214,7 +7108,7 @@ body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-
       <figure class="iv-fig"><img class="gs-photo" src="assets/images/stay/bathroom-960.webp" srcset="assets/images/stay/bathroom-480.webp 480w, assets/images/stay/bathroom-960.webp 960w" sizes="(min-width:1024px) 38rem, 100vw" alt="Bathroom with a stone wall" width="960" height="720" loading="lazy" decoding="async"><figcaption>Bright, clean bathroom with a stone wall</figcaption></figure>
     </div>
     <div class="iv-wrap iv-prose">
-      <p class="gs-eb">Cleanliness rated 5.0</p>
+      <p class="gs-eb">Spotless &middot; Cleanliness rated 5.0</p>
       <h2 class="gs-disp iv-h" id="gs-spot-h">Spotless, every single arrival.</h2>
       <span class="iv-rule" aria-hidden="true"></span>
       <p class="gs-bd">Fresh, pressed linens and a full reset before every guest. Second only to hospitality in what guests mention on Airbnb: 25 of 64 reviews.</p>
@@ -7239,7 +7133,7 @@ body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-
   <section class="iv-sec iv-ch" id="location" aria-labelledby="gs-ch5-h">
     <figure class="iv-fig iv-fig--bleed"><img class="gs-photo" src="assets/images/stay/gensan-coast.webp" srcset="assets/images/stay/gensan-coast-480.webp 480w, assets/images/stay/gensan-coast-960.webp 960w, assets/images/stay/gensan-coast.webp 1200w" sizes="(min-width:1024px) 1280px, 100vw" alt="General Santos coastline from above" width="1200" height="680" loading="lazy" decoding="async"><figcaption><span id="gsGreet">Welcome to GenSan</span></figcaption></figure>
     <div class="iv-wrap iv-prose">
-      <p class="gs-eb">GenSan &middot; Location 4.8</p>
+      <p class="gs-eb">Quiet GenSan &middot; Location 4.8</p>
       <h2 class="gs-disp iv-h" id="gs-ch5-h">A quiet place to be.</h2>
       <span class="iv-rule" aria-hidden="true"></span>
       <ul class="gs-rows">
@@ -7309,8 +7203,9 @@ body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-
           </p>
 
           <!-- Psychology: Social proof + scarcity — stacked for maximum impact -->
-          <!-- 1. Calendar sync note: a static text label (no pulsing dot) -->
-          <p class="ch-reveal" style="font-family:var(--ch-font-body); font-size:var(--step--2); font-weight:500; letter-spacing:0.06em; color:rgb(247 242 232 / 0.62); margin-bottom:0.5em;">
+          <!-- 1. Live availability signal (green dot = real-time calendar sync) -->
+          <p class="ch-reveal" style="display:flex; align-items:center; gap:0.5em; font-family:var(--ch-font-body); font-size:var(--step--2); font-weight:500; letter-spacing:0.06em; color:rgb(160 210 170 / 0.80); margin-bottom:0.5em;">
+            <span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:rgb(100 200 120); box-shadow:0 0 6px rgb(100 200 120 / 0.7); animation:pulse-dot 2s ease-in-out infinite;" aria-hidden="true"></span>
             Calendar synced live with all bookings
           </p>
           <!-- 2. Soft urgency — evidenced, not fabricated -->
@@ -12111,64 +12006,10 @@ body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-
     }, { passive: true });
   }
 
-  /* unslop rule 10: depth on the hero for a fine pointer. The photo drifts up to 8 px against the pointer and the text group up to
-     5 px with it, eased out (each frame closes 12 percent of the gap). Same gate and pattern as the card light above: fine pointer,
-     motion allowed, passive listeners, one rAF; it writes two numbers on #hero and the CSS turns them into translate. The date card
-     itself stays still, so the fields never move under the pointer. */
-  function heroDepth(hero) {
-    var fine = false;
-    try { fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches; } catch (e) { /* no matchMedia */ }
-    if (!hero || !fine || !motionOk()) return;
-    var raf = 0, px = null, py = null, tx = 0, ty = 0, cx = 0, cy = 0;
-    function frame() {
-      raf = 0;
-      if (px !== null) { var r = hero.getBoundingClientRect(); if (r.width && r.height) { tx = Math.max(-1, Math.min(1, ((px - r.left) / r.width) * 2 - 1)); ty = Math.max(-1, Math.min(1, ((py - r.top) / r.height) * 2 - 1)); } px = null; }
-      cx += (tx - cx) * 0.12; cy += (ty - cy) * 0.12;
-      if (Math.abs(tx - cx) < 0.002 && Math.abs(ty - cy) < 0.002) { cx = tx; cy = ty; }
-      hero.style.setProperty('--gs-dx', cx.toFixed(3)); hero.style.setProperty('--gs-dy', cy.toFixed(3));
-      if (cx !== tx || cy !== ty) raf = requestAnimationFrame(frame);
-    }
-    function kick() { if (!raf) raf = requestAnimationFrame(frame); }
-    hero.addEventListener('pointermove', function (e) {
-      if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
-      px = e.clientX; py = e.clientY; kick();
-    }, { passive: true });
-    hero.addEventListener('pointerleave', function () { px = null; tx = 0; ty = 0; kick(); }, { passive: true });
-    document.documentElement.classList.add('gs-depth');
-  }
-
-  /* unslop rule 8: the rating line counts up once, the first time it is 60 percent in view. The final figures are already in the
-     HTML (and set from RATING by #gs-core), so no-JS and reduced motion show them as they are; the last frame writes the exact
-     original text back. The width is held while it counts, so the line never reflows. */
-  function countUp() {
-    var els = document.querySelectorAll('#proof [data-rating="fiveStar"], #proof [data-rating="count"]');
-    if (!els.length || !motionOk() || !('IntersectionObserver' in window) || !window.requestAnimationFrame) return;
-    function run(el) {
-      var final = el.textContent, m = final.match(/^(\D*)(\d+)(\D*)$/);
-      if (!m) return;
-      var to = Number(m[2]), t0 = 0, DUR = 1200, w = el.getBoundingClientRect().width;
-      el.style.display = 'inline-block'; el.style.minWidth = w + 'px'; el.style.textAlign = 'right';
-      function step(t) {
-        if (!t0) t0 = t;
-        var p = Math.min(1, (t - t0) / DUR), k = 1 - Math.pow(1 - p, 3);
-        if (p < 1) { el.textContent = m[1] + Math.round(to * k) + m[3]; requestAnimationFrame(step); return; }
-        el.textContent = final;
-        el.style.removeProperty('display'); el.style.removeProperty('min-width'); el.style.removeProperty('text-align');
-      }
-      requestAnimationFrame(step);
-    }
-    var io = new IntersectionObserver(function (es) {
-      es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); run(e.target); } });
-    }, { threshold: 0.6 });
-    Array.prototype.forEach.call(els, function (el) { io.observe(el); });
-  }
-
   function boot() {
     dlg = $('bookSheet');
     var bar = $('heroBookBar');
     followPointer(bar);
-    heroDepth($('hero'));
-    countUp();
     var s0 = read(KEY); lastKey = ready(s0) ? s0.ci + '|' + s0.co : ''; if (ready(s0)) cur = { ci: s0.ci, co: s0.co };
     track('view_item', { currency: 'PHP' });
 

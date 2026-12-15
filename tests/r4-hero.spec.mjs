@@ -12,7 +12,6 @@ const SIZES = [{ name: 'phone', w: 390, h: 844, gap: 16 }, { name: 'laptop', w: 
 for (const sz of SIZES) {
   test(`R4 hero at ${sz.name}: no 97% line, attribution box ${sz.gap}px above the card, Reserve visible, no overlap, no page error`, async ({ page }) => {
     const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
-    await page.emulateMedia({ reducedMotion: 'reduce' }); /* the gaps are read right at load: measure the settled layout, not the hero load-in (unslop rule 9) */
     await page.setViewportSize({ width: sz.w, height: sz.h });
     await page.goto('/?theme-time=midday', { waitUntil: 'load' });
     await expect(page.locator('#heroBookBar')).toBeVisible();
