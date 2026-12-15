@@ -6945,6 +6945,35 @@ body.theme-quiet-luxury .hero-bk .gs-dock-sub { line-height: 1.6; }
 :root body.theme-quiet-luxury #heroBookBar #qbwSubmit { min-height: 56px; padding-inline: 2rem; font-size: 1.0625rem; letter-spacing: .01em; }
 :root:not([data-theme="espresso"]) body.theme-quiet-luxury #heroBookBar #qbwSubmit { box-shadow: inset 0 0 0 1px rgb(28 16 6 / .10), 0 12px 24px -14px rgb(28 16 6 / .6); }
 [data-theme="espresso"] body.theme-quiet-luxury #heroBookBar #qbwSubmit { box-shadow: 0 12px 24px -14px rgb(8 5 2 / .7); }
+/* rule 2: each landing section's text sits in one clear paper card (theme paper, one rule-colour border, 20 px radius, the
+   site's float shadow). Decorative hairlines go: the short gold rule under every heading, the second inner frame on the hero
+   card and the book-direct card, the rules above the FAQ and contact sections, the rule over "Good to know" (now a soft
+   inset box) and the amenity grid lines. Row dividers inside real lists (steps, contact rows, FAQ items) stay. */
+:root { --iv-card-pad: clamp(1.5rem, 5vw, 2.5rem); }
+body.theme-quiet-luxury .iv-ch > .iv-prose, body.theme-quiet-luxury #proof .iv-proof-in, body.theme-quiet-luxury #photos .gs-space-info,
+body.theme-quiet-luxury .location-contact, body.theme-quiet-luxury .faq-section > .container {
+  box-sizing: border-box; margin-inline: auto; padding: var(--iv-card-pad);
+  background: var(--gs-paper); border: 1px solid var(--gs-rule); border-radius: var(--r-card); box-shadow: var(--d-float);
+}
+body.theme-quiet-luxury .iv-ch > .iv-prose, body.theme-quiet-luxury #proof .iv-proof-in, body.theme-quiet-luxury #photos .gs-space-info {
+  width: min(calc(100% - 2 * var(--iv-gut)), calc(var(--iv-prose) + 2 * var(--iv-card-pad))); max-width: none;
+}
+body.theme-quiet-luxury .iv-ch > .iv-prose { margin-top: 2rem; }
+body.theme-quiet-luxury .location-contact, body.theme-quiet-luxury .faq-section > .container { width: min(calc(100% - 2 * var(--iv-gut)), var(--iv-max)); max-width: none; }
+body.theme-quiet-luxury .faq-header { margin-top: 0; }
+body.theme-quiet-luxury .iv-rule, body.theme-quiet-luxury .faq-heading::after { display: none; }
+:root body.theme-quiet-luxury #heroBookBar.hero-bk.gs-lg.gs-lg--dark::after, body.theme-quiet-luxury .iv-card::after { display: none !important; }
+body.theme-quiet-luxury .faq-section, body.theme-quiet-luxury .location-section { border-top: 0; }
+body.theme-quiet-luxury #location .gs-honest { border-top: 0; border-radius: var(--ch-radius-s); background: var(--gs-soft); padding: 1rem 1.25rem; }
+body.theme-quiet-luxury .gs-chip, body.theme-quiet-luxury .gs-chip:last-child, body.theme-quiet-luxury .gs-chip:nth-last-child(2) { border: 0; }
+
+/* rule 5: room to breathe. Sections are 96 px apart on phones and 144 px on desktop (were 80 and 120); display headings
+   lead at 1.2 (were 1.06 to 1.12); small body text at 1.6 (was 1.45 to 1.5). */
+:root { --iv-gap: 6rem; }
+@media (min-width: 1024px) { :root { --iv-gap: 9rem; } }
+body.theme-quiet-luxury .iv-h, body.theme-quiet-luxury .iv-card-h, body.theme-quiet-luxury .faq-heading, body.theme-quiet-luxury .loc-heading,
+body.theme-quiet-luxury .iv-proof-line, body.theme-quiet-luxury .iv-proof-line span, body.theme-quiet-luxury .iv-pull blockquote, body.theme-quiet-luxury .iv-pull--side blockquote { line-height: 1.2; }
+body.theme-quiet-luxury .gs-meta, body.theme-quiet-luxury .loc-note, body.theme-quiet-luxury .iv-note { line-height: 1.6; }
 </style>
 <noscript><style>.ch-reveal{opacity:1!important;transform:none!important}.iv-rule{transform:none!important;animation:none!important}</style></noscript>
 </head>
