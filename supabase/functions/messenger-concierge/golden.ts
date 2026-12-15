@@ -144,9 +144,12 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     { id: 'first-greeting-en', group: 'first', turns: [first('Good evening', 'en', [/thank you for reaching out/i])] },
     { id: 'first-greeting-tl', group: 'first', turns: [m('Hello po, good evening', 'en', { must: [SIG], mustNot: [LINK] })] }, // an English greeting with a courtesy "po" is English (Lloyd 2026-09-13)
     { id: 'first-rate-en', group: 'first', turns: [first('How much per night?', 'en', [/1,780/, /thank you for reaching out/i])] },
+    // 2026-12-15 (Lloyd: robotic Tagalog, and "inaayos na namin ang unit" before any booking): English-first, one light po, no preparation claim, a next step
+    ...[['first-rate-pax-taglish', 'hello! how much po for 2 pax per night?', 'tl'], ['first-rate-pax-tagalog', 'Magandang araw po, magkano po ang isang gabi para sa dalawang tao?', 'tl'], ['first-rate-pax-en', 'Hi! How much per night for 2 guests?', 'en']].map(([id, say, lang]): GoldenCase =>
+      ({ id, group: 'first', turns: [m(say, lang as Reg, { must: [/1,780/, SIG], mustNot: [LINK, /inaayos|inihahanda|ihahanda|soft linens|cold aircon|getting the unit|unit (is|will be) (being )?(prepared|ready)/i] })] })),
     { id: 'first-rate-tl', group: 'first', turns: [m('Hm po per night?', 'tl', { must: [/1,780/, SIG], mustNot: [LINK] })] },
     { id: 'first-avail-en', group: 'first', turns: [{ say: `Hi, is ${d2} available? We're 2 adults`, kind: 'flow', lang: 'en', must: [/thank you for reaching out/i, /1,691/, /hold (that night|those dates) for you/i, /delighted/i, SIG], mustNot: [LINK, /reservation fee|50%/i, /digital concierge/i] }] },
-    { id: 'first-avail-tl', group: 'first', turns: [{ say: `Available po ba ang ${d2}? 2 po kami`, kind: 'flow', lang: 'tl', must: [/Salamat sa pag-message/i, /1,691/, /I-hold na po/i, /delighted/i, SIG], mustNot: [LINK, /reservation fee|50%/i, /digital concierge/i] }] },
+    { id: 'first-avail-tl', group: 'first', turns: [{ say: `Available po ba ang ${d2}? 2 po kami`, kind: 'flow', lang: 'tl', must: [/thank you for reaching out/i, /1,691/, /hold/i, /delighted/i, SIG], mustNot: [LINK, /reservation fee|50%/i, /digital concierge/i] }] },
     { id: 'first-location-en', group: 'first', turns: [first('location', 'en', [/Bria Homes/i, /thank you for reaching out/i])] },
     // D-311.3 (Lloyd 2026-10-07): asking for the dates and guests IS the answer here (golden-score R1 accepts it); the link answers on turn 2 (fu-howtobook-en)
     { id: 'first-howtobook-en', group: 'first', turns: [first('How do I book?', 'en', [/thank you for reaching out/i])] },

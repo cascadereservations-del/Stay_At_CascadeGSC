@@ -18,7 +18,7 @@ import { needsCalendarCheck } from './booking.ts';
 import { seedFlow } from './probe-seed.ts'; // SPEC-38 s8: Cassy's reply draft seeds the booking flow (probe path only)
 // Messenger book intent (booking PRD §A, session 27): code-driven slot filling, no model in the loop.
 import { AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
-import { addTurnoverNotice, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
+import { addTurnoverNotice, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
 import { loadContact } from '../_shared/cascade-core/contact.ts';
 import { attachmentMarker, closerKind, replyNeed, type InTurn } from '../_shared/cascade-core/reply-need.ts'; // Cassy inbox: the one "needs a reply" rule
 import { dropJunctionDays, fetchChains, stayContinues } from '../_shared/cascade-core/chains.ts'; // D-290
@@ -408,7 +408,8 @@ const systemPrompt = (thread: Thread, availability: string, landmarks = '', comp
 // Language of the guest's message, decided in code so the instruction can ride on the user turn itself, where small
 // models honour it: guestLang() in booking.ts, the one detector (SPEC-28 section 4).
 const LANG_HINT = {
-  taglish: '[Reply in natural conversational Taglish with "po" - everyday Tagalog mixed with English the way a GenSan host texts, not formal Tagalog.] ',
+  // Lloyd 2026-12-15 (live Taglish inquiry read robotic): a Taglish guest gets warm English, one light "po", no Tagalog sentences.
+  taglish: '[The guest wrote Taglish. Reply in warm, natural, polished English with contractions; one "po" is welcome, no Tagalog sentences. End with the next step: hold the dates, or how to book.] ',
   // D-311.8 (Lloyd 2026-10-07): the s74 Bisaya replies mixed English price paragraphs with Bisaya, and one was full Bisaya.
   bisaya: '[The guest wrote Bisaya. Reply in warm, natural English with contractions - Bisaya and Bislish guests get English replies (D-311). No "po", no Tagalog or Bisaya sentences.] ',
   english_po: '[The guest wrote English with a courtesy "po". Reply in warm English; one "po" is welcome, no Tagalog sentences.] ',
@@ -1417,7 +1418,8 @@ Reply in Messenger: ${link}`));
       // First exchange gets the full model (voice, warmth, facts); follow-ups run on the lite tier.
       // Follow-ups: compact prompt (no exemplars) on the full model - cheaper than the old full
       // prompt AND better behaved than lite; the language hint rides on the guest's own turn.
-      const lang = turnLang, l3 = l3Of(turnLang);
+      const lang = turnLang, l3: L3 = turnLang === 'taglish' ? 'en' : l3Of(turnLang); // Lloyd 2026-12-15: Taglish guests get English code-owned lines too (greeting, flow asks)
+      const mL3: L3 = lang === 'taglish' ? 'en' : l3; // 2026-12-15: the MODEL's paragraphs for a Taglish guest are English + one "po"; code-owned lines keep l3
       // Live 2026-09-28 (Suzanne): "How much?" was answered for Oct 30 from a message two days old. Dates the model reads
       // come from the guest's last 24 hours only.
       const guestTexts = [...thread.history.filter((h) => h.role === 'guest' && now.getTime() - Date.parse(h.at) < 24 * 3_600_000).map((h) => h.text), text];
@@ -1495,19 +1497,25 @@ Reply in Messenger: ${link}`));
       // warm close). One rewrite, the same way a negative opener gets one; if it fails we keep the first draft.
       // Golden run 2026-09-17: "How much per night?" (English) got the Taglish reference reply pasted whole. The register
       // is decided in code, so it is checked in code: one rewrite, the same pattern as the negative opener.
-      if (offRegister(out.reply, l3)) {
-        console.warn('off_register_retry', l3, out.reply.slice(0, 160));
-        const fix = l3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : 'The guest wrote in English and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'english_po' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
-          : l3 === 'bis' ? `[REWRITE REQUIRED. The guest writes Bisaya and your draft used Tagalog words. Write it in natural Bislish: no "po", no "kayo", "namin", "dito", "hindi". Keep every fact.] `
+      if (offRegister(out.reply, mL3)) {
+        console.warn('off_register_retry', mL3, out.reply.slice(0, 160));
+        const fix = mL3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : (lang === 'taglish' ? 'The guest wrote Taglish; Cascade answers Taglish guests in English' : 'The guest wrote in English') + ' and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'english_po' || lang === 'taglish' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
+          : mL3 === 'bis' ? `[REWRITE REQUIRED. The guest writes Bisaya and your draft used Tagalog words. Write it in natural Bislish: no "po", no "kayo", "namin", "dito", "hindi". Keep every fact.] `
           : `[REWRITE REQUIRED. The guest wrote in Tagalog / Taglish and your draft was plain English. Write it in natural Taglish with "po" once or twice, English for the hospitality and money terms. Keep every fact.] `;
         out = await draft(thread, fix + hints + langHint + asked, context, 'full', followUp).catch(() => out);
       }
+      // 2026-12-15: before a booking exists nothing is being prepared. One rewrite, then the sentence goes.
+      if (!heldFlow && !stayingNow && claimsPreparation(out.reply)) {
+        console.warn('prep_claim_retry', out.reply.slice(0, 160));
+        out = await draft(thread, `[REWRITE REQUIRED. Your draft said the unit is being prepared or made ready. Nothing is arranged until a booking is confirmed: availability is only what the calendar shows. Remove that, keep every fact, and end on the next step (hold the dates, or how to book).] ` + hints + langHint + asked, context, 'full', followUp).catch(() => out);
+        if (claimsPreparation(out.reply) && dropPreparation(out.reply).trim()) out = { ...out, reply: dropPreparation(out.reply) }; // never empty a reply
+      }
       if (!flowFollowUp && isCold(out.reply)) {
         console.warn('cold_reply_retry', out.reply.slice(0, 160));
-        const warm = `[REWRITE REQUIRED. Your draft was correct but read as blunt and transactional. Keep every fact. Write it the way a calm boutique-hotel concierge would type it in chat: the answer first; then one sentence that shows care or preparation done for the guest ("we'll have it ready", "so you can settle in without a second thought"). Natural contractions. No sales language, no "no pressure", no exclamation words, no second invitation.] `;
+        const warm = `[REWRITE REQUIRED. Your draft was correct but read as blunt and transactional. Keep every fact. Write it the way a calm boutique-hotel concierge would type it in chat: the answer first; then one sentence that shows care for the guest ("we'd be glad to have you", "so you can settle in without a second thought"). Never say or imply the unit is being prepared or made ready - nothing is arranged until a booking is confirmed. Natural contractions. No sales language, no "no pressure", no exclamation words, no second invitation.] `;
         out = await draft(thread, warm + hints + langHint + asked, context, 'full', followUp).catch(() => out);
         // D-311.8 (golden reg-bot-bis: a short rate answer stayed cold after the rewrite): one warm clause, from code.
-        if (isCold(out.reply)) out.reply = `${out.reply.trimEnd()} ${warmClause(l3, !!heldFlow)}`; // s78: never a booking-flow line to a booked guest
+        if (isCold(out.reply)) out.reply = `${out.reply.trimEnd()} ${warmClause(mL3, !!heldFlow)}`; // s78: never a booking-flow line to a booked guest
       }
       // D1: a haggle inside a wider message - code's understanding line first, the model's answer, the hold question; the host line
       // is compose()'s alone, so any forward the model wrote anyway goes (said exactly once).
@@ -1594,7 +1602,7 @@ Reply in Messenger: ${link}`));
       // it closes on the flow's own hold question, which bookingStart's CHAT_OFFER_RE knows - only while the calendar shows
       // the stay open (never an offer to hold a taken night).
       let holdQ = stay && sq && sq.nights <= 60 && !capHint && !flow && !hostAsk && !promoAsk && !quiet && priceAsked(text) ? // R2-5, R2-8
-         holdOffer(sq.nights === 1, l3, false) : null;
+         holdOffer(sq.nights === 1, mL3, false) : null; // 2026-12-15: English hold question for a Taglish guest
       if (holdQ) { const n = await bookedNightsFor(db, { ...stay } as Flow); if (!n || n.size) holdQ = null; }
       let composed = compose({ answer, ask: holdQ ?? out.ask ?? null }, frame(l3));
       // Lloyd 2026-09-30 ("if it's too long then use the english reply"; D-245: English passes for a Taglish guest): a Taglish

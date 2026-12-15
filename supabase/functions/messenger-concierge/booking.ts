@@ -120,7 +120,7 @@ export function guestLang(text: string): 'taglish' | 'bisaya' | 'english_po' | '
   if (particles === 1) return 'english_po';  // "how far from SM po"
   return 'english';
 }
-export const detectLang = (text: string): Lang => ({ taglish: 'tl', bisaya: 'bis', english_po: 'en', english: 'en' } as const)[guestLang(text)];
+export const detectLang = (text: string): Lang => ({ taglish: 'en', bisaya: 'bis', english_po: 'en', english: 'en' } as const)[guestLang(text)];
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
 const MON3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const FLOW_TTL_MS = 24 * 3_600_000;
@@ -236,7 +236,19 @@ export function stayFromPhrase(text: string, now = new Date()): { checkin: strin
 }
 const dayStrOf = (now: Date) => new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10); // Manila
 /** The dates a message names: a "<N> days from <date>" stay as its check-in and check-out, else parseDates. */
-export const datesOf = (text: string, now = new Date()): string[] => { const s = stayFromPhrase(text, now); return s ? [s.checkin, s.checkout] : parseDates(text, now); };
+/** 2026-12-15 (live: "available po for 17-18?" named no month, so no dates were read, no hold question followed and the reply ended on
+ *  the price): "for 17-18" is the next 17th to 18th. Only after "for|on|sa", and never a party or length ("for 2-3 adults"). */
+export function bareDayRange(text: string, now = new Date()): string[] {
+  const m = /\b(?:for|on|sa)\s+(\d{1,2})\s*(?:-|to|hanggang|until|til|till)\s*(\d{1,2})\b(?!\s*(?:adults?|pax|guests?|people|persons?|kids?|children|nights?|days?|weeks?|months?|hours?|hrs?|mins?|minutes?|am|pm|tao|katao|araw|gabi|gabii|of\s+us|po\s+(?:adults?|pax|tao|katao)|[:/%\d]))/i.exec(text);
+  // Opus audit 2026-12-15: "for 2-3 weeks", "call me on 9-10" are not stays: only read a bare range in an availability or booking ask.
+  if (!m || !(AVAIL_WORD_RE.test(text) || /\b(book|reserve|stay|vacant|bakante|open|pwede|puwede|may\s+slot|meron)\b/i.test(text))) return [];
+  const a = +m[1], b = +m[2], today = dayStrOf(now);
+  if (a < 1 || b <= 4 || b <= a || b > 31 || b - a > 14) return []; // Fable 2026-12-15: "for 2-3 po" is a party size, not Jan 2-3
+  let y = +today.slice(0, 4), mo = +today.slice(5, 7);
+  if (a < +today.slice(8, 10)) { mo++; if (mo > 12) { mo = 1; y++; } }
+  return valid(y, mo, a) && valid(y, mo, b) ? [iso(y, mo, a), iso(y, mo, b)] : [];
+}
+export const datesOf = (text: string, now = new Date()): string[] => { const s = stayFromPhrase(text, now); if (s) return [s.checkin, s.checkout]; const p = parseDates(text, now); return p.length ? p : bareDayRange(text, now); };
 /** s74 G1: a past stay told about ("last time we stayed Sep 5 to 7") whose date parseDates rolled into NEXT year (this year's
  *  Sep 5 is gone). Not rolled = still ahead ("same as last year, Oct 19 to 21" in October) and a typed year is taken as said. */
 export function rolledPastStay(text: string, now = new Date()): boolean {

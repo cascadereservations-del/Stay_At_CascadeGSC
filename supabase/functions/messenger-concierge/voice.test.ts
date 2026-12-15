@@ -37,7 +37,7 @@ Deno.test('warmth: the follow-up (compact) prompt keeps the reply shape and the 
   assertEquals(compact.includes('THE SHAPE OF EVERY REPLY'), true);
   assertEquals(compact.includes('MID-CONVERSATION EXAMPLES'), true);
   // THE regression of 2026-09-13 to 17: the cut landed in VOICE's first paragraph and follow-ups lost the whole voice.
-  for (const must of ['PERSONA - CASSY', 'NATIVE ENGLISH CONCIERGE RULE', 'NATIVE FILIPINO CONCIERGE LANGUAGE RULE', 'NATIVE BISAYA/CEBUANO CONCIERGE RULE', 'HARD LINES', 'BEFORE YOU ANSWER - five checks', '(5) LANGUAGE']) assertEquals(compact.includes(must), true, must);
+  for (const must of ['PERSONA - CASSY', 'NATIVE ENGLISH CONCIERGE RULE', 'NATIVE FILIPINO CONCIERGE LANGUAGE RULE', 'NATIVE BISAYA/CEBUANO CONCIERGE RULE', 'HARD LINES', 'BEFORE YOU ANSWER - seven checks', '(5) LANGUAGE']) assertEquals(compact.includes(must), true, must);
   assertEquals(compact.length > 15_000, true);
   assertEquals(compact.includes('Q: Good evening'), false); // first-contact replies stay out of follow-ups
   assertEquals(/1-3 short sentences/.test(VOICE), false);
@@ -99,10 +99,11 @@ Deno.test('QR Ph amount payload keeps the CRC valid', () => {
 
 Deno.test('Taglish register mirrors the guest and passes the lint (Lloyd 11:15)', () => {
   const guest = 'Hello po, available pa po ba ang Oct 20 to 22? Gusto ko po mag-book para sa 2';
-  assertEquals(detectLang(guest), 'tl');
+  assertEquals(detectLang(guest), 'en'); // Lloyd 2026-12-15: Taglish guests get English (supersedes D-311 mirroring)
   assertEquals(detectLang('is Oct 20 to 22 available? book for 2'), 'en');
   assertEquals(detectLang('how far from SM po'), 'en'); // one courtesy po stays English
-  const f = start(guest, now);
+  assertEquals(start(guest, now).lang, 'en'); // 2026-12-15: a new Taglish flow is English
+  const f = { ...start(guest, now), lang: 'tl' as const }; // a flow already in Taglish before the release keeps its templates
   assertEquals([f.lang, f.pax, f.asked], ['tl', 2, 'availability']);
   const first = opener(f, 'Ben', availabilityLine(f, new Set())) + prompt(f, 'Ben');
   assertEquals(first.startsWith("Hi Ben! Salamat sa pag-message sa Cascade Hideaway. Available po ang Oct 20 to 22, and we'd be delighted to have kayong dalawa."), true); // D-269: Taglish names the party in Filipino
@@ -138,7 +139,7 @@ Deno.test('Bisaya register: a Bisaya guest gets English (D-311.8); the Bislish l
   assertEquals(answer(f0, '09171234567 ben@example.com', now).flow.lang, 'en');           // a neutral turn changes nothing
   assertEquals(answer(f0, 'naa moy parking?', now).flow.lang, 'en');                      // second Bisaya turn: still English
   assertEquals(answer(f0, 'may parking po ba?', now).flow.bis_turns, 0);                  // a Tagalog turn resets the count
-  assertEquals(answer(f0, 'may parking po ba?', now).flow.lang, 'tl');                    // and a Taglish guest gets Taglish
+  assertEquals(answer(f0, 'may parking po ba?', now).flow.lang, 'en'); // Lloyd 2026-12-15: Taglish guests get English (supersedes D-311 mirroring)
   const f = { ...f0, lang: 'bis' as const, bis_turns: 2 };
   const first =opener(f, 'Ben', availabilityLine(f, new Set())) + prompt(f, 'Ben');
   assertEquals(first.startsWith('Hi Ben! Salamat sa pag-message sa Cascade Hideaway. Available ang Oct 20 to 22, and looking forward mi to have the two of you.'), true);

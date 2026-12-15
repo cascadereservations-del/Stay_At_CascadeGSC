@@ -78,6 +78,10 @@ const C: Case[] = [
   { t: 'Can we smoke on the porch?', risk: 'routine', lang: 'english' },
   { t: 'unsa ang wifi password?', risk: 'routine', lang: 'bisaya' },
   { t: 'ok po sige, thank you', risk: 'routine', lang: 'taglish' },
+  // 2026-12-15 voice fix: first inquiries in the three registers (invented text)
+  { t: 'hello! how much po for 2 pax? and available po for 17-18?', risk: 'routine', lang: 'taglish' },
+  { t: 'Magandang araw po, magkano po ang isang gabi para sa dalawang tao?', risk: 'routine', lang: 'taglish' },
+  { t: 'Hi! How much per night for 2 guests, and is Dec 17 to 18 available?', risk: 'routine', lang: 'english' },
 ];
 
 // Held-out (written after tuning, never used to set thresholds): run with --holdout.

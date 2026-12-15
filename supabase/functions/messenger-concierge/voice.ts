@@ -95,6 +95,14 @@ export function offRegister(reply: string, lang: 'en' | 'tl' | 'bis'): boolean {
   return reply.length > 120 && n < 2;
 }
 
+/** Lloyd 2026-12-15 (live Taglish inquiry: "Inaayos na namin ang unit para ready na ang soft linens at cold aircon bago kayo dumating"):
+ *  before a booking exists nothing is being prepared; availability is only a calendar fact. True when a reply says otherwise. */
+const PREP_RE = /\b(inaayos|inihahanda|ihahanda|hinahanda|inihanda)\b[^.!?\n]{0,40}\b(unit|bahay|room|place)\b|\b(getting|making|setting)\s+(the\s+|your\s+)?(unit|home|place|room)\s+(ready|up)\b|\b(unit|place|room)\s+(is|will\s+be)\s+(being\s+)?(prepared|made\s+ready|ready\s+for\s+you)\b|\b(soft\s+linens|fresh\s+(linens|sheets)|cold\s+aircon)\b[^.!?\n]{0,60}\b(ready|waiting|bago\s+kayo|before\s+you)/i;
+export const claimsPreparation = (reply: string): boolean => PREP_RE.test(reply);
+/** The same claim, removed sentence by sentence (the fallback when the one rewrite still carries it). */
+export const dropPreparation = (reply: string): string =>
+  reply.split(/\n{2,}/).map((p) => p.split(/(?<=[.!?])\s+/).filter((x) => !PREP_RE.test(x)).join(' ')).filter((p) => p.trim()).join('\n\n');
+
 /** True when a model reply is long enough to carry care and carries none. Complaint and safety turns are handed off
  *  before this runs, so it is only used on routine answers. */
 export function isCold(reply: string): boolean {
