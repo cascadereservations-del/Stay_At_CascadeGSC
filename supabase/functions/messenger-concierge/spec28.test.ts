@@ -47,7 +47,7 @@ Deno.test('SPEC-28 s3: the first reply with the Cassy sentence puts the answer o
 
 Deno.test('SPEC-28 s4: one detector - "pwede ba" is Taglish everywhere; the example dates are always ahead', () => {
   assertEquals(guestLang('pwede ba mag early check-in?'), 'taglish');
-  assertEquals(detectLang('pwede ba mag early check-in?'), 'tl');
+  assertEquals(detectLang('pwede ba mag early check-in?'), 'en'); // Lloyd 2026-12-15: Taglish guests get English (supersedes D-311 mirroring)
   assertEquals(detectLang('naa moy parking?'), 'bis');
   assertEquals(detectLang('how far from SM po'), 'en');
   assertEquals(exampleDates(now), 'Oct 2 to 4');

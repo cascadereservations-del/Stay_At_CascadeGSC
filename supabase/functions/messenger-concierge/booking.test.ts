@@ -168,8 +168,8 @@ Deno.test('flow: question passes through, correction at confirm, cancel', () => 
 
 // Lloyd 2026-09-18, from the Taglish read-back: the name flipped the register to English mid-booking.
 Deno.test('flow: a name is data, not language - a Taglish booking stays Taglish through the details', () => {
-  const f = start('Available po ba ang Sep 24 to 26? 2 po kami', now);
-  assertEquals(f.lang, 'tl');
+  assertEquals(start('Available po ba ang Sep 24 to 26? 2 po kami', now).lang, 'en'); // Lloyd 2026-12-15: a new Taglish flow is English
+  const f = { ...start('Available po ba ang Sep 24 to 26? 2 po kami', now), lang: 'tl' as const }; // an in-flight Taglish flow keeps its templates
   let s = answer(f, '2 po', now);
   assertEquals([s.flow.lang, s.flow.step], ['tl', 'offer']);
   assertEquals(prompt(s.flow, 'Ben', false, now).includes('I-hold na po ba namin ang dates na iyon para sa inyo?'), true);

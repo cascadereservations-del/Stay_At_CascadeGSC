@@ -120,7 +120,7 @@ export function guestLang(text: string): 'taglish' | 'bisaya' | 'english_po' | '
   if (particles === 1) return 'english_po';  // "how far from SM po"
   return 'english';
 }
-export const detectLang = (text: string): Lang => ({ taglish: 'tl', bisaya: 'bis', english_po: 'en', english: 'en' } as const)[guestLang(text)];
+export const detectLang = (text: string): Lang => ({ taglish: 'en', bisaya: 'bis', english_po: 'en', english: 'en' } as const)[guestLang(text)];
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
 const MON3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const FLOW_TTL_MS = 24 * 3_600_000;

@@ -454,7 +454,7 @@ Deno.test('s74 G2 fix: disguised domains and handles leak (reply and history); d
 import { guestReg, inquiryLang } from './draft.ts';
 Deno.test('D-311.8: Bisaya guests get English drafts - guestReg and the request register', () => {
   assertEquals(guestReg('Maayong buntag, naa bay parking?'), 'en');
-  assertEquals(guestReg('may parking po ba?'), 'tl');
+  assertEquals(guestReg('may parking po ba?'), 'en'); // Lloyd 2026-12-15: Taglish guests get English (supersedes D-311 mirroring)
   assertEquals(guestReg('Is there parking?'), 'en');
   assertEquals(inquiryLang('bis', 'naa bay parking?'), 'en');
   assertEquals(inquiryLang('tl', 'ok'), 'tl');

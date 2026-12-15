@@ -169,7 +169,7 @@ Deno.test('s78 #3 (G11): an availability question at the party ask passes to the
   const m = stub('Available pa po ang Oct 22, Angel.');
   try {
     const r = await turn('Hi po, di na po available ang 22??', { flow: pax });
-    assert(m.seen.length > 0 && /Oct 22/.test(r.reply) && /Ilan po kayo/.test(r.reply), r.reply);
+    assert(m.seen.length > 0 && /Oct 22/.test(r.reply) && /How many of you/.test(r.reply) /* 2026-12-15: English party ask for Taglish */, r.reply);
     assert(!/mas malaking place|larger place|For 22/.test(r.reply), r.reply);
   } finally { m.restore(); }
 });
