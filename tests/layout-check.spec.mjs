@@ -7,7 +7,7 @@ import { mkdirSync } from 'node:fs';
    Run: npm run check:layout. Every non-GET request is aborted at the route, so nothing is sent. */
 
 const SIZES = [
-  { w: 360, h: 640, kind: 'phone' }, { w: 390, h: 844, kind: 'phone' }, { w: 412, h: 915, kind: 'phone' },
+  { w: 360, h: 640, kind: 'phone' }, { w: 360, h: 740, kind: 'phone' }, { w: 390, h: 844, kind: 'phone' }, { w: 412, h: 915, kind: 'phone' },
   { w: 768, h: 1024, kind: 'tablet' }, { w: 1024, h: 768, kind: 'laptop' }, { w: 1366, h: 768, kind: 'laptop' }, { w: 1920, h: 1080, kind: 'desktop' },
 ];
 /* Placement problems fail the check. Text size and tap size are reported as notes, because the approved
@@ -117,7 +117,7 @@ for (const sz of SIZES) {
     await page.screenshot({ path: `${OUT}/${sz.w}x${sz.h}-first-screen.png` });
     await page.screenshot({ path: `${OUT}/${sz.w}x${sz.h}-full-page.png`, fullPage: true });
     // CI can print the short-phone first screen into the log, for reviews that can't open CI downloads
-    if (process.env.LAYOUT_SHOT_LOG && sz.h < 700) {
+    if (process.env.LAYOUT_SHOT_LOG && sz.h < 800) {
       const b64 = (await page.screenshot({ type: 'jpeg', quality: 60 })).toString('base64');
       console.log(`SHOT-BEGIN ${sz.w}x${sz.h}`);
       for (let i = 0; i < b64.length; i += 2000) console.log('SHOT ' + b64.slice(i, i + 2000));
