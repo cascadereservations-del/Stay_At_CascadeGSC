@@ -156,7 +156,7 @@ const VOICE_LINES = (l: Lang) => [decisionInvite(l, SITE_URL),
   turnoverCheckinLine('Oct 2', l), lookNudge('may pictures po ba?', l, { site: false, reviews: false }), lookNudge('legit ba ni?', l, { site: true, reviews: false })];
 
 Deno.test('every persona export has samples, so a new move cannot skip the tone gate', () => {
-  const skip = new Set(['pick', 'CAPACITY', 'first', 'addressName', 'echoOf', 'DIRECT_BETTER_RE']); // helpers, not guest lines
+  const skip = new Set(['pick', 'CAPACITY', 'first', 'addressName', 'echoOf', 'DIRECT_BETTER_RE', 'PREP_PROMISE_RE', 'dedupeAssembly']); // helpers, not guest lines
   for (const k of Object.keys(P)) if (!skip.has(k)) assert(k in SAMPLES, `persona.ts exports ${k} with no samples in persona.test.ts`);
 });
 
@@ -401,16 +401,16 @@ Deno.test('D-286 golden AFTER: the dates line is not the next step twice in a ro
   }
 });
 Deno.test('D-286 golden AFTER: the answer keeps its sentence of care unless code closes the message', () => {
-  const care = `Yes, the Wi-Fi is fibre. We'll have everything ready for you.`;
+  const care = `Yes, the Wi-Fi is fibre. We'd love to host you.`;
   assertEquals(P.cleanAnswer(care, { greeted: false, followUp: true }).text, care);
   assertEquals(P.cleanAnswer(care, { greeted: false, followUp: true, codeCloses: true }).text, 'Yes, the Wi-Fi is fibre.');
   // never kept: the prospect promise and the "any questions" closer (the Monday live faults)
   assertEquals(P.cleanAnswer(`Yes. We'll have everything prepared before you arrive. We're here if you have any other questions.`, { greeted: false, followUp: true }).text, 'Yes.');
   // compose: no link step, so the care stays; a link step brings closeLine, so the model close goes
   const unlinked = P.compose({ answer: care, ask: null }, ctx({})).reply;
-  assert(unlinked.includes('ready for you'), unlinked);
+  assert(unlinked.includes('love to host you'), unlinked);
   const linked = P.compose({ answer: care, ask: null }, ctx({ linkTurn: true })).reply;
-  assert(!linked.includes('ready for you') && linked.trimEnd().endsWith('🌿'), linked);
+  assert(!linked.includes('love to host you') && linked.trimEnd().endsWith('🌿'), linked);
 });
 
 // Golden AFTER #2 2026-09-30 (s63-month-en, s63-deposit-en, s63-month-tl): the code's stay figures plus the sentence of care

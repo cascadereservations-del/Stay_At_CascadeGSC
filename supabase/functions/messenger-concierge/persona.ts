@@ -981,6 +981,21 @@ const joinLast = (answer: string, s: string) => {
   return ps.join('\n\n');
 };
 
+/** Lloyd 2026-12-16 (guest-POV review, Mark): code and model said the same thing in one message. (a) A model sentence whose
+ *  peso figures are all already in a code-owned line of the message goes. (b) Only the approved close ARRIVE_CLOSE may promise
+ *  preparation: a model sentence that does ("We'll have everything set up and ready", "clean, cool, and ready") goes before a
+ *  booking exists (`prep`). Never empties the answer for (b). */
+export const PREP_PROMISE_RE = /\b(?:we['\u2019]?ll|we will)\s+(?:have|get|make|keep)\b[^.!?\n]{0,60}\b(?:ready|prepared|set up|in place)\b|\b(?:clean|cool|fresh)\b[^.!?\n]{0,40}\bready\b|\beverything (?:is |will be )?(?:ready|prepared|set up)\b/i;
+const PESO_RE = /(?:PHP|\u20b1)\s?([\d,]+)/gi;
+const pesos = (t: string) => [...t.matchAll(PESO_RE)].map((m) => m[1].replace(/,/g, ''));
+export function dedupeAssembly(answer: string, codeText: string, prep: boolean): string {
+  const have = new Set(pesos(codeText));
+  const cut = (text: string, drop: (s: string) => boolean) => text.split('\n').map((l) => sentencesOf(l).filter((x) => !drop(x)).join('').trimEnd()).join('\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).join('\n\n');
+  let out = have.size ? cut(answer, (x) => { const p = pesos(x); return p.length > 0 && p.every((n) => have.has(n)); }) : answer;
+  if (prep) { const k = cut(out, (x) => PREP_PROMISE_RE.test(x)); if (k) out = k; }
+  return out;
+}
+
 /** D-286: the whole message from the model's answer. `fitted` is true when the answer had to be joined into two
  *  paragraphs (logged as frame_fit; the golden pass bar is zero). */
 export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx): { reply: string; stripped: string[]; fitted: boolean } {
@@ -1001,7 +1016,10 @@ export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx
   // The model's sentence of care stays unless code closes the message (golden AFTER 2026-09-30: stripped, replies read cold).
   const datesAsked = (!!ask && !asksHeld(ask, c.held) && asksDates(ask)) || asksDates(step);
   const clean = cleanAnswer(m.answer, { greeted: c.greet, followUp: c.followUp, name: c.name, codeCloses: !!close, datesAsked });
-  let answer = splitLong(c.flowFollowUp ? answerOnly(clean.text) : clean.text);
+  // Lloyd 2026-12-16: nothing the code lines already say, and no preparation promise but the approved close (before a booking exists).
+  const codeText = [c.flowFollowUp, c.seeHome, c.hostLine, step, askInAnswer ? ask : ''].filter(Boolean).join('\n');
+  const deduped = dedupeAssembly(clean.text, codeText, !c.quiet);
+  let answer = splitLong(c.flowFollowUp ? answerOnly(deduped) : deduped);
   if (c.hostLine) answer = joinLast(answer, c.hostLine);
   if (askInAnswer) answer = joinLast(answer, ask!);
   // The playbook's "and we'd be glad to have you": an invited answer that welcomes nobody gets the welcome from code.

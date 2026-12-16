@@ -89,3 +89,26 @@ Deno.test('light Taglish end to end: a Taglish guest gets 2-3 po on every send; 
     assertEquals(/\bpo\b/i.test(t.reply), false, t.reply);
   } finally { e.restore(); }
 });
+
+// ---- 2. assembly dedupe ---------------------------------------------------------------------------------------------------------
+const CTX = { lang: 'en' as const, name: 'Mark', greet: true, greetNow: true, followUp: false, flowFollowUp: '', quiet: false, seeHome: '', hostLine: '', look: '', decision: false, linkTurn: false, siteShown: false, datesKnown: true, held: { dates: true, pax: true, name: true }, prevBot: '' };
+const RATE = 'Booking directly with us brings your 2 nights to PHP 1,691 per night instead of the standard PHP 1,780: PHP 3,382 for the stay.';
+Deno.test('item 2a: a model sentence with the same peso figures as a code line is dropped (Mark)', () => {
+  const answer = `${RATE} We'll have everything set up and ready so you can look forward to a comfortable rest.\n\nJan 9 to 11 is available, and we'd be delighted to welcome the two of you.`;
+  const r = P.compose({ answer, ask: null }, { ...CTX, flowFollowUp: `${RATE}\n\nShall we hold those dates for you?` }).reply;
+  assertEquals(r.split('1,691').length - 1, 1, r);
+  assert(r.includes('Jan 9 to 11 is available'), r);
+  assert(!/set up and ready/.test(r), r);
+});
+Deno.test('item 2b: only the approved close promises preparation', () => {
+  const ans = "Dec 17 to 18 is open. We'll have everything prepared so you can settle in.";
+  const inv = P.compose({ answer: ans, ask: P.nudgeReady('en') }, { ...CTX, greet: false, greetNow: false, followUp: true }).reply;
+  assertEquals(inv.split('prepared').length - 1, 1, inv); // the code close only
+  assert(inv.includes(P.ARRIVE_CLOSE), inv);
+  const bare = P.compose({ answer: "The unit is clean, cool, and ready for your stay. Parking is free.", ask: null }, { ...CTX, greet: false, greetNow: false, followUp: true }).reply;
+  assert(!/ready/.test(bare) && bare.includes('Parking is free'), bare);
+  // a booked guest (quiet) keeps the model's own words
+  const quiet = P.compose({ answer: "We'll have everything ready for you.", ask: null }, { ...CTX, greet: false, greetNow: false, followUp: true, quiet: true }).reply;
+  assert(quiet.includes('ready'), quiet);
+  assertEquals(P.dedupeAssembly("We'll have everything ready.", '', true), "We'll have everything ready."); // never empties
+});
