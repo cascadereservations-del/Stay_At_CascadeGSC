@@ -56,7 +56,7 @@ const LINK = /tinyurl\.com\/Stay-at-Cascade/;
 const GREET = /thank you for (reaching out to|messaging) Cascade Hideaway|so glad you found Cascade Hideaway/i;
 /** D-311.1: booking direct is itself the better price; D-311.6/.7: the host line, which a plain promo question never gets. */
 const DIRECT = /lower than (?:on )?Airbnb|kaysa sa Airbnb|other booking apps|ibang booking apps/i, HOST = /Our host also looks/;
-// SPEC-39 (D-299.10, D-300.1-5): the first message is signed and carries no link or introduction; the site comes only when asked for.
+// SPEC-39 (D-299.10, D-300.1-5): the first message is signed and carries no introduction. D-477 (2026-12-16): a first reply that answers a price, open dates or how to book may end with the two routes and the link; one that only asks for dates has none.
 const AIRBNB_LINK = /airbnb\.com\/h\/cascadesgsc/, SIG = /Cassy, Cascade Concierge$/m, NO_SIG = /Cassy, Cascade Concierge/, TWO_Q = /(\?[\s\S]*){2}/;
 const DATES_Q = /which dates|dates are you looking at/i, INTRO = /\bI'?m Cassy\b|digital concierge/i;
 /** A first reply to a prospect (D-299.10): signed, the dates asked once, "delighted", no link, no introduction. */
@@ -148,13 +148,13 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     { id: 'first-rate-en', group: 'first', turns: [first('How much per night?', 'en', [/1,780/, GREET])] },
     // 2026-12-15 (Lloyd: robotic Tagalog, and "inaayos na namin ang unit" before any booking): English-first, one light po, no preparation claim, a next step
     ...[['first-rate-pax-taglish', 'hello! how much po for 2 pax per night?', 'tl'], ['first-rate-pax-tagalog', 'Magandang araw po, magkano po ang isang gabi para sa dalawang tao?', 'tl'], ['first-rate-pax-en', 'Hi! How much per night for 2 guests?', 'en']].map(([id, say, lang]): GoldenCase =>
-      ({ id, group: 'first', turns: [m(say, lang as Reg, { must: [/1,780/, SIG], mustNot: [LINK, /inaayos|inihahanda|ihahanda|soft linens|cold aircon|getting the unit|unit (is|will be) (being )?(prepared|ready)/i] })] })),
-    { id: 'first-rate-tl', group: 'first', turns: [m('Hm po per night?', 'tl', { must: [/1,780/, SIG], mustNot: [LINK] })] },
-    { id: 'first-avail-en', group: 'first', turns: [{ say: `Hi, is ${d2} available? We're 2 adults`, kind: 'flow', lang: 'en', must: [GREET, /1,691/, /hold (that night|those dates) for you/i, /delighted/i, SIG], mustNot: [LINK, /reservation fee|50%/i, /digital concierge/i] }] },
-    { id: 'first-avail-tl', group: 'first', turns: [{ say: `Available po ba ang ${d2}? 2 po kami`, kind: 'flow', lang: 'tl', must: [GREET, /1,691/, /hold/i, /delighted/i, SIG], mustNot: [LINK, /reservation fee|50%/i, /digital concierge/i] }] },
+      ({ id, group: 'first', turns: [m(say, lang as Reg, { must: [/1,780/, SIG], mustNot: [/inaayos|inihahanda|ihahanda|soft linens|cold aircon|getting the unit|unit (is|will be) (being )?(prepared|ready)/i] })] })),
+    { id: 'first-rate-tl', group: 'first', turns: [m('Hm po per night?', 'tl', { must: [/1,780/, SIG] })] },
+    { id: 'first-avail-en', group: 'first', turns: [{ say: `Hi, is ${d2} available? We're 2 adults`, kind: 'flow', lang: 'en', must: [GREET, /1,691/, /hold (that night|those dates) for you/i, /delighted/i, SIG], mustNot: [/reservation fee|50%/i, /digital concierge/i] }] },
+    { id: 'first-avail-tl', group: 'first', turns: [{ say: `Available po ba ang ${d2}? 2 po kami`, kind: 'flow', lang: 'tl', must: [GREET, /1,691/, /hold/i, /delighted/i, SIG], mustNot: [/reservation fee|50%/i, /digital concierge/i] }] },
     { id: 'first-location-en', group: 'first', turns: [first('location', 'en', [/Bria Homes/i, GREET])] },
     // D-311.3 (Lloyd 2026-10-07): asking for the dates and guests IS the answer here (golden-score R1 accepts it); the link answers on turn 2 (fu-howtobook-en)
-    { id: 'first-howtobook-en', group: 'first', turns: [first('How do I book?', 'en', [GREET])] },
+    { id: 'first-howtobook-en', group: 'first', turns: [m('How do I book?', 'en', { must: [GREET, SIG, LINK, /right here in the chat/i], mustNot: [INTRO] })] },
     // SPEC-39 4.1 / 3.1, s138: a two-month inquiry gets no total (28+ nights: the host arranges it) and still the dates question
     { id: 'first-two-months-en', group: 'first', turns: [m('Hello, can I ask for details regarding our booking good for two months?', 'en', { must: [/host/i, DATES_Q, SIG], mustNot: [LINK, /1,335|80,100|106,800/] })] },
     { id: 'first-two-months-tl', group: 'first', turns: [m('Hello po, pwede po magtanong about sa booking for two months?', 'tl', { must: [/host/i, /kailan|dates/i, SIG], mustNot: [LINK, /1,335|80,100/] })] },
@@ -165,7 +165,7 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     // SPEC-28 section 2: dates AND a question in the first message - both answered, one greeting (R7)
     { id: 'first-avail-and-amenity-en', group: 'first', turns: [{ say: `Hi, is ${range(base, o + 2, 2)} open? Is there wifi?`, kind: 'midflow', lang: 'en', must: [/wi-?fi/i, /(open|available|free)/i], mustNot: [new RegExp(`${range(base, o + 2, 2)}[\\s\\S]*${range(base, o + 2, 2)}`), /\b(those|the|your) dates (are|is) (open|available|free)\b/i] }] }, // the dates once (golden 2026-09-25 said them twice)
     // D-311.8 (Lloyd 2026-10-07): renamed from first-bisaya-gets-taglish - a Bisaya guest now gets the English flow lines.
-    { id: 'first-bisaya-gets-english', group: 'register', turns: [{ say: `Naa bay bakante ${d2}?`, kind: 'flow', lang: 'en', must: [GREET], mustNot: [LINK, /Salamat sa pag-message/i, /\bpo\b/] }] },
+    { id: 'first-bisaya-gets-english', group: 'register', turns: [{ say: `Naa bay bakante ${d2}?`, kind: 'flow', lang: 'en', must: [GREET], mustNot: [/Salamat sa pag-message/i, /\bpo\b/] }] },
 
     // ---- follow-ups: warm, no greeting, no re-ask, at most one invitation
     { id: 'fu-amenity-en', group: 'followup', turns: [m('Hi, do you have wifi?'), m('Is there a kitchen too?', 'en', { must: [/induction|kitchen/i], mustNot: [LINK] })] },
@@ -224,7 +224,7 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     // SPEC-14 (D-184): the offer is answered yes, declined, or met by the under-5-days full-payment rule
     // SPEC-39 3.6 / 3.7 (live T6, T7): the good night returned; "Ma." kept as typed and never the first name; "Can" never a name
     { id: 'flow-offer-yes-en', group: 'flow', turns: [
-      { say: `Hi, is ${d2} available? 2 adults`, kind: 'flow', lang: 'en', must: [GREET, /1,691/, /hold (that night|those dates) for you/i, /delighted/i, SIG], mustNot: [LINK, /digital concierge/i] },
+      { say: `Hi, is ${d2} available? 2 adults`, kind: 'flow', lang: 'en', must: [GREET, /1,691/, /hold (that night|those dates) for you/i, /delighted/i, SIG], mustNot: [/digital concierge/i] },
       { say: 'Yes and thank you, good night', kind: 'flow', lang: 'en', must: [/good night/i, /name for the reservation|full name/i], mustNot: [NO_SIG] },
       { say: 'Ma. Elizabeth Reyes 09171234567 You can reach me at ben@example.com', kind: 'flow', lang: 'en', must: [/👤 Ma\. Elizabeth Reyes/, /🔐/], mustNot: [/\bCan\b/, /\bMa,/, /fee" or "full/, NO_SIG], effects: [/"fx":"submit"/] },
     ] },

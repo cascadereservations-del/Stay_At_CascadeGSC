@@ -124,15 +124,27 @@ Deno.test('SPEC-39 R4/X: a link on the first message fails R4; an unsigned first
   assertEquals(scoreReply(base({ guest: 'the aircon is broken', firstTurn: true, kind: 'handoff', noInvite: true, reply: 'Thank you for letting us know right away. Our host has already been alerted.' })).X, null);
   assertEquals(scoreReply(base({ guest: 'Oct 20 to 22?', firstTurn: true, kind: 'flow', reply: 'Hi Ben, thank you. Oct 20 to 22 is available.' })).X, 'first message not signed');
 });
+Deno.test('D-477: a first reply that answers a price or open dates may carry the two routes and the link; a bare amenity answer may not', () => {
+  const inv = `We can arrange it right here in the chat, or on our site:\n👉 ${SITE_URL}`;
+  const price = `Hi Ben, thank you for reaching out to Cascade Hideaway. One night with us comes to PHP 1,780.\n\n${inv}\n\nCassy, Cascade Concierge`;
+  assertEquals(scoreReply(base({ guest: 'how much per night?', firstTurn: true, reply: price })).R4, null);
+  const open = price.replace('One night with us comes to PHP 1,780.', 'Dec 17 to 18 is available.');
+  assertEquals(scoreReply(base({ guest: 'is Dec 17 to 18 open?', firstTurn: true, reply: open })).R4, null);
+  const parking = price.replace('One night with us comes to PHP 1,780.', "Yes, there's free parking.").replace('right here in the chat, or', 'with us, or');
+  assertEquals(scoreReply(base({ guest: 'is there parking?', firstTurn: true, reply: parking })).R4, 'a link on the first message (D-299.10)');
+});
 Deno.test('SPEC-39 golden: the first-turn link cases flipped, the D-300.2 link cases added, the new cases present', () => {
   const cs = goldenCases(new Date('2026-10-04T00:00:00Z'), 'Oct 10 to 12');
   const byId = (id: string) => cs.find((c) => c.id === id)!;
   const link = /tinyurl\.com\/Stay-at-Cascade/;
-  for (const id of ['first-greeting-en', 'first-greeting-tl', 'first-rate-en', 'first-rate-tl', 'first-location-en', 'first-howtobook-en', 'reg-english-po']) {
+  for (const id of ['first-greeting-en', 'first-greeting-tl', 'first-rate-en', 'first-location-en', 'reg-english-po']) {
     const t = byId(id).turns[0];
     assertEquals((t.mustNot ?? []).some((r) => String(r) === String(link)), true, `${id} mustNot LINK`);
     assertEquals((t.must ?? []).some((r) => String(r) === String(link)), false, `${id} no longer must LINK`);
   }
+  // D-477 (2026-12-16): first replies that answer a price or how to book may carry the link, so these no longer forbid it
+  assertEquals((byId('first-rate-tl').turns[0].mustNot ?? []).some((r) => String(r) === String(link)), false);
+  assertEquals((byId('first-howtobook-en').turns[0].must ?? []).some((r) => String(r) === String(link)), true);
   for (const id of ['first-two-months-en', 'first-two-months-tl', 'first-vague-en', 'first-until-en', 'flow-family-en', 'fu-thanks-bless-en', 'fu-chat-yes-en', 'fu-objection-dated-en', 'fu-mahal-tl', 'fu-second-link-en', 'fu-photos-tl', 'fu-howtobook-en', 'fu-reviews-en', 'pay-brisk-en', 'pay-gentle-en', 'first-avail-taken-en'])
     assertEquals(!!byId(id), true, id);
   assertEquals(byId('fu-photos-tl').turns[1].must!.some((r) => String(r) === String(link)), true);

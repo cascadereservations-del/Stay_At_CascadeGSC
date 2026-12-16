@@ -113,7 +113,8 @@ Deno.test('D-321 (replaces D-311.2):on a turnover day a noon promise becomes the
 // ---- 3. first-contact "How do I book?" answered with dates and guests is FINE (the checker was wrong) ------------------------
 // Example: golden-score.ts R1 (code rule) + golden.ts first-howtobook-en.
 Deno.test('D-311.3: the first "How do I book?" answered by asking for dates and guests passes R1', () => {
-  const live = "Hi Ben, thank you for reaching out to Cascade Hideaway.\n\nTo book a stay, we just need your target dates and the number of guests in your group to confirm availability and set up your reservation.\n\nWe'd be delighted to have you with us. Which dates are you looking at? Share your check-in and check-out here and we'll check the calendar for you right away.\n\nCassy, Cascade Concierge";
+  // D-477 (2026-12-16): the first reply to "How do I book?" gives both routes and the link, then the signature
+  const live = "Hi Ben, thank you for reaching out to Cascade Hideaway.\n\nTo book a stay, we just need your target dates and the number of guests in your group to confirm availability and set up your reservation.\n\nWhenever you feel ready, we can arrange the booking right here in the chat, or you may secure your dates on our site, where direct bookings carry our best rates:\n\n👉 https://tinyurl.com/Stay-at-Cascade\n\nCassy, Cascade Concierge";
   assertEquals(score('first-howtobook-en', 0, live), []);
   // R1 still fails a reply that answers nothing
   assert(score('first-howtobook-en', 0, live.replace('To book a stay, we just need your target dates and the number of guests in your group to confirm availability and set up your reservation.', 'We hope you are well.')).some((f) => f.startsWith('R1')));
