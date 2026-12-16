@@ -112,6 +112,16 @@ function openrouter(q: ChatJsonRequest, key: string): Promise<string> {
   return openaiChat(g3 ? { ...q, maxTokens: (q.maxTokens ?? 700) + REASONING_HEADROOM } : q,
     { name: 'openrouter', url: 'https://openrouter.ai/api/v1', key, model: { models: [primary, OPENROUTER_FALLBACK_MODEL], ...(g3 ? MINIMAL : {}) } });
 }
+/** D-478 3.1: one chat request, max_tokens 1, to the same OpenRouter URL; no Gemini fallback. Returns the status only, never the key. */
+export async function orPing(key: string): Promise<{ ok: boolean; status: number }> {
+  if (!key) return { ok: false, status: 0 };
+  const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model: OPENROUTER_LITE_MODEL, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1 }), signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  await r?.body?.cancel();
+  return { ok: !!r?.ok, status: r?.status ?? 0 };
+}
 /** 2026-09-30 (Lloyd, the Gemini prepay empty): the rungs after the guests' OpenRouter key - a second Cascade OpenRouter key
  *  with its own cap (CASCADE_OPENROUTER_BACKUP_KEY), then Cascade's own OmniRoute gateway (CASCADE_OMNIROUTE_URL,
  *  CASCADE_OMNIROUTE_KEY, CASCADE_OMNIROUTE_MODEL = its combo; never Alfred's). A rung whose secret is unset is skipped, and

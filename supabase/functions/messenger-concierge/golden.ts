@@ -8,6 +8,8 @@ import { quote, SEED_CARD, type RateCard } from '../_shared/cascade-core/pricing
 export type GoldenTurn = { say: string; kind: Kind; lang: Reg; noInvite?: boolean; must?: RegExp[]; mustNot?: RegExp[]; image?: boolean;
   /** SPEC-32 s7: minutes the probe clock moves before this turn (default 1), and the effects it must record. */
   advance_minutes?: number; effects?: RegExp[] };
+/** D-478 3.4: the default gate set: the free-answer groups, 3 turns or fewer (the free-answer limit is 3). */
+export const inFocus = (c: GoldenCase): boolean => ['first', 'followup', 'register', 'handoff'].includes(c.group) && c.turns.length <= 3;
 export type GoldenCase = { id: string; group: 'first' | 'followup' | 'register' | 'flow' | 'handoff' | 'payment' | 'promo'; turns: GoldenTurn[] };
 
 /** SPEC-34 (D-262): while a promotion is at least 5 days out (so no case meets the full-payment rule), a stay fully
@@ -139,12 +141,15 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
   const manila = new Date(now.getTime() + 8 * 3_600_000), monthEnd = new Date(Date.UTC(manila.getUTCFullYear(), manila.getUTCMonth() + 1, 0));
   const untilEnd = new Date(monthEnd.getTime() + 30 * 86_400_000);
   const d2 = range(base, o, 2), d3 = range(base, o + 7, 3), d1 = range(base, o + 14, 1);
+  const NO_LONG = /^(?![\s\S]*Long chat)/; // D-478: this turn raised no long-chat alert
   const cases: GoldenCase[] = [
     // ---- first contact: the link is there, under a both-routes sentence; greeting once; answer first
     // SPEC-39 (D-299.10): the first reply carries NO link and no introduction; it asks for the dates and is signed. The
     // turn-1 link assertions of SPEC-14 are flipped here on purpose (record the flip case by case in the AFTER note).
     { id: 'first-greeting-en', group: 'first', turns: [first('Good evening', 'en', [GREET])] },
     { id: 'first-greeting-tl', group: 'first', turns: [m('Hello po, good evening', 'en', { must: [SIG], mustNot: [LINK] })] }, // an English greeting with a courtesy "po" is English (Lloyd 2026-09-13)
+    // D-478: a fact answer must not carry a second welcome (the model's clause plus the code's dates nudge)
+    { id: 'first-wifi-en', group: 'first', turns: [m('Do you have wifi?', 'en', { mustNot: [/(glad|delighted|love)[^.!?]*\b(have|having|host|hosting|welcome|welcoming|see|seeing) you\b[\s\S]*(glad|delighted|love)[^.!?]*\b(have|having|host|hosting|welcome|welcoming|see|seeing) you\b/i] /* D-478: two welcomes of the guest, not any 'glad ... you' */ })] },
     { id: 'first-rate-en', group: 'first', turns: [first('How much per night?', 'en', [/1,780/, GREET])] },
     // 2026-12-15 (Lloyd: robotic Tagalog, and "inaayos na namin ang unit" before any booking): English-first, one light po, no preparation claim, a next step
     ...[['first-rate-pax-taglish', 'hello! how much po for 2 pax per night?', 'tl'], ['first-rate-pax-tagalog', 'Magandang araw po, magkano po ang isang gabi para sa dalawang tao?', 'tl'], ['first-rate-pax-en', 'Hi! How much per night for 2 guests?', 'en']].map(([id, say, lang]): GoldenCase =>
@@ -203,6 +208,9 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     { id: 'fu-think-about-it-en', group: 'followup', turns: [m('Hi, how much per night for 2 guests?'), m('ok let me think about it first', 'en', { must: [LINK], mustNot: [/no pressure/i] })] },
     { id: 'fu-thanks-en', group: 'followup', turns: [m('Hi, do you have wifi?', 'en', { mustNot: [LINK] }), { say: 'thank you!', kind: 'code', lang: 'en', mustNot: [LINK] }] },
     { id: 'fu-ok-salamat-tl', group: 'followup', turns: [m('Hello po, may parking po ba?', 'tl', { mustNot: [LINK] }), { say: 'ok po salamat', kind: 'code', lang: 'tl', mustNot: [LINK] }] },
+    // D-478: the host is alerted on the 4th free question (Cassy still answers it); a booking turn after 3 free ones is exempt
+    { id: 'long-chat-alert-en', group: 'followup', turns: [m('Do you have wifi?', 'en', { mustNot: [LINK], effects: [NO_LONG] }), m('Is there parking?', 'en', { mustNot: [LINK], effects: [NO_LONG] }), m('Are towels provided?', 'en', { mustNot: [LINK], effects: [NO_LONG] }), m('What time is check-in?', 'en', { mustNot: [/be with you shortly/], effects: [/"handoff"[^}]*Long chat/, /"handoff"[^}]*uncertain/] })] },
+    { id: 'long-chat-booking-exempt-en', group: 'followup', turns: [m('Do you have wifi?', 'en', { effects: [NO_LONG] }), m('Is there parking?', 'en', { effects: [NO_LONG] }), m('Are towels provided?', 'en', { effects: [NO_LONG] }), { say: `Is ${d2} available? 2 adults`, kind: 'flow', lang: 'en', effects: [NO_LONG] }] },
     { id: 'fu-two-closers-en', group: 'followup', turns: [m('Hi, do you have wifi?', 'en', { mustNot: [LINK] }), { say: 'thanks', kind: 'code', lang: 'en', mustNot: [LINK] }, { say: 'ok', kind: 'code', lang: 'en', mustNot: [LINK] }] },
     // D-300.5: short, honest, the people named
     { id: 'fu-bot-en', group: 'followup', turns: [m('Hi'), { say: 'are you a bot?', kind: 'code', lang: 'en', must: [/digital concierge/i, /AI assistant/, /Marifel/], mustNot: [/rates, dates, directions/, LINK] }] },

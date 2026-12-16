@@ -185,4 +185,7 @@ export function scoreReply(c: Ctx): Score {
 }
 export const failures = (s: Score): string[] => RUBRIC.filter((k) => s[k]).map((k) => `${k}: ${s[k]}`);
 /** --failed-from: the Conversation ids that have any ❌ row in a GOLDEN-RUN*.md table (an escaped `\| ❌` inside a reply is not a result cell). */
+/** D-478 3.2: true when 3 of the last 5 conversations that had model turns are bad (no cost, or a fallback line in a reply): the AI calls fail and the run measures nothing. */
+export const aiFailing = (convs: { modelTurns: number; cost: number; fallbacks: number }[]): boolean =>
+  convs.filter((c) => c.modelTurns >= 1).slice(-5).filter((c) => c.cost === 0 || c.fallbacks >= 1).length >= 3;
 export const failedIds = (md: string): string[] => [...new Set(md.split('\n').filter((l) => /^\| [^|\s]+ \| \d+ \| \d+ \|/.test(l) && /(?<!\\)\| ❌ /.test(l)).map((l) => l.split(' ')[1]))];

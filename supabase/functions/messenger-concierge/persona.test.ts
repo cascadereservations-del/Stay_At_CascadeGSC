@@ -156,7 +156,7 @@ const VOICE_LINES = (l: Lang) => [decisionInvite(l, SITE_URL),
   turnoverCheckinLine('Oct 2', l), lookNudge('may pictures po ba?', l, { site: false, reviews: false }), lookNudge('legit ba ni?', l, { site: true, reviews: false })];
 
 Deno.test('every persona export has samples, so a new move cannot skip the tone gate', () => {
-  const skip = new Set(['pick', 'CAPACITY', 'first', 'addressName', 'echoOf', 'DIRECT_BETTER_RE', 'PREP_PROMISE_RE', 'dedupeAssembly', 'OPENERS', 'openerIndex']); // helpers, not guest lines
+  const skip = new Set(['pick', 'CAPACITY', 'first', 'addressName', 'echoOf', 'DIRECT_BETTER_RE', 'PREP_PROMISE_RE', 'dedupeAssembly', 'OPENERS', 'openerIndex', 'LONG_CHAT', 'LONG_CHAT_NOTE']); // helpers and host-facing text, not guest lines
   for (const k of Object.keys(P)) if (!skip.has(k)) assert(k in SAMPLES, `persona.ts exports ${k} with no samples in persona.test.ts`);
 });
 

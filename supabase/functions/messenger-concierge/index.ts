@@ -10,8 +10,8 @@
 // Deploy with verify_jwt=false: Meta cannot send a Supabase JWT.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { classify, draftFailureNote, gate, houseRuleKind, modeFrom, needsDatesFirst, statedName, stayLines, type RiskCode, type StayRow } from './policy.ts';
-import { ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
+import { classify, draftFailureNote, gate, houseRuleKind, isLongChat, modeFrom, needsDatesFirst, statedName, stayLines, type RiskCode, type StayRow } from './policy.ts';
+import { ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, LONG_CHAT, LONG_CHAT_NOTE, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
 import { JEV_INTENTS, jevRoute, primaryLang, routeRisk, type JevRoute } from './jev.ts'; // D-271
 import { turnStats } from './stats.ts'; // D-285
 import { needsCalendarCheck } from './booking.ts';
@@ -28,7 +28,7 @@ import { GCASH_QRPH_BASE, qrphWithAmount, qrPng } from '../_shared/cascade-core/
 import { fbSendImage, fbSendImageBytes, HOST_HOLD_MS, laterOf } from '../_shared/cascade-core/messenger.ts';
 import { AIRBNB_URL, MAYA_FACT, OUTPUT_ANSWER, SITE_URL, factsFor, voiceCompact, voiceFor } from '../_shared/cascade-core/facts.ts';
 import { DEPOSIT_RETURN_BUSINESS_DAYS, SECURITY_DEPOSIT_PHP, currentCard, isLongStay, livePromos, loadCard, tierRate } from '../_shared/cascade-core/pricing.ts';
-import { chatJson, geminiBreaker, probeScope, probeTotals, setProviderKey } from '../_shared/cascade-core/providers.ts';
+import { chatJson, geminiBreaker, orPing, probeScope, probeTotals, setProviderKey } from '../_shared/cascade-core/providers.ts';
 // Session 26 (2026-09-16, Telegram plan §5/§6): OPS cards open with 💬 GUEST; a complaint or safety
 // handoff also raises a work order (guest_report) so the Today page sees it, not just this chat.
 import { withHeader } from '../_shared/cascade-core/format.ts';
@@ -512,8 +512,9 @@ async function suggestOptions(thread: Thread, text: string, availability: string
 // without re-opening the same request or pretending it never happened.
 async function pendingBlock(db: Db, psid: string): Promise<string> {
   const { data } = await db.from('concierge_handoffs').select('risk, guest_text, created_at').eq('psid', psid).eq('status', 'open').order('created_at', { ascending: false }).limit(5);
-  if (!data?.length) return '';
-  const lines = data.map((h) => `- ${h.risk}: "${String(h.guest_text).slice(0, 160)}"`);
+  const rows = (data ?? []).filter((h) => !String(h.guest_text).startsWith(LONG_CHAT)); // D-478: a long-chat alert is not a pending question
+  if (!rows.length) return '';
+  const lines = rows.map((h) => `- ${h.risk}: "${String(h.guest_text).slice(0, 160)}"`);
   return `\n\nPENDING WITH THE HOST (already passed along; the host will answer these personally):\n${lines.join('\n')}\nKeep answering everything else normally. If the guest asks about a pending item again, say warmly that the host is reviewing it and will reply personally - do not answer it yourself and do not promise an outcome.`;
 }
 
@@ -526,18 +527,20 @@ async function openHostRisks(db: Db, psid: string, now: Date): Promise<{ risk: R
 }
 
 async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode, link: string, note = '', anyWording = false): Promise<void> {
-  const chat = env('TELEGRAM_CHAT_ID'); if (!chat) return;
+  const chat = env('TELEGRAM_CHAT_ID'); // D-478: the app row, the push and the work order do not need Telegram; only the Telegram sends below do
   // A repeat of the SAME ask within 24 h nudges nobody twice. It used to be one open card per
   // guest per risk with no age limit: two stale policy cards from the day before silently
   // swallowed a dog request and a price proposal (live audit 2026-09-13) - the host never saw them.
   // SPEC-31 s2: after the QR every payment claim is the same ask, whatever its wording - one card per 24 h.
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const { data: dup } = await db.from('concierge_handoffs').select('id, guest_text').eq('psid', thread.psid).eq('risk', risk).eq('status', 'open').gte('created_at', new Date(Date.now() - HUMAN_HOLD_MS).toISOString()).order('created_at', { ascending: true }).limit(10);
-  if ((dup ?? []).some((d: any) => anyWording || norm(String(d.guest_text)) === norm(text))) return;
+  // D-478: a long-chat alert and a real 'uncertain' card (priority help, house check) never dedupe each other.
+  const long = text.startsWith(LONG_CHAT), same = (dup ?? []).filter((d: any) => String(d.guest_text).startsWith(LONG_CHAT) === long);
+  if (same.some((d: any) => anyWording || norm(String(d.guest_text)) === norm(text))) return;
   // Session 58 (DESIGN-guest-case-catalogue section 4): a follow-up to an open matter says which card it belongs to and
   // skips the two model options (one model call per follow-up, and the host already has the first card).
-  const firstOpen: string | null = (dup ?? [])[0]?.id ? String((dup as any[])[0].id).slice(0, 8) : null;
-  const options = firstOpen ? [] : await suggestOptions(thread, text, await availabilityBlock(db));
+  const firstOpen: string | null = same[0]?.id ? String(same[0].id).slice(0, 8) : null;
+  const options = firstOpen || long ? [] : await suggestOptions(thread, text, await availabilityBlock(db));
   const { data: row } = await db.from('concierge_handoffs').insert({ psid: thread.psid, guest_name: thread.guest_name, guest_text: text, risk, options }).select('id').single();
   const id: string = row?.id ?? ''; if (!id) return;
   const short = id.slice(0, 8);
@@ -588,9 +591,9 @@ async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode,
   // Lloyd 2026-10-02: OPS (cleaners present) reads the card with amounts and the payment number hidden; the options stored in
   // concierge_handoffs, and so what a tap sends the guest, are whole. Finance gets the full card when anything was hidden.
   const opsBody = maskMoney(body);
-  const sent = await tgCall('sendMessage', { chat_id: chat, text: opsBody, disable_web_page_preview: true, reply_markup: { inline_keyboard: keyboard } });
+  const sent = chat ? await tgCall('sendMessage', { chat_id: chat, text: opsBody, disable_web_page_preview: true, reply_markup: { inline_keyboard: keyboard } }) : null;
   const fin = env('TELEGRAM_FINANCE_CHAT_ID');
-  if (fin && fin !== chat && opsBody !== body) await tgCall('sendMessage', { chat_id: fin, text: `${body}\n\n(Full text for Finance. The OPS card hides amounts and the payment number; answer from the OPS card.)`, disable_web_page_preview: true });
+  if (chat && fin && fin !== chat && opsBody !== body) await tgCall('sendMessage', { chat_id: fin, text: `${body}\n\n(Full text for Finance. The OPS card hides amounts and the payment number; answer from the OPS card.)`, disable_web_page_preview: true });
   if (sent?.result?.message_id) await db.from('concierge_handoffs').update({ tg_message_id: sent.result.message_id }).eq('id', id);
   // Session 58 (Lloyd 2026-09-28: "notification specially regarding urgent guest concerns ... both in email and telegram"):
   // the first card of an access or safety matter also reaches the Finance group and the host inbox, so a
@@ -1234,6 +1237,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
   // thread's booking whatever its step, readable 8 days (lastRef); a card's risk and note are applied after flowReply.
   const booked = lastRef(thread.booking_flow, now);
   let card: { risk: RiskCode; note: string; anyWording: boolean } | null = null;
+  let longChatDue = false; // D-478: the host alert is decided in the reply block and raised after the thread upsert
   let cardDue = false; // D-472: the booking card is decided in the reply block and sent after the thread upsert
   let longStayTurn = false; // D-472: this turn is a 28-nights-or-more stay (the host arranges it): no booking card
   // s78 (TASKS #6, Angel replay turns 13-20): the booking that exists on this thread - the live pay hold, or (after the flow's 24 h)
@@ -1719,6 +1723,8 @@ Reply in Messenger: ${link}`));
       });
     }
     else { await fx.send(psid, ACK_SUGGEST, hostChip ? [hostChip] : []); await fx.ops(withHeader('guest', `draft · ${risk}`, `💬 Concierge draft (${risk})\nGuest: ${thread.guest_name ?? psid}\n> ${text.slice(0, 300)}\n\nSuggested reply:\n${reply}\n\n${link}`)); }
+    // D-478: from the 4th free question the host is alerted (app push + Inbox row first, Telegram card as the fallback); Cassy's answer above stands and the guest sees nothing new.
+    longChatDue = !flowReply && !!text && isLongChat({ priorTurns, flow: !!flow, held: !!heldFlow, booked: !!booked, staying: stayingNow, closer: !!closer, handoff, hostHeld });
     if (handoff) {
       // A discount or pet request goes to the host, but it must not mute the bot for 24 h: a
       // prospect who then asks about Wi-Fi still gets an answer (live guest, 2026-09-13). The hold
@@ -1741,7 +1747,7 @@ Reply in Messenger: ${link}`));
   if (sentToGuest) turns.push({ role: 'bot', text: reply, at: now.toISOString(), ...(hostChip ? { route: { chip: hostChip.payload } } : houseAskSent ? { route: { house: 1, q: text } } : {}) });
   const { error: threadUpErr } = await db.from('concierge_threads').upsert({
     psid, guest_name: thread.guest_name, human_until: thread.human_until,
-    bot_turns: priorTurns + (sentToGuest && !handoff && !flowReply ? 1 : 0),
+    bot_turns: priorTurns + (sentToGuest && !handoff && !flowReply && !closer ? 1 : 0),
     history: [...thread.history, ...turns].slice(-HISTORY_KEEP * 2), last_risk: risk, updated_at: now.toISOString(),
     booking_flow: thread.booking_flow ?? null,
     last_mid: msg.mid ?? thread.last_mid ?? null,
@@ -1751,6 +1757,12 @@ Reply in Messenger: ${link}`));
   // D-472 section 7: the card goes after the thread upsert (its claim needs the row) and never delays it: waitUntil where the runtime has it, else awaited here after the history is stored. One log line on a failure; the reply stands.
   if (cardDue) {
     const work = (async () => { try { await fx.card(db, psid); } catch (e) { console.error('book_card_failed', String(e).slice(0, 160)); } })();
+    const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil?(p: Promise<unknown>): void } }).EdgeRuntime;
+    if (edge?.waitUntil) edge.waitUntil(work); else await work;
+  }
+  // D-478: after the upsert (last_mid stored, so a Meta re-delivery is deduped) and never able to delay or drop the reply. A long chat gets no reply drafts.
+  if (longChatDue) {
+    const work = (async () => { try { await fx.handoff(db, thread, `${LONG_CHAT} Cassy answered 3 or more questions. Read the chat. Reply if the guest needs a person. Last message: "${text.slice(0, 200)}"`, 'uncertain', link, LONG_CHAT_NOTE, true); } catch (e) { console.error('long_chat_alert_failed', String(e).slice(0, 160)); } })();
     const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil?(p: Promise<unknown>): void } }).EdgeRuntime;
     if (edge?.waitUntil) edge.waitUntil(work); else await work;
   }
@@ -1798,11 +1810,16 @@ async function messengerProfile(mode: 'get' | 'set' | 'clear'): Promise<Response
 
 /** Scripted turns through the real handle() on a fresh probe: thread; every outward effect is recorded, none is made.
  *  body: { psid: "probe:<uuid>", name?: string, now?: iso, turns: Array<string | { text?: string, image?: true, kind?: 'id', advance_minutes?: number }> }
- *  SPEC-45: {image: true, kind: 'id'} is an ID photo (seed a flow at receipt_sent so the thread has a booking). */
+ *  SPEC-45: {image: true, kind: 'id'} is an ID photo (seed a flow at receipt_sent so the thread has a booking).
+ *  D-478: {health: true} pings the selected key and the Jev probe key (status codes only, no thread). {review: true} uses CASCADE_OPENROUTER_REVIEW_KEY, never another key. */
 async function runProbe(body: string): Promise<Response> {
   const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
-  let p: { psid?: string; name?: string; now?: string; golden?: boolean; turns?: Array<string | { text?: string; image?: boolean; kind?: string; advance_minutes?: number }>; history?: Array<{ role?: string; text?: string }>; flow?: unknown };
+  let p: { psid?: string; name?: string; now?: string; golden?: boolean; health?: boolean; review?: boolean; turns?: Array<string | { text?: string; image?: boolean; kind?: string; advance_minutes?: number }>; history?: Array<{ role?: string; text?: string }>; flow?: unknown };
   try { p = JSON.parse(body); } catch { return json({ ok: false, error: 'bad_json' }, 400); }
+  const reviewKey = p.review ? env('CASCADE_OPENROUTER_REVIEW_KEY') : '';
+  if (p.review && !reviewKey) return json({ ok: false, error: 'review_key_unset' }, 400);
+  const runKey = p.review ? reviewKey : (p.golden ? env('CASCADE_OPENROUTER_GOLDEN_RUN_KEY') : '') || env('CASCADE_OPENROUTER_PROBE_KEY');
+  if (p.health) { const [golden, jev] = await Promise.all([orPing(runKey), orPing(env('CASCADE_OPENROUTER_PROBE_KEY'))]); return json({ ok: golden.ok && jev.ok, golden, jev }); }
   const psid = String(p.psid ?? '');
   if (!/^probe:[A-Za-z0-9-]{8,64}$/.test(psid) || !Array.isArray(p.turns) || !p.turns.length || p.turns.length > 12) return json({ ok: false, error: 'probe_psid_and_1_to_12_turns_required' }, 400);
   const db: Db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'));
@@ -1810,7 +1827,7 @@ async function runProbe(body: string): Promise<Response> {
   let now = p.now && Date.parse(p.now) ? new Date(p.now) : new Date();
   const out: unknown[] = [];
   // D-254: probes never spend the guests' budget; golden runs have a key of their own (Lloyd 2026-09-26).
-  setProviderKey((p.golden ? env('CASCADE_OPENROUTER_GOLDEN_RUN_KEY') : '') || env('CASCADE_OPENROUTER_PROBE_KEY') || null);
+  setProviderKey(runKey || null);
   const totals = probeTotals(); // S74: cost and cache hits of this probe's own model calls
   try {
     await db.from('concierge_threads').delete().eq('psid', psid); // a fresh thread, always

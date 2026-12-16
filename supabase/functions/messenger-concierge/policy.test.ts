@@ -1,5 +1,5 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { classify, gate, needsDatesFirst } from './policy.ts';
+import { classify, gate, isLongChat, needsDatesFirst } from './policy.ts';
 
 Deno.test('mandatory escalations are caught before the model', () => {
   assertEquals(classify('Hi, what is the door code? I am locked out'), 'access');
@@ -104,4 +104,12 @@ Deno.test('SPEC-32 s2 (F14): a refund policy question escalates only with a book
   assertEquals(classify('is my payment refunded if we cancel?'), 'refund'); // names a booking of its own
   assertEquals(classify('Is the deposit refundable?', { hasBooking: true }), 'routine');
   assertEquals(gate('is the fee refunded?', { mode: 'auto', humanUntil: null, botTurns: 0, hasBooking: true }).risk, 'refund');
+});
+
+// D-478: the host alert starts at the 4th free question (3 free answers before it); exemptions never alert.
+Deno.test('isLongChat: turns 1-3 quiet, the 4th alerts, each exemption stays quiet', () => {
+  const none = { flow: false, held: false, booked: false, staying: false, closer: false, handoff: false, hostHeld: false };
+  for (const n of [0, 1, 2]) assertEquals(isLongChat({ priorTurns: n, ...none }), false);
+  assertEquals(isLongChat({ priorTurns: 3, ...none }), true);
+  for (const k of Object.keys(none)) assertEquals(isLongChat({ priorTurns: 5, ...none, [k]: true }), false, k);
 });
