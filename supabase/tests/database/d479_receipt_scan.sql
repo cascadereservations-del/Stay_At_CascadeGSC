@@ -422,6 +422,8 @@ select is(pg_temp.qty(pg_temp.id('a5')), 2::numeric, 'the controlled item stock 
 
 -- the file of the undone scan d1 is free for an expense again
 update public.inventory_receipt_drafts set receipt_path = pg_temp.id('b1')::text || '/' || pg_temp.id('03')::text || '/' || pg_temp.id('f1')::text || '.jpg' where id = pg_temp.id('d1');
+-- a schema-only reset (CI) has no buckets; rolled back with the test
+insert into storage.buckets(id, name) values ('expense-receipts', 'expense-receipts') on conflict do nothing;
 insert into storage.objects(bucket_id, name) select 'expense-receipts', d.receipt_path from public.inventory_receipt_drafts d where d.id = pg_temp.id('d1');
 insert into public.staff_upload_hashes(path, sha256, uploaded_by) select d.receipt_path, repeat('7', 64), pg_temp.id('03') from public.inventory_receipt_drafts d where d.id = pg_temp.id('d1');
 select set_config('request.jwt.claims', json_build_object('sub', pg_temp.id('03'), 'role', 'authenticated')::text, true);
