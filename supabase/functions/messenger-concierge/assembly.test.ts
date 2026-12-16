@@ -317,6 +317,12 @@ Deno.test('D-478 welcome clause: a fact sentence that ends in a welcome loses it
   for (const nudge of [P.firstDatesNudge('en'), P.firstDatesNudge('tl'), P.firstDatesNudge('bis')]) assertEquals(out(nudge), 'Yes, we have free wifi throughout the unit.');
 });
 
+Deno.test('D-478 audit: "look forward to having/welcoming/seeing you" is still cut', () => {
+  const ask = P.firstDatesNudge('en');
+  for (const w of ['welcoming you', 'having you', 'seeing you']) assertEquals(P.dedupeAssembly(`Parking is free. We look forward to ${w}.`, ask, false), 'Parking is free.');
+  assertEquals(P.dedupeAssembly('The unit has a full kitchen, and we look forward to having you.', ask, false), 'The unit has a full kitchen.');
+});
+
 Deno.test('D-478 welcome clause: facts and non-welcomes stay', () => {
   const ask = P.firstDatesNudge('en');
   assertEquals(P.dedupeAssembly('We welcome pets if you ask first.', ask, false), 'We welcome pets if you ask first.');

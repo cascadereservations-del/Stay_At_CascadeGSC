@@ -534,11 +534,13 @@ async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode,
   // SPEC-31 s2: after the QR every payment claim is the same ask, whatever its wording - one card per 24 h.
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const { data: dup } = await db.from('concierge_handoffs').select('id, guest_text').eq('psid', thread.psid).eq('risk', risk).eq('status', 'open').gte('created_at', new Date(Date.now() - HUMAN_HOLD_MS).toISOString()).order('created_at', { ascending: true }).limit(10);
-  if ((dup ?? []).some((d: any) => anyWording || norm(String(d.guest_text)) === norm(text))) return;
+  // D-478: a long-chat alert and a real 'uncertain' card (priority help, house check) never dedupe each other.
+  const long = text.startsWith(LONG_CHAT), same = (dup ?? []).filter((d: any) => String(d.guest_text).startsWith(LONG_CHAT) === long);
+  if (same.some((d: any) => anyWording || norm(String(d.guest_text)) === norm(text))) return;
   // Session 58 (DESIGN-guest-case-catalogue section 4): a follow-up to an open matter says which card it belongs to and
   // skips the two model options (one model call per follow-up, and the host already has the first card).
-  const firstOpen: string | null = (dup ?? [])[0]?.id ? String((dup as any[])[0].id).slice(0, 8) : null;
-  const options = firstOpen ? [] : await suggestOptions(thread, text, await availabilityBlock(db));
+  const firstOpen: string | null = same[0]?.id ? String(same[0].id).slice(0, 8) : null;
+  const options = firstOpen || long ? [] : await suggestOptions(thread, text, await availabilityBlock(db));
   const { data: row } = await db.from('concierge_handoffs').insert({ psid: thread.psid, guest_name: thread.guest_name, guest_text: text, risk, options }).select('id').single();
   const id: string = row?.id ?? ''; if (!id) return;
   const short = id.slice(0, 8);
@@ -1235,6 +1237,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
   // thread's booking whatever its step, readable 8 days (lastRef); a card's risk and note are applied after flowReply.
   const booked = lastRef(thread.booking_flow, now);
   let card: { risk: RiskCode; note: string; anyWording: boolean } | null = null;
+  let longChatDue = false; // D-478: the host alert is decided in the reply block and raised after the thread upsert
   let cardDue = false; // D-472: the booking card is decided in the reply block and sent after the thread upsert
   let longStayTurn = false; // D-472: this turn is a 28-nights-or-more stay (the host arranges it): no booking card
   // s78 (TASKS #6, Angel replay turns 13-20): the booking that exists on this thread - the live pay hold, or (after the flow's 24 h)
@@ -1721,9 +1724,7 @@ Reply in Messenger: ${link}`));
     }
     else { await fx.send(psid, ACK_SUGGEST, hostChip ? [hostChip] : []); await fx.ops(withHeader('guest', `draft · ${risk}`, `💬 Concierge draft (${risk})\nGuest: ${thread.guest_name ?? psid}\n> ${text.slice(0, 300)}\n\nSuggested reply:\n${reply}\n\n${link}`)); }
     // D-478: from the 4th free question the host is alerted (app push + Inbox row first, Telegram card as the fallback); Cassy's answer above stands and the guest sees nothing new.
-    if (!flowReply && text && isLongChat({ priorTurns, flow: !!flow, held: !!heldFlow, booked: !!booked, staying: stayingNow, closer: !!closer, handoff, hostHeld })) {
-      await fx.handoff(db, thread, `${LONG_CHAT} Cassy answered 3 or more questions. Read the chat. Reply if the guest needs a person. Last message: "${text.slice(0, 200)}"`, 'uncertain', link, LONG_CHAT_NOTE, true);
-    }
+    longChatDue = !flowReply && !!text && isLongChat({ priorTurns, flow: !!flow, held: !!heldFlow, booked: !!booked, staying: stayingNow, closer: !!closer, handoff, hostHeld });
     if (handoff) {
       // A discount or pet request goes to the host, but it must not mute the bot for 24 h: a
       // prospect who then asks about Wi-Fi still gets an answer (live guest, 2026-09-13). The hold
@@ -1756,6 +1757,12 @@ Reply in Messenger: ${link}`));
   // D-472 section 7: the card goes after the thread upsert (its claim needs the row) and never delays it: waitUntil where the runtime has it, else awaited here after the history is stored. One log line on a failure; the reply stands.
   if (cardDue) {
     const work = (async () => { try { await fx.card(db, psid); } catch (e) { console.error('book_card_failed', String(e).slice(0, 160)); } })();
+    const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil?(p: Promise<unknown>): void } }).EdgeRuntime;
+    if (edge?.waitUntil) edge.waitUntil(work); else await work;
+  }
+  // D-478: after the upsert (last_mid stored, so a Meta re-delivery is deduped) and never able to delay or drop the reply. A long chat gets no reply drafts.
+  if (longChatDue) {
+    const work = (async () => { try { await fx.handoff(db, thread, `${LONG_CHAT} Cassy answered 3 or more questions. Read the chat. Reply if the guest needs a person. Last message: "${text.slice(0, 200)}"`, 'uncertain', link, LONG_CHAT_NOTE, true); } catch (e) { console.error('long_chat_alert_failed', String(e).slice(0, 160)); } })();
     const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil?(p: Promise<unknown>): void } }).EdgeRuntime;
     if (edge?.waitUntil) edge.waitUntil(work); else await work;
   }

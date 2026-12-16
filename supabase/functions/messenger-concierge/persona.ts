@@ -1031,7 +1031,7 @@ export function dedupeAssembly(answer: string, codeText: string, prep: boolean):
   // A code line already welcomes the guest: a short welcome-only model sentence ("We'd love to have you.") would say it twice.
   // "gladly check" welcomes no one: the code line must welcome the guest themself (re-check cbb2a805, persona.test D-286 care)
   // D-478 s4: "delighted po to have you" and "Delighted mi to have you" (Taglish, Bisaya nudges) welcome the guest too.
-  const FEEL = /\b(?:glad|delighted|love|happy|look(?:ing)? forward)\b/i, WELCOMES = /\b(?:have|host|hosting|welcome|see) you\b/i, words = (s: string) => s.trim().split(/\s+/).length;
+  const FEEL = /\b(?:glad|delighted|love|happy|look(?:ing)? forward)\b/i, WELCOMES = /\b(?:have|having|host|hosting|welcome|welcoming|see|seeing) you\b/i, words = (s: string) => s.trim().split(/\s+/).length;
   if (/\b(?:glad|delighted|love|happy)(?: (?:po|mi))? to (?:have|host|welcome) you|\bwelcome you\b/i.test(codeText)) {
     const k = cut(out, (x) => /^\s*we(?:['\u2019](?:d|re|ll)| would| are| will)?\b/i.test(x) && ((FEEL.test(x) && WELCOMES.test(x)) || /\bwelcome you\b/i.test(x)) && !/\d/.test(x) && words(x) <= 9);
     if (k) out = k;
