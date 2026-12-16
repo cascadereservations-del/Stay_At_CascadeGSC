@@ -185,9 +185,10 @@ const manilaDayStart = (now: number) => `${new Date(now + 8 * 3_600_000).toISOSt
 
 /** At most SCAN_DAILY_LIMIT scan uploads per user per Manila day (ML-08). A scan upload is a draft with receipt_sha256 not null in ANY status (cancelled and undone
  *  count) plus a failed read. A failed read leaves a file and no draft, so it is counted exactly from staff_upload_hashes (one row per upload, written best effort
- *  next to the upload): today's rows of this user whose path is no scan draft's receipt_path. attach and extract uploads by the same user count too (stricter, never looser).
+ *  next to the upload): today's rows of this user whose path is no scan draft's receipt_path. Only receipts-bucket paths (property/user/file) count: upload-photo rows use
+ *  other shapes. attach and extract uploads by the same user count too (stricter, never looser).
  *  A missing answer fails closed. Null = under the limit. */
-export async function scanLimit(db: Db, userId: string, now = Date.now()): Promise<Out | null> {
+export async function scanLimit(db: Db, propertyId: string, userId: string, now = Date.now()): Promise<Out | null> {
   const since = manilaDayStart(now);
   const [dr, up] = await Promise.all([
     db.from('inventory_receipt_drafts').select('receipt_path').eq('created_by', userId).not('receipt_sha256', 'is', null).gte('created_at', since).limit(500),
@@ -195,7 +196,8 @@ export async function scanLimit(db: Db, userId: string, now = Date.now()): Promi
   ]);
   if (dr.error || up.error || !Array.isArray(dr.data) || !Array.isArray(up.data)) { console.warn('ocr_scan_limit_check_failed', String(dr.error?.message ?? up.error?.message ?? 'no rows').slice(0, 120)); return out(500, { ok: false, error: 'load_failed' }); }
   const draftPaths = new Set((dr.data as Array<{ receipt_path: string }>).map((r) => r.receipt_path));
-  const failed = (up.data as Array<{ path: string }>).filter((r) => !draftPaths.has(r.path)).length;
+  const mine = `${propertyId}/${userId}/`;
+  const failed = (up.data as Array<{ path: string }>).filter((r) => r.path.startsWith(mine) && !r.path.slice(mine.length).includes('/') && !draftPaths.has(r.path)).length;
   if (dr.data.length + failed >= SCAN_DAILY_LIMIT) return out(429, { ok: false, error: 'daily_limit' });
   return null;
 }
@@ -235,7 +237,7 @@ export async function scanHandler(body: any, who: { userId: string }, d: ScanDep
   const sha = await sha256Hex(f.bytes);
   const dup = await duplicateCheck(d.db, d.propertyId, sha);
   if (dup) return dup;
-  const lim = await scanLimit(d.db, who.userId, now());
+  const lim = await scanLimit(d.db, d.propertyId, who.userId, now());
   if (lim) return lim;
   const path = receiptPath(d.propertyId, who.userId, f.ext, d.newId());
   const up = await d.db.storage.from(RECEIPTS_BUCKET).upload(path, f.bytes, { contentType: f.mime, upsert: false });
@@ -252,7 +254,7 @@ export async function scanHandler(body: any, who: { userId: string }, d: ScanDep
     // The file stays so the task can find it. A task failure never changes the 502 answer.
     try {
       const t = await d.db.rpc('system_task_open_v1', { p_property_id: d.propertyId, p_source_kind: 'receipt_scan_failed', p_source_ref: sha, p_title: 'Receipt scan could not be read',
-        p_detail: `File ${path}. Uploaded by user ${who.userId}.`, p_priority: 'normal' });
+        p_detail: `File ${path}. Uploaded by user ${who.userId}. The task opens once per file: find later tries in staff_upload_hashes, sha256 ${sha}.`, p_priority: 'normal' });
       if (t?.error) console.warn('ocr_scan_task_failed', String(t.error.message).slice(0, 120));
     } catch (te) { console.warn('ocr_scan_task_failed', String(te).slice(0, 120)); }
     return out(502, { ok: false, error: 'ocr_failed' });
@@ -284,6 +286,7 @@ export async function scanHandler(body: any, who: { userId: string }, d: ScanDep
   else if (first.data?.length && first.data[0].id !== row.id) {
     // The service role has no UPDATE on the drafts (L1 grants): cancel through the caller's own RPC (approve_payment, the same gate as scan).
     // The file goes only after the cancel succeeded; otherwise the draft keeps its receipt (the post refuses it as a duplicate anyway).
+    // receipt_scan_cancel_v1 also purges scan drafts older than 30 days. That is intended housekeeping, not a part of this race path.
     const c = await d.callerRpc('receipt_scan_cancel_v1', { p_draft_id: row.id });
     // deno-lint-ignore no-explicit-any
     const cr = c.data as any;

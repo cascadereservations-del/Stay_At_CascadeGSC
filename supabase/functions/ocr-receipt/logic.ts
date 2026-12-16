@@ -377,7 +377,8 @@ export function checkSupplyPath(raw: unknown, propertyId: string, userId: string
 
 export const SUPPLY_DAILY_LIMIT = 20;
 
-/** At most SUPPLY_DAILY_LIMIT drafts per user per Manila day (one vision read each). Null = under the limit. */
+/** At most SUPPLY_DAILY_LIMIT drafts per user per Manila day (one vision read each). Null = under the limit.
+ *  Deploy order (D-479): this reads receipt_sha256, so apply the L1 SQL before you deploy this function. */
 export async function supplyLimit(db: Db, userId: string): Promise<Out | null> {
   const dayStart = `${new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)}T00:00:00+08:00`;
   const used = await db.from('inventory_receipt_drafts').select('id', { count: 'exact', head: true }).eq('created_by', userId).is('receipt_sha256', null).gte('created_at', dayStart); // D-479 F4: scan drafts (receipt_sha256 set) have their own limit; any status counts here, cancelled too
