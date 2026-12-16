@@ -19,7 +19,7 @@ import { seedFlow } from './probe-seed.ts'; // SPEC-38 s8: Cassy's reply draft s
 // Messenger book intent (booking PRD §A, session 27): code-driven slot filling, no model in the loop.
 import { noLangSignal, stickyGuestLang, AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
 import { thinPo, addTurnoverNotice, dropStockTails, onceThanked, taglishTouch, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
-import { loadContact } from '../_shared/cascade-core/contact.ts';
+import { currentContact, loadContact } from '../_shared/cascade-core/contact.ts';
 import { attachmentMarker, closerKind, replyNeed, type InTurn } from '../_shared/cascade-core/reply-need.ts'; // Cassy inbox: the one "needs a reply" rule
 import { dropJunctionDays, fetchChains, stayContinues } from '../_shared/cascade-core/chains.ts'; // D-290
 import { houseBlock, loadHouse, matchHouse } from '../_shared/cascade-core/house.ts'; // D-282
@@ -400,9 +400,11 @@ async function landmarksBlock(db: Db): Promise<string> {
 // SPEC-34: VOICE and FACTS are refilled from the rate card loaded for this turn (a promotion block when one is live).
 // S74 cache: static blocks first (voice, FACTS, contract), per-turn ones last (name, landmarks, availability), so Gemini's implicit
 // prefix cache hits across turns (OpenRouter docs: keep the start of the message array stable, push variation to the end).
+/** A thread verified as a current stay (verified_until is today or later, Manila); only it reads the on-ground phone. */
+const isVerified = (thread: Thread, now = new Date()) => !!thread.verified_until && thread.verified_until >= dayStr(new Date(now.getTime() + 8 * 3_600_000));
 const systemPrompt = (thread: Thread, availability: string, landmarks = '', compact = false, contract = OUTPUT_ANSWER) => {
   const card = currentCard(), voice = voiceFor(card);
-  return `${compact ? voiceCompact(voice) : voice}\n\nFACTS\n${factsFor(card)}\n\n${contract}\n\nGUEST FIRST NAME: ${thread.guest_name ?? 'unknown'}\n\nLANDMARKS\n${landmarks}\n\nAVAILABILITY\n${availability}`;
+  return `${compact ? voiceCompact(voice) : voice}\n\nFACTS\n${factsFor(card, new Date(), isVerified(thread) ? currentContact() : null)}\n\n${contract}\n\nGUEST FIRST NAME: ${thread.guest_name ?? 'unknown'}\n\nLANDMARKS\n${landmarks}\n\nAVAILABILITY\n${availability}`;
 };
 
 // Language of the guest's message, decided in code so the instruction can ride on the user turn itself, where small
@@ -1201,7 +1203,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
   // no booking pitch from code - no dates nudge, no site invite, no "arrange it here in the chat".
   // D-282 live probe 2026-09-29: a stay verified by the guide's check is a staying guest too (the Wi-Fi answer got the
   // photos, reviews and "arrange the booking" block).
-  const verified = !!thread.verified_until && thread.verified_until >= dayStr(new Date(now.getTime() + 8 * 3_600_000));
+  const verified = isVerified(thread, now);
   const stayingNow = verified || isStayingNow(text) || thread.history.some((h) => h.role === 'guest' && now.getTime() - Date.parse(h.at) < 24 * 3_600_000 && isStayingNow(h.text));
   // Live test 2026-09-28 11:42-11:45Z: a repeat of the door ask ("nakalimutan ko ang code", "hindi ako makapasok") got the
   // full access line each time, "naiwan aking cellphone sa loob" got the complaint line, and "available tonight?" was

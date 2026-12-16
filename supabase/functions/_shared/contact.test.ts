@@ -35,3 +35,15 @@ Deno.test('DEFAULT_CONTACT is already in the tappable format', () => {
   assertEquals(phDisplay(DEFAULT_CONTACT.phone), DEFAULT_CONTACT.phone);
   assertEquals(/^\+63 9\d{2} \d{3} \d{4}$/.test(DEFAULT_CONTACT.phone), true);
 });
+
+Deno.test('D-478 fix: a reader who is not a verified guest gets no on-ground phone (FACTS and public house rows)', async () => {
+  const { factsFor: ff } = await import('./cascade-core/facts.ts');
+  const { SEED_CARD: card } = await import('./cascade-core/pricing.ts');
+  const { matchHouse } = await import('./cascade-core/house.ts');
+  const { ONGROUND_HIDDEN } = await import('./cascade-core/contact.ts');
+  const hidden = ff(card, new Date('2026-12-16T00:00:00Z'), null);
+  if (/\+63 9\d\d/.test(hidden) || !hidden.includes(ONGROUND_HIDDEN)) throw new Error('phone in FACTS for an unverified reader');
+  const row = { topic: 'emergency', title: 'Emergency', body: 'Call Honey (+63 991 853 8269).', publicBody: `Call ${ONGROUND_HIDDEN}.`, keywords: ['emergency'], tier: 'public' as const };
+  if (matchHouse([row], 'emergency please', 'public').rows[0].body.includes('+63')) throw new Error('phone in a public row');
+  if (!matchHouse([row], 'emergency please', 'guest').rows[0].body.includes('+63')) throw new Error('verified guest lost the phone');
+});

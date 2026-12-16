@@ -12,7 +12,7 @@
 // SPEC-34 (D-261): the rates are NOT written here any more. The stored rate card (pricing.ts, get_rate_card_v1) is the
 // one source; FACTS and VOICE below are written for the seed card and factsFor / voiceFor refill them from the live one.
 import { DEPOSIT_RETURN_BUSINESS_DAYS, LONG_STAY_NIGHTS, livePromos, SECURITY_DEPOSIT_PHP, SEED_CARD, tierRate, type RateCard } from './pricing.ts';
-import { currentContact, type Contact } from './contact.ts';
+import { currentContact, ONGROUND_HIDDEN, type Contact } from './contact.ts';
 
 // The short link is what the hosts actually send; it resolves to
 // https://cascadereservations-del.github.io/Stay_At_CascadeGSC/
@@ -381,10 +381,11 @@ export function promoFacts(card: RateCard, now = new Date()): string {
 }
 const SEED_TIER_LINE = tierLine(SEED_CARD), SEED_RANGE = discountRange(SEED_CARD);
 /** FACTS for the live card: the rate lines and every "PHP 1,780" refilled, plus the promotion block. */
-export function factsFor(card: RateCard, now = new Date(), contact: Contact = currentContact()): string {
+/** contact null = a reader who is not a verified guest: the on-ground phone stays out of the prompt (Guide v9.3, Lloyd 2026-12-16). */
+export function factsFor(card: RateCard, now = new Date(), contact: Contact | null = currentContact()): string {
   // Lloyd 2026-09-28: the on-ground contact is edited on the dashboard (app_settings, contact.ts), never typed here.
   const t = FACTS.replace(SEED_TIER_LINE, tierLine(card)).replace(SEED_RANGE, discountRange(card)).replaceAll('PHP 1,780', `PHP ${n0(card.base)}`)
-    .replace('{{ONGROUND}}', `our on-ground partner ${contact.name}, ${contact.phone}`);
+    .replace('{{ONGROUND}}', contact ? `our on-ground partner ${contact.name}, ${contact.phone}` : ONGROUND_HIDDEN);
   const promo = promoFacts(card, now);
   return promo ? t.replace('\n\nBOOKING & PAYMENT', `${promo}\n\nBOOKING & PAYMENT`) : t;
 }

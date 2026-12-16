@@ -3,9 +3,9 @@
 // stay is verified) and telegram-cassy (every tier). Loaded whole and cached 10 min, like the landmarks block; a fact
 // taught in Telegram is live within 10 minutes. The Wi-Fi password and the on-ground contact stay in app_settings and
 // are filled in here, so the table never holds a second copy.
-import { phDisplay } from './contact.ts';
+import { ONGROUND_HIDDEN, phDisplay } from './contact.ts';
 export type Tier = 'public' | 'guest' | 'staff';
-export type HouseRow = { topic: string; title: string; body: string; keywords: string[]; tier: Tier };
+export type HouseRow = { topic: string; title: string; body: string; keywords: string[]; tier: Tier; publicBody?: string };
 type Db = { from: (t: string) => any };
 
 const RANK: Record<Tier, number> = { public: 0, guest: 1, staff: 2 };
@@ -28,7 +28,8 @@ export async function loadHouse(db: Db, nowMs = Date.now()): Promise<HouseRow[]>
     db.from('app_settings').select('key, value').in('key', ['wifi_ssid', 'wifi_password', 'onground_name', 'onground_phone']),
   ]);
   if (f.error) throw new Error(`house_facts: ${f.error.message}`);
-  const rows = ((f.data ?? []) as HouseRow[]).map((r) => ({ ...r, keywords: r.keywords ?? [], body: fillPlaceholders(r.body, s.data ?? []) }));
+  const rows = ((f.data ?? []) as HouseRow[]).map((r) => ({ ...r, keywords: r.keywords ?? [], body: fillPlaceholders(r.body, s.data ?? []),
+    publicBody: fillPlaceholders(r.body.replaceAll('{{ONGROUND}}', ONGROUND_HIDDEN), s.data ?? []) }));
   cache = { at: nowMs, rows };
   return rows;
 }
@@ -49,7 +50,8 @@ export function matchHouse(rows: HouseRow[], text: string, allowed: Tier, limit 
   const open = scored.filter((h) => RANK[h.r.tier] <= RANK[allowed]);
   const guest = RANK[allowed] < RANK.guest ? scored.find((h) => h.r.tier === 'guest') : undefined;
   const locked = guest && guest.n > (open[0]?.n ?? 0) ? guest.r : null;
-  return { rows: open.slice(0, limit).map((h) => h.r), locked };
+  // A public reader never gets the on-ground phone from a row (publicBody hides it).
+  return { rows: open.slice(0, limit).map((h) => allowed === 'public' && h.r.publicBody !== undefined ? { ...h.r, body: h.r.publicBody } : h.r), locked };
 }
 
 /** The HOUSE section of the concierge's system prompt. */
