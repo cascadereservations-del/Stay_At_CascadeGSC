@@ -335,6 +335,8 @@ insert into public.utility_bills(property_id, kind, period, estimate_php, status
   (pg_temp.id('b7'), 'electric', '2026-12', 1000, 'due'), (pg_temp.id('b7'), 'water', '2026-12', 300, 'due');
 select pg_temp.reg('el11', 'electric', 'b7', '2026-11'); select pg_temp.reg('wa11', 'water', 'b7', '2026-11'); select pg_temp.reg('in11', 'internet', 'b7', '2026-11');
 select pg_temp.reg('el12', 'electric', 'b7', '2026-12'); select pg_temp.reg('wa12', 'water', 'b7', '2026-12');
+-- s136: the live ledger already holds real bill:electric / bill:internet 2026-11 rows of the real property, and the ledger keeps one row per bill ref across properties, so the 21 Nov settles refused on live (tests 40, 42, 43, 46, 63). Clear them (rolled back with the suite).
+delete from public.transactions where source = 'bill' and external_ref in ('bill:electric:2026-11', 'bill:internet:2026-11') and property_id <> pg_temp.id('b7');
 select pg_temp.as_user(pg_temp.id('a2'));
 -- refusals on the electric bill: no date, an empty date, a number, not a real date, a wrong format, after today (23 Nov), the open_from day itself and earlier (nothing paid yet), then a bad reading value
 insert into _t select 's1', pg_temp.c2('bill_pay_settle_v1', pg_temp.bi('el11'), pg_temp.pf('b7', 'zz131-proof-0001-a.jpg', '1', 1000));
