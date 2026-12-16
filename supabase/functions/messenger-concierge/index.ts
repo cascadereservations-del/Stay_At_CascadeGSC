@@ -1610,7 +1610,7 @@ Reply in Messenger: ${link}`));
       // Lloyd 2026-12-15 ("very transactional"; playbook reference reply): the two routes and the link, then compose()'s warm
       // close; the bare hold question only once the site was shown in this stretch. Both are CHAT_OFFER_RE offers, so "yes" books.
       const holdAsk = (l: L3) => siteShown ? holdOffer(sq!.nights === 1, l) : nudgeReady(l);
-      let holdQ = stay && sq && sq.nights <= 60 && !capHint && !flow && !hostAsk && !promoAsk && !quiet && priceAsked(text) ? // R2-5, R2-8
+      let holdQ = stay && sq && sq.nights <= 60 && !capHint && !flow && !hostAsk && !promoAsk && !quiet && (priceAsked(text) || parseDates(text, now).length > 0) ? // R2-5, R2-8; Lloyd 2026-12-16: a message that names dates always ends on the one next step (Liza, Carla)
          holdAsk(mL3) : null; // 2026-12-15: English for a Taglish guest
       if (holdQ) { const n = await bookedNightsFor(db, { ...stay } as Flow); if (!n || n.size) holdQ = null; }
       let composed = compose({ answer, ask: holdQ ?? out.ask ?? null }, frame(l3));

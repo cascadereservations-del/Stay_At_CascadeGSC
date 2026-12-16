@@ -889,6 +889,8 @@ const unpo = (s: string) => s.replace(/ po\b/g, ''); // thinPo may have taken a 
  *  and carries no link (D-299.10); after it the site comes only when the guest asks for what it answers (D-300.2). */
 export function nextStep(c: ComposeCtx, ask: string | null): string {
   if (c.flowFollowUp || c.quiet) return '';                                   // 1-2: the flow's card, or the answer alone
+  // Lloyd 2026-12-16 (Tom, "How do I book?"): asked how to book, a first reply gives the two routes and the link (D-477).
+  if (c.greet && c.linkTurn && !c.siteShown && !c.look) return nudgeReady(c.lang);
   if (c.greet) return c.datesKnown ? '' : firstDatesNudge(c.lang);            // 6: first contact - their dates, no link
   if (c.look) return lookStep(c.look, c);                                     // 3: look before you book (photos, reviews)
   // D-311.4 (golden fu-howtobook-en: a follow-up "How do I book?" got the model's dates question and no link): the guest asked

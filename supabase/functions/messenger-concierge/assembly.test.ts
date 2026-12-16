@@ -140,3 +140,22 @@ Deno.test('item 4: a price proposal with dates gets the haggle shape - no rate l
     assert(!/1,780|ready for your stay|clean, cool/.test(t.reply), t.reply);
   } finally { m.restore(); }
 });
+
+// ---- 5. unanswered / no next step -----------------------------------------------------------------------------------------------
+Deno.test('item 5: "pila" is a price ask; a dated amenity or early check-in question ends on the invite; "How do I book?" gets both routes', async () => {
+  const { otherQuestions, start } = await import('./booking.ts');
+  assert(otherQuestions('naa pa bay bakante jan 23 to 24? pila?') !== '');
+  assertEquals(start('naa pa bay bakante oct 23 to 24? pila?', now).question, true);
+  for (const say of ['hi do you have parking and wifi? planning to stay oct 27-29', 'Hello, can we check in early around 9am on oct 21? 1 night only']) {
+    const m = stub('Yes, there is free parking right in front of the unit, and the Wi-Fi is fast fiber.');
+    try {
+      const t = await turn(say, { history: [], name: 'Liza' });
+      assert(t.reply.includes('https://tinyurl.com/Stay-at-Cascade') && /right here in the chat/.test(t.reply), t.reply);
+    } finally { m.restore(); }
+  }
+  const m = stub('Booking is simple: the full stay amount confirms it.');
+  try {
+    const t = await turn('Hi! How do I book?', { history: [], name: 'Tom' });
+    assert(t.reply.includes('right here in the chat') && t.reply.includes('https://tinyurl.com/Stay-at-Cascade'), t.reply);
+  } finally { m.restore(); }
+});
