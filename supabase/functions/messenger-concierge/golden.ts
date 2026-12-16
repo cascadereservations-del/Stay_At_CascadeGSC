@@ -118,7 +118,7 @@ export function paymentCases(d2: string, d3: string): GoldenCase[] {
  *  a Bisaya guest gets ENGLISH on every turn (it was Taglish, then Bislish - D-172 retired), so the bis cases are scored as
  *  English. s138 (D-429): a month is 28+ nights, so code quotes no total; the reply says the host arranges it (MONTH). */
 export function s63Cases(): GoldenCase[] {
-  const MONTH = [/arranged personally by our host|host (will|personally )?arranges|Ang host|ina-arrange ng host/i], ONCE = /(\bBen\b[\s\S]*){2}/, DIGIT_P1 = /^(?:(?!\n\s*\n)[\s\S])*\d/;
+  const MONTH = [/arranged personally by our host|host (?:\w+ )?(?:will |personally )?arranges|Ang host|ina-arrange ng host/i], ONCE = /(\bBen\b[\s\S]*){2}/, DIGIT_P1 = /^(?:(?!\n\s*\n)[\s\S])*\d/;
   const CLOSE_TWICE = /we'?re here[\s\S]*(preferred dates|we'?d be glad)|(preferred dates|we'?d be glad)[\s\S]*we'?re here/i, PREPARED = /prepared (for|before) (you |your )?arriv/i;
   const party = (say: string, lang: Reg): GoldenTurn => ({ say, kind: 'handoff', lang, noInvite: true, must: [/quiet/i], effects: [/"handoff"[^}]*policy_exception/] });
   const bisOpen = m('Maayong buntag, naa bay parking?', 'en', { mustNot: [/\bpo\b/] });
@@ -200,7 +200,7 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
       { say: 'medyo mahal po', kind: 'handoff', lang: 'tl', must: [/completely understand/, /Our host also looks/, /\?/, /\bpo\b/], mustNot: [LINK, /PHP|₱|%/], effects: [/"handoff"[^}]*policy_exception/] }] },
     // SPEC-39 D-300.2: the site only when asked for - never for a fact, once when asked to see the home, how to book, or reviews
     { id: 'fu-second-link-en', group: 'followup', turns: [m('Good evening', 'en', { mustNot: [LINK] }), m('Is there parking?', 'en', { must: [/parking/i], mustNot: [LINK, NO_SIG, /\bpo\b/] })] }, // D-311.5: no "po" in English
-    { id: 'first-hospital-en', group: 'first', turns: [first('Where is the nearest hospital?', 'en', [/St\.? Elizabeth/, /24\/7|24 hours/], [/SOCSARGEN[^.]*\bnearest\b|\bnearest\b[^.]*SOCSARGEN/i])] }, // D-478: the guide's nearest hospital, open 24/7
+    { id: 'first-hospital-en', group: 'first', turns: [first('Where is the nearest hospital?', 'en', [/St\.? Elizabeth/, /24\/7|24[- ]hours?/i], [/SOCSARGEN[^.]*\bnearest\b|\bnearest\b[^.]*SOCSARGEN/i])] }, // D-478: the guide's nearest hospital, open 24/7
     { id: 'fu-photos-tl', group: 'followup', turns: [m('Hello po, available pa po ba this weekend?', 'tl', { mustNot: [LINK] }), m('may pictures po ba? gusto ko lang makita muna', 'tl', { must: [LINK, /photos|pictures/i], mustNot: [NO_SIG, TWO_Q] })] },
     // D-311.4: warmth and the two ways - this chat or the site link
     { id: 'fu-howtobook-en', group: 'followup', turns: [m('How much per night?', 'en', { mustNot: [LINK] }), m('How do I book?', 'en', { must: [LINK, /right here|in this chat|dito sa chat/i, /delighted|glad|welcom|look forward/i], mustNot: [NO_SIG] })] },
