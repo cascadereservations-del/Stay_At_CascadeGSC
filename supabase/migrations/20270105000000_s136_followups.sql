@@ -61,7 +61,7 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'not_authorized');
   end if;
   if not coalesce(public.current_staff_authorized('manage_inventory', v_prop), false) then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
-  select i.is_optional, i.is_critical into v_was_opt, v_was_crit from public.inventory_items i where i.id = p_item_id for update;
+  select i.is_optional, i.is_critical into v_was_opt, v_was_crit from public.inventory_items i where i.id = p_item_id and i.property_id = v_prop for update;
   if not found then return jsonb_build_object('ok', false, 'reason', 'not_found'); end if;
   v_opt := coalesce(p_optional, v_was_opt);
   v_crit := coalesce(p_critical, v_was_crit);

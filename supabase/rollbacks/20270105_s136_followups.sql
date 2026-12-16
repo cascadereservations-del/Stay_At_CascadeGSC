@@ -1,6 +1,7 @@
 -- Rollback of s136_followups_20270105 (migration 20270105000000_s136_followups.sql). Run by hand, only on the owner's word.
 -- Puts kpi_tab_v1 back by the reverse pattern replacement (count asserted, 55000 if it differs, a body already back is skipped) and restores inventory_item_flags_v1 to the 20270104000000 body
--- (the row lock before the authorization check). The rollback of 20270104 (which drops the flags function and the is_optional column) must run AFTER this one.
+-- (the row lock before the authorization check). The rollback of 20270104 (which drops the flags function and the is_optional column) must run AFTER this one,
+-- and so must the rollback of s134 (20261204_s134_expenses.sql), whose md5 guard refuses the kpi_tab_v1 body this release writes.
 begin;
 
 do $k$
