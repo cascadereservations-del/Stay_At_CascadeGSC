@@ -422,6 +422,10 @@ verify_jwt = false
 [functions.notify-staff-inbox]
 verify_jwt = false
 
+# s136: supply_push_v1 sends only x-cascade-cron-secret (no Bearer), so the gateway must not ask for a JWT.
+[functions.notify-staff-supply]
+verify_jwt = false
+
 [functions.rain-alert]
 verify_jwt = false
 

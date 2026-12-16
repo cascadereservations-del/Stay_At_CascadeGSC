@@ -1,0 +1,226 @@
+// deno test --node-modules-dir=none --allow-env --allow-read notify-staff-supply/supply.test.ts
+// s136: the lock-screen words, the grouping, the audience per kind, the order of events, the stamps, the caller check and the exact table/RPC names.
+// Frozen clock: no Date.now() anywhere.
+import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { bodyFor, claimKey, CORS_H, groupRows, handle, namesText, parseBody, type ReminderRow, runSupply, type Stamp, type Sub, type SupplyDeps } from './supply.ts';
+import { type DbLike, makeDeps } from './deps.ts';
+import type { PushResult } from '../_shared/C_webpush.ts';
+
+const NOW = Date.UTC(2026, 11, 16, 2, 0, 0); // 10:00 Manila
+const P = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+const id = (n: number) => `e1360000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const subs: Sub[] = [
+  { id: 's1', endpoint: 'https://fcm.googleapis.com/fcm/send/a', p256dh: 'p', auth: 'a' },
+  { id: 's2', endpoint: 'https://fcm.googleapis.com/fcm/send/b', p256dh: 'p', auth: 'a' },
+];
+const ok: PushResult = { ok: true, status: 201, gone: false, transient: false };
+const row = (n: number, kind: ReminderRow['kind'], item: number | null, o: Partial<ReminderRow> = {}): ReminderRow => ({
+  id: id(n), property_id: P, item_id: item == null ? null : id(100 + item), kind, ref: 'r1',
+  created_at: new Date(NOW - 1000 + n).toISOString(), push_due_at: new Date(NOW - 1000).toISOString(), pushed_at: null, ...o,
+});
+const NAMES: Record<string, string> = { [id(101)]: 'Toilet paper', [id(102)]: 'Drinking water', [id(103)]: 'Soap', [id(104)]: 'Coffee', [id(105)]: 'Tea' };
+
+function fake(rows: ReminderRow[], o: Partial<SupplyDeps> & { results?: PushResult[] } = {}) {
+  const calls: string[] = [], sent: Array<{ id: string; m: unknown }> = [], stamps: Array<{ ids: string[]; s: Stamp }> = [], results = [...(o.results ?? [])];
+  const deps: SupplyDeps = {
+    nowMs: () => NOW,
+    reminders: async () => { calls.push('reminders'); return rows; },
+    itemNames: async (ids) => Object.fromEntries(ids.filter((i) => NAMES[i]).map((i) => [i, NAMES[i]])),
+    shoppingNames: async () => ({ [id(900)]: 'Dish sponge' }),
+    recipients: async () => { calls.push('admins'); return subs; },
+    noticeRecipients: async (p) => { calls.push(`everyone:${p}`); return subs; },
+    claim: async (k) => { calls.push(`claim:${k}`); return true; },
+    stamp: async (ids, s) => { stamps.push({ ids, s }); return true; },
+    deleteSub: async (i) => { calls.push(`delete:${i}`); },
+    touchSub: async (i) => { calls.push(`touch:${i}`); },
+    push: async (s, m) => { sent.push({ id: s.id, m }); return results.shift() ?? ok; },
+    log: () => {},
+    ...o,
+  };
+  return { deps, calls, sent, stamps };
+}
+
+Deno.test('names: up to three, then "and N more"; control characters and long names are cleaned', () => {
+  assertEquals(namesText(['A']), 'A');
+  assertEquals(namesText(['A', 'B', 'C']), 'A, B, C');
+  assertEquals(namesText(['A', 'B', 'C', 'D', 'E']), 'A, B, C and 2 more');
+  assertEquals(namesText(['Line\nbreak']), 'Line break');
+  assertEquals(namesText(['x'.repeat(60)]).length, 40);
+});
+
+Deno.test('the lock-screen words per kind match the contract', () => {
+  assertEquals(bodyFor('staff', ['Toilet paper', 'Drinking water'], 2), 'Running low: Toilet paper, Drinking water');
+  assertEquals(bodyFor('critical_out', ['Drinking water'], 1), 'Drinking water is out');
+  assertEquals(bodyFor('critical_out', ['Drinking water', 'Gas'], 2), 'Drinking water, Gas are out');
+  assertEquals(bodyFor('arrival', ['Soap'], 1), 'Guests arrive tomorrow. Low: Soap');
+  assertEquals(bodyFor('daily_low', ['Soap', 'Tea'], 2), 'Newly low: Soap, Tea');
+  assertEquals(bodyFor('sunday_count', ['A', 'B', 'C'], 3), '3 items need a count this week');
+  assertEquals(bodyFor('sunday_count', ['A'], 1), '1 item needs a count this week');
+  assertEquals(bodyFor('proposed_stale', ['Dish sponge'], 1), 'Still to buy: Dish sponge');
+  assertEquals(bodyFor('staff', [], 2), 'Running low: 2 items'); // names unreadable: a count, never a blank
+});
+
+Deno.test('body: reminder_ids only, 1 to 100 uuids, duplicates collapse, the reason never echoes input', () => {
+  assertEquals(parseBody({ reminder_ids: [id(1), id(1).toUpperCase(), id(2)] }), { ok: true, ids: [id(1), id(2)] });
+  for (const b of [null, [], 'x', {}, { reminder_ids: [] }, { reminder_ids: ['nope'] }, { reminder_ids: Array.from({ length: 101 }, (_, i) => id(i)) }]) {
+    const r = parseBody(b);
+    assert(!r.ok);
+  }
+  assertEquals(parseBody({ reminder_ids: ["'; drop"] }), { ok: false, reason: 'bad_reminder_ids' });
+});
+
+Deno.test('grouping: one push per property and kind; staff and arrival split by ref', () => {
+  const g = groupRows([row(1, 'staff', 1), row(2, 'staff', 2), row(3, 'staff', 3, { ref: 'r2' }), row(4, 'daily_low', 1, { ref: 'a' }), row(5, 'daily_low', 2, { ref: 'b' }),
+    row(6, 'arrival', 1, { ref: 's1' }), row(7, 'arrival', 1, { ref: 's2' }), row(8, 'proposed_stale', null, { ref: id(900) }), row(9, 'proposed_stale', 2, { ref: id(901) })]);
+  assertEquals(g.map((x) => x.map((r) => r.id.slice(-1))), [['1', '2'], ['3'], ['4', '5'], ['6'], ['7'], ['8', '9']]);
+});
+
+Deno.test('a staff reminder: owners/admins, one claim per row, one push for all items, exact payload, stamped sent', async () => {
+  const f = fake([row(1, 'staff', 1), row(2, 'staff', 2)]);
+  const out = await runSupply([id(1), id(2)], f.deps);
+  assertEquals(f.calls, ['reminders', 'admins', `claim:supply:${id(1)}`, `claim:supply:${id(2)}`, 'touch:s1', 'touch:s2']);
+  assertEquals(f.sent.length, 2);
+  assertEquals(f.sent[0].m, { title: 'Cascade', body: 'Running low: Toilet paper, Drinking water', url: './#stock', tag: 'supply' });
+  assertEquals(Object.keys(f.sent[0].m as object), ['title', 'body', 'url', 'tag']);
+  assertEquals(f.stamps, [{ ids: [id(1), id(2)], s: { pushed_at: new Date(NOW).toISOString(), push_status: 'sent' } }]);
+  assertEquals(out, { ok: true, rows: 2, not_due: 0, already_pushed: 0, groups: [{ kind: 'staff', rows: 2, status: 'sent', sent: 2, gone: 0, failed: 0, subscriptions: 2 }] });
+});
+
+Deno.test('audience: critical_out, arrival and sunday_count go to everyone of the property; daily_low and proposed_stale to owners/admins', async () => {
+  for (const [kind, who] of [['critical_out', `everyone:${P}`], ['arrival', `everyone:${P}`], ['sunday_count', `everyone:${P}`], ['daily_low', 'admins'], ['proposed_stale', 'admins']] as const) {
+    const f = fake([row(1, kind, 1)]);
+    await runSupply([id(1)], f.deps);
+    assertEquals(f.calls[1], who, kind);
+  }
+});
+
+Deno.test('one recipients read per audience per request', async () => {
+  const f = fake([row(1, 'daily_low', 1), row(2, 'proposed_stale', null, { ref: id(900) }), row(3, 'critical_out', 2), row(4, 'sunday_count', 3)]);
+  await runSupply([id(1), id(2), id(3), id(4)], f.deps);
+  assertEquals(f.calls.filter((c) => c === 'admins' || c.startsWith('everyone')), ['admins', `everyone:${P}`]);
+  assertEquals(f.sent.map((s) => (s.m as { body: string }).body).filter((_, i) => i % 2 === 0),
+    ['Newly low: Toilet paper', 'Still to buy: Dish sponge', 'Drinking water is out', '1 item needs a count this week']);
+});
+
+Deno.test('the note and staff names never reach the lock screen', async () => {
+  const r = { ...row(1, 'staff', 1), note: 'Call Marta at 0917', sent_by: id(55) } as unknown as ReminderRow;
+  const f = fake([r]);
+  await runSupply([id(1)], f.deps);
+  const text = JSON.stringify(f.sent);
+  assert(!text.includes('Marta') && !text.includes('0917'));
+});
+
+Deno.test('rows already pushed are left alone; not-due rows go back to push_status null for the 07:00 job', async () => {
+  const f = fake([row(1, 'staff', 1, { pushed_at: new Date(NOW - 5000).toISOString() }), row(2, 'staff', 2, { push_due_at: new Date(NOW + 3_600_000).toISOString() })]);
+  const out = await runSupply([id(1), id(2)], f.deps);
+  assertEquals(f.sent.length, 0);
+  assertEquals(f.stamps, [{ ids: [id(2)], s: { pushed_at: null, push_status: null } }]);
+  assertEquals(out.skipped, 'not_due');
+  assertEquals([out.already_pushed, out.not_due], [1, 1]);
+});
+
+Deno.test('a second ask: rows already claimed are dropped from the push and stamped already_sent', async () => {
+  const f = fake([row(1, 'staff', 1), row(2, 'staff', 2)], { claim: async (k) => k.endsWith(id(2)) });
+  await runSupply([id(1), id(2)], f.deps);
+  assertEquals((f.sent[0].m as { body: string }).body, 'Running low: Drinking water');
+  assertEquals(f.stamps[0], { ids: [id(1)], s: { pushed_at: null, push_status: 'already_sent' } });
+  const g = fake([row(1, 'staff', 1)], { claim: async () => false });
+  const out = await runSupply([id(1)], g.deps);
+  assertEquals(g.sent.length, 0);
+  assertEquals(out.groups[0].status, 'already_sent');
+});
+
+Deno.test('no phone listening: nothing is claimed, stamped no_recipients', async () => {
+  const f = fake([row(1, 'staff', 1)], { recipients: async () => [] });
+  await runSupply([id(1)], f.deps);
+  assert(!f.calls.some((c) => c.startsWith('claim')));
+  assertEquals(f.stamps, [{ ids: [id(1)], s: { pushed_at: null, push_status: 'no_recipients' } }]);
+});
+
+Deno.test('VAPID secrets missing: no recipients read, stamped push_not_configured', async () => {
+  const f = fake([row(1, 'staff', 1)], { push: null });
+  const out = await runSupply([id(1)], f.deps);
+  assertEquals(out.skipped, 'push_not_configured');
+  assertEquals(f.calls, ['reminders']);
+  assertEquals(f.stamps[0].s.push_status, 'push_not_configured');
+});
+
+Deno.test('one retry on a transient answer; 410 deletes the phone; nothing delivered is stamped failed with no pushed_at', async () => {
+  const transient: PushResult = { ok: false, status: 503, gone: false, transient: true };
+  const gone: PushResult = { ok: false, status: 410, gone: true, transient: false };
+  const f = fake([row(1, 'staff', 1)], { results: [transient, ok, gone] });
+  const out = await runSupply([id(1)], f.deps);
+  assertEquals(f.sent.length, 3);
+  assert(f.calls.includes('delete:s2') && f.calls.includes('touch:s1'));
+  assertEquals(out.groups[0], { kind: 'staff', rows: 1, status: 'sent', sent: 1, gone: 1, failed: 0, subscriptions: 2 });
+  const g = fake([row(1, 'staff', 1)], { results: [transient, transient, transient, transient] });
+  await runSupply([id(1)], g.deps);
+  assertEquals(g.sent.length, 4);
+  assertEquals(g.stamps.at(-1), { ids: [id(1)], s: { pushed_at: null, push_status: 'failed' } });
+});
+
+Deno.test('a failed read: 502 shape, rows stay queued', async () => {
+  const f = fake([row(1, 'staff', 1)], { recipients: async () => null });
+  const out = await runSupply([id(1)], f.deps);
+  assertEquals([out.ok, out.reason], [false, 'rpc_failed']);
+  assertEquals(f.stamps, []);
+  const g = fake([], { reminders: async () => null });
+  assertEquals((await runSupply([id(1)], g.deps)).reason, 'rpc_failed');
+  const h = fake([]);
+  assertEquals((await runSupply([id(1)], h.deps)).skipped, 'not_found');
+});
+
+Deno.test('a failed name read still sends, with a count', async () => {
+  const f = fake([row(1, 'staff', 1), row(2, 'staff', 2)], { itemNames: async () => null });
+  await runSupply([id(1), id(2)], f.deps);
+  assertEquals((f.sent[0].m as { body: string }).body, 'Running low: 2 items');
+});
+
+Deno.test('handle: preflight, method, caller, body', async () => {
+  const f = fake([row(1, 'staff', 1)]);
+  const req = (m: string, body?: unknown) => new Request('https://x/notify-staff-supply', { method: m, body: body === undefined ? undefined : JSON.stringify(body) });
+  assertEquals((await handle(req('OPTIONS'), { authorized: () => false, deps: f.deps })).headers.get('Access-Control-Allow-Methods'), CORS_H['Access-Control-Allow-Methods']);
+  assertEquals((await handle(req('GET'), { authorized: () => true, deps: f.deps })).status, 405);
+  assertEquals((await handle(req('POST', { reminder_ids: [id(1)] }), { authorized: () => false, deps: f.deps })).status, 401);
+  assertEquals((await handle(req('POST', { reminder_ids: 'x' }), { authorized: () => true, deps: f.deps })).status, 400);
+  const r = await handle(req('POST', { reminder_ids: [id(1)] }), { authorized: () => true, deps: f.deps });
+  assertEquals(r.status, 200);
+  assertEquals((await r.json()).groups[0].status, 'sent');
+  assertEquals(claimKey(id(1)), `supply:${id(1)}`);
+});
+
+Deno.test('makeDeps: exact tables, columns, RPC names and argument keys', async () => {
+  const log: string[] = [];
+  const q = (t: string) => {
+    const b: Record<string, unknown> = {};
+    const chain = (name: string) => (...a: unknown[]) => { log.push(`${t}.${name}(${JSON.stringify(a)})`); return b; };
+    for (const n of ['select', 'in', 'eq', 'update', 'delete']) b[n] = chain(n);
+    b.then = (res: (v: unknown) => void) => res({ data: t === 'inventory_items' ? [{ id: id(101).toUpperCase(), name: 'Toilet paper' }] : [], error: null });
+    return b;
+  };
+  const db: DbLike = { rpc: (fn, args) => { log.push(`rpc:${fn}(${JSON.stringify(args ?? null)})`); return Promise.resolve({ data: fn === 'staff_push_claim_v1' ? true : [], error: null }); }, from: q };
+  const d = makeDeps(db, null, () => NOW);
+  await d.reminders([id(1)]);
+  assertEquals(await d.itemNames([id(101)]), { [id(101)]: 'Toilet paper' });
+  await d.shoppingNames([id(900)]);
+  await d.recipients();
+  await d.noticeRecipients(P);
+  assertEquals(await d.claim('supply:x'), true);
+  assertEquals(await d.stamp([id(1)], { pushed_at: null, push_status: 'sent' }), true);
+  assertEquals(log, [
+    `supply_reminders.select(["id,property_id,item_id,kind,ref,created_at,push_due_at,pushed_at"])`, `supply_reminders.in(["id",["${id(1)}"]])`,
+    `inventory_items.select(["id,name"])`, `inventory_items.in(["id",["${id(101)}"]])`,
+    `inventory_shopping_list.select(["id,item_name"])`, `inventory_shopping_list.in(["id",["${id(900)}"]])`,
+    'rpc:staff_push_inbox_recipients_v1(null)', `rpc:staff_push_notice_recipients_v1({"p_property_id":"${P}"})`, 'rpc:staff_push_claim_v1({"p_key":"supply:x"})',
+    `supply_reminders.update([{"pushed_at":null,"push_status":"sent"}])`, `supply_reminders.in(["id",["${id(1)}"]])`,
+  ]);
+});
+
+Deno.test('daily-digest and telegram-expense: optional items never count as low', async () => {
+  const dg = await Deno.readTextFile(new URL('../daily-digest/index.ts', import.meta.url));
+  assertEquals(dg.match(/\.not\('reorder_below', 'is', null\)\.eq\('is_optional', false\)/g)?.length, 2);
+  const tg = await Deno.readTextFile(new URL('../telegram-expense/index.ts', import.meta.url));
+  assert(tg.includes("const isLowFn=(r:any)=>!r.is_optional&&Number(r.qty_on_hand)<=Number(r.reorder_below);"));
+  assert(tg.includes("select('qty_on_hand,reorder_below').eq('property_id',PROPERTY_ID).eq('is_active',true).eq('is_optional',false)"));
+  assert(tg.includes('unit_cost,sort_order,is_optional'));
+});

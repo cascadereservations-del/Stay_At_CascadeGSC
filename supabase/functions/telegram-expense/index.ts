@@ -237,12 +237,12 @@ const iqDeps=(db:any):IqDeps=>({
 });
 async function handleStockQuery(db:any,chatId:any,surface:'ops'|'finance',params:any){
   const filter=String(params?.filter??'low');const item=params?.item?String(params.item).trim().toLowerCase():null;const isFin=surface==='finance';
-  const{data,error:invErr}=await db.from('inventory_items').select('name,qty_on_hand,reorder_below,unit,is_consumable,consumption_per_booking,unit_cost,sort_order').eq('property_id',PROPERTY_ID).eq('is_active',true).order('sort_order');
+  const{data,error:invErr}=await db.from('inventory_items').select('name,qty_on_hand,reorder_below,unit,is_consumable,consumption_per_booking,unit_cost,sort_order,is_optional').eq('property_id',PROPERTY_ID).eq('is_active',true).order('sort_order');
   if(invErr){await tgSend(chatId,'\u26a0\ufe0f Could not read the inventory right now, so there is nothing to show. Try again in a minute.');return;}
   let allRows=(data??[]) as any[];
   if(item) allRows=allRows.filter(r=>String(r.name??'').toLowerCase().includes(item));
 
-  const isLowFn=(r:any)=>Number(r.qty_on_hand)<=Number(r.reorder_below);
+  const isLowFn=(r:any)=>!r.is_optional&&Number(r.qty_on_hand)<=Number(r.reorder_below); // s136: optional items never count as low
   const isShortFn=(r:any)=>r.is_consumable&&Number(r.consumption_per_booking)>0&&Number(r.qty_on_hand)<Number(r.consumption_per_booking);
   const byRunway=(a:any,b:any)=>(Number(a.qty_on_hand)-Number(a.reorder_below))-(Number(b.qty_on_hand)-Number(b.reorder_below));
 
@@ -287,7 +287,7 @@ async function handleStatus(db:any,chatId:any){
   const[pend,unpaid,low,nextCo,sync]=await Promise.all([
     db.from('transactions').select('id',{count:'exact',head:true}).eq('property_id',PROPERTY_ID).eq('status','pending_review'),
     db.from('cleaning_sessions').select('id',{count:'exact',head:true}).eq('property_id',PROPERTY_ID).is('fee_paid_at',null),
-    db.from('inventory_items').select('qty_on_hand,reorder_below').eq('property_id',PROPERTY_ID).eq('is_active',true),
+    db.from('inventory_items').select('qty_on_hand,reorder_below').eq('property_id',PROPERTY_ID).eq('is_active',true).eq('is_optional',false), // s136: optional items never count as low
     db.from('airbnb_reservations').select('guest_name,checkout_date').eq('property_id',PROPERTY_ID).neq('status','cancelled').gte('checkout_date',today).order('checkout_date').limit(1),
     db.from('calendar_sync_log').select('created_at').order('created_at',{ascending:false}).limit(1),
   ]);
