@@ -659,6 +659,9 @@ export const HANDOFF: Record<RiskCode, string> = {
   policy_exception: "That's a request our host would love to consider personally. We've passed it along, and you can expect a reply soon.",
   uncertain:        "Let us bring in our host for this one so you receive a complete answer. They'll be with you shortly.",
 };
+/** D-478: the host alert for a long chat. LONG_CHAT leads guest_text (matched with startsWith); Cassy still answers the guest. */
+export const LONG_CHAT = 'Long chat:';
+export const LONG_CHAT_NOTE = 'Cassy answered this message. No guest waits for you.';
 /** DESIGN-guest-case-catalogue G2 (Lloyd 2026-09-28: forward at once, reassure warmly; the host's number is +63 991 853
  *  8269, "prioritize this"): the door ask. Replaces HANDOFF.access as the guest line - the host shares the code, the guest
  *  gives what the host needs to match the stay, and a phone route if nobody answers in minutes. */

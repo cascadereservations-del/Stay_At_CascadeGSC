@@ -94,6 +94,14 @@ export function gate(text: string, opts: { mode: string; humanUntil: string | nu
   return { reply: true, handoff: false, risk };
 }
 
+/** D-478 (Lloyd 2026-12-16): the host is alerted from the 4th free question of a conversation; Cassy still answers. A flow,
+ *  a booking, an in-house guest, a thanks, a handoff or a host-held chat never counts. Kept out of gate(): a lower gate
+ *  limit would stop a booking halfway (the booking start needs !handoff). */
+export const FOCUS_TURNS = 3;
+export function isLongChat(o: { priorTurns: number; flow: boolean; held: boolean; booked: boolean; staying: boolean; closer: boolean; handoff: boolean; hostHeld: boolean }): boolean {
+  return o.priorTurns >= FOCUS_TURNS && !(o.flow || o.held || o.booked || o.staying || o.closer || o.handoff || o.hostHeld);
+}
+
 // Early check-in / late check-out asked before any dates are known. Three prompt-side rules
 // (FACTS, OUTPUT check, per-turn note) were all ignored live on 2026-09-12 - the model promised
 // a free 1 PM check-out every time. So this is decided here, without the model: the bot asks

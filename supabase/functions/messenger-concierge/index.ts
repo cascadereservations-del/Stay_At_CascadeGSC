@@ -10,8 +10,8 @@
 // Deploy with verify_jwt=false: Meta cannot send a Supabase JWT.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { classify, draftFailureNote, gate, houseRuleKind, modeFrom, needsDatesFirst, statedName, stayLines, type RiskCode, type StayRow } from './policy.ts';
-import { ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
+import { classify, draftFailureNote, gate, houseRuleKind, isLongChat, modeFrom, needsDatesFirst, statedName, stayLines, type RiskCode, type StayRow } from './policy.ts';
+import { ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, LONG_CHAT, LONG_CHAT_NOTE, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
 import { JEV_INTENTS, jevRoute, primaryLang, routeRisk, type JevRoute } from './jev.ts'; // D-271
 import { turnStats } from './stats.ts'; // D-285
 import { needsCalendarCheck } from './booking.ts';
@@ -512,8 +512,9 @@ async function suggestOptions(thread: Thread, text: string, availability: string
 // without re-opening the same request or pretending it never happened.
 async function pendingBlock(db: Db, psid: string): Promise<string> {
   const { data } = await db.from('concierge_handoffs').select('risk, guest_text, created_at').eq('psid', psid).eq('status', 'open').order('created_at', { ascending: false }).limit(5);
-  if (!data?.length) return '';
-  const lines = data.map((h) => `- ${h.risk}: "${String(h.guest_text).slice(0, 160)}"`);
+  const rows = (data ?? []).filter((h) => !String(h.guest_text).startsWith(LONG_CHAT)); // D-478: a long-chat alert is not a pending question
+  if (!rows.length) return '';
+  const lines = rows.map((h) => `- ${h.risk}: "${String(h.guest_text).slice(0, 160)}"`);
   return `\n\nPENDING WITH THE HOST (already passed along; the host will answer these personally):\n${lines.join('\n')}\nKeep answering everything else normally. If the guest asks about a pending item again, say warmly that the host is reviewing it and will reply personally - do not answer it yourself and do not promise an outcome.`;
 }
 
@@ -526,7 +527,7 @@ async function openHostRisks(db: Db, psid: string, now: Date): Promise<{ risk: R
 }
 
 async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode, link: string, note = '', anyWording = false): Promise<void> {
-  const chat = env('TELEGRAM_CHAT_ID'); if (!chat) return;
+  const chat = env('TELEGRAM_CHAT_ID'); // D-478: the app row, the push and the work order do not need Telegram; only the Telegram sends below do
   // A repeat of the SAME ask within 24 h nudges nobody twice. It used to be one open card per
   // guest per risk with no age limit: two stale policy cards from the day before silently
   // swallowed a dog request and a price proposal (live audit 2026-09-13) - the host never saw them.
@@ -588,9 +589,9 @@ async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode,
   // Lloyd 2026-10-02: OPS (cleaners present) reads the card with amounts and the payment number hidden; the options stored in
   // concierge_handoffs, and so what a tap sends the guest, are whole. Finance gets the full card when anything was hidden.
   const opsBody = maskMoney(body);
-  const sent = await tgCall('sendMessage', { chat_id: chat, text: opsBody, disable_web_page_preview: true, reply_markup: { inline_keyboard: keyboard } });
+  const sent = chat ? await tgCall('sendMessage', { chat_id: chat, text: opsBody, disable_web_page_preview: true, reply_markup: { inline_keyboard: keyboard } }) : null;
   const fin = env('TELEGRAM_FINANCE_CHAT_ID');
-  if (fin && fin !== chat && opsBody !== body) await tgCall('sendMessage', { chat_id: fin, text: `${body}\n\n(Full text for Finance. The OPS card hides amounts and the payment number; answer from the OPS card.)`, disable_web_page_preview: true });
+  if (chat && fin && fin !== chat && opsBody !== body) await tgCall('sendMessage', { chat_id: fin, text: `${body}\n\n(Full text for Finance. The OPS card hides amounts and the payment number; answer from the OPS card.)`, disable_web_page_preview: true });
   if (sent?.result?.message_id) await db.from('concierge_handoffs').update({ tg_message_id: sent.result.message_id }).eq('id', id);
   // Session 58 (Lloyd 2026-09-28: "notification specially regarding urgent guest concerns ... both in email and telegram"):
   // the first card of an access or safety matter also reaches the Finance group and the host inbox, so a
@@ -1719,6 +1720,10 @@ Reply in Messenger: ${link}`));
       });
     }
     else { await fx.send(psid, ACK_SUGGEST, hostChip ? [hostChip] : []); await fx.ops(withHeader('guest', `draft · ${risk}`, `💬 Concierge draft (${risk})\nGuest: ${thread.guest_name ?? psid}\n> ${text.slice(0, 300)}\n\nSuggested reply:\n${reply}\n\n${link}`)); }
+    // D-478: from the 4th free question the host is alerted (app push + Inbox row first, Telegram card as the fallback); Cassy's answer above stands and the guest sees nothing new.
+    if (!flowReply && text && isLongChat({ priorTurns, flow: !!flow, held: !!heldFlow, booked: !!booked, staying: stayingNow, closer: !!closer, handoff, hostHeld })) {
+      await fx.handoff(db, thread, `${LONG_CHAT} Cassy answered 3 or more questions. Read the chat. Reply if the guest needs a person. Last message: "${text.slice(0, 200)}"`, 'uncertain', link, LONG_CHAT_NOTE, true);
+    }
     if (handoff) {
       // A discount or pet request goes to the host, but it must not mute the bot for 24 h: a
       // prospect who then asks about Wi-Fi still gets an answer (live guest, 2026-09-13). The hold
@@ -1741,7 +1746,7 @@ Reply in Messenger: ${link}`));
   if (sentToGuest) turns.push({ role: 'bot', text: reply, at: now.toISOString(), ...(hostChip ? { route: { chip: hostChip.payload } } : houseAskSent ? { route: { house: 1, q: text } } : {}) });
   const { error: threadUpErr } = await db.from('concierge_threads').upsert({
     psid, guest_name: thread.guest_name, human_until: thread.human_until,
-    bot_turns: priorTurns + (sentToGuest && !handoff && !flowReply ? 1 : 0),
+    bot_turns: priorTurns + (sentToGuest && !handoff && !flowReply && !closer ? 1 : 0),
     history: [...thread.history, ...turns].slice(-HISTORY_KEEP * 2), last_risk: risk, updated_at: now.toISOString(),
     booking_flow: thread.booking_flow ?? null,
     last_mid: msg.mid ?? thread.last_mid ?? null,

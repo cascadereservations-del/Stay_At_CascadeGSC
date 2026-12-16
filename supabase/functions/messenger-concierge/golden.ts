@@ -139,6 +139,7 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
   const manila = new Date(now.getTime() + 8 * 3_600_000), monthEnd = new Date(Date.UTC(manila.getUTCFullYear(), manila.getUTCMonth() + 1, 0));
   const untilEnd = new Date(monthEnd.getTime() + 30 * 86_400_000);
   const d2 = range(base, o, 2), d3 = range(base, o + 7, 3), d1 = range(base, o + 14, 1);
+  const NO_LONG = /^(?![\s\S]*Long chat)/; // D-478: this turn raised no long-chat alert
   const cases: GoldenCase[] = [
     // ---- first contact: the link is there, under a both-routes sentence; greeting once; answer first
     // SPEC-39 (D-299.10): the first reply carries NO link and no introduction; it asks for the dates and is signed. The
@@ -203,6 +204,9 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     { id: 'fu-think-about-it-en', group: 'followup', turns: [m('Hi, how much per night for 2 guests?'), m('ok let me think about it first', 'en', { must: [LINK], mustNot: [/no pressure/i] })] },
     { id: 'fu-thanks-en', group: 'followup', turns: [m('Hi, do you have wifi?', 'en', { mustNot: [LINK] }), { say: 'thank you!', kind: 'code', lang: 'en', mustNot: [LINK] }] },
     { id: 'fu-ok-salamat-tl', group: 'followup', turns: [m('Hello po, may parking po ba?', 'tl', { mustNot: [LINK] }), { say: 'ok po salamat', kind: 'code', lang: 'tl', mustNot: [LINK] }] },
+    // D-478: the host is alerted on the 4th free question (Cassy still answers it); a booking turn after 3 free ones is exempt
+    { id: 'long-chat-alert-en', group: 'followup', turns: [m('Do you have wifi?', 'en', { mustNot: [LINK], effects: [NO_LONG] }), m('Is there parking?', 'en', { mustNot: [LINK], effects: [NO_LONG] }), m('Are towels provided?', 'en', { mustNot: [LINK], effects: [NO_LONG] }), m('What time is check-in?', 'en', { mustNot: [/be with you shortly/], effects: [/"handoff"[^}]*Long chat/, /"handoff"[^}]*uncertain/] })] },
+    { id: 'long-chat-booking-exempt-en', group: 'followup', turns: [m('Do you have wifi?', 'en', { effects: [NO_LONG] }), m('Is there parking?', 'en', { effects: [NO_LONG] }), m('Are towels provided?', 'en', { effects: [NO_LONG] }), { say: `Is ${d2} available? 2 adults`, kind: 'flow', lang: 'en', effects: [NO_LONG] }] },
     { id: 'fu-two-closers-en', group: 'followup', turns: [m('Hi, do you have wifi?', 'en', { mustNot: [LINK] }), { say: 'thanks', kind: 'code', lang: 'en', mustNot: [LINK] }, { say: 'ok', kind: 'code', lang: 'en', mustNot: [LINK] }] },
     // D-300.5: short, honest, the people named
     { id: 'fu-bot-en', group: 'followup', turns: [m('Hi'), { say: 'are you a bot?', kind: 'code', lang: 'en', must: [/digital concierge/i, /AI assistant/, /Marifel/], mustNot: [/rates, dates, directions/, LINK] }] },
