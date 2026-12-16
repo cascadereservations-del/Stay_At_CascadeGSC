@@ -1458,7 +1458,8 @@ Reply in Messenger: ${link}`));
       // fact, so the model answers the rest and code opens with the understanding line and closes with the host line.
       const haggle = hostAsk && !houseMixed;
       // TASKS #8 (s78): a second ask with no "?" ("discount please, parking available") is not pure either - haggleRest reads it.
-      const pureHaggle = haggle && !stayNights(text) && !parseDates(text, now).length && (text.match(/\?/g) ?? []).length <= 1 && !haggleRest(text);
+      const pureHaggle = haggle && !stayNights(text) && (!parseDates(text, now).length || !priceAsked(text)) && // Lloyd 2026-12-16 (Dan, "1,500 a night for jan 13-14?"): dates beside the proposal are not a price ask - no rate line, no prep claim
+         (text.match(/\?/g) ?? []).length <= 1 && !haggleRest(text);
       // D-311.1: the promotions this turn's card holds, as sealed facts for the promo answer.
       const promos: PromoFacts[] = livePromos(currentCard(), now).map((p) => ({ name: p.name, when: dmRange(p.first_night, p.last_night), rate: peso(p.nightly_rate), base: peso(currentCard().base) }));
       const discHint = houseMixed ? `[A house rule is asked (${ruleKind ?? 'pets, parties or guests'}): state it warmly from FACTS, then answer every other question in the message, dates from AVAILABILITY. The host decides exceptions; never grant one.] `

@@ -128,3 +128,15 @@ Deno.test('item 3: taken dates are thanked first; a Wi-Fi question beside them i
     assert(t.reply.indexOf('Wi-Fi') < t.reply.indexOf('already reserved'), t.reply);
   } finally { m.restore(); }
 });
+
+// ---- 4. haggle ------------------------------------------------------------------------------------------------------------------
+Deno.test('item 4: a price proposal with dates gets the haggle shape - no rate line, no preparation claim', async () => {
+  const m = stub("One night with us comes to PHP 1,780. We'll have everything clean, cool, and ready for your stay.");
+  try {
+    const t = await turn('Can you do 1,500 a night for oct 20-21?', { history: [], name: 'Dan' });
+    assertEquals(m.seen.length, 0, 'no model call');
+    assert(/completely understand/.test(t.reply) && /host also looks at special requests personally/.test(t.reply), t.reply);
+    assert(/Shall we hold|hold Oct 20/i.test(t.reply), t.reply);
+    assert(!/1,780|ready for your stay|clean, cool/.test(t.reply), t.reply);
+  } finally { m.restore(); }
+});
