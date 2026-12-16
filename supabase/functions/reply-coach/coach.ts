@@ -79,7 +79,7 @@ Draft: "Wifi password is cascade2027"
 Guest first name: Lea
 {"good":"It answers the question quickly.","tips":["${CODES_TIP}"],"suggestion":null}`;
 
-const clean = (t: string) => t.replace(/<<<|>>>/g, ''); // a fence in the text must not close the fence early
+const clean = (t: string) => t.replace(/<<<|>>>/g, ' '); // a fence in the text must not close the fence early
 
 /** The user turn: channel, first name, the guest's last message and the draft, each fenced so the model reads them as data. */
 export function buildQuestion(i: CoachInput): string {
