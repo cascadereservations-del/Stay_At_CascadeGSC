@@ -9,6 +9,7 @@ import { recordUsage } from '../_shared/cascade-core/usage.ts';
 import type { Deps, ModelReply } from './coach.ts';
 
 const TITLE = 'reply_coach';
+const AUTH_TIMEOUT_MS = 5000;
 const env = (k: string) => Deno.env.get(k) ?? '';
 /** REPLY_COACH_MODEL, else the live guest model (CASCADE_OPENROUTER_MODEL), else providers.ts's default for it. */
 export const coachModel = () => env('REPLY_COACH_MODEL') || env('CASCADE_OPENROUTER_MODEL') || 'google/gemini-3.6-flash';
@@ -47,7 +48,7 @@ export function realDeps(): Deps | null {
   return {
     async authenticate(token) {
       const caller = createClient(url, anon, {
-        global: { headers: { Authorization: `Bearer ${token}` } },
+        global: { headers: { Authorization: `Bearer ${token}` }, fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(AUTH_TIMEOUT_MS) }) }, // both auth calls give up after 5 s (a refusal, never a hang)
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       });
       const { data, error } = await caller.auth.getUser(token);

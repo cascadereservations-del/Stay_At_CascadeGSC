@@ -87,6 +87,15 @@ export function noteCode(note: string | null): string | null {
   return 'ocr_failed';
 }
 
+/** The model's free-text wallet name -> a short fixed set; unknown text is 'other', never passed on. */
+export function channelOf(c: string | null | undefined): 'gcash' | 'maya' | 'bank' | 'cash' | 'other' | null {
+  const t = String(c ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  if (!t) return null;
+  if (t === 'gcash') return 'gcash';
+  if (t === 'maya' || t === 'paymaya') return 'maya';
+  if (t === 'cash') return 'cash';
+  return /bank|bpi|bdo|pnb|rcbc/.test(t) ? 'bank' : 'other';
+}
 const readOut = (r: ReceiptRead | null) => r ? { amount: r.amount, reference: r.reference, date: r.date, channel: r.channel, confidence: r.confidence } : null;
 /** A reference as staff_pay_admin_settle_v1 stores it (upper case, A-Z0-9 only); null when settle could not store it (not 4 to 64 long). */
 export function payRef(ref: string | null): string | null {
@@ -190,16 +199,17 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
   if (payReq) {
     const { read, note } = await deps.ocr(img.bytes, img.mime);
     const ref = read?.reference ?? null;
+    let prior_checked = true; // false = a lookup failed, so an empty prior_use is not "nothing found"
     const [guest, staff] = await Promise.all([
-      deps.priorUse(payReq.property_id, hash, ref, null).catch(() => [] as PriorUse[]),
-      deps.payPriorUse(hash, payRef(ref), payReq.id).catch(() => [] as PayPriorUse[]),
+      deps.priorUse(payReq.property_id, hash, ref, null).catch(() => { prior_checked = false; return [] as PriorUse[]; }),
+      deps.payPriorUse(hash, payRef(ref), payReq.id).catch(() => { prior_checked = false; return [] as PayPriorUse[]; }),
     ]);
     const prior = [
       ...staff.filter((x) => x.pay_request_id !== payReq!.id).map((x) => ({ pay_request_id: x.pay_request_id, ref: x.ref, match: x.match, seen_at: x.seen_at })),
       ...guest.map((x) => ({ booking_id: x.booking_id, match: x.match, seen_at: x.seen_at })),
     ].sort((a, b) => Number(b.match === 'image') - Number(a.match === 'image') || String(b.seen_at).localeCompare(String(a.seen_at)));
     deps.log(JSON.stringify({ event: 'staff_payment_proof', mode, outcome: 'read', bytes: img.bytes.byteLength, ext: v.extension, read: !!read, prior: prior.length }));
-    return json({ ok: true, outcome: 'read', read: read ? { amount: read.amount, reference: read.reference, date: read.date, channel: read.channel } : null, note: noteCode(note), prior_use: prior });
+    return json({ ok: true, outcome: 'read', read: read ? { amount: read.amount, reference: read.reference, date: read.date, channel: channelOf(read.channel) } : null, note: noteCode(note), prior_use: prior, prior_checked });
   }
 
   // ---- store -------------------------------------------------------------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 // deno test --no-check --no-lock -A supabase/functions/staff-payment-proof/logic.test.ts
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { handleProof, MAX_CALLS_PER_HOUR, noteCode, payRef, PROPERTY_ID, type Deps, type FinanceNote, type PaymentRow } from './logic.ts';
+import { channelOf, handleProof, MAX_CALLS_PER_HOUR, noteCode, payRef, PROPERTY_ID, type Deps, type FinanceNote, type PaymentRow } from './logic.ts';
 import { sha256Hex, type ReceiptRead } from '../_shared/receipt-ocr.ts';
 
 const BID = '11111111-1111-4111-8111-111111111111';
@@ -300,7 +300,7 @@ Deno.test('read_pay_request: approve_payment (not manage_booking) reads the scre
   const r = await handleProof(payRead(), d);
   const j = await body(r);
   assertEquals(r.status, 200);
-  assertEquals(j, { ok: true, outcome: 'read', read: { amount: 5400, reference: 'REF102975', date: '2026-11-28', channel: 'GCash' }, note: null, prior_use: [] });
+  assertEquals(j, { ok: true, outcome: 'read', read: { amount: 5400, reference: 'REF102975', date: '2026-11-28', channel: 'gcash' }, note: null, prior_use: [], prior_checked: true });
   assert(actions.length > 0 && actions.every((a) => a === 'approve_payment'));
   assertEquals(st.ocrCalls, 1);
   noStore(st);
@@ -376,7 +376,9 @@ Deno.test('read_pay_request: prior use from guest receipts and staff pay proofs;
   // a failing prior-use lookup never fails the read
   const down = setup({ priorUse: () => Promise.reject(new Error('x')), payPriorUse: () => Promise.reject(new Error('x')) });
   const j2 = await body(await handleProof(payRead(), down.d));
-  assertEquals([j2.ok, j2.prior_use], [true, []]);
+  assertEquals([j2.ok, j2.prior_use, j2.prior_checked], [true, [], false]);
+  const half = setup({ payPriorUse: () => Promise.reject(new Error('x')) }); // one failed lookup is enough
+  assertEquals((await body(await handleProof(payRead(), half.d))).prior_checked, false);
 });
 
 Deno.test('read_pay_request: the reference is matched in settle\'s normalised form; chat images are not taken', async () => {
@@ -389,6 +391,10 @@ Deno.test('read_pay_request: the reference is matched in settle\'s normalised fo
   assertEquals([chat.status, (await body(chat)).error], [400, 'file_required']);
   assertEquals(refs.length, 1);
   noStore(st);
+});
+
+Deno.test('read_pay_request: channel is kept only from a short allowlist', () => {
+  assertEquals(['GCash', ' G-Cash ', 'PayMaya', 'Maya', 'BPI', 'Metrobank', 'Cash', 'Western Union', null, ''].map(channelOf), ['gcash', 'gcash', 'maya', 'maya', 'bank', 'bank', 'cash', 'other', null, null]);
 });
 
 Deno.test('read_pay_request: CORS allows the x-pay-request-id header', async () => {

@@ -159,11 +159,11 @@ Deno.test('one retry on a transient answer; 410 deletes the phone; nothing deliv
   assertEquals(g.stamps.at(-1), { ids: [id(1)], s: { pushed_at: null, push_status: 'failed' } });
 });
 
-Deno.test('a failed read: 502 shape, rows stay queued', async () => {
+Deno.test('a failed read: 502 shape, rows re-stamped push_status null so the 07:00 sweep retries them', async () => {
   const f = fake([row(1, 'staff', 1)], { recipients: async () => null });
   const out = await runSupply([id(1)], f.deps);
   assertEquals([out.ok, out.reason], [false, 'rpc_failed']);
-  assertEquals(f.stamps, []);
+  assertEquals(f.stamps, [{ ids: [id(1)], s: { pushed_at: null, push_status: null } }]);
   const g = fake([], { reminders: async () => null });
   assertEquals((await runSupply([id(1)], g.deps)).reason, 'rpc_failed');
   const h = fake([]);
