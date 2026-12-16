@@ -429,6 +429,13 @@ verify_jwt = false
 [functions.notify-staff-supply]
 verify_jwt = false
 
+# s137: social_cron_v1 (pg_cron social-draft-mon-0900, social-publish-15m) sends only x-cascade-cron-secret (no Bearer), so the gateway must not ask for a JWT.
+[functions.social-draft]
+verify_jwt = false
+
+[functions.social-publish]
+verify_jwt = false
+
 [functions.rain-alert]
 verify_jwt = false
 
