@@ -58,13 +58,18 @@ export async function visionExtractText(prompt: string, image: Uint8Array | stri
   }
 }
 
+// D-479: a PDF goes to OpenRouter as a `file` content part (docs: openrouter.ai/docs/guides/overview/multimodal/pdfs); an image stays an image_url part. Gemini's inline_data takes the PDF mime unchanged.
+export const openRouterFilePart = (b64: string, mime: string) => mime === 'application/pdf'
+  ? { type: 'file', file: { filename: 'receipt.pdf', file_data: `data:application/pdf;base64,${b64}` } }
+  : { type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } };
+
 async function viaOpenRouter(prompt: string, b64: string, mime: string, title = 'Cascade Reader'): Promise<string> {
   if (!OPENROUTER_KEY) throw new Error('CASCADE_OPENROUTER_BOT_KEY not set');
   const row = { provider: 'openrouter' as const, model: OPENROUTER_MODEL, title, tier: 'vision' };
   const res = await visionFetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST', headers: { ...JSON_H, Authorization: `Bearer ${OPENROUTER_KEY}`, 'X-Title': title },
     body: JSON.stringify({ model: OPENROUTER_MODEL, temperature: 0, response_format: { type: 'json_object' },
-      messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } }] }] }),
+      messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, openRouterFilePart(b64, mime)] }] }),
     signal: AbortSignal.timeout(55_000),
   }).catch((e) => { recordUsage({ ...row, ok: false, error: `openrouter_${e?.name ?? 'fetch_error'}` }); throw e; });
   const raw = await res.json().catch((e) => { recordUsage({ ...row, ok: false, error: `openrouter_${res.status}_unreadable` }); throw e; });
