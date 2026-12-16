@@ -2,6 +2,7 @@
 -- Unschedules the three supply jobs, drops the critical-out trigger, puts the low-stock rule back in the six patched functions by the reverse pattern replacement (each count asserted,
 -- 55000 if it differs, a body already back is skipped), recreates s_inventory_low_task on its s84 columns, drops the s136 functions and the two tables, then the two columns.
 -- DATA LOSS by design: every Optional / Critical flag and every supply reminder row (the shopping-list rows and Follow-ups tasks the reminders opened stay).
+-- If 20270105000000_s136_followups.sql was applied, run its rollback (20270105_s136_followups.sql) FIRST: the post-check below stops this one while kpi_tab_v1 still reads is_optional.
 -- Roll the Staff app and notify-staff-supply back first: they call these functions and read supply_reminders.
 begin;
 
@@ -79,5 +80,30 @@ grant execute on function public.notices_v1(uuid) to authenticated, service_role
 revoke all on function public.s_inventory_low_task_v1() from public, anon, authenticated, service_role;
 revoke all on function public.system_tasks_expire_v1(timestamp with time zone) from public, anon, authenticated;
 grant execute on function public.system_tasks_expire_v1(timestamp with time zone) to service_role;
+
+-- post-check: nothing the release added is left, and the readers are back on the old rule
+do $c$
+declare r record;
+begin
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'inventory_items' and column_name in ('is_optional', 'is_critical'))
+     or exists (select 1 from pg_constraint where conname = 'inventory_items_optional_not_critical')
+     or to_regclass('public.supply_reminders') is not null or to_regclass('public.supply_low_state') is not null then
+    raise exception 'rollback s136: a column, constraint or table of the release is still there' using errcode = '55000'; end if;
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
+              and p.proname in ('supply_sunday_v1', 'supply_daily_v1', 'supply_arrival_v1', 's_supply_critical_out_v1', 'supply_reminders_today_v1', 'supply_remind_v1',
+                                'inventory_item_flags_v1', 'supply_push_v1', 'supply_names_v1', 'supply_push_due_v1')) then
+    raise exception 'rollback s136: a function of the release is still there' using errcode = '55000'; end if;
+  if exists (select 1 from pg_trigger where tgname = 's_supply_critical_out' and tgrelid = 'public.inventory_items'::regclass and not tgisinternal) then
+    raise exception 'rollback s136: trigger s_supply_critical_out is still there' using errcode = '55000'; end if;
+  if exists (select 1 from information_schema.triggered_update_columns where trigger_name = 's_inventory_low_task' and event_object_table = 'inventory_items' and event_object_column = 'is_optional') then
+    raise exception 'rollback s136: trigger s_inventory_low_task still fires on is_optional' using errcode = '55000'; end if;
+  if to_regclass('cron.job') is not null and exists (select 1 from cron.job where jobname in ('supply-arrival-1600', 'supply-daily-0700', 'supply-sunday-1700')) then
+    raise exception 'rollback s136: a supply cron job is still scheduled' using errcode = '55000'; end if;
+  for r in select sig from (values ('public.staff_home_v1(uuid)'), ('public.notices_v1(uuid)'), ('public.s_inventory_low_task_v1()'), ('public.system_tasks_expire_v1(timestamp with time zone)'),
+                                   ('public.get_admin_overview_v1(uuid)'), ('public.get_inventory_catalogue_v1(uuid)'), ('public.kpi_tab_v1(uuid,date)')) t(sig) loop
+    if position('is_optional' in pg_get_functiondef(to_regprocedure(r.sig))) > 0 then
+      raise exception 'rollback s136: % still reads is_optional', r.sig using errcode = '55000'; end if;
+  end loop;
+end $c$;
 
 commit;

@@ -524,7 +524,7 @@ select ok((select bool_and(p.prosecdef = e.secdef and p.provolatile = e.vol and 
 select ok((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.bill_due_open_v1(uuid,date,text)'::regprocedure) in ('51c1bca21bbacbba9d214f963e3806d1', '8f8dfbfdc2f187abc7bf415ec6c44a59')
           and (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.kpi_admin_bills_v1(uuid,numeric)'::regprocedure) = 'd732f76179ea3433dbf6c710c69bec5f'
           and (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.bill_step_v1(uuid,text,uuid,text,jsonb)'::regprocedure) in ('36c9347d29f4b964540ca973af8cac19', '44d8d6670985d060556cd772cc61b3c4')
-          and (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.kpi_tab_v1(uuid,date)'::regprocedure) in ('80efd89e916bcd6107c681baf86f143f', '7c6d5a22d09ad96916804630f31df602'),
+          and (select md5(replace(replace(prosrc, chr(13), ''), 'i.is_active and not i.is_optional and i.reorder_below', 'i.is_active and i.reorder_below')) from pg_proc where oid = 'public.kpi_tab_v1(uuid,date)'::regprocedure) in ('80efd89e916bcd6107c681baf86f143f', '7c6d5a22d09ad96916804630f31df602'),
           'the callers this release does not replace (kpi_admin_bills_v1, kpi_tab_v1) are byte for byte the s127 bodies; bill_due_open_v1 and bill_step_v1 are the s127 bodies or the s143 ones that replace them');
 -- s143: the s143 release replaces all three again; each is this release's body or the s143 one
 select ok((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.bill_entry_v1(public.utility_bills,jsonb,boolean,uuid)'::regprocedure) in ('64e749cf8ed30afc9c4475bcd398685a', 'b9445c74b9de12d095258176dbba99df')
