@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "release_id": "d479_cleanup_20270107",
+  "phase": "backfill",
+  "source": {
+    "branch": "claude/d479-cleanup-sql",
+    "commit": "0000000000000000000000000000000000000000"
+  },
+  "migrations": [
+    "20270107000000_d479_cleanup.sql"
+  ],
+  "migration_sha256": {
+    "20270107000000_d479_cleanup.sql": "757c4eb08c91e69b8a638506f80e0bc6039c570b5204c417554896127135cd10"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261216T133925Z",
+    "verified_at": "2026-12-16T13:48:40.454Z",
+    "production_rule": "D-479 cleanup minors. Replaces two function bodies by one md5-guarded replace each. No table change, no rows changed. Take a new restore point before apply."
+  },
+  "forward_verification": [
+    {
+      "name": "scan_check_patched",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '14e15442a48a43b72f5c4c32cecce9f6' from pg_proc where oid = 'public.s_d479_scan_check_v1(public.inventory_receipt_drafts,jsonb,jsonb,boolean)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "receipt_gate_patched",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '4a1f0826491ecc954653de5c5b3f88ea' from pg_proc where oid = 'public.s_expense_receipt_gate_v1(uuid,text,uuid)'::regprocedure",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "always: function bodies only",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270107000000_d479_cleanup.sql in one transaction with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_order",
+      "required_state": "Apply after d479_receipt_scan_20270106. No app or function deploy depends on it."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-16 on backup 20261216T133925Z with d479_receipt_scan_20270106: forward 2/2, pgTAP d479_receipt_scan 103/103. s134_expenses 149/154 with and without this release (5 grant tests: the --no-acl restore). Grants unchanged by create or replace."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the guard raises 55000",
+    "the restore point is older than one hour"
+  ],
+  "risks": [
+    "Restamp the restore point at apply (fill-restore-point.mjs)."
+  ]
+}
