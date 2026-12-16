@@ -562,8 +562,8 @@ export function availabilityAck(flow: Flow, openLine: string): string {
  *  "Hi Ben, thank you for reaching out" came twice in one message when a first message asked a question too).
  *  A check-in alone is acknowledged by the checkout ask that always follows (prompt 'checkout'); saying it here too
  *  printed it twice in one message (live 2026-09-23, all three registers). */
-export function opener(flow: Flow, name: string | null, answer = '', intro = false, greet = true): string {
-  const g = !greet ? '' : answer ? P.greetBlock(name, flow.lang, intro) : P.greeting(name, flow.lang, intro);
+export function opener(flow: Flow, name: string | null, answer = '', intro = false, greet = true, seed = ''): string {
+  const g = !greet ? '' : answer ? P.greetBlock(name, flow.lang, intro, seed) : P.greeting(name, flow.lang, intro, seed);
   const dates: [string, string] | null = !answer && flow.checkin && flow.checkout ? [dm(flow.checkin), dm(flow.checkout)] : null;
   return P.openerText(g, answer, dates, flow.pax, flow.lang);
 }

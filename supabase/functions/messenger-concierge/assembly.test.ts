@@ -159,3 +159,27 @@ Deno.test('item 5: "pila" is a price ask; a dated amenity or early check-in ques
     assert(t.reply.includes('right here in the chat') && t.reply.includes('https://tinyurl.com/Stay-at-Cascade'), t.reply);
   } finally { m.restore(); }
 });
+
+// ---- 6. the opener rotates by psid; stock tails are stripped ---------------------------------------------------------------------
+Deno.test('item 6: three openers, picked deterministically from the psid, all naming Cascade Hideaway', () => {
+  const seen = new Set<string>();
+  for (const psid of ['100001', '100002', '100003', '100004', '100005', '100006', '100007', '100008']) {
+    const g = P.greeting('Ana', 'en', false, psid);
+    assertEquals(g, P.greeting('Ana', 'en', false, psid)); // stable
+    assert(/Cascade Hideaway\. $/.test(g), g);
+    seen.add(P.openerIndex(psid) + '');
+  }
+  assertEquals(seen.size, 3);
+  assertEquals(P.greeting('Ana', 'en'), 'Hi Ana, thank you for reaching out to Cascade Hideaway. '); // no seed: the original
+  assert(P.cleanAnswer('Hi Ana, so glad you found Cascade Hideaway. Parking is free.', { greeted: true, followUp: false, name: 'Ana' }).text === 'Parking is free.');
+});
+
+Deno.test('item 6: stock tails are cut and listed as boilerplate; human-voice rules reach the model', async () => {
+  const { dropStockTails, lintReply } = await import('./voice.ts');
+  const { VOICE, OUTPUT_ANSWER } = await import('../_shared/cascade-core/facts.ts');
+  assertEquals(dropStockTails('There is fast fiber Wi-Fi with backup power so you can stay connected and settle in without a second thought.'), 'There is fast fiber Wi-Fi with backup power.');
+  assertEquals(dropStockTails('Parking is free, so you can settle in without a second thought.'), 'Parking is free.');
+  assert(lintReply('We keep it quiet so you can settle in without a second thought.').includes('boilerplate'));
+  assert(VOICE.includes('about 20 words at most') && OUTPUT_ANSWER.includes('one amenity each'));
+  assert(!OUTPUT_ANSWER.includes('so you can settle in without a second thought"'));
+});

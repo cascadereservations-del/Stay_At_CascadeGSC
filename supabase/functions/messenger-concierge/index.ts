@@ -18,7 +18,7 @@ import { needsCalendarCheck } from './booking.ts';
 import { seedFlow } from './probe-seed.ts'; // SPEC-38 s8: Cassy's reply draft seeds the booking flow (probe path only)
 // Messenger book intent (booking PRD §A, session 27): code-driven slot filling, no model in the loop.
 import { AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
-import { addTurnoverNotice, taglishTouch, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
+import { addTurnoverNotice, dropStockTails, taglishTouch, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
 import { loadContact } from '../_shared/cascade-core/contact.ts';
 import { attachmentMarker, closerKind, replyNeed, type InTurn } from '../_shared/cascade-core/reply-need.ts'; // Cassy inbox: the one "needs a reply" rule
 import { dropJunctionDays, fetchChains, stayContinues } from '../_shared/cascade-core/chains.ts'; // D-290
@@ -1350,14 +1350,14 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
       const alt = nights && nights.size ? await nearestWindow(db, probe) : null;
       const line = availabilityLine(probe, nights, alt, now, true);
       if (nights && !RESERVED_RE.test(line)) openStay = { checkin: probe.checkin!, lang: flow.lang };
-      if (RESERVED_RE.test(line)) { flow = { ...flow, step: 'dates', checkin: undefined, checkout: undefined, alt: alt && !alt.open_ended ? alt : undefined }; if (flow.question) { flowFollowUp = line; takenAsked = true; } else flowReply = (greetNow ? greeting(thread.guest_name, flow.lang).trimEnd() + '\n\n' : '') + line; } // Lloyd 2026-12-16: a second question ("and wifi?") with taken dates is still answered, the taken line follows. SPEC-28 section 3; SPEC-39 3.5 (s73 F3): the greeting is its own paragraph
+      if (RESERVED_RE.test(line)) { flow = { ...flow, step: 'dates', checkin: undefined, checkout: undefined, alt: alt && !alt.open_ended ? alt : undefined }; if (flow.question) { flowFollowUp = line; takenAsked = true; } else flowReply = (greetNow ? greeting(thread.guest_name, flow.lang, false, psid).trimEnd() + '\n\n' : '') + line; } // Lloyd 2026-12-16: a second question ("and wifi?") with taken dates is still answered, the taken line follows. SPEC-28 section 3; SPEC-39 3.5 (s73 F3): the greeting is its own paragraph
       // SPEC-28 section 2: "is Oct 26 to 28 open? is there wifi?" - the model answers the wifi, then the dates line and the
       // flow's ask follow. The model's reply carries the one greeting (ensureGreeting), so the flow's part has none.
       else if (flow.asked === 'question' || flow.question) flowFollowUp = flowLead(flow, thread.guest_name, flow.question ? line : '', now);
-      else flowReply = opener(flow, thread.guest_name, line, false, greetNow) + prompt(flow, thread.guest_name);
+      else flowReply = opener(flow, thread.guest_name, line, false, greetNow, psid) + prompt(flow, thread.guest_name);
       // D-299.10: no introduction sentence on any first reply; the initial message is signed instead (greetNow, below).
     } else if (flow.asked === 'question') flowFollowUp = flowLead(flow, thread.guest_name, '', now);
-    else flowReply = opener(flow, thread.guest_name, '', false, greetNow) + prompt(flow, thread.guest_name); // session 28: welcome first
+    else flowReply = opener(flow, thread.guest_name, '', false, greetNow, psid) + prompt(flow, thread.guest_name); // session 28: welcome first
   }
   if (flow) thread.booking_flow = flow;
   if (flowReply) { handoff = false; risk = 'routine'; }
@@ -1518,7 +1518,7 @@ Reply in Messenger: ${link}`));
       }
       if (!flowFollowUp && isCold(out.reply)) {
         console.warn('cold_reply_retry', out.reply.slice(0, 160));
-        const warm = `[REWRITE REQUIRED. Your draft was correct but read as blunt and transactional. Keep every fact. Write it the way a calm boutique-hotel concierge would type it in chat: the answer first; then one sentence that shows care for the guest ("we'd be glad to have you", "so you can settle in without a second thought"). Never say the unit is being prepared now - nothing is arranged until a booking is confirmed. Natural contractions. No sales language, no "no pressure", no exclamation words, no second invitation.] `;
+        const warm = `[REWRITE REQUIRED. Your draft was correct but read as blunt and transactional. Keep every fact. Write it the way a calm boutique-hotel concierge would type it in chat: the answer first; then one short sentence that shows care for the guest ("we'd be glad to have you", "we'd love to host you"). Short sentences, one idea each, the guest's own order, no stock tails. Never say the unit is being prepared now - nothing is arranged until a booking is confirmed. Natural contractions. No sales language, no "no pressure", no exclamation words, no second invitation.] `;
         out = await draft(thread, warm + hints + langHint + asked, context, 'full', followUp).catch(() => out);
         // D-311.8 (golden reg-bot-bis: a short rate answer stayed cold after the rewrite): one warm clause, from code.
         if (isCold(out.reply)) out.reply = `${out.reply.trimEnd()} ${warmClause(mL3, !!heldFlow)}`; // s78: never a booking-flow line to a booked guest
@@ -1575,7 +1575,7 @@ Reply in Messenger: ${link}`));
         // A guest who calls US "Ma'am"/"Sir" does not become "Ma'am Löyd" (live 2026-09-13, twice
         // despite the prompt rule): drop a title the model put before their name in that case.
         if (thread.guest_name && /\b(ma'?am|sir|maam)\b/i.test(text)) a = a.replace(new RegExp(`\\b(ma'?am|sir)\\s+(?=${thread.guest_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b)`, 'giu'), '');
-        a = gladNotHappy(plainText(redactAddress(a)));
+        a = dropStockTails(gladNotHappy(plainText(redactAddress(a))));
         a = a.replace(/[ \t]+discreetly\b|\bdiscreetly[ \t]+/gi, ''); // s79 (probe, arrival turn): "discreet" is the persona's manner, never a word said to a guest
         if (english) a = noPo(contractions(a), lang === 'english_po' ? 1 : 0); // protocol 08: natural contractions; D-311.5: no "po" in English
         else if (l3 === 'tl') a = kusang(a); // D-311.7: "automated" is a robot word
@@ -1593,7 +1593,7 @@ Reply in Messenger: ${link}`));
       const hostSaid = thread.history.some((h) => h.role === 'bot' && (Object.values(DISCOUNT_HOST_PAST).some((x) => h.text.includes(x)) || h.text.includes(HANDOFF.policy_exception)));
       if (hostAsk) { handoff = true; risk = 'policy_exception'; }
       const frame = (l: typeof l3) => ({
-        lang: l, name: thread.guest_name, greet: !everAnswered, greetNow, followUp, flowFollowUp, quiet,
+        seed: psid, lang: l, name: thread.guest_name, greet: !everAnswered, greetNow, followUp, flowFollowUp, quiet,
         // D-300.2 trigger 2 mid-booking: the photos and the site once, then the flow's own ask.
         seeHome: flowFollowUp && !quiet && !siteShown && SEE_RE.test(text) ? seeHomeLine(thread.guest_name, l) : '',
         hostLine: hostAsk && !hostSaid ? discountHostLine(l) : '',

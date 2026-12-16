@@ -75,18 +75,22 @@ export const CASSY_INTRO: Record<Lang, string> = {
   tl: `Ako si Cassy, ang digital concierge ng Cascade, kasama si Marifel at ang team. `,
   bis: `Ako si Cassy, ang digital concierge sa Cascade, kauban si Marifel ug ang team. `,
 };
+/** Lloyd 2026-12-16 (225 of 225 first messages opened the same way): three approved English openers, all naming Cascade Hideaway,
+ *  picked from a hash of the psid so a guest always sees the same one. No seed = the first (the original). */
+export const OPENERS = ['thank you for reaching out to Cascade Hideaway.', 'thank you for messaging Cascade Hideaway.', 'so glad you found Cascade Hideaway.'];
+export const openerIndex = (seed: string) => { let h = 0; for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return seed ? h % OPENERS.length : 0; };
 /** APPROVED (Lloyd's first reply, 2026-09-18). `intro` defaults to false, not true as SPEC-01 sketched: every caller that
  *  knows whether the guest has already met Cassy passes it explicitly, and a call site missed later should fall back
  *  to saying nothing rather than to repeating the introduction, which is the one thing D-173 forbids. */
-export const greeting = (name: string | null, lang: Lang = 'en', intro = false) => by(lang, {
-  en: `${name ? `Hi ${first(name)},` : 'Hello,'} thank you for reaching out to Cascade Hideaway. `,
+export const greeting = (name: string | null, lang: Lang = 'en', intro = false, seed = '') => by(lang, {
+  en: `${name ? `Hi ${first(name)},` : 'Hello,'} ${OPENERS[openerIndex(seed)]} `,
   tl: `${name ? `Hi ${first(name)}!` : 'Hello po!'} Salamat sa pag-message sa Cascade Hideaway. `,
   bis: `${name ? `Hi ${first(name)}!` : 'Hello!'} Salamat sa pag-message sa Cascade Hideaway. `,
 }) + (intro ? CASSY_INTRO[lang ?? 'en'] : '');
 /** SPEC-28 section 3: with the Cassy sentence the greeting is long, so the answer goes on its own paragraph (golden
  *  first-avail-taken-en read as one block). Without it the greeting and the answer stay one paragraph: that is Lloyd's
  *  approved first reply (2026-09-18) and the lint wants the answer in the first paragraph. */
-export const greetBlock = (name: string | null, lang: Lang = 'en', intro = false) => intro ? greeting(name, lang, true).trimEnd() + '\n\n' : greeting(name, lang, false);
+export const greetBlock = (name: string | null, lang: Lang = 'en', intro = false, seed = '') => intro ? greeting(name, lang, true, seed).trimEnd() + '\n\n' : greeting(name, lang, false, seed);
 
 /** D-299.10 / D-300.1 (Lloyd 2026-10-05): the initial message of a conversation is signed as a person signs - Lloyd's words,
  *  every register. Never on a flow reply inside 12 h, a card, a payment message, a handoff or any follow-up. */
@@ -842,6 +846,8 @@ export const receiptRetry = (lang: Lang | undefined) => by(lang, {
 // - by the model and by seventeen repairs in index.ts - and every new fault was a combination nobody had tested.
 
 export type ComposeCtx = {
+  /** psid: picks the first-message opener (greeting) */
+  seed?: string;
   lang: Lang;
   name: string | null;
   /** the first reply in the thread (nothing answered yet): greeted, the dates asked, signed, no link (D-299.10) */
@@ -922,7 +928,7 @@ export function closeLine(lang: Lang, prevBot: string): string {
   return CLOSES[lang].find((x) => x !== last) ?? CLOSES[lang][0];
 }
 
-const THANKED_SENTENCE_RE = /thank you for (reaching out|messaging|checking|asking)|welcome to cascade|salamat(?: po)? sa pag-?(?:message|mensahe|reach out)/i;
+const THANKED_SENTENCE_RE = /thank you for (reaching out|messaging|checking|asking)|so glad you found|welcome to cascade|salamat(?: po)? sa pag-?(?:message|mensahe|reach out)/i;
 const TO_YOU_TOO_RE = /^(?:and\s+)?(?:good (?:morning|afternoon|evening|day)\s+)?to you(?: too| as well)?(?:\s+po)?[,.!]?\s*/i;
 const FOLLOW_LINE_RE = /^\s*(hello|hi|hey|good (morning|afternoon|evening)|kumusta|kamusta|maayong \w+)[^\n]{0,60}?[!.,]?\s*\n+/i;
 const FOLLOW_INLINE_RE = /^\s*(hello|hi|hey|maayong \p{L}+|magandang \p{L}+|good (?:morning|afternoon|evening)|kumusta|kamusta)( po)?,?\s+((?:sir|ma'?am)\s+)?(\p{Lu}[\p{L}'-]*[,!.])/iu;
@@ -1033,7 +1039,7 @@ export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx
   const fit = fitParagraphs(answer, 2);
   // D-299.10: no introduction sentence. SPEC-39 3.1 (s73 F3, golden s63-month: a stay quote shared the greeting's paragraph and
   // the reply read as one block): the greeting is its own paragraph - greeting, answer (at most two), next step = four at most.
-  const g = c.greet ? greeting(c.name, c.lang).trim() : '';
+  const g = c.greet ? greeting(c.name, c.lang, false, c.seed ?? '').trim() : '';
   const head = !g ? fit : !fit ? g : `${g}\n\n${fit}`;
   let reply = [head.trim(), step, close].filter(Boolean).join('\n\n');
   // D-311.5 (golden first-two-months-tl: four "po" once the flow's ask followed the answer): three at most in a Taglish message.
