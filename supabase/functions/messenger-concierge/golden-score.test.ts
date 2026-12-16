@@ -2,9 +2,9 @@
 // The rubric (protocol 10 section 7) must pass what the model is told to copy and fail what Lloyd rejected live.
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { SITE_URL, VOICE } from '../_shared/cascade-core/facts.ts';
-import { goldenCases, range } from './golden.ts';
+import { goldenCases, inFocus, range } from './golden.ts';
 import { dropNameAsk } from './voice.ts';
-import { allowedPesos, type Ctx, failures, heldFrom, type Reg, scoreReply } from './golden-score.ts';
+import { aiFailing, allowedPesos, type Ctx, failures, heldFrom, type Reg, scoreReply } from './golden-score.ts';
 
 const base = (o: Partial<Ctx>): Ctx => ({ guest: 'is there wifi?', reply: '', prevReply: null, kind: 'model', lang: 'en', firstTurn: false, siteUrl: SITE_URL, name: 'Ben', ...o });
 const rules = (o: Partial<Ctx>) => failures(scoreReply(base(o))).map((f) => f.split(':')[0]);
@@ -152,4 +152,22 @@ Deno.test('SPEC-39 golden: the first-turn link cases flipped, the D-300.2 link c
   // pay-near-en needs a really open stay inside five days (GOLDEN_SOON)
   assertEquals(cs.some((c) => c.id === 'pay-near-en'), false);
   assertEquals(goldenCases(new Date('2026-10-04T00:00:00Z'), null, null, null, 'Oct 6 to 7').some((c) => c.id === 'pay-near-en'), true);
+});
+
+Deno.test('D-478 aiFailing: 3 of the last 5 conversations with model turns bad = the AI calls fail', () => {
+  const ok = { modelTurns: 2, cost: 0.001, fallbacks: 0 }, noCost = { ...ok, cost: 0 }, fb = { ...ok, fallbacks: 1 }, codeOnly = { modelTurns: 0, cost: 0, fallbacks: 0 };
+  assertEquals(aiFailing([ok, ok, ok, ok, ok]), false);
+  assertEquals(aiFailing([ok, noCost, ok, fb, ok, noCost]), true); // last 5: noCost, ok, fb, ok, noCost
+  assertEquals(aiFailing([noCost, noCost, ok, ok, ok, ok]), false); // the 2 bad ones are older than the last 5
+  assertEquals(aiFailing([codeOnly, codeOnly, codeOnly, codeOnly, ok]), false); // cost 0 on a code-only case is not bad
+  assertEquals(aiFailing([noCost, fb]), false); // fewer than 3 bad
+});
+
+Deno.test('D-478 focus set: free-answer groups with 3 turns or fewer; every case stays in goldenCases', () => {
+  const cs = goldenCases(new Date('2026-10-04T00:00:00Z'), 'Oct 10 to 12');
+  const focus = cs.filter(inFocus);
+  assertEquals(focus.every((c) => ['first', 'followup', 'register', 'handoff'].includes(c.group) && c.turns.length <= 3), true);
+  assertEquals(focus.some((c) => c.id === 'first-wifi-en'), true);
+  assertEquals(focus.some((c) => c.group === 'flow' || c.group === 'payment'), false);
+  assertEquals(focus.length < cs.length, true);
 });
