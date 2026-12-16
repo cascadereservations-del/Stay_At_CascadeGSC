@@ -295,3 +295,11 @@ Deno.test('canary cbb2a805: a price question on known dates always carries the p
   assertEquals(P.dedupeAssembly('We\'ll have everything prepared so you can enjoy a smooth, restful arrival.', 'Jan 9 to 11 is available.', true), '');
   assertEquals(P.dedupeAssembly('We\'ll have everything prepared so you can enjoy a smooth, restful arrival.', '', true), 'We\'ll have everything prepared so you can enjoy a smooth, restful arrival.');
 });
+
+Deno.test('re-check cbb2a805: welcome facts stay; "te" is Bisaya only after a thanks word', () => {
+  const ask = "We'd be delighted to have you with us. Which dates are you looking at?";
+  assertEquals(P.dedupeAssembly('Kids of any age are welcome. Parking is free.', ask, true), 'Kids of any age are welcome. Parking is free.');
+  assertEquals(P.dedupeAssembly('Glad to say pets are allowed. Parking is free.', ask, true), 'Glad to say pets are allowed. Parking is free.');
+  assertEquals(guestLang('te, magkano po per night?'), 'taglish');
+  assertEquals(guestLang('Hi, this is Te from Davao. Is it open?'), 'english');
+});

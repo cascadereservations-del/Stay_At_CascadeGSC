@@ -1603,14 +1603,17 @@ Reply in Messenger: ${link}`));
         return a;
       };
       let answer = guard(out.reply, lang === 'english' || lang === 'english_po');
-      // Canary 2026-12-16 (Julia, "how much po ... available po for 17-18?"): a price asked on known dates and an answer with no
-      // figure gets code's own rate line, so a price question is never left without the price. Not mid-flow (its card has it).
-      if (stay && sq && !isLongStay(sq.nights) && priceAsked(text) && !hostAsk && !flowFollowUp && !/(?:PHP|\u20b1)\s?\d/.test(answer))
-        answer = [answer.trim(), rateLine({ checkin: stay.checkin, checkout: stay.checkout, lang: 'en' } as Flow, now)].filter(Boolean).join('\n\n');
       if (promoAsk) answer = promoFirst(answer, promos, l3); // D-311.1: the live promotions and the direct price, first paragraph
       if (flowFollowUp) { answer = dropPassingRange(answer, flowFollowUp); flowFollowUp = dedupeAvailability(answer, flowFollowUp); } // D-311.5: the dates said open once
       const reviewsShown = thread.history.filter((h) => h.role === 'bot').some((h) => h.text.includes(AIRBNB_URL));
       const quiet = !!heldFlow || stayingNow || hostOpen.length > 0; // s78: a booked guest gets the answer alone, no dates nudge
+      // Canary 2026-12-16 (Julia, "how much po ... available po for 17-18?"): a price asked on known, OPEN dates and an answer with
+      // no figure gets code's own rate line. Never mid-flow, for a booked guest, on a haggle, or on a taken night (re-check cbb2a805).
+      if (stay && sq && !isLongStay(sq.nights) && priceAsked(text) && !hostAsk && !flow && !flowFollowUp && !quiet
+        && !/(?:PHP|\u20b1|\bP)\s?\d|\d[\d,]*\s*(?:pesos?|php)\b/i.test(answer)) {
+        const taken = await bookedNightsFor(db, { ...stay } as Flow);
+        if (taken && !taken.size) answer = [answer.trim(), rateLine({ checkin: stay.checkin, checkout: stay.checkout, lang: 'en' } as Flow, now)].filter(Boolean).join('\n\n');
+      }
       // D-269: the discount host line is said once per thread (in any register, any wording it has had), closing the answer.
       const hostSaid = thread.history.some((h) => h.role === 'bot' && (Object.values(DISCOUNT_HOST_PAST).some((x) => h.text.includes(x)) || h.text.includes(HANDOFF.policy_exception)));
       if (hostAsk) { handoff = true; risk = 'policy_exception'; }

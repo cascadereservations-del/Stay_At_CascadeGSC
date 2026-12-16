@@ -1026,7 +1026,8 @@ export function dedupeAssembly(answer: string, codeText: string, prep: boolean):
   // Canary cbb2a805 (Mark): once the price went, the promise was all that was left - code lines carry the message, so it may go.
   if (prep) { const k = cut(out, (x) => PREP_PROMISE_RE.test(x)); if (k || codeText.trim()) out = k; }
   // A code line already welcomes the guest: a short welcome-only model sentence ("We'd love to have you.") would say it twice.
-  if (WELCOME_RE.test(codeText)) { const k = cut(out, (x) => WELCOME_RE.test(x) && !/\d/.test(x) && x.trim().split(/\s+/).length <= 9); if (k) out = k; }
+  // "gladly check" welcomes no one: the code line must welcome the guest themself (re-check cbb2a805, persona.test D-286 care)
+  if (/\b(?:glad|delighted|love|happy) to (?:have|host|welcome) you|\bwelcome you\b/i.test(codeText)) { const k = cut(out, (x) => /^\s*we(?:['\u2019](?:d|re|ll)| would| are| will)?\b[^.!?]*\b(?:glad|delighted|love|look(?:ing)? forward|welcome)/i.test(x) && !/\d/.test(x) && x.trim().split(/\s+/).length <= 9); if (k) out = k; }
   return out;
 }
 
