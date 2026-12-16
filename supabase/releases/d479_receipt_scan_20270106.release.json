@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "release_id": "d479_receipt_scan_20270106",
+  "phase": "backfill",
+  "source": {
+    "branch": "d479/l1-sql",
+    "commit": "3a1ab3452736adec7aa6c38f7562fd5bd3f83d26"
+  },
+  "migrations": [
+    "20270106000000_d479_receipt_scan.sql"
+  ],
+  "migration_sha256": {
+    "20270106000000_d479_receipt_scan.sql": "04fd704f62d00acbd2e735954ffcc52e8ace5ad0a88672b1f5bd429bf4dec884"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261204T062103Z",
+    "verified_at": "2026-12-16T00:00:00.000Z",
+    "production_rule": "D-479 receipt scan. Adds 5 nullable columns and 4 statuses to inventory_receipt_drafts, table receipt_item_aliases (RLS on, no client grants), a private copy of the record_inventory_receipt_v1 core (no client grants; record_inventory_receipt_v1 itself md5-guarded unchanged), 7 receipt_scan_* RPCs (authenticated only, approve_payment), and patches inventory_receipt_draft_v1 so staff never read scan drafts. Phase backfill (as s110) because the wait/cancel functions delete scan_review/cancelled drafts older than 30 days and the scan undo deletes its own purchases inside function bodies; the migration itself deletes no rows.",
+    "notes": "Cut 2026-12-16, base df0ada2b. Rehearsed 2026-12-16 on backup 20261204T062103Z: migration applied, pgTAP d479_receipt_scan 95/95, rollback suite 5/5. Opus 5.5 audit PASS on re-check (3a1ab345). Live rolled-back gate: d479/journal/d479-live-gate-yes.sql (needs the owner's yes)."
+  },
+  "forward_verification": [
+    {
+      "name": "base_receipt_fn_unchanged",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '9a56518afa5535a60e2943846b06da0e' from pg_proc where oid = 'public.record_inventory_receipt_v1(uuid,numeric,numeric,text,date,text,uuid,text,uuid,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "private_core_closed",
+      "query": "select not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') from pg_proc p where p.proname = 's_d479_inventory_receipt_core_v1' and p.pronamespace = 'public'::regnamespace",
+      "expect": true
+    },
+    {
+      "name": "scan_rpcs_authenticated_only",
+      "query": "select count(*) = 7 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'receipt_scan%' and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')",
+      "expect": true
+    },
+    {
+      "name": "draft_columns",
+      "query": "select count(*) = 5 from pg_attribute where attrelid = 'public.inventory_receipt_drafts'::regclass and attname in ('receipt_sha256','paid','payment_method','card_last4','scan_decisions') and not attisdropped",
+      "expect": true
+    },
+    {
+      "name": "aliases_rls",
+      "query": "select relrowsecurity from pg_class where oid = 'public.receipt_item_aliases'::regclass",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "the first scan draft, alias or scan column value exists; after that the rollback refuses (55000) and a forward fix is needed.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270106000000_d479_receipt_scan.sql with run-sql-on-host.sh (it has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_order",
+      "required_state": "Apply before ocr-receipt (mode scan) deploys and before the Staff app with the Scan button. Old readers ignore the new columns and statuses; the staff supply flow never reads scan drafts."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Nullable columns, new statuses only written by the new RPCs, inventory_receipt_draft_v1 returns not_found for scan_% drafts. Rehearsal pgTAP 95/95 includes the staff refusals."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour or still the placeholder",
+    "the guard raises 55000",
+    "the live rolled-back pgTAP gate did not pass 95/95",
+    "the Opus 5.5 audit of this SQL has not passed"
+  ],
+  "risks": [
+    "Restamp the restore point at apply (fill-restore-point.mjs).",
+    "A later edit of a purchase in a scan group with a 0.00 line re-runs the s134 sync and marks the row amount_incomplete again (known limit, cleanup list)."
+  ]
+}
