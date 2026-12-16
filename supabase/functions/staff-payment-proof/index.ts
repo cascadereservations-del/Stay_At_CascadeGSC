@@ -6,7 +6,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { downloadImage, guestImages, PSID_RE, withThumbs } from '../_shared/facebook-graph.ts';
 import { readReceipt, recordReceiptCandidate } from '../_shared/receipt-ocr.ts';
 import { groups, withHeader } from '../_shared/cascade-core/format.ts';
-import { BUCKET, handleProof, json, type Deps, type PaymentRow, type PayPriorUse } from './logic.ts';
+import { BUCKET, handleProof, json, PROPERTY_ID, type Deps, type PaymentRow, type PayPriorUse } from './logic.ts';
 
 const TITLE = 'Cascade Staff Proof';
 const TAG = 'staff-payment-proof';
@@ -109,7 +109,7 @@ function realDeps(): Deps | null {
     // match only hits on identical bytes; the reference match (settle's normalised form, see payRef) is the dependable one.
     async payPriorUse(hash, reference, excludeId) {
       const or = [`proof_sha256.eq.${hash}`, ...(reference ? [`proof_reference.eq.${reference}`] : [])].join(','); // hex and A-Z0-9 only
-      const { data, error } = await db.from('staff_pay_requests').select('id, ref, proof_sha256, paid_at, updated_at').neq('id', excludeId).or(or).limit(3);
+      const { data, error } = await db.from('staff_pay_requests').select('id, ref, proof_sha256, paid_at, updated_at').eq('property_id', PROPERTY_ID).neq('id', excludeId).or(or).limit(3);
       if (error) throw new Error('pay_prior_use');
       return ((data ?? []) as Array<{ id: string; ref: string; proof_sha256: string | null; paid_at: string | null; updated_at: string }>).map((r): PayPriorUse => ({ pay_request_id: r.id, ref: r.ref, seen_at: r.paid_at ?? r.updated_at, match: r.proof_sha256 === hash ? 'image' : 'reference' }));
     },

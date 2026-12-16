@@ -79,13 +79,15 @@ Draft: "Wifi password is cascade2027"
 Guest first name: Lea
 {"good":"It answers the question quickly.","tips":["${CODES_TIP}"],"suggestion":null}`;
 
+const clean = (t: string) => t.replace(/<<<|>>>/g, ' '); // a fence in the text must not close the fence early
+
 /** The user turn: channel, first name, the guest's last message and the draft, each fenced so the model reads them as data. */
 export function buildQuestion(i: CoachInput): string {
   return [
     `Channel: ${i.channel === 'airbnb' ? 'Airbnb' : 'Facebook Messenger'}`,
     `Guest first name: ${i.guest_first_name ?? '(none)'}`,
-    'Guest message:', '<<<', i.guest_text || '(none)', '>>>',
-    'Draft reply:', '<<<', i.reply_text, '>>>',
+    'Guest message:', '<<<', clean(i.guest_text) || '(none)', '>>>',
+    'Draft reply:', '<<<', clean(i.reply_text), '>>>',
     'Return the JSON object.',
   ].join('\n');
 }
@@ -124,7 +126,10 @@ export function numbersOf(text: string): string[] {
 }
 
 // Audit 2026-12-16: any code, PIN, lockbox, bank or account mention blocks a suggestion (in the draft or the suggestion).
-const SENSITIVE = /\b(codes?|pin\s*(?:code|number|no)|pin\W+(?:is\W+)?\d+|lock\s*box|lockbox|passcode|wi-?fi\s*(?:password|pass|pw)|password|gcash|maya\s*(?:no|number|account)|paymaya|bdo|bpi|metrobank|unionbank|landbank|security\s*bank|bank|accounts?|acct|card\s*(?:no|number)|cvv|otp)\b/i;
+const SENSITIVE = /\b(codes?|pin\s*(?:code|number|no)|pin\W+(?:is\W+)?\d+|lock\s*box|lockbox|passcode|wi-?fi\s*(?:password|pass|pw)|password|gcash|maya\s*(?:no|number|account)|paymaya|bdo|bpi|metrobank|unionbank|landbank|security\s*bank|bank|accounts?|acct|keypad|key\s*safe|keysafe|combination|card\s*(?:no|number)|cvv|otp)\b/i;
+
+/** True when every draft number appears in the suggestion's numbers, in the draft's order (extra repeats between are allowed). */
+const inOrder = (draft: string[], got: string[]): boolean => { let k = 0; for (const n of draft) { k = got.indexOf(n, k); if (k < 0) return false; k++; } return true; };
 
 /** Contract post-check. A suggestion that adds a number, time or price not in the draft, or drops one that is, is dropped.
  *  A draft that carries a code or payment detail never gets a suggestion, and gets the templates tip. No em dash survives. */
@@ -140,6 +145,11 @@ export function postCheck(c: Coach, i: CoachInput): Coach {
     // Facts come from the draft only: no new number, and every draft number kept (audit 2026-12-16).
     const known = new Set(numbersOf(i.reply_text)), got = new Set(numbersOf(suggestion));
     if ([...got].some((n) => !known.has(n)) || [...known].some((n) => !got.has(n))) suggestion = null;
+    else if (!inOrder(numbersOf(i.reply_text), numbersOf(suggestion))) suggestion = null; // swapped facts: "2 PM in, 12 PM out" -> "12 PM in, 2 PM out"
+  }
+  if (suggestion) {
+    const draftLow = i.reply_text.toLowerCase();
+    if ((suggestion.match(/(?:https?:\/\/|www\.)[^\s]+/gi) ?? []).some((u) => !draftLow.includes(u.toLowerCase()))) suggestion = null; // no new link
   }
   if (suggestion && suggestion.replace(/\s+/g, ' ').trim() === i.reply_text.replace(/\s+/g, ' ').trim()) suggestion = null;
   return { good, tips, suggestion };

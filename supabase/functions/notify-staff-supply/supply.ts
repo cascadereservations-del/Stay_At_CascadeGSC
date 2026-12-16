@@ -148,7 +148,7 @@ export async function runSupply(ids: string[], d: SupplyDeps): Promise<SupplyOut
     const aud = AUDIENCE[kind] === 'admins' ? 'admins' : `everyone:${g[0].property_id}`;
     if (!subsCache.has(aud)) subsCache.set(aud, AUDIENCE[kind] === 'admins' ? await d.recipients() : await d.noticeRecipients(g[0].property_id));
     const subs = subsCache.get(aud)!;
-    if (subs === null) { res.status = 'rpc_failed'; out.ok = false; out.reason = 'rpc_failed'; continue; } // rows stay queued
+    if (subs === null) { res.status = 'rpc_failed'; out.ok = false; out.reason = 'rpc_failed'; await d.stamp(g.map((r) => r.id), { pushed_at: null, push_status: 'rpc_failed' }); continue; } // no automatic retry (the 07:00 sweep skips daytime rows): stamp the failure so it shows
     res.subscriptions = subs.length;
     if (!subs.length) { res.status = 'no_recipients'; await d.stamp(g.map((r) => r.id), { pushed_at: null, push_status: 'no_recipients' }); continue; }
 

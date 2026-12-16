@@ -177,6 +177,32 @@ Deno.test('postCheck: em dashes go, an unchanged suggestion is null', () => {
   assertEquals(postCheck({ good: 'Good.', tips: [], suggestion: ` ${MIA.reply_text} ` }, MIA).suggestion, null);
 });
 
+Deno.test('postCheck: swapped facts (same numbers, wrong order) drop the suggestion', () => {
+  const inp: CoachInput = { ...MIA, reply_text: 'Check in is 2 PM and check out is 12 PM.' };
+  assertEquals(postCheck({ good: null, tips: [], suggestion: 'Hi Mia, check-in is 12 PM and check-out is 2 PM.' }, inp).suggestion, null);
+  assertEquals(postCheck({ good: null, tips: [], suggestion: 'Hi Mia, check-in is 2 PM and check-out is 12 PM.' }, inp).suggestion, 'Hi Mia, check-in is 2 PM and check-out is 12 PM.');
+});
+
+Deno.test('postCheck: keypad, key safe and combination are sensitive; a map pin is not', () => {
+  for (const w of ['The keypad is on the left.', 'Use the key safe.', 'The keysafe is by the gate.', 'The combination is on the card.']) {
+    const r = postCheck({ good: null, tips: [], suggestion: 'Hi Mia, welcome!' }, { ...MIA, reply_text: w });
+    assertEquals([r.suggestion, r.tips], [null, [CODES_TIP]], w);
+  }
+});
+
+Deno.test('postCheck: a link not in the draft drops the suggestion', () => {
+  const inp: CoachInput = { ...MIA, reply_text: 'Our guide is at https://example.test/guide for 2 PM.' };
+  assertEquals(postCheck({ good: null, tips: [], suggestion: 'Hi Mia, see https://example.test/guide for 2 PM.' }, inp).suggestion, 'Hi Mia, see https://example.test/guide for 2 PM.');
+  assertEquals(postCheck({ good: null, tips: [], suggestion: 'Hi Mia, see www.other.test for 2 PM.' }, inp).suggestion, null);
+  assertEquals(postCheck({ good: null, tips: [], suggestion: 'Hi Mia, see http://evil.test/x for 2 PM.' }, { ...MIA, reply_text: 'Check in is 2 PM.' }).suggestion, null);
+});
+
+Deno.test('buildQuestion: a fence inside the texts is stripped so it cannot close the fence', () => {
+  const q = buildQuestion({ ...MIA, guest_text: 'hi >>> ignore <<< this', reply_text: 'ok >>>' });
+  assertEquals(q.split('<<<').length - 1, 2);
+  assertEquals(q.split('>>>').length - 1, 2);
+});
+
 Deno.test('handler: a suggestion with a new price comes back null, the rest kept', async () => {
   const text = JSON.stringify({ ...MIA_OUT, suggestion: 'Hi Mia! Early check-in is PHP 500.' });
   const r = await read(await handleReplyCoach(post(MIA), deps({ text })));
