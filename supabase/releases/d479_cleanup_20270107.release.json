@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261216T133925Z",
-    "verified_at": "2026-12-16T13:48:40.454Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261216T150620Z",
+    "verified_at": "2026-12-16T15:16:44.278Z",
     "production_rule": "D-479 cleanup minors. Replaces two function bodies by one md5-guarded replace each. No table change, no rows changed. Take a new restore point before apply."
   },
   "forward_verification": [
