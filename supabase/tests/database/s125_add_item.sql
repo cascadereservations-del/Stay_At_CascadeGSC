@@ -320,7 +320,7 @@ select ok((select e ->> 'updatedKind' = 'photo' from _t, jsonb_array_elements(v 
 select ok((select e -> 'updatedKind' = 'null'::jsonb and e -> 'updatedAt' = 'null'::jsonb from _t, jsonb_array_elements(v -> 'items') e where k = 'cat_c' and e ->> 'id' = 'e1250010-0000-4000-8000-000000000101')
       and (select e -> 'updatedKind' = 'null'::jsonb from _t, jsonb_array_elements(v -> 'items') e where k = 'cat_c' and e ->> 'id' = pg_temp.iid('c1')::text),
   'an untouched item and an item whose creation was undone have updatedKind null');
-select ok((select position('7.77' in v::text) = 0 and not exists (select 1 from jsonb_array_elements(v -> 'items') e where e ->> 'unitCost' is not null) from _t where k = 'cat_c'),
+select ok((select not jsonb_path_exists(v, '$.** ? (@ == 7.77 || @ == "7.77")') and not exists (select 1 from jsonb_array_elements(v -> 'items') e where e ->> 'unitCost' is not null) from _t where k = 'cat_c'),
   'the catalogue read as a cleaner shows no price anywhere');
 select ok((select jsonb_array_length(v -> 'changes') = 2 and v #>> '{changes,0,kind}' = 'details' and v #>> '{changes,1,kind}' = 'created' and v #>> '{changes,1,who}' = 'Clea' and v #> '{changes,1,fields}' = '{}'::jsonb
                   and not ((v #> '{changes,1}') ? 'before') from _t where k = 'h_ed'),

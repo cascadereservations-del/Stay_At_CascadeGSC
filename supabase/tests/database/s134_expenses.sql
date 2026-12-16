@@ -557,6 +557,8 @@ insert into public.staff_pay_requests(property_id, payee_user_id, payee_name, id
   (pg_temp.id('b1'), pg_temp.id('04'), 'Zz S134 Cleaner', 'zz-s134-pay-0001', 'requested', '[{"x":1}]'::jsonb, 175);
 insert into public.inventory_purchases(id, item_id, qty, unit_cost, purchased_at, notes) values
   (pg_temp.id('f2'), pg_temp.id('a2'), 2, 20, (date_trunc('month', public.manila_today()) - interval '1 month')::date + 10, 'Zz S134 last month');
+-- s136: pin the cut-over to this month (as a fresh database has it); the live setting is a real earlier timestamp (2026-11-24), which made last month the cut-over month and kpi_source ledger. Rolled back with the suite.
+update public.app_settings set value = to_jsonb(now()) where key = 's134_stock_expense_from';
 select pg_temp.as_user(pg_temp.id('04'));
 insert into _t select 'k_cl', public.kpi_tab_v1(pg_temp.id('b1'));
 select pg_temp.as_user(pg_temp.id('03'));
