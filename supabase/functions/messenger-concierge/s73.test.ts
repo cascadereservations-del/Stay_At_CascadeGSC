@@ -103,8 +103,9 @@ Deno.test('s73 F5: a dated price answer closes on the hold question, and "Yes pl
   const m = stubModel('For Oct 19 to 21, booking directly brings your 2 nights to PHP 1,691 per night, PHP 3,382 for the stay.');
   try {
     const t1 = await turn('Hi, how much for Oct 19 to 21?', null);
-    assert(/Shall we hold those dates for you\?\n\nCassy, Cascade Concierge$/.test(t1.reply), t1.reply);
-    assertEquals((t1.reply.match(/\?/g) ?? []).length, 1, t1.reply);
+    // Lloyd 2026-12-15 ("very transactional"): the two routes and the link, then the warm close - and still a CHAT_OFFER_RE offer
+    assert(/arrange the booking right here in the chat[\s\S]*\n👉 https:\/\/\S+\n\nWe'll have everything prepared before you arrive\. 🌿\n\nCassy, Cascade Concierge$/.test(t1.reply), t1.reply);
+    assertEquals((t1.reply.match(/\?/g) ?? []).length, 0, t1.reply);
     const calls = m.seen.length;
     const t2 = await turn('Yes please', null, [['Hi, how much for Oct 19 to 21?', t1.reply]]);
     assertEquals(t2.saved.booking_flow.step, 'pax');
@@ -187,7 +188,7 @@ Deno.test('s73 R2-4: a yes to the one-night hold starts the flow in every regist
   const m = stubModel('For Oct 19 the rate is PHP 1,780 for the night.');
   try {
     const t1 = await turn('how much for Oct 19?', null);
-    assert(/Shall we hold that night for you\?/.test(t1.reply), t1.reply);
+    assert(/arrange the booking right here in the chat/.test(t1.reply), t1.reply);
     const t2 = await turn('Yes please', null, [['how much for Oct 19?', t1.reply]]);
     assertEquals([t2.saved.booking_flow.checkin, t2.saved.booking_flow.checkout, t2.saved.booking_flow.step], ['2026-10-19', '2026-10-20', 'pax']);
   } finally { m.restore(); }

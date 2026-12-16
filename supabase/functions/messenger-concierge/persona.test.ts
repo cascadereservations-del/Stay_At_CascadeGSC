@@ -85,6 +85,7 @@ const SAMPLES: Record<string, (l: Lang) => string[]> = {
   promoOneNight: (l) => [P.promoOneNight('PHP 1,543', 'Anniversary Promotion', 'PHP 1,780', l)],
   promoAllNights: (l) => [P.promoAllNights(3, 'Anniversary Promotion', 'PHP 1,543', 'PHP 1,780', 'PHP 4,629', l)],
   promoMixed: (l) => [P.promoMixed({ n: 3, total: 'PHP 4,777', promoNights: 1, when: 'Oct 17', name: 'Anniversary Promotion', promoRate: 'PHP 1,543', rest: 2, restRate: 'PHP 1,617', std: 'PHP 1,780' }, l)],
+  ARRIVE_CLOSE: () => [P.ARRIVE_CLOSE],
   holdOffer: (l) => [P.holdOffer(true, l), P.holdOffer(false, l), P.holdOffer(false, l, false)],
   choiceAck: (l) => [`${P.choiceAck('Oct 2', l)} ${P.partyAsk(l)}`],
   detailsAsk: (l) => [P.detailsAsk('Suzanne', l), P.detailsAsk('', l), P.detailsAsk('', l, false), P.detailsAsk('Maria', l, true, 'night'), P.detailsAsk('Maria', l, true, 'thanks'), P.detailsAsk('', l, true, 'night')],
