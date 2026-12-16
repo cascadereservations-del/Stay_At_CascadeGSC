@@ -282,9 +282,15 @@ Deno.test('scanHandler: double tap race - an older non-cancelled draft with the 
   const f = fakeDb({ ...ITEMS, inventory_receipt_drafts: { data: [], scanData: [], raceData: [{ id: 'older-9' }] } }); const { d, log } = deps(f);
   const o = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, d);
   assertEquals([o.status, o.body.error, o.body.draft_id], [409, 'duplicate_receipt', 'older-9']);
-  assertEquals(f.updates, [{ table: 'inventory_receipt_drafts', row: { status: 'cancelled' } }]);
-  assert(f.calls.some((c) => c.op === 'eq' && String(c.args) === 'id,draft-1'));
-  assertEquals(f.removes.length, 1); assertEquals(log.rpc.length, 0); // my file is dropped and nothing auto-saves
+  assertEquals(f.updates.length, 0); // never a service-role update: L1 grants the service role no UPDATE on drafts
+  assertEquals(log.rpc, [{ fn: 'receipt_scan_cancel_v1', args: { p_draft_id: 'draft-1' } }]); // cancelled with the caller's token; nothing auto-saves
+  assertEquals(f.removes.length, 1); // my file is dropped after the cancel succeeded
+  // the cancel is refused: still 409, but my draft keeps its file
+  const h = fakeDb({ ...ITEMS, inventory_receipt_drafts: { data: [], scanData: [], raceData: [{ id: 'older-9' }] } });
+  const hd = deps(h, { callerRpc: () => Promise.resolve({ data: { ok: false, error: 'forbidden' }, error: null }) });
+  const ho = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, hd.d);
+  assertEquals([ho.status, ho.body.draft_id], [409, 'older-9']);
+  assertEquals(h.removes.length, 0);
   // I am the oldest: proceed
   const g = fakeDb({ ...ITEMS, inventory_receipt_drafts: { data: [], scanData: [], raceData: [{ id: 'draft-1' }] } }); const gd = deps(g);
   assertEquals((await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, gd.d)).status, 200);

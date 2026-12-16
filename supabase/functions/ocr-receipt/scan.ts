@@ -282,9 +282,13 @@ export async function scanHandler(body: any, who: { userId: string }, d: ScanDep
   const first = await d.db.from('inventory_receipt_drafts').select('id').eq('property_id', d.propertyId).eq('receipt_sha256', sha).neq('status', 'cancelled').order('created_at', { ascending: true }).order('id', { ascending: true }).limit(1);
   if (first.error) console.warn('ocr_scan_race_check_failed', String(first.error.message).slice(0, 120));
   else if (first.data?.length && first.data[0].id !== row.id) {
-    const c = await d.db.from('inventory_receipt_drafts').update({ status: 'cancelled' }).eq('id', row.id);
-    if (c.error) console.warn('ocr_scan_race_cancel_failed', String(c.error.message).slice(0, 120));
-    await drop();
+    // The service role has no UPDATE on the drafts (L1 grants): cancel through the caller's own RPC (approve_payment, the same gate as scan).
+    // The file goes only after the cancel succeeded; otherwise the draft keeps its receipt (the post refuses it as a duplicate anyway).
+    const c = await d.callerRpc('receipt_scan_cancel_v1', { p_draft_id: row.id });
+    // deno-lint-ignore no-explicit-any
+    const cr = c.data as any;
+    if (c.error || cr?.ok !== true) console.warn('ocr_scan_race_cancel_failed', String(c.error?.message ?? cr?.error ?? 'no_result').slice(0, 120));
+    else await drop();
     return out(409, { ok: false, error: 'duplicate_receipt', draft_id: first.data[0].id });
   }
 
