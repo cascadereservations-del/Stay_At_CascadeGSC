@@ -303,3 +303,10 @@ Deno.test('re-check cbb2a805: welcome facts stay; "te" is Bisaya only after a th
   assertEquals(guestLang('te, magkano po per night?'), 'taglish');
   assertEquals(guestLang('Hi, this is Te from Davao. Is it open?'), 'english');
 });
+
+Deno.test('re-check cce47c73: the welcome cut takes only a welcome to the guest, never a fact or a promise', () => {
+  const ask = "We'd be delighted to have you with us. Which dates are you looking at?";
+  for (const keep of ['We welcome pets of all sizes.', "We're happy to welcome kids too.", "We'll gladly check that for you."])
+    assert(P.dedupeAssembly(`${keep} Parking is free.`, ask, false).includes(keep), keep);
+  assert(!P.dedupeAssembly("Parking is free. We'd love to host you.", ask, false).includes('love to host'));
+});
