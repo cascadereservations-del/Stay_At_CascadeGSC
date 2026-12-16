@@ -4,7 +4,7 @@
   "phase": "backfill",
   "source": {
     "branch": "claude/d479-cleanup-sql",
-    "commit": "0000000000000000000000000000000000000000"
+    "commit": "50b3383d486e11b6758ef010667dfd00bdfde02a"
   },
   "migrations": [
     "20270107000000_d479_cleanup.sql"
