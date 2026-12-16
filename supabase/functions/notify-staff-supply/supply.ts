@@ -1,0 +1,202 @@
+// notify-staff-supply v1 (s136): the Web Push for supply reminders. The database writes public.supply_reminders rows (a staff reminder, a critical
+// item hitting zero, the day-before-arrival check, the 07:00 newly-low and still-to-buy checks, the Sunday count) and then posts their ids here with
+// net.http_post and the vault cron secret. Everything this needs arrives through `SupplyDeps`, so the order of events is unit-tested without a network.
+//   1. read the rows by id; rows already pushed, or not due yet (quiet hours), are left alone (a not-due row gets push_status back to null so the 07:00 job sends it).
+//   2. group the rows into one push per property, kind and (for staff and arrival) ref.
+//   3. read the phones: owners/admins (staff_push_inbox_recipients_v1) for staff, daily_low, proposed_stale; everyone (staff_push_notice_recipients_v1) for
+//      arrival, critical_out, sunday_count. None: nothing is claimed.
+//   4. claim every row once (staff_push_claim_v1 'supply:<id>'); rows already claimed are dropped from the push.
+//   5. Web Push to every phone. One retry for a transient answer; a 404 or 410 deletes that subscription.
+//   6. stamp pushed_at / push_status on the rows.
+// The lock-screen text carries item names only (up to 3, then "and N more"), never the note, a staff name or an amount.
+import type { PushResult } from '../_shared/C_webpush.ts';
+
+export type Sub = { id: string; endpoint: string; p256dh: string; auth: string };
+export type SupplyKind = 'staff' | 'critical_out' | 'arrival' | 'daily_low' | 'sunday_count' | 'proposed_stale';
+export const KINDS: readonly SupplyKind[] = ['staff', 'critical_out', 'arrival', 'daily_low', 'sunday_count', 'proposed_stale'];
+export type ReminderRow = {
+  id: string; property_id: string; item_id: string | null; kind: SupplyKind; ref: string | null;
+  created_at: string; push_due_at: string | null; pushed_at: string | null;
+};
+export type Message = { title: string; body: string; url: string; tag: string };
+
+export const SUPPLY_TITLE = 'Cascade';
+export const SUPPLY_URL = './#stock';
+export const SUPPLY_TAG = 'supply';
+export const MAX_IDS = 100;
+/** A row is due when push_due_at is at most this far ahead (clock skew between the database and the edge). */
+export const DUE_SLACK_MS = 60_000;
+const NAME_MAX = 40;
+
+/** Owners and admins, or every active staff phone of the property. */
+export const AUDIENCE: Record<SupplyKind, 'admins' | 'everyone'> = {
+  staff: 'admins', daily_low: 'admins', proposed_stale: 'admins',
+  arrival: 'everyone', critical_out: 'everyone', sunday_count: 'everyone',
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Parses {reminder_ids:[uuid]}; the reason is a short code, never an echo of the input. Duplicates collapse. */
+export function parseBody(raw: unknown): { ok: true; ids: string[] } | { ok: false; reason: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, reason: 'bad_request' };
+  const ids = (raw as Record<string, unknown>).reminder_ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_IDS) return { ok: false, reason: 'bad_reminder_ids' };
+  if (!ids.every((x) => typeof x === 'string' && UUID.test(x))) return { ok: false, reason: 'bad_reminder_ids' };
+  return { ok: true, ids: [...new Set((ids as string[]).map((x) => x.toLowerCase()))] };
+}
+
+const clean = (s: string): string => {
+  const t = s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return t.length > NAME_MAX ? t.slice(0, NAME_MAX - 1).trimEnd() + '…' : t;
+};
+
+/** "A", "A, B", "A, B, C", "A, B, C and 2 more" (the same words as supply_names_v1 in the database). */
+export function namesText(names: string[]): string {
+  const n = names.map(clean).filter(Boolean);
+  return n.length <= 3 ? n.join(', ') : `${n.slice(0, 3).join(', ')} and ${n.length - 3} more`;
+}
+
+const count = (n: number) => `${n} item${n === 1 ? '' : 's'}`;
+
+/** The lock-screen sentence for one push. `n` counts the rows, for the Sunday count and when a name is missing. */
+export function bodyFor(kind: SupplyKind, names: string[], n: number): string {
+  const list = namesText(names);
+  const what = list || count(n);
+  switch (kind) {
+    case 'staff': return `Running low: ${what}`;
+    case 'critical_out': return list ? `${list} ${names.length === 1 ? 'is' : 'are'} out` : `${count(n)} ${n === 1 ? 'is' : 'are'} out`;
+    case 'arrival': return `Guests arrive tomorrow. Low: ${what}`;
+    case 'daily_low': return `Newly low: ${what}`;
+    case 'sunday_count': return `${count(n)} ${n === 1 ? 'needs' : 'need'} a count this week`;
+    case 'proposed_stale': return `Still to buy: ${what}`;
+  }
+}
+
+export const messageFor = (kind: SupplyKind, names: string[], n: number): Message =>
+  ({ title: SUPPLY_TITLE, body: bodyFor(kind, names, n), url: SUPPLY_URL, tag: SUPPLY_TAG });
+
+export const claimKey = (id: string): string => `supply:${id}`;
+
+/** One push per property and kind; staff and arrival also split by ref (one reminder call, one stay). Order follows the rows. */
+export function groupRows(rows: ReminderRow[]): ReminderRow[][] {
+  const groups = new Map<string, ReminderRow[]>();
+  for (const r of rows) {
+    const k = `${r.property_id}|${r.kind}|${r.kind === 'staff' || r.kind === 'arrival' ? r.ref ?? '' : ''}`;
+    const g = groups.get(k);
+    if (g) g.push(r); else groups.set(k, [r]);
+  }
+  return [...groups.values()];
+}
+
+export type Stamp = { pushed_at: string | null; push_status: string | null };
+
+export type SupplyDeps = {
+  nowMs: () => number;
+  /** The rows by id. null = the read failed. */
+  reminders: (ids: string[]) => Promise<ReminderRow[] | null>;
+  /** item id -> name. null = the read failed (the push still goes, with a count instead of names). */
+  itemNames: (ids: string[]) => Promise<Record<string, string> | null>;
+  /** shopping row id -> item_name, for proposed_stale (ref = the shopping row id). null = the read failed. */
+  shoppingNames: (ids: string[]) => Promise<Record<string, string> | null>;
+  recipients: () => Promise<Sub[] | null>;
+  noticeRecipients: (propertyId: string) => Promise<Sub[] | null>;
+  claim: (key: string) => Promise<boolean | null>;
+  stamp: (ids: string[], s: Stamp) => Promise<boolean>;
+  deleteSub: (id: string) => Promise<void>;
+  touchSub: (id: string) => Promise<void>;
+  /** null when the VAPID secrets are not set: nothing is sent. */
+  push: ((s: Sub, m: Message) => Promise<PushResult>) | null;
+  log: (msg: string) => void;
+};
+
+export type GroupOutcome = { kind: SupplyKind; rows: number; status: string; sent: number; gone: number; failed: number; subscriptions: number };
+export type SupplyOutcome = { ok: boolean; reason?: string; skipped?: string; rows: number; not_due: number; already_pushed: number; groups: GroupOutcome[] };
+
+export async function runSupply(ids: string[], d: SupplyDeps): Promise<SupplyOutcome> {
+  const out: SupplyOutcome = { ok: true, rows: 0, not_due: 0, already_pushed: 0, groups: [] };
+  const read = await d.reminders(ids);
+  if (read === null) return { ...out, ok: false, reason: 'rpc_failed' };
+  const rows = read.filter((r) => KINDS.includes(r.kind)).sort((a, b) => a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1);
+  out.rows = rows.length;
+  if (!rows.length) return { ...out, skipped: 'not_found' };
+  const now = d.nowMs();
+  const fresh = rows.filter((r) => r.pushed_at == null);
+  out.already_pushed = rows.length - fresh.length;
+  const due = fresh.filter((r) => r.push_due_at == null || Date.parse(r.push_due_at) <= now + DUE_SLACK_MS);
+  const later = fresh.filter((r) => !due.includes(r));
+  out.not_due = later.length;
+  if (later.length) await d.stamp(later.map((r) => r.id), { pushed_at: null, push_status: null }); // the 07:00 job picks these up
+  if (!due.length) return { ...out, skipped: later.length ? 'not_due' : 'already_pushed' };
+  if (!d.push) {
+    await d.stamp(due.map((r) => r.id), { pushed_at: null, push_status: 'push_not_configured' });
+    return { ...out, skipped: 'push_not_configured' };
+  }
+
+  const itemIds = [...new Set(due.map((r) => r.item_id).filter((x): x is string => !!x))];
+  const staleRefs = [...new Set(due.filter((r) => r.kind === 'proposed_stale' && r.ref && UUID.test(r.ref)).map((r) => r.ref!.toLowerCase()))];
+  const items = itemIds.length ? await d.itemNames(itemIds) : {};
+  const shop = staleRefs.length ? await d.shoppingNames(staleRefs) : {};
+  if (items === null || shop === null) d.log('supply push: a name read failed, sending counts');
+  const nameOf = (r: ReminderRow): string | null =>
+    (r.kind === 'proposed_stale' && r.ref ? shop?.[r.ref.toLowerCase()] : undefined) ?? (r.item_id ? items?.[r.item_id] : undefined) ?? null;
+
+  const subsCache = new Map<string, Sub[] | null>();
+  for (const g of groupRows(due)) {
+    const kind = g[0].kind;
+    const res: GroupOutcome = { kind, rows: g.length, status: '', sent: 0, gone: 0, failed: 0, subscriptions: 0 };
+    out.groups.push(res);
+    const aud = AUDIENCE[kind] === 'admins' ? 'admins' : `everyone:${g[0].property_id}`;
+    if (!subsCache.has(aud)) subsCache.set(aud, AUDIENCE[kind] === 'admins' ? await d.recipients() : await d.noticeRecipients(g[0].property_id));
+    const subs = subsCache.get(aud)!;
+    if (subs === null) { res.status = 'rpc_failed'; out.ok = false; out.reason = 'rpc_failed'; continue; } // rows stay queued
+    res.subscriptions = subs.length;
+    if (!subs.length) { res.status = 'no_recipients'; await d.stamp(g.map((r) => r.id), { pushed_at: null, push_status: 'no_recipients' }); continue; }
+
+    const mine: ReminderRow[] = [], taken: ReminderRow[] = [];
+    let claimFailed = false;
+    for (const r of g) {
+      const c = await d.claim(claimKey(r.id));
+      if (c === null) { claimFailed = true; break; }
+      (c ? mine : taken).push(r);
+    }
+    if (claimFailed) { res.status = 'rpc_failed'; out.ok = false; out.reason = 'rpc_failed'; if (mine.length) await d.stamp(mine.map((r) => r.id), { pushed_at: null, push_status: 'failed' }); continue; }
+    if (taken.length) await d.stamp(taken.map((r) => r.id), { pushed_at: null, push_status: 'already_sent' });
+    if (!mine.length) { res.status = 'already_sent'; continue; }
+
+    const names = [...new Set(mine.map(nameOf).filter((x): x is string => !!x))];
+    const message = messageFor(kind, names, mine.length);
+    for (const s of subs) {
+      try {
+        let p = await d.push(s, message);
+        if (!p.ok && p.transient) p = await d.push(s, message); // one retry, never more
+        if (p.ok) { res.sent++; await d.touchSub(s.id); }
+        else if (p.gone) { res.gone++; await d.deleteSub(s.id); }
+        else res.failed++;
+      } catch (err) {
+        res.failed++;
+        d.log(`supply push: a send threw (${String((err as Error)?.message ?? err).slice(0, 80)})`);
+      }
+    }
+    res.status = res.sent ? 'sent' : 'failed';
+    await d.stamp(mine.map((r) => r.id), { pushed_at: res.sent ? new Date(d.nowMs()).toISOString() : null, push_status: res.status });
+  }
+  return out;
+}
+
+export const CORS_H = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type, x-cascade-cron-secret',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS_H, 'Content-Type': 'application/json' } });
+
+/** The whole request: preflight, method, caller (cron secret or the service-role bearer, both constant-time), body, then runSupply. */
+export async function handle(req: Request, o: { authorized: (req: Request) => boolean; deps: SupplyDeps }): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_H });
+  if (req.method !== 'POST') return reply({ ok: false, reason: 'method_not_allowed' }, 405);
+  if (!o.authorized(req)) return reply({ ok: false, reason: 'unauthorized' }, 401);
+  const parsed = parseBody(await req.json().catch(() => null));
+  if (!parsed.ok) return reply({ ok: false, reason: parsed.reason }, 400);
+  const out = await runSupply(parsed.ids, o.deps);
+  return reply(out, out.ok ? 200 : 502);
+}

@@ -151,7 +151,7 @@ async function buildOpsMessage(db: any, today: string, tomorrow: string, chains:
       .eq('property_id', PROPERTY_ID).eq('status', 'confirmed').eq('checkout_date', tomorrow),
     db.from('inventory_items')
       .select('name,qty_on_hand,reorder_below,unit,consumption_per_booking')
-      .eq('property_id', PROPERTY_ID).eq('is_active', true).not('reorder_below', 'is', null).order('name'),
+      .eq('property_id', PROPERTY_ID).eq('is_active', true).not('reorder_below', 'is', null).eq('is_optional', false).order('name'), // s136: optional items never count as low
     db.from('calendar_events').select('uid,guest_name,raw_summary,checkin_date,checkout_date,nights')
       .eq('property_id', PROPERTY_ID).eq('status', 'confirmed').lt('checkin_date', today).gt('checkout_date', today),
     db.from('ops_notices')
@@ -285,7 +285,7 @@ async function buildWeeklyOpsMessage(db: any, today: string): Promise<string> {
   const since = new Date(new Date(`${today}T00:00:00Z`).getTime() - 7 * 86_400_000).toISOString();
   const [{ data: inv }, { data: wo }, { data: ho }, { data: arr }, { data: wk, error: wkErr }] = await Promise.all([
     db.from('inventory_items').select('name,qty_on_hand,reorder_below,unit')
-      .eq('property_id', PROPERTY_ID).eq('is_active', true).not('reorder_below', 'is', null).order('name'),
+      .eq('property_id', PROPERTY_ID).eq('is_active', true).not('reorder_below', 'is', null).eq('is_optional', false).order('name'), // s136: optional items never count as low
     // An RPC: work_orders is revoked from service_role; the table read got 403 and reported none (2026-09-28).
     db.rpc('open_work_orders_v1', { p_property_id: PROPERTY_ID }),
     db.from('concierge_handoffs').select('psid,guest_name,risk,created_at').eq('status', 'open').order('created_at'),
