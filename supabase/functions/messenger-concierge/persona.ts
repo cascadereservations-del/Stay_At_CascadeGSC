@@ -996,7 +996,9 @@ const joinLast = (answer: string, s: string) => {
  *  peso figures are all already in a code-owned line of the message goes. (b) Only the approved close ARRIVE_CLOSE may promise
  *  preparation: a model sentence that does ("We'll have everything set up and ready", "clean, cool, and ready") goes before a
  *  booking exists (`prep`). Never empties the answer for (b). */
-export const PREP_PROMISE_RE = /\b(?:we['\u2019]?ll|we will)\s+(?:have|get|make|keep)\b[^.!?\n]{0,60}\b(?:ready|prepared|set up|in place)\b|\b(?:clean|cool|fresh)\b[^.!?\n]{0,40}\bready\b|\beverything (?:is |will be )?(?:ready|prepared|set up|set|fresh)\b|\b(?:freshly|newly) (?:prepared|made|cleaned|set up)\b|\bmake sure (?:that )?everything\b|\b(?:ready|fresh|prepared) for your (?:arrival|stay)\b/i;
+// Promise frame only ("we'll ... ready", "... for your arrival"): facts and instructions such as "make sure everything is
+// turned off", "freshly cleaned linens" or "everything is set for self check-in" are not promises (Opus re-check fcb71c57).
+export const PREP_PROMISE_RE = /\b(?:we['\u2019]?ll|we will)\s+(?:have|get|make|keep)\b[^.!?\n]{0,60}\b(?:ready|prepared|set up|in place|fresh)\b|\b(?:ready|fresh|prepared) for your (?:arrival|stay)\b/i;
 const PESO_RE = /(?:PHP|\u20b1)\s?([\d,]+)/gi;
 const pesos = (t: string) => [...t.matchAll(PESO_RE)].map((m) => m[1].replace(/,/g, ''));
 const FIGURE_FILLER = /\b(?:total|rate|per|night|nights|for|the|stay|comes?|costs?|price|amount|is|are|of|a|an|your|our|will|be|only|just|it|at|that|this|and|then|so|balance|deposit|fee|now|today|with|us|brings?|instead|standard|booking|directly|direct|offer|rates?|we|can|you|per)\b/gi;

@@ -244,6 +244,10 @@ Deno.test('fix 6: prep promises (Mark, Carla) go; the approved close and the tur
   assertEquals(mark, 'Jan 9 to 11 is available.');
   const turnover = "Jan 30 is open for 1 night. Check-in is from 2:00 PM, since we're preparing the unit after our earlier guest checks out. If it's ready a little sooner, we'll gladly message you right away.";
   assertEquals(P.dedupeAssembly(`${turnover} We'll make sure everything is fresh for your arrival.`, '', true), turnover);
+  // Opus re-check fcb71c57: facts and instructions are not preparation promises.
+  for (const keep of ['Check-out is at 12 noon. Before you leave, please make sure everything is turned off and the key is in the lockbox.', 'Parking is free. Freshly cleaned linens are provided.', 'Parking is free. Everything is set for self check-in with the smart lock.']) {
+    assertEquals(P.dedupeAssembly(keep, '', true), keep);
+  }
   assertEquals(P.dedupeAssembly('We\'ll have everything prepared before you arrive. Parking is free.', '', false), 'We\'ll have everything prepared before you arrive. Parking is free.');
 });
 Deno.test('fix 7: the closer after "thank you po!" carries a po', async () => {
