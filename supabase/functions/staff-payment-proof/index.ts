@@ -1,4 +1,4 @@
-// staff-payment-proof v1: see logic.ts for the request shape and the rules. verify_jwt = true; manage_booking is checked again inside.
+// staff-payment-proof v1: see logic.ts for the request shape and the rules. verify_jwt = true; manage_booking (approve_payment for read_pay_request) is checked again inside.
 // BUNDLES _shared/receipt-ocr.ts + receipt-security.ts + facebook-graph.ts + cascade-core/vision.ts + providers.ts (via vision): a change to any
 // of them must redeploy this function too. The Page token (META_PAGE_TOKEN) is read from the project-wide Edge secrets.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
@@ -6,7 +6,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { downloadImage, guestImages, PSID_RE, withThumbs } from '../_shared/facebook-graph.ts';
 import { readReceipt, recordReceiptCandidate } from '../_shared/receipt-ocr.ts';
 import { groups, withHeader } from '../_shared/cascade-core/format.ts';
-import { BUCKET, handleProof, json, type Deps, type PaymentRow } from './logic.ts';
+import { BUCKET, handleProof, json, type Deps, type PaymentRow, type PayPriorUse } from './logic.ts';
 
 const TITLE = 'Cascade Staff Proof';
 const TAG = 'staff-payment-proof';
@@ -26,8 +26,8 @@ function realDeps(): Deps | null {
       if (error || !data.user) return { ok: false, status: 401, error: 'invalid_or_expired_session' };
       return {
         ok: true,
-        async can(propertyId) {
-          const { data: allowed, error: e } = await me.rpc('current_staff_authorized', { p_action: 'manage_booking', p_property_id: propertyId });
+        async can(propertyId, action = 'manage_booking') { // the caller's own session decides; approve_payment = owner, admin, finance
+          const { data: allowed, error: e } = await me.rpc('current_staff_authorized', { p_action: action, p_property_id: propertyId });
           return !e && allowed === true;
         },
       };
@@ -99,6 +99,19 @@ function realDeps(): Deps | null {
       const { count, error } = await db.from('llm_usage').select('id', { count: 'exact', head: true }).eq('title', TITLE).gte('at', new Date(Date.now() - 3600_000).toISOString());
       if (error) throw error;
       return count ?? 0;
+    },
+    async payRequest(id) {
+      const { data } = await db.from('staff_pay_requests').select('id, ref, property_id, status').eq('id', id).maybeSingle();
+      return data ? { id: data.id, ref: data.ref, property_id: data.property_id, status: data.status } : null;
+    },
+    // The columns staff_pay_admin_settle_v1 checks for a duplicate (proof_sha256, proof_reference), across every request like settle does.
+    // proof_sha256 is the hash of the JPEG the app re-encodes before upload (CSPay.uploadPhoto), not of the picked file this mode reads, so an image
+    // match only hits on identical bytes; the reference match (settle's normalised form, see payRef) is the dependable one.
+    async payPriorUse(hash, reference, excludeId) {
+      const or = [`proof_sha256.eq.${hash}`, ...(reference ? [`proof_reference.eq.${reference}`] : [])].join(','); // hex and A-Z0-9 only
+      const { data, error } = await db.from('staff_pay_requests').select('id, ref, proof_sha256, paid_at, updated_at').neq('id', excludeId).or(or).limit(3);
+      if (error) throw new Error('pay_prior_use');
+      return ((data ?? []) as Array<{ id: string; ref: string; proof_sha256: string | null; paid_at: string | null; updated_at: string }>).map((r): PayPriorUse => ({ pay_request_id: r.id, ref: r.ref, seen_at: r.paid_at ?? r.updated_at, match: r.proof_sha256 === hash ? 'image' : 'reference' }));
     },
     // One Finance line per upload key: a marker object is created first (it fails when the key already holds one). The bucket only takes image
     // types, so the marker is one byte declared image/png; it is never listed or served.

@@ -1,11 +1,12 @@
 // deno test --no-check --no-lock -A supabase/functions/staff-payment-proof/logic.test.ts
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { handleProof, MAX_CALLS_PER_HOUR, noteCode, PROPERTY_ID, type Deps, type FinanceNote, type PaymentRow } from './logic.ts';
+import { handleProof, MAX_CALLS_PER_HOUR, noteCode, payRef, PROPERTY_ID, type Deps, type FinanceNote, type PaymentRow } from './logic.ts';
 import { sha256Hex, type ReceiptRead } from '../_shared/receipt-ocr.ts';
 
 const BID = '11111111-1111-4111-8111-111111111111';
 const PID = '22222222-2222-4222-8222-222222222222';
 const KEY = 'abcdef0123456789abcd';
+const PRQ = 'aaaaaaaa-1111-4111-8111-111111111111';
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 1, 2, 3]);
 const READ: ReceiptRead = { amount: 5400, reference: 'REF102975', date: '2026-11-28', sender_name: 'Secret Payer', channel: 'GCash', confidence: 0.9 };
 
@@ -35,6 +36,8 @@ function setup(over: Partial<Deps> = {}, pay: Partial<PaymentRow> = {}) {
     chatImages: () => Promise.resolve({ ok: true, images: [{ id: 'm_1.0', at: '2026-11-29T01:00:00+0000' }] }),
     chatImage: (_p, id) => Promise.resolve(id === 'm_1.0' ? { bytes: JPEG, mime: 'image/jpeg' } : null),
     recentCalls: () => Promise.resolve(0),
+    payRequest: (id) => Promise.resolve(id === PRQ ? { id: PRQ, ref: 'AAAAAAAA', property_id: PROPERTY_ID, status: 'paying' } : null),
+    payPriorUse: () => Promise.resolve([]),
     claimFinance: (b, k) => { const id = `${b}:${k}`; if (st.claims.has(id)) return Promise.resolve('held' as const); st.claims.add(id); return Promise.resolve('claimed' as const); },
     releaseFinance: (b, k) => { st.claims.delete(`${b}:${k}`); return Promise.resolve(); },
     notifyFinance: (n) => { st.notes.push(n); return Promise.resolve(); },
@@ -285,4 +288,111 @@ Deno.test('content-type parameters are stripped; ids are lower-cased', async () 
   const { d, st } = setup();
   const r = await body(await handleProof(store({ 'content-type': 'image/jpeg; charset=binary', 'x-booking-id': BID.toUpperCase(), 'x-payment-id': PID.toUpperCase() }), d));
   assertEquals([r.ok, r.booking_id, r.payment_id, st.uploads[0].path], [true, BID, PID, `staff/${BID}/${KEY}.jpg`]);
+});
+
+// ---- read_pay_request (Mark as Paid reads a staff pay request screenshot) -----------------------------------------------------------------------------
+const payRead = (h: Record<string, string> = {}, b: Uint8Array | null = JPEG) => req({ 'x-mode': 'read_pay_request', 'x-pay-request-id': PRQ, 'content-type': 'image/jpeg', ...h }, b);
+const noStore = (st: St) => assertEquals([st.uploads.length, st.proofSets.length, st.candidates, st.first, st.notes.length, st.claims.size], [0, 0, 0, 0, 0, 0]);
+
+Deno.test('read_pay_request: approve_payment (not manage_booking) reads the screenshot, the spec fields only, nothing stored', async () => {
+  const actions: string[] = [];
+  const { d, st } = setup({ authenticate: () => Promise.resolve({ ok: true, can: (_p, a) => { actions.push(a ?? 'manage_booking'); return Promise.resolve(a === 'approve_payment'); } }) });
+  const r = await handleProof(payRead(), d);
+  const j = await body(r);
+  assertEquals(r.status, 200);
+  assertEquals(j, { ok: true, outcome: 'read', read: { amount: 5400, reference: 'REF102975', date: '2026-11-28', channel: 'GCash' }, note: null, prior_use: [] });
+  assert(actions.length > 0 && actions.every((a) => a === 'approve_payment'));
+  assertEquals(st.ocrCalls, 1);
+  noStore(st);
+  assertEquals(JSON.parse(st.logs[0]), { event: 'staff_payment_proof', mode: 'read_pay_request', outcome: 'read', bytes: JPEG.byteLength, ext: 'jpg', read: true, prior: 0 });
+  assert(!st.logs.join().includes('REF102975') && !st.logs.join().includes(PRQ));
+  // a requested (not yet paying) request reads too; an unreadable picture is read:null with a note
+  const req2 = setup({ payRequest: () => Promise.resolve({ id: PRQ, ref: 'AAAAAAAA', property_id: PROPERTY_ID, status: 'requested' }), ocr: () => Promise.resolve({ read: null, note: 'OCR failed: x' }) });
+  const j2 = await body(await handleProof(payRead(), req2.d));
+  assertEquals([j2.ok, j2.read, j2.note], [true, null, 'ocr_failed']);
+});
+
+Deno.test('read_pay_request: error codes of the spec table', async () => {
+  const code = async (r: Request, d: Deps) => { const x = await handleProof(r, d); return [x.status, (await body(x)).error]; };
+  const { d, st } = setup();
+  assertEquals(await code(new Request('http://x', { method: 'POST', headers: { 'x-mode': 'read_pay_request' } }), d), [401, 'authentication_required']);
+  const bad = setup({ authenticate: () => Promise.resolve({ ok: false, status: 401, error: 'invalid_or_expired_session' }) });
+  assertEquals(await code(payRead(), bad.d), [401, 'invalid_or_expired_session']);
+  const cleaner = setup({ authenticate: () => Promise.resolve({ ok: true, can: (_p, a) => Promise.resolve(a !== 'approve_payment') }) }); // manage_booking alone is not enough
+  assertEquals(await code(payRead(), cleaner.d), [403, 'staff_access_denied']);
+  assertEquals(await code(payRead({ 'x-pay-request-id': '' }), d), [400, 'invalid_pay_request_id']);
+  assertEquals(await code(payRead({ 'x-pay-request-id': 'not-a-uuid' }), d), [400, 'invalid_pay_request_id']);
+  assertEquals(await code(payRead({ 'x-pay-request-id': 'bbbbbbbb-1111-4111-8111-111111111111' }), d), [404, 'pay_request_not_found']);
+  const foreign = setup({ payRequest: () => Promise.resolve({ id: PRQ, ref: 'AAAAAAAA', property_id: '33333333-3333-4333-8333-333333333333', status: 'paying' }) });
+  assertEquals(await code(payRead(), foreign.d), [404, 'pay_request_not_found']);
+  const down = setup({ payRequest: () => Promise.reject(new Error('db')) });
+  assertEquals(await code(payRead(), down.d), [404, 'pay_request_not_found']);
+  for (const status of ['paid', 'cancelled']) {
+    const closed = setup({ payRequest: () => Promise.resolve({ id: PRQ, ref: 'AAAAAAAA', property_id: PROPERTY_ID, status }) });
+    assertEquals(await code(payRead(), closed.d), [409, 'pay_request_closed']);
+  }
+  assertEquals(await code(payRead({}, null), d), [400, 'file_required']);
+  assertEquals(await code(payRead({ 'content-type': 'text/plain' }), d), [415, 'unsupported_file_type']);
+  const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 1, 2]);
+  assertEquals(await code(payRead({ 'content-type': 'application/pdf', 'x-receipt-filename': 'a.pdf' }, pdf), d), [415, 'unsupported_file_type']);
+  assertEquals(await code(payRead({ 'content-type': 'image/png' }), d), [400, 'file_content_mismatch']);
+  const big = new Request('http://x', { method: 'POST', headers: { authorization: 'Bearer t', 'x-mode': 'read_pay_request', 'x-pay-request-id': PRQ, 'content-type': 'image/jpeg', 'content-length': String(11 * 1024 * 1024) }, body: JPEG });
+  assertEquals(await code(big, d), [413, 'file_too_large']);
+  assertEquals(st.ocrCalls + cleaner.st.ocrCalls + foreign.st.ocrCalls, 0);
+  noStore(st);
+});
+
+Deno.test('read_pay_request: counts in the same hourly read limit, before any OCR', async () => {
+  const { d, st } = setup({ recentCalls: () => Promise.resolve(MAX_CALLS_PER_HOUR) });
+  const r = await handleProof(payRead(), d);
+  assertEquals([r.status, (await body(r)).error], [429, 'too_many_reads']);
+  assertEquals(st.ocrCalls, 0);
+  const out = setup({ recentCalls: () => Promise.reject(new Error('x')) }); // an unknown count is treated as over the limit, like mode read
+  assertEquals((await handleProof(payRead(), out.d)).status, 429);
+});
+
+Deno.test('read_pay_request: prior use from guest receipts and staff pay proofs; the same request is never reported', async () => {
+  const calls: unknown[][] = [];
+  const hash = await sha256Hex(JPEG);
+  const { d, st } = setup({
+    priorUse: (p, h, ref, ex) => { calls.push(['guest', p, h, ref, ex]); return Promise.resolve([{ booking_id: 'bbbbbbbb-1111-4111-8111-111111111111', guest_name: 'A Guest', seen_at: '2026-11-01T00:00:00Z', match: 'reference' as const }]); },
+    payPriorUse: (h, ref, ex) => {
+      calls.push(['staff', h, ref, ex]);
+      return Promise.resolve([
+        { pay_request_id: 'cccccccc-1111-4111-8111-111111111111', ref: 'CCCCCCCC', seen_at: '2026-10-01T00:00:00Z', match: 'image' as const },
+        { pay_request_id: PRQ, ref: 'AAAAAAAA', seen_at: '2026-12-01T00:00:00Z', match: 'reference' as const }, // this request itself: skipped
+      ]);
+    },
+  });
+  const j = await body(await handleProof(payRead({ 'x-booking-id': BID }), d));
+  assertEquals(calls, [['guest', PROPERTY_ID, hash, 'REF102975', null], ['staff', hash, 'REF102975', PRQ]]); // a booking id header is ignored
+  assertEquals(j.prior_use, [
+    { pay_request_id: 'cccccccc-1111-4111-8111-111111111111', ref: 'CCCCCCCC', match: 'image', seen_at: '2026-10-01T00:00:00Z' },
+    { booking_id: 'bbbbbbbb-1111-4111-8111-111111111111', match: 'reference', seen_at: '2026-11-01T00:00:00Z' },
+  ]);
+  assert(!JSON.stringify(j).includes('A Guest'));
+  assertEquals(JSON.parse(st.logs[0]).prior, 2);
+  noStore(st);
+  // a failing prior-use lookup never fails the read
+  const down = setup({ priorUse: () => Promise.reject(new Error('x')), payPriorUse: () => Promise.reject(new Error('x')) });
+  const j2 = await body(await handleProof(payRead(), down.d));
+  assertEquals([j2.ok, j2.prior_use], [true, []]);
+});
+
+Deno.test('read_pay_request: the reference is matched in settle\'s normalised form; chat images are not taken', async () => {
+  assertEquals([payRef('1234 5678-9012'), payRef('ab12'), payRef('a-1'), payRef(null), payRef('x'.repeat(65))], ['123456789012', 'AB12', null, null, null]);
+  const refs: Array<string | null> = [];
+  const { d, st } = setup({ ocr: () => Promise.resolve({ read: { ...READ, reference: 'ref 1029-75' }, note: null }), payPriorUse: (_h, ref) => { refs.push(ref); return Promise.resolve([]); } });
+  await handleProof(payRead(), d);
+  assertEquals(refs, ['REF102975']);
+  const chat = await handleProof(payRead({ 'x-chat-image-id': 'm_1.0', 'x-psid': '5551234567' }, null), d); // body only: a chat pick is never followed here
+  assertEquals([chat.status, (await body(chat)).error], [400, 'file_required']);
+  assertEquals(refs.length, 1);
+  noStore(st);
+});
+
+Deno.test('read_pay_request: CORS allows the x-pay-request-id header', async () => {
+  const { d } = setup();
+  const r = await handleProof(new Request('http://x', { method: 'OPTIONS' }), d);
+  assert((r.headers.get('access-control-allow-headers') ?? '').split(/,\s*/).includes('x-pay-request-id'));
 });

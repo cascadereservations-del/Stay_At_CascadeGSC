@@ -2,13 +2,15 @@
 // (current_staff_authorized with the caller's own JWT). The rules live here and are unit tested; index.ts wires the real database.
 //
 // REQUEST: POST, Authorization: Bearer <staff JWT>. Parameters travel in headers, the image (if any) is the raw body:
-//   x-mode            read | store | view | chat_list
+//   x-mode            read | store | view | chat_list | read_pay_request
 //   x-receipt-filename  the picked file's name (a basename; never stored)
 //   x-booking-id      uuid (store: required; read: optional, so its own evidence is not called "used before"; chat_list: or x-psid)
 //   x-payment-id      uuid (store: optional, null = payment row 1 of the booking; view: required)
 //   x-upload-key      store: 16-64 of A-Za-z0-9- chosen by the client once per file; a retry reuses it (same object name)
 //   x-psid, x-chat-image-id   read/store: take the image from the guest's Messenger thread instead of the body (G-F2);
 //                     the id is one returned by chat_list for that thread
+//   x-pay-request-id  read_pay_request: the staff pay request (uuid). That mode needs approve_payment (owner, admin, finance) instead of
+//                     manage_booking, like staff_pay_admin_settle_v1; the image is the body only (JPEG, PNG, WebP); nothing is stored.
 // RESPONSES (JSON): {ok:true, outcome:'read'|'attached'|'url'|'images', ...} or {ok:false, error:'<code>'} with a status.
 // Owner rules: no guest text, name, PSID or OCR text in a log (ids, lengths and codes only).
 import { validateReceiptUpload } from '../_shared/receipt-security.ts';
@@ -28,7 +30,7 @@ const CHAT_ID = /^[A-Za-z0-9_=:.-]{3,300}\.\d{1,2}$/;
 
 export const CORS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type, x-mode, x-receipt-filename, x-booking-id, x-payment-id, x-upload-key, x-psid, x-chat-image-id',
+  'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type, x-mode, x-receipt-filename, x-booking-id, x-payment-id, x-upload-key, x-psid, x-chat-image-id, x-pay-request-id',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Max-Age': '86400',
 };
@@ -36,7 +38,9 @@ export const CORS: Record<string, string> = {
 export type PriorUse = { booking_id: string; guest_name: string | null; seen_at: string; match: 'image' | 'reference' };
 export type PaymentRow = { id: string; booking_id: string; kind: string; amount: number; proof_path: string | null; content_hash: string | null; voided_at: string | null };
 export type BookingRow = { id: string; property_id: string; status: string; source: string };
-export type Auth = { ok: true; can: (propertyId: string) => Promise<boolean> } | { ok: false; status: number; error: string };
+export type Auth = { ok: true; can: (propertyId: string, action?: 'manage_booking' | 'approve_payment') => Promise<boolean> } | { ok: false; status: number; error: string };
+export type PayRequestRow = { id: string; ref: string; property_id: string; status: string };
+export type PayPriorUse = { pay_request_id: string; ref: string; seen_at: string; match: 'image' | 'reference' };
 export type ProofSet = { ok: boolean; outcome: string; already_processed?: boolean; field?: string; reason?: string };
 export type FinanceNote = { bookingId: string; key: string; kind: string; paid: number; readAmount: number | null; priorCount: number };
 
@@ -58,6 +62,9 @@ export type Deps = {
   chatImages(psid: string): Promise<{ ok: boolean; images: Array<{ id: string; at: string; thumb?: string }> }>;
   chatImage(psid: string, imageId: string): Promise<{ bytes: Uint8Array; mime: string } | null>;
   recentCalls(): Promise<number>;
+  payRequest(id: string): Promise<PayRequestRow | null>;
+  /** staff pay proofs that staff_pay_admin_settle_v1 stored with this hash or this normalised reference, other than excludeId */
+  payPriorUse(hash: string, reference: string | null, excludeId: string): Promise<PayPriorUse[]>;
   /** true = this upload key had no Finance line yet and now holds the claim; false = already claimed (never a second line). */
   /** 'claimed' = first for this key; 'held' = a marker already exists (duplicate); 'error' = storage failed, so nothing is known */
   claimFinance(bookingId: string, uploadKey: string): Promise<'claimed' | 'held' | 'error'>;
@@ -81,6 +88,11 @@ export function noteCode(note: string | null): string | null {
 }
 
 const readOut = (r: ReceiptRead | null) => r ? { amount: r.amount, reference: r.reference, date: r.date, channel: r.channel, confidence: r.confidence } : null;
+/** A reference as staff_pay_admin_settle_v1 stores it (upper case, A-Z0-9 only); null when settle could not store it (not 4 to 64 long). */
+export function payRef(ref: string | null): string | null {
+  const r = (ref ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return r.length >= 4 && r.length <= 64 ? r : null;
+}
 const priorOut = (p: PriorUse[]) => p.map((x) => ({ booking_id: x.booking_id, guest_name: x.guest_name, seen_at: x.seen_at, match: x.match }));
 
 type Acquired = { bytes: Uint8Array; mime: string; filename: string };
@@ -94,10 +106,10 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
   const auth = await deps.authenticate(m[1]).catch(() => null);
   if (!auth) return fail('staff_auth_unavailable', 503);
   if (!auth.ok) return fail(auth.error, auth.status);
-  if (!(await auth.can(PROPERTY_ID).catch(() => false))) return fail('staff_access_denied', 403);
-
   const h = (k: string) => (req.headers.get(k) ?? '').trim();
   const mode = h('x-mode');
+  const payMode = mode === 'read_pay_request'; // staff_pay_admin_settle_v1's gate: approve_payment on the property, then the request on it
+  if (!(await auth.can(PROPERTY_ID, payMode ? 'approve_payment' : 'manage_booking').catch(() => false))) return fail('staff_access_denied', 403);
   const bookingId = h('x-booking-id').toLowerCase(), paymentId = h('x-payment-id').toLowerCase(), uploadKey = h('x-upload-key'), psidHdr = h('x-psid'), chatId = h('x-chat-image-id');
   if (bookingId && !UUID.test(bookingId)) return fail('invalid_booking_id', 400);
   if (paymentId && !UUID.test(paymentId)) return fail('invalid_payment_id', 400);
@@ -131,7 +143,16 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
     return json({ ok: true, outcome: 'images', images });
   }
 
-  if (mode !== 'read' && mode !== 'store') return fail('invalid_mode', 400);
+  if (mode !== 'read' && mode !== 'store' && !payMode) return fail('invalid_mode', 400);
+  let payReq: PayRequestRow | null = null;
+  if (payMode) {
+    const prId = h('x-pay-request-id').toLowerCase();
+    if (!UUID.test(prId)) return fail('invalid_pay_request_id', 400);
+    payReq = await deps.payRequest(prId).catch(() => null);
+    if (!payReq || payReq.property_id !== PROPERTY_ID) return fail('pay_request_not_found', 404);
+    if (!(await auth.can(payReq.property_id, 'approve_payment').catch(() => false))) return fail('staff_access_denied', 403);
+    if (payReq.status !== 'requested' && payReq.status !== 'paying') return fail('pay_request_closed', 409);
+  }
   if (mode === 'store') {
     if (!bookingId) return fail('invalid_booking_id', 400);
     if (!KEY.test(uploadKey)) return fail('invalid_upload_key', 400);
@@ -140,7 +161,7 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
 
   // ---- the image ---------------------------------------------------------------------------------------------------------------------------------
   let img: Acquired;
-  if (chatId) {
+  if (chatId && !payMode) {
     const psid = await resolvePsid(deps, bookingId, psidHdr);
     if (!psid.ok) return fail(psid.error, psid.status);
     const got = await deps.chatImage(psid.psid, chatId).catch(() => null);
@@ -154,6 +175,7 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
   }
   const v = validateReceiptUpload({ filename: img.filename, mimeType: img.mime, bytes: img.bytes, contentLength: img.bytes.byteLength, existingReceiptPath: null });
   if (!v.ok) return fail(v.error, v.error === 'file_too_large' ? 413 : v.error === 'unsupported_file_type' ? 415 : 400);
+  if (payMode && !/^image\/(?:jpeg|png|webp)$/.test(img.mime)) return fail('unsupported_file_type', 415); // the contract has no 'pdf' note
   const hash = await sha256Hex(img.bytes);
 
   // ---- read: OCR only, nothing stored ------------------------------------------------------------------------------------------------------------
@@ -162,6 +184,22 @@ export async function handleProof(req: Request, deps: Deps): Promise<Response> {
     const prior = await deps.priorUse(PROPERTY_ID, hash, read?.reference ?? null, bookingId || null).catch(() => [] as PriorUse[]);
     deps.log(JSON.stringify({ event: 'staff_payment_proof', mode, outcome: 'read', bytes: img.bytes.byteLength, ext: v.extension, read: !!read, prior: prior.length }));
     return json({ ok: true, outcome: 'read', read: readOut(read), note: noteCode(note), prior_use: priorOut(prior), image_hash: hash });
+  }
+
+  // ---- read_pay_request: the same OCR and prior use as read, plus the staff pay proofs settle stored; nothing stored ------------------------------
+  if (payReq) {
+    const { read, note } = await deps.ocr(img.bytes, img.mime);
+    const ref = read?.reference ?? null;
+    const [guest, staff] = await Promise.all([
+      deps.priorUse(payReq.property_id, hash, ref, null).catch(() => [] as PriorUse[]),
+      deps.payPriorUse(hash, payRef(ref), payReq.id).catch(() => [] as PayPriorUse[]),
+    ]);
+    const prior = [
+      ...staff.filter((x) => x.pay_request_id !== payReq!.id).map((x) => ({ pay_request_id: x.pay_request_id, ref: x.ref, match: x.match, seen_at: x.seen_at })),
+      ...guest.map((x) => ({ booking_id: x.booking_id, match: x.match, seen_at: x.seen_at })),
+    ].sort((a, b) => Number(b.match === 'image') - Number(a.match === 'image') || String(b.seen_at).localeCompare(String(a.seen_at)));
+    deps.log(JSON.stringify({ event: 'staff_payment_proof', mode, outcome: 'read', bytes: img.bytes.byteLength, ext: v.extension, read: !!read, prior: prior.length }));
+    return json({ ok: true, outcome: 'read', read: read ? { amount: read.amount, reference: read.reference, date: read.date, channel: read.channel } : null, note: noteCode(note), prior_use: prior });
   }
 
   // ---- store -------------------------------------------------------------------------------------------------------------------------------------
