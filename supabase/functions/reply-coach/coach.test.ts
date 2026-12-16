@@ -90,7 +90,7 @@ Deno.test('handler: too long answers too_long without a model call', async () =>
 // ── prompt build ──
 Deno.test('prompt: JSON shape, voice, hard rule and the worked examples', () => {
   for (const s of ['{"good": string or null, "tips": [string, ...], "suggestion": string or null}', 'Hotel Comfort. Home Warmth.', 'First person plural',
-    'At most one exclamation mark', 'No emoji unless the staff member used one', 'No em dashes',
+    'At most two exclamation marks', 'No emoji unless the staff member used one', 'No em dashes',
     'keep every fact, time, price, date, name and promise exactly as the staff member wrote it',
     'Add no new fact, offer, policy, discount, code, link or phone number', 'Never include a door code, Wi-Fi password or payment detail',
     MIA.guest_text, MIA.reply_text, MIA_OUT.suggestion, '"suggestion":null']) assert(SYSTEM_PROMPT.includes(s), s);
