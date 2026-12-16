@@ -199,7 +199,7 @@ Deno.test('s78 #4 (G8): "Ma." is never the name Cassy uses', async () => {
   try {
     const r = await turn('Hello, is there parking?', { name: 'Ma.', history: [] });
     assert(!/\bMa\b\.?,|Hi Ma\b|, Ma\./.test(r.reply), r.reply);
-    assert(r.reply.startsWith('Hello, thank you for reaching out'), r.reply);
+    assert(/^Hello, (thank you for (reaching out to|messaging) Cascade Hideaway|so glad you found Cascade Hideaway)/.test(r.reply), r.reply); // 2026-12-16: the opener rotates by psid
   } finally { m.restore(); }
 });
 Deno.test('s78 #4 (G10): a Taglish thread keeps Taglish on an English-with-po turn and on text-speak Taglish', async () => {

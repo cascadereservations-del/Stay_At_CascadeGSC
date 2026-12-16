@@ -18,7 +18,7 @@ Deno.test('Suzanne: "Available today?" is answered in the first reply, open or t
   assertEquals(lintReply(open, 'Available today?', { firstTurn: true }), []);
   const taken = availabilityLine(tonight(f), new Set(['2026-09-26']), alt, now, true);
   // D-269: the same one-yes question as the price path (holdOffer), so both ways to Oct 2 read alike.
-  assertEquals(taken, "I'm sorry, tonight (Sep 26) is already reserved. The nearest open night is Oct 2.\n\nShall we hold that night for you? We'd be so glad to have you with us. If other dates work better, just share them and we'll gladly check.");
+  assertEquals(taken, "Thank you for thinking of us for tonight (Sep 26). That night is already reserved, and our nearest open night is Oct 2.\n\nShall we hold that night for you? We'd be so glad to have you with us. If other dates work better, just share them and we'll gladly check.");
   assertEquals(isCold(taken), false);
   for (const lang of ['en', 'tl', 'bis'] as const) {
     const line = availabilityLine({ ...tonight(f), lang }, new Set(['2026-09-26']), alt, now, true);

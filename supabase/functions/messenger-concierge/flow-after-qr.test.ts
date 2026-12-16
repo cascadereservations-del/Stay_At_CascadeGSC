@@ -65,7 +65,7 @@ Deno.test('SPEC-31 s1: after the receipt the cancel line never says nothing is c
 
 Deno.test('SPEC-31 s2: "paid na po?" after the receipt - Yes po (D-258: English), the receipt, one payment card, lint clean', async () => {
   const r = await turn(flow({ step: 'receipt_sent', lang: 'tl' }), { text: 'Paid na po, received niyo na po ba?' });
-  assertEquals(/^Yes( po)?, Ben/.test(r.reply), true, r.reply); // 2026-12-15: English-first; a Taglish turn now settles to English
+  assertEquals(/^(Yes|Opo)( po)?, Ben/.test(r.reply), true, r.reply); // 2026-12-16: a Taglish guest's leading "Yes," reads "Opo," (taglishTouch). 2026-12-15: English-first; a Taglish turn now settles to English
   assertEquals(/receipt/.test(r.reply), true);
   assertEquals(/personally verify/.test(r.reply), false);
   assertEquals(lintReply(r.reply, 'Paid na po, received niyo na po ba?'), []);

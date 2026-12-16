@@ -89,9 +89,9 @@ export const AVAIL_WORD_RE = new RegExp(String.raw`\b(?:${AVAIL_WORD}|open)\b`, 
 /** SPEC-14 (D-184): the answers to the hold offer ("Shall we hold those dates for you?") */
 const OFFER_YES_RE = /^\W*(yes|yes please|yes po|sure|of course|ok(ay)?( po)?|sige( po)?|oo( po)?|opo|go|please do|proceed|set (it|them) aside)\b/i;
 const OFFER_NO_RE = /^\W*(no|not (yet|now)|hindi( po)?|dili|wala( pa)?|later|maybe later)\b/i;
-const ASK_RE = /\?|\b(magkano|how much|pwede|can (i|we)|is (it|there)|are there|meron)\b/i;
+const ASK_RE = /\?|\b(magkano|how much|pila|tagpila|hm|pwede|can (i|we)|is (it|there)|are there|meron)\b/i;
 export const PRICE_RE = /\b(how much|magkano|tagpila|pila|price|rate|cost|hm)\b/i;
-const QUESTION_WORD_RE = /\b(magkano|how|what|where|when|which|why|do you|does|can|could|pwede|puwede|is (it|there)|are there|meron|ano|saan|paano|asa|unsa)\b/i;
+const QUESTION_WORD_RE = /\b(magkano|pila|tagpila|hm|how|what|where|when|which|why|do you|does|can|could|pwede|puwede|is (it|there)|are there|meron|ano|saan|paano|asa|unsa)\b/i;
 /** Moved here from voice.ts (which imports this file) so start() can use it without an import cycle. */
 export const AMENITY_RE = /\b(amenities|amenity|included|inclusions|photos?|pictures?|pics|wifi|wi-fi|internet|aircon|air-?con|\bac\b|kitchen|tv|netflix|washing|laundry|parking)\b|what'?s (it|the place|the unit|the home) like/i;
 /** SPEC-39 (D-300.2 trigger 2): the guest wants to SEE the home - the one amenity-like ask the site answers better than a fact. */
@@ -115,10 +115,29 @@ export function guestLang(text: string): 'taglish' | 'bisaya' | 'english_po' | '
   const t = ` ${text.toLowerCase()} `;
   if (/\b(naa|unsa|asa|kanus-a|pila|maayong|salamat kaayo|ba mo|mo ba|nimo|karon|kaayo|kini|namo|nako|unya|gani|diri|didto|wala'y|walay|palihog|tagpila|pila ka|usbon|usba|mi|kabuok|tawo|ug|og|dili|among|ugma|gahapon|muabot|moabot)\b/.test(t)) return 'bisaya';
   if (/\b(ang|ng|mga|kayo|ninyo|magkano|pwede|puwede|salamat|meron|kailan|saan|paano|bukas|ngayon|opo|hindi|kasi|namin|natin|sige|okay lang|ayos|kami|ako|niyo|nyo|gusto|bakante|kaming|muna|lng|pwde|nasa|yung|dito)\b/.test(t)) return 'taglish'; // s78 G10: text-speak Taglish ("2 nights lng po ang pwde", "pag nasa area na")
+  if (/\b(?:welcome|thanks?|thank you|ingat)\s+te\b/.test(t)) return 'bisaya'; // "welcome te, ya"; after the Taglish check: "te" is also Tagalog for "ate"
   const particles = (t.match(/\b(po|ba|lang|naman|opo)\b/g) ?? []).length;
   if (particles >= 2 || /\bhm po\b|\bhm\b[^.?!]{0,20}\b(night|gabi|rate)\b/.test(t)) return 'taglish';      // "may parking po ba?"; "hm po per night?" is Filipino text-speak (golden run 2026-09-17: it got plain English)
   if (particles === 1) return 'english_po';  // "how far from SM po"
   return 'english';
+}
+/** Lloyd 2026-12-16 (sticky register): a message with no language signal - "ok", "yes", "sige", "thanks" alone, contact details, numbers or
+ *  dates only, a photo - takes the register of the latest guest message that has one. An English sentence is a signal (English). */
+const NOSIGNAL_FILLER = /\b(?:ok|okay|k|yes|yep|yup|sige|thanks?|thank|you|noted|hi|hello|hey|good|morning|afternoon|evening|night|am|pm|to|and|the|a|for|from|st|nd|rd|th|pax|adults?|guests?|kids?|mr|mrs|ms|opo)\b/gi;
+export function noLangSignal(text: string): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (guestLang(t) !== 'english') return false;
+  if (/\?/.test(t) && t.split(/\s+/).length >= 3) return false;
+  const words = t.replace(/[\w.+-]+@[\w.-]+/g, ' ').replace(/\+?\d[\d\s().-]*/g, ' ')
+    .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b/gi, ' ').replace(NOSIGNAL_FILLER, ' ').match(/[A-Za-z\u00C0-\u024F']{2,}/g) ?? [];
+  return words.length <= 3;
+}
+/** The register of `text`, looking back up to 6 guest turns (newest last in `guestHistory`) when it carries no signal. */
+export function stickyGuestLang(text: string, guestHistory: string[]): ReturnType<typeof guestLang> {
+  if (!noLangSignal(text)) return guestLang(text);
+  for (const h of guestHistory.slice(-6).reverse()) if (!noLangSignal(h)) return guestLang(h);
+  return guestLang(text);
 }
 export const detectLang = (text: string): Lang => ({ taglish: 'en', bisaya: 'bis', english_po: 'en', english: 'en' } as const)[guestLang(text)];
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
@@ -562,8 +581,8 @@ export function availabilityAck(flow: Flow, openLine: string): string {
  *  "Hi Ben, thank you for reaching out" came twice in one message when a first message asked a question too).
  *  A check-in alone is acknowledged by the checkout ask that always follows (prompt 'checkout'); saying it here too
  *  printed it twice in one message (live 2026-09-23, all three registers). */
-export function opener(flow: Flow, name: string | null, answer = '', intro = false, greet = true): string {
-  const g = !greet ? '' : answer ? P.greetBlock(name, flow.lang, intro) : P.greeting(name, flow.lang, intro);
+export function opener(flow: Flow, name: string | null, answer = '', intro = false, greet = true, seed = ''): string {
+  const g = !greet ? '' : answer ? P.greetBlock(name, flow.lang, intro, seed) : P.greeting(name, flow.lang, intro, seed);
   const dates: [string, string] | null = !answer && flow.checkin && flow.checkout ? [dm(flow.checkin), dm(flow.checkout)] : null;
   return P.openerText(g, answer, dates, flow.pax, flow.lang);
 }

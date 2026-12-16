@@ -121,7 +121,10 @@ export function scoreReply(c: Ctx): Score {
   // R3 warmth present
   if (voiced && isCold(r)) s.R3 = 'substantive reply with no marker of care';
   // R4 one invitation, both routes, the link under its sentence. D-299.10: never a link on the first message.
-  if (c.firstTurn && !c.reference && c.kind !== 'handoff' && r.includes(c.siteUrl)) s.R4 = 'a link on the first message (D-299.10)';
+  // D-477 (Lloyd 2026-12-16): a first reply that answers a price or open dates (or how to book) may end with the two routes and the link;
+  // a first reply with none of those still asks for dates and carries no link.
+  const linkOk = /(?:PHP|₱)\s?\d|\b(?:is|are) (?:open|available)\b|\bavailable po\b|\bright here in the chat\b/i.test(r) || HOW_BOOK_Q_RE.test(c.guest);
+  if (c.firstTurn && !c.reference && c.kind !== 'handoff' && r.includes(c.siteUrl) && !linkOk) s.R4 = 'a link on the first message (D-299.10)';
   else if (c.kind !== 'flow' && c.kind !== 'midflow') {
     const invites = paras.filter((p) => p.includes(c.siteUrl) || (INVITE_RE.test(p) && ASKING_RE.test(p)));
     const dangling = paras.find((p) => /:\s*$/.test(p));

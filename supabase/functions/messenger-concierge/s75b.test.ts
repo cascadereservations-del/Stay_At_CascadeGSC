@@ -120,12 +120,12 @@ Deno.test('the three date mentions that are not availability asks start no flow 
 
 // ---- 3. the model path (K18 agrees the stay is open): the notice, and "as soon as you arrive" goes ----------------------------
 Deno.test('a model reply calling Oct 8 to 11 open on a turnover day carries the notice, without "as soon as you arrive"', async () => {
-  const m = stub("Yes, Angel, Oct 8 to 11 is available for your stay. We'll have the queen bed and pull-out prepared so you can settle in comfortably as soon as you arrive.");
+  const m = stub("Yes, Angel, Oct 8 to 11 is available for your stay. The queen bed and pull-out are there so you can rest comfortably as soon as you arrive.");
   try {
     const r = await turn('Pwede po ba kami sa Oct 8 to 11?');
     assertEquals(m.seen.length > 0, true);
     assert(r.reply.includes(NOTICE_EN) || r.reply.includes(P.turnoverNotice('Oct 8', 'tl')), r.reply);
-    assert(!/as soon as you arrive/.test(r.reply) && /settle in comfortably/.test(r.reply), r.reply);
+    assert(!/as soon as you arrive/.test(r.reply) && /rest comfortably/.test(r.reply), r.reply);
   } finally { m.restore(); }
   // pure: placed on the open paragraph, never twice, and not beside Lloyd's D-311.2 line (2:00 PM already said)
   const once = addTurnoverNotice('Hi Angel.\n\nOct 8 to 11 is available, and we\'d be delighted to welcome you.\n\nHow many of you?', 'Oct 8', NOTICE_EN);

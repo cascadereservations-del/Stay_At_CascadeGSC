@@ -20,7 +20,7 @@ const COLD_RE = /^\s*(what|which|when|how many|your)\b[^.!]*\?\s*$/i;
 const COMMAND_RE = /(^|\n|[.!?]\s+)(send|reply|tap|enter|pay|scan|upload|click)\s+(me|us|the|your|a|an|₱|\d|it|here|now|deposit|full)\b/i;
 const EXCLAIM_RE = /\b(wonderful|amazing|awesome|lovely|fantastic|great news|good news|napakagandang|lubos (po )?kaming nagagalak|ikinagagalak)\b|!{2,}/i;
 // D-168 section 22: corporate / translated filler a real host would never type.
-const BOILERPLATE_RE = /\b(rest assured|please be advised|kindly|absolutely|certainly|great question|happy to help|discreetly|at your earliest convenience|do not hesitate|utmost (pleasure|satisfaction)|valued (customer|guest)|esteemed guest|highly value your patronage|any inconvenience this may have caused|nagagalak|ipabatid|pahingi|pakibigay|pasayloa kami sa dakong)\b/i;
+const BOILERPLATE_RE = /\b(rest assured|please be advised|kindly|absolutely|certainly|great question|happy to help|discreetly|at your earliest convenience|do not hesitate|utmost (pleasure|satisfaction)|valued (customer|guest)|esteemed guest|highly value your patronage|any inconvenience this may have caused|nagagalak|settle in without a second thought|so you can stay connected|ipabatid|pahingi|pakibigay|pasayloa kami sa dakong)\b/i;
 
 // Session 29 (live, "is there parking?" at confirm): the model echoed the stay card from history and rephrased the site
 // invite, so the card went out twice with an invite between. When the flow's own ask follows, only the answer is kept.
@@ -42,6 +42,36 @@ export function thinPo(text: string, keep = 2): string {
 /** D-311.5 (golden fu-second-link-en, "Ben, yes po, free parking..."): an English reply carries no "po" ("opo" is "yes");
  *  `keep` 1 for a guest who wrote English with a courtesy "po" (D-245). */
 export const noPo = (text: string, keep = 0): string => thinPo(text.replace(/\b([Oo])po\b/g, (_m, o: string) => (o === 'O' ? 'Yes' : 'yes')), keep);
+/** Lloyd 2026-12-16 (light Taglish, supersedes D-474's "at most one po"): a Taglish guest reads English with 2-3 "po".
+ *  Deterministic and idempotent: "Yes," opening a sentence becomes "Opo," (not counted); then "po" is added in natural slots,
+ *  in this order, until the message holds 2: "Thank you", "is open / is available / are available", a question's "?".
+ *  Never a URL line, the 👉 line, the signature, a number-only line or a stay-card bullet line. At most 3 in all (thinPo). */
+const PO_SKIP_RE = /https?:\/\/|^\s*👉|^\s*Cassy, Cascade Concierge\s*$|^[\s\d.,:₱+()/-]*(?:PHP)?[\s\d.,:₱+()/-]*$|^\s*(?:👤|📅|📞|💰|🏷️|🔐|⏳|•|·|-\s)/u;
+export function taglishTouch(text: string): string {
+  const lines = text.split('\n');
+  const skip = lines.map((l) => PO_SKIP_RE.test(l));
+  const each = (fn: (l: string) => string) => lines.forEach((l, i) => { if (!skip[i]) lines[i] = fn(l); });
+  each((l) => l.replace(/(^|[.!?]["']?\s+)Yes,/g, '$1Opo,'));
+  const have = () => (lines.join('\n').match(/ po\b/g) ?? []).length;
+  const before = have();
+  const once = (re: RegExp, to: string) => {
+    if (have() >= 2) return;
+    const i = lines.findIndex((l, k) => !skip[k] && re.test(l));
+    if (i >= 0) lines[i] = lines[i].replace(re, to);
+  };
+  once(/\b(thank you)\b(?! po)/i, '$1 po');
+  once(/\b((?:you['\u2019]re|you are) (?:most |very )?welcome|our pleasure)\b(?! po)/i, '$1 po'); // the closer: "You're most welcome po, Ella."
+  once(/\b(is open|is available|are available)\b(?! po)/, '$1 po');
+  if (have() < 2) { const i = lines.findIndex((l, k) => !skip[k] && !/(?:PHP|₱)\s?\d/.test(l) && /\?\s*$/.test(l) && !/ po\b/.test(l)); if (i >= 0) lines[i] = lines[i].replace(/\?(\s*)$/, ' po?$1'); }
+  return thinPo(lines.join('\n'), Math.max(3, before)); // never thins the po that code-written Tagalog text already had
+}
+/** Audit 2026-12-16: a first reply whose greeting already thanks the guest ("thank you for reaching out...") must not thank again at the
+ *  taken-dates line ("Thank you for thinking of us for Jan 25 to 27."): that sentence goes and the reserved line opens on its fact. */
+export const onceThanked = (text: string): string => {
+  const [head] = text.split(/\n\s*\n/);
+  if (!/thank you for|salamat/i.test(head) || !/cascade hideaway|pag-message/i.test(head)) return text;
+  return text.replace(/(\n\s*\n)(?:Thank you for thinking of us for|Salamat po sa pag-consider sa amin para sa|Salamat sa pagpili namo para sa) [^.\n]*\.\s+/, '$1');
+};
 /** D-311.7 (golden promo-ask-tl, "automated na ring bumababa"): "automated" is a robot word; a Taglish reply says "kusa". Audit of
  *  3bd0e1b (D4): "kusang" only before a verb (nag-/mag-/i- or an -um- form: "kusang bumababa"), else "kusa" ("applies kusa",
  *  "kusa po ang discount", "kusa na ring"); a capital stays a capital. */
@@ -90,7 +120,7 @@ const CARE_RE = /\b(personally|passed it along|expect a reply|glad|look(ing)? fo
 const TL_MARK_RE = /\b(po|lang|dito|kayo|ninyo|namin|aming|puwede|pwede|salamat|kami|ang|sa|ng|mga|para|kaya|ba)\b/gi;
 export function offRegister(reply: string, lang: 'en' | 'tl' | 'bis'): boolean {
   const n = (reply.match(TL_MARK_RE) ?? []).length;
-  if (lang === 'en') return n >= 3;
+  if (lang === 'en') return n - (reply.match(/\bpo\b/gi) ?? []).length >= 3; // a Taglish guest's English carries 2-3 "po" on purpose (2026-12-16)
   if (lang === 'bis') return /\b(po|opo|kayo|namin|niyo|kasya|hindi|ngayon|dito|aming)\b/i.test(reply);
   return reply.length > 120 && n < 2;
 }
@@ -123,6 +153,10 @@ export function isCold(reply: string): boolean {
     + (reply.match(/🌿|💚|😊|🙏|✨/gu) ?? []).join('');
   return own.trim().length > 140 && !CARE_RE.test(own);
 }
+/** Lloyd 2026-12-16 (the same tail on 19+ replies): the stock closing clause ("so you can stay connected and settle in without a
+ *  second thought") is cut from the model's answer; the sentence keeps its fact. */
+export const dropStockTails = (a: string): string =>
+  a.replace(/,?[ \t]+(?:and[ \t]+)?so[ \t]+(?:that[ \t]+)?you[ \t]+(?:can[ \t]+)?(?:stay connected|settle in)\b[^.!?\n]*/gi, '').replace(/,?[ \t]+[^,.!?\n]*\bwithout a second thought\b/gi, '');
 /** "Happy to help" is on the boilerplate list (R2); the approved first replies say "glad to help" (golden run 2026-09-25). */
 export const gladNotHappy = (reply: string) => reply.replace(/\b(be|am|are|we'?re|we'?d be|i'?d be) happy to help\b/gi, (m) => m.replace(/happy/i, (h) => (h[0] === 'H' ? 'Glad' : 'glad')));
 
@@ -135,7 +169,7 @@ export const decisionInvite = (lang: L3, siteUrl: string) => ({
 })[lang] + `\n\n👉 ${siteUrl}`;
 // Session 58 live probe: "Salamat po sa pag-reach out sa Cascade Hideaway." was missed, so the greeting went on top of it
 // and the guest was thanked twice in one opening.
-const THANKED_RE = /thank you for (reaching out|messaging|checking|asking)|welcome to cascade|salamat(?: po)? sa pag-?(?:message|mensahe|reach out|pag-?abot)/i;
+const THANKED_RE = /thank you for (reaching out|messaging|checking|asking)|so glad you found|welcome to cascade|salamat(?: po)? sa pag-?(?:message|mensahe|reach out|pag-?abot)/i;
 /** D-269 (protocol: "one 🌿 at a close"; live 2026-09-27 the model put one mid-message and wrote on after it): a leaf
  *  that closes the message stays (the last one only); a leaf anywhere else goes. */
 export function leafAtClose(reply: string): string {
@@ -437,7 +471,7 @@ export function paragraphs(reply: string): string[] {
 export const STAY_PAY_CAP = 1060; // measured worst case 948 (tl gentle, a promo line, a long name and e-mail) plus the full-name line under a partial name (at most 90); the approved wording, not padding
 
 /** persona.ts greeting(), alone in its paragraph, every register ("Hi Ben, thank you for reaching out to Cascade Hideaway."). */
-const GREET_ONLY_RE = /^(?:hi|hello)\b[^\n]{0,40}?(?:thank you for reaching out to|salamat sa pag-message sa) cascade hideaway\.$/i;
+const GREET_ONLY_RE = /^(?:hi|hello)\b[^\n]{0,40}?(?:thank you for (?:reaching out to|messaging)|so glad you found|salamat sa pag-message sa) cascade hideaway\.$/i;
 /** Rules a canned prompt or a live reply must satisfy. `guestText` enables the ANSWER check. `cap`: STAY_PAY_CAP for the
  *  stay-and-payment message only. */
 export function lintReply(reply: string, guestText = '', opts: { firstTurn?: boolean; name?: string | null; cap?: number } = {}): Violation[] {

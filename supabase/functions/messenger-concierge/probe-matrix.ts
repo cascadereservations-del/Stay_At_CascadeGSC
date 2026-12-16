@@ -40,7 +40,7 @@ const last = (t: Turn[]) => t[t.length - 1];
 const replyHas = (re: RegExp, why: string): Check => (t) => (re.test(last(t).reply) ? null : `last reply lacks ${why}`);
 const replyLacks = (re: RegExp, why: string): Check => (t) => (re.test(last(t).reply) ? `last reply contains ${why}` : null);
 const noEffect = (fx: string): Check => (t) => (last(t).effects.some((e) => e.fx === fx) ? `unexpected ${fx} effect` : null);
-const GREETING = /thank you for reaching out|salamat sa pag-message|salamat sa imong pag-message/i;
+const GREETING = /thank you for reaching out|thank you for messaging|so glad you found|salamat sa pag-message|salamat sa imong pag-message/i;
 
 const CASES: Case[] = [
   // --- Slots: the parsing the golden set never exercises directly -------------------------------

@@ -75,18 +75,22 @@ export const CASSY_INTRO: Record<Lang, string> = {
   tl: `Ako si Cassy, ang digital concierge ng Cascade, kasama si Marifel at ang team. `,
   bis: `Ako si Cassy, ang digital concierge sa Cascade, kauban si Marifel ug ang team. `,
 };
+/** Lloyd 2026-12-16 (225 of 225 first messages opened the same way): three approved English openers, all naming Cascade Hideaway,
+ *  picked from a hash of the psid so a guest always sees the same one. No seed = the first (the original). */
+export const OPENERS = ['thank you for reaching out to Cascade Hideaway.', 'thank you for messaging Cascade Hideaway.', 'so glad you found Cascade Hideaway.'];
+export const openerIndex = (seed: string) => { let h = 0; for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return seed ? h % OPENERS.length : 0; };
 /** APPROVED (Lloyd's first reply, 2026-09-18). `intro` defaults to false, not true as SPEC-01 sketched: every caller that
  *  knows whether the guest has already met Cassy passes it explicitly, and a call site missed later should fall back
  *  to saying nothing rather than to repeating the introduction, which is the one thing D-173 forbids. */
-export const greeting = (name: string | null, lang: Lang = 'en', intro = false) => by(lang, {
-  en: `${name ? `Hi ${first(name)},` : 'Hello,'} thank you for reaching out to Cascade Hideaway. `,
+export const greeting = (name: string | null, lang: Lang = 'en', intro = false, seed = '') => by(lang, {
+  en: `${name ? `Hi ${first(name)},` : 'Hello,'} ${OPENERS[openerIndex(seed)]} `,
   tl: `${name ? `Hi ${first(name)}!` : 'Hello po!'} Salamat sa pag-message sa Cascade Hideaway. `,
   bis: `${name ? `Hi ${first(name)}!` : 'Hello!'} Salamat sa pag-message sa Cascade Hideaway. `,
 }) + (intro ? CASSY_INTRO[lang ?? 'en'] : '');
 /** SPEC-28 section 3: with the Cassy sentence the greeting is long, so the answer goes on its own paragraph (golden
  *  first-avail-taken-en read as one block). Without it the greeting and the answer stay one paragraph: that is Lloyd's
  *  approved first reply (2026-09-18) and the lint wants the answer in the first paragraph. */
-export const greetBlock = (name: string | null, lang: Lang = 'en', intro = false) => intro ? greeting(name, lang, true).trimEnd() + '\n\n' : greeting(name, lang, false);
+export const greetBlock = (name: string | null, lang: Lang = 'en', intro = false, seed = '') => intro ? greeting(name, lang, true, seed).trimEnd() + '\n\n' : greeting(name, lang, false, seed);
 
 /** D-299.10 / D-300.1 (Lloyd 2026-10-05): the initial message of a conversation is signed as a person signs - Lloyd's words,
  *  every register. Never on a flow reply inside 12 h, a card, a payment message, a handoff or any follow-up. */
@@ -146,29 +150,32 @@ export const datesChecking = (dates: string, lang?: Lang) => by(lang, {
   tl: `Iche-check po namin ang ${dates} sa calendar and we'll confirm shortly`,
   bis: `Amo i-check ang ${dates} sa calendar and we'll confirm shortly`,
 });
+/** "Those dates are" / "That night is" for the taken line (Lloyd 2026-12-16: thank the guest first, then the fact). */
+const THOSE = (dates: string) => /^(tonight|the night)/i.test(dates) ? 'That night is' : 'Those dates are';
 /** Taken, nothing near to offer: the honest reason and one easy way on. index.ts matches "already reserved" / "reserved na". */
 export const datesReserved = (dates: string, lang?: Lang) => by(lang, {
-  en: `I'm sorry, ${dates} is already reserved, as the home welcomes one party at a time. If other dates suit you, just share your check-in and check-out and we'll gladly check them for you.`,
-  tl: `Pasensya na po, reserved na ang ${dates}, one party lang ang tinatanggap namin per stay. If may ibang dates kayong gusto, share lang po ang check-in and check-out and iche-check namin agad.`,
-  bis: `Pasensya, reserved na ang ${dates}, one party ra ang ma-accommodate namo per stay. If naa moy other dates, share lang ang check-in and check-out and amo dayon i-check.`,
+  en: `Thank you for thinking of us for ${dates}. ${THOSE(dates)} already reserved, as the home welcomes one party at a time. If other dates suit you, just share your check-in and check-out and we'll gladly check them for you.`,
+  tl: `Salamat po sa pag-consider sa amin para sa ${dates}. Ang dates na iyon ay reserved na, one party lang ang tinatanggap namin per stay. If may ibang dates kayong gusto, share lang po ang check-in and check-out and iche-check namin agad.`,
+  bis: `Salamat sa pagpili namo para sa ${dates}. Ang dates nga na kay reserved na, one party ra ang ma-accommodate namo per stay. If naa moy other dates, share lang ang check-in and check-out and amo dayon i-check.`,
 });
 /** Taken, with the nearest open window (`when`: "Oct 2", "Oct 2 to 4", "Oct 2 onwards"). `ask`: offered as the same
  *  one-yes question the price path uses (holdOffer), so a guest is one "yes" from the next step whichever way they came. */
 export function datesReservedNearest(dates: string, when: string, one: boolean, ask: boolean, lang?: Lang): string {
+  const nearPos = one ? `our nearest open night is ${when}` : `our nearest open window is ${when}`;
   const near = by(lang, {
     en: one ? `The nearest open night is ${when}` : `The nearest open dates are ${when}`,
     tl: `Ang nearest open ${one ? 'night' : 'dates'} ay ${when}`,
     bis: `Ang nearest open ${one ? 'night' : 'dates'} kay ${when}`,
   });
   if (ask) return by(lang, {
-    en: `I'm sorry, ${dates} is already reserved. ${near}.\n\n${holdOffer(one, lang)} If other dates work better, just share them and we'll gladly check.`,
-    tl: `Pasensya na po, reserved na ang ${dates}. ${near}.\n\n${holdOffer(one, lang)} If may ibang dates kayong gusto, share lang and iche-check namin agad.`,
-    bis: `Pasensya, reserved na ang ${dates}. ${near}.\n\n${holdOffer(one, lang)} If naa moy lain nga dates, share lang ug amo dayon i-check.`,
+    en: `Thank you for thinking of us for ${dates}. ${THOSE(dates)} already reserved, and ${nearPos}.\n\n${holdOffer(one, lang)} If other dates work better, just share them and we'll gladly check.`,
+    tl: `Salamat po sa pag-consider sa amin para sa ${dates}. Ang dates na iyon ay reserved na. ${near}.\n\n${holdOffer(one, lang)} If may ibang dates kayong gusto, share lang and iche-check namin agad.`,
+    bis: `Salamat sa pagpili namo para sa ${dates}. Ang dates nga na kay reserved na. ${near}.\n\n${holdOffer(one, lang)} If naa moy lain nga dates, share lang ug amo dayon i-check.`,
   });
   return by(lang, {
-    en: `I'm sorry, ${dates} is already reserved. ${near}, and we'd be delighted to welcome you then. If other dates suit you better, just share your check-in and check-out and we'll gladly check them for you.`,
-    tl: `Pasensya na po, reserved na ang ${dates}. ${near}, and we'd be glad to have you then. If may ibang dates kayong gusto, share lang po ang check-in at check-out and iche-check namin agad.`,
-    bis: `Pasensya, reserved na ang ${dates}. ${near}, ug looking forward mi to have you then. If naa moy lain nga dates, share lang ang check-in ug check-out ug amo dayon i-check.`,
+    en: `Thank you for thinking of us for ${dates}. ${THOSE(dates)} already reserved, and ${nearPos}. We'd be delighted to welcome you then. If other dates suit you better, just share your check-in and check-out and we'll gladly check them for you.`,
+    tl: `Salamat po sa pag-consider sa amin para sa ${dates}. Ang dates na iyon ay reserved na. ${near}, and we'd be glad to have you then. If may ibang dates kayong gusto, share lang po ang check-in at check-out and iche-check namin agad.`,
+    bis: `Salamat sa pagpili namo para sa ${dates}. Ang dates nga na kay reserved na. ${near}, ug looking forward mi to have you then. If naa moy lain nga dates, share lang ang check-in ug check-out ug amo dayon i-check.`,
   });
 }
 /** Mid-flow, new dates are open: the answer, then the welcome (protocol rule 1, live 2026-09-17 10:57). */
@@ -839,6 +846,8 @@ export const receiptRetry = (lang: Lang | undefined) => by(lang, {
 // - by the model and by seventeen repairs in index.ts - and every new fault was a combination nobody had tested.
 
 export type ComposeCtx = {
+  /** psid: picks the first-message opener (greeting) */
+  seed?: string;
   lang: Lang;
   name: string | null;
   /** the first reply in the thread (nothing answered yet): greeted, the dates asked, signed, no link (D-299.10) */
@@ -886,6 +895,8 @@ const unpo = (s: string) => s.replace(/ po\b/g, ''); // thinPo may have taken a 
  *  and carries no link (D-299.10); after it the site comes only when the guest asks for what it answers (D-300.2). */
 export function nextStep(c: ComposeCtx, ask: string | null): string {
   if (c.flowFollowUp || c.quiet) return '';                                   // 1-2: the flow's card, or the answer alone
+  // Lloyd 2026-12-16 (Tom, "How do I book?"): asked how to book, a first reply gives the two routes and the link (D-477).
+  if (c.greet && c.linkTurn && !c.siteShown && !c.look) return nudgeReady(c.lang);
   if (c.greet) return c.datesKnown ? '' : firstDatesNudge(c.lang);            // 6: first contact - their dates, no link
   if (c.look) return lookStep(c.look, c);                                     // 3: look before you book (photos, reviews)
   // D-311.4 (golden fu-howtobook-en: a follow-up "How do I book?" got the model's dates question and no link): the guest asked
@@ -917,7 +928,7 @@ export function closeLine(lang: Lang, prevBot: string): string {
   return CLOSES[lang].find((x) => x !== last) ?? CLOSES[lang][0];
 }
 
-const THANKED_SENTENCE_RE = /thank you for (reaching out|messaging|checking|asking)|welcome to cascade|salamat(?: po)? sa pag-?(?:message|mensahe|reach out)/i;
+const THANKED_SENTENCE_RE = /thank you for (reaching out|messaging|checking|asking)|so glad you found|welcome to cascade|salamat(?: po)? sa pag-?(?:message|mensahe|reach out)/i;
 const TO_YOU_TOO_RE = /^(?:and\s+)?(?:good (?:morning|afternoon|evening|day)\s+)?to you(?: too| as well)?(?:\s+po)?[,.!]?\s*/i;
 const FOLLOW_LINE_RE = /^\s*(hello|hi|hey|good (morning|afternoon|evening)|kumusta|kamusta|maayong \w+)[^\n]{0,60}?[!.,]?\s*\n+/i;
 const FOLLOW_INLINE_RE = /^\s*(hello|hi|hey|maayong \p{L}+|magandang \p{L}+|good (?:morning|afternoon|evening)|kumusta|kamusta)( po)?,?\s+((?:sir|ma'?am)\s+)?(\p{Lu}[\p{L}'-]*[,!.])/iu;
@@ -981,6 +992,45 @@ const joinLast = (answer: string, s: string) => {
   return ps.join('\n\n');
 };
 
+/** Lloyd 2026-12-16 (guest-POV review, Mark): code and model said the same thing in one message. (a) A model sentence whose
+ *  peso figures are all already in a code-owned line of the message goes. (b) Only the approved close ARRIVE_CLOSE may promise
+ *  preparation: a model sentence that does ("We'll have everything set up and ready", "clean, cool, and ready") goes before a
+ *  booking exists (`prep`). Never empties the answer for (b). */
+// Promise frame only ("we'll ... ready", "... for your arrival"): facts and instructions such as "make sure everything is
+// turned off", "freshly cleaned linens" or "everything is set for self check-in" are not promises (Opus re-check fcb71c57).
+export const PREP_PROMISE_RE = /\b(?:we['\u2019]?ll|we will)\s+(?:have|get|make|keep)\b[^.!?\n]{0,60}\b(?:ready|prepared|set up|in place|fresh)\b|\b(?:ready|fresh|prepared) for your (?:arrival|stay)\b/i;
+const PESO_RE = /(?:PHP|\u20b1)\s?([\d,]+)/gi;
+const pesos = (t: string) => [...t.matchAll(PESO_RE)].map((m) => m[1].replace(/,/g, ''));
+const FIGURE_FILLER = /\b(?:total|rate|per|night|nights|for|the|stay|comes?|costs?|price|amount|is|are|of|a|an|your|our|will|be|only|just|it|at|that|this|and|then|so|balance|deposit|fee|now|today|with|us|brings?|instead|standard|booking|directly|direct|offer|rates?|we|can|you|per)\b/gi;
+/** A clause that is only the repeated figure: the peso phrase and filler words leave fewer than 4 content words. */
+const figureOnly = (c: string) => (c.replace(PESO_RE, ' ').replace(FIGURE_FILLER, ' ').match(/[A-Za-z\u00C0-\u024F]{2,}/g) ?? []).length < 4;
+export function dedupeAssembly(answer: string, codeText: string, prep: boolean): string {
+  const have = new Set(pesos(codeText));
+  const cut = (text: string, drop: (s: string) => boolean) => text.split('\n').map((l) => sentencesOf(l).filter((x) => !drop(x)).join('').trimEnd()).join('\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).join('\n\n');
+  // (a) cut only the clause that holds the repeated figure; a sentence with another fact keeps it (Lloyd 2026-12-16 audit)
+  const dupe = (x: string) => { const p = pesos(x); return p.length > 0 && p.every((n) => have.has(n)); };
+  const trimFigure = (text: string) => text.split('\n').map((l) => sentencesOf(l).map((x) => {
+    if (!dupe(x)) return x;
+    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(x)!;
+    const end = /[.!?]+$/.exec(m[2])?.[0] ?? '', body = m[2].slice(0, m[2].length - end.length);
+    // two or more repeated figures in one clause is the price restated, whatever else it names (canary a5df08a9, Mark)
+    const restated = (c: string) => dupe(c) && (pesos(c).length >= 2 || figureOnly(c));
+    const keep = body.split(/,\s+(?:and|but|plus)\s+|;\s+|,\s+(?=[a-z]+\s+(?:is|are)\b)/i).filter((c) => !restated(c));
+    if (!keep.length) return '';
+    if (keep.length === 1 && !dupe(keep[0]) && body.split(/,\s+(?:and|but|plus)\s+|;\s+/i).length === 1 && restated(body)) return '';
+    const j = keep.join(', and ');
+    return m[1] + j.charAt(0).toUpperCase() + j.slice(1) + (end || '.') + m[3];
+  }).join('').trimEnd()).join('\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).join('\n\n');
+  let out = have.size ? trimFigure(answer) : answer;
+  if (have.size && !out) out = answer;
+  // Canary cbb2a805 (Mark): once the price went, the promise was all that was left - code lines carry the message, so it may go.
+  if (prep) { const k = cut(out, (x) => PREP_PROMISE_RE.test(x)); if (k || codeText.trim()) out = k; }
+  // A code line already welcomes the guest: a short welcome-only model sentence ("We'd love to have you.") would say it twice.
+  // "gladly check" welcomes no one: the code line must welcome the guest themself (re-check cbb2a805, persona.test D-286 care)
+  if (/\b(?:glad|delighted|love|happy) to (?:have|host|welcome) you|\bwelcome you\b/i.test(codeText)) { const k = cut(out, (x) => /^\s*we(?:['\u2019](?:d|re|ll)| would| are| will)?\b[^.!?]*\b(?:glad|delighted|love|look(?:ing)? forward|welcome)\b[^.!?]*\byou\b/i.test(x) && !/\d/.test(x) && x.trim().split(/\s+/).length <= 9); if (k) out = k; }
+  return out;
+}
+
 /** D-286: the whole message from the model's answer. `fitted` is true when the answer had to be joined into two
  *  paragraphs (logged as frame_fit; the golden pass bar is zero). */
 export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx): { reply: string; stripped: string[]; fitted: boolean } {
@@ -1001,7 +1051,10 @@ export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx
   // The model's sentence of care stays unless code closes the message (golden AFTER 2026-09-30: stripped, replies read cold).
   const datesAsked = (!!ask && !asksHeld(ask, c.held) && asksDates(ask)) || asksDates(step);
   const clean = cleanAnswer(m.answer, { greeted: c.greet, followUp: c.followUp, name: c.name, codeCloses: !!close, datesAsked });
-  let answer = splitLong(c.flowFollowUp ? answerOnly(clean.text) : clean.text);
+  // Lloyd 2026-12-16: nothing the code lines already say, and no preparation promise but the approved close (before a booking exists).
+  const codeText = [c.flowFollowUp, c.seeHome, c.hostLine, step, askInAnswer ? ask : ''].filter(Boolean).join('\n');
+  const deduped = dedupeAssembly(clean.text, codeText, !c.quiet || close === ARRIVE_CLOSE);
+  let answer = splitLong(c.flowFollowUp ? answerOnly(deduped) : deduped);
   if (c.hostLine) answer = joinLast(answer, c.hostLine);
   if (askInAnswer) answer = joinLast(answer, ask!);
   // The playbook's "and we'd be glad to have you": an invited answer that welcomes nobody gets the welcome from code.
@@ -1010,14 +1063,20 @@ export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx
   const fit = fitParagraphs(answer, 2);
   // D-299.10: no introduction sentence. SPEC-39 3.1 (s73 F3, golden s63-month: a stay quote shared the greeting's paragraph and
   // the reply read as one block): the greeting is its own paragraph - greeting, answer (at most two), next step = four at most.
-  const g = c.greet ? greeting(c.name, c.lang).trim() : '';
+  const g = c.greet ? greeting(c.name, c.lang, false, c.seed ?? '').trim() : '';
   const head = !g ? fit : !fit ? g : `${g}\n\n${fit}`;
   let reply = [head.trim(), step, close].filter(Boolean).join('\n\n');
   // D-311.5 (golden first-two-months-tl: four "po" once the flow's ask followed the answer): three at most in a Taglish message.
   // Audit of 3bd0e1b (D3): the flow's own lines are frozen, so the cap is taken from the head (the answer) and they stay whole.
   const flowPo = c.flowFollowUp ? (`${c.seeHome ?? ''}\n${c.flowFollowUp}`.match(/ po\b/g) ?? []).length : 0;
   reply = thinPo(reply, c.lang === 'bis' ? 0 : c.lang === 'tl' ? Math.max(0, Math.min(2, 3 - flowPo)) : 2);
-  if (c.flowFollowUp) reply = [reply, c.seeHome ?? '', c.flowFollowUp].filter(Boolean).join('\n\n');
+  if (c.flowFollowUp) {
+    // Lloyd 2026-12-16 (Ken, Mark): the availability line comes before the price, never after it - the guest's dates answered first.
+    const ff = c.flowFollowUp.split(/\n\s*\n/), ps = reply.split(/\n\s*\n/);
+    if (ff.length > 1 && pesos(fit).length && !pesos(ff[0]).length && /\b(?:available|open|reserved)\b|\bbakante\b/i.test(ff[0]) && (!g || ps[0] === g))
+      reply = [...(g ? [g] : []), ff[0], ...ps.slice(g ? 1 : 0), c.seeHome ?? '', ...ff.slice(1)].filter(Boolean).join('\n\n');
+    else reply = [reply, c.seeHome ?? '', c.flowFollowUp].filter(Boolean).join('\n\n');
+  }
   reply = capName(reply, c.name, c.greet && !c.flowFollowUp ? 1 : 2);
   // Nothing left (an answer that was all frame, and no step): the model's words without links or leaves, never silence.
   if (!reply.trim()) reply = m.answer.split('\n').filter((l) => !URL_LINE_RE.test(l)).join('\n').replace(/[ \t]*🌿/gu, '').trim();
