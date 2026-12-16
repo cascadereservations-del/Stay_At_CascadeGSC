@@ -1,6 +1,6 @@
 // deno test --no-check ocr-receipt/scan.test.ts  (from supabase/functions). D-479 scan mode: no live calls, fakes only.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { addSuggestions, aliasNorm, autoSaveCheck, buildLines, cardLast4, duplicateCheck, scanHandler, scanLimit, SCAN_DAILY_LIMIT, shapeScan, type Alias, type Catalog, type ScanDeps, type ScanLine } from './scan.ts';
+import { addSuggestions, aliasNorm, autoSaveCheck, buildLines, cardLast4, duplicateCheck, scanHandler, scanLimit, SCAN_DAILY_LIMIT, shapeScan, suggestTokens, type Alias, type Catalog, type ScanDeps, type ScanLine } from './scan.ts';
 import { supplyLimit } from './logic.ts';
 
 const PROP = 'P', USER = 'U';
@@ -99,39 +99,58 @@ Deno.test('addSuggestions: one call, only for unmatched lines, ids outside the l
 
 // ---- recording fake db ----
 type Call = { table: string; op: string; args: unknown[] };
-function fakeDb(t: Record<string, { data?: unknown[]; count?: number; error?: { message: string } }> = {}, opts: { insertError?: boolean } = {}) {
-  const calls: Call[] = [], inserts: Array<{ table: string; row: Record<string, unknown> }> = [], uploads: string[] = [], removes: string[] = [];
+type Resp = { data?: unknown[]; count?: number; error?: { message: string }; scanData?: unknown[]; raceData?: unknown[] };
+function fakeDb(t: Record<string, Resp> = {}, opts: { insertError?: boolean } = {}) {
+  const calls: Call[] = [], inserts: Array<{ table: string; row: Record<string, unknown> }> = [], uploads: string[] = [], removes: string[] = [], updates: Array<{ table: string; row: Record<string, unknown> }> = [], rpcs: Array<{ fn: string; args: Record<string, unknown> }> = [];
   // deno-lint-ignore no-explicit-any
   const from = (table: string): any => {
-    const c = t[table] ?? {}; let ins = false, head = false;
+    const c = t[table] ?? {}; let ins = false, upd = false, head = false, scan = false, race = false;
     // deno-lint-ignore no-explicit-any
     const b: any = {};
-    for (const m of ['eq', 'neq', 'gte', 'like', 'in', 'limit']) b[m] = (...args: unknown[]) => { calls.push({ table, op: m, args }); return b; };
+    for (const m of ['eq', 'neq', 'gte', 'like', 'in', 'limit', 'is', 'not', 'order']) b[m] = (...args: unknown[]) => { calls.push({ table, op: m, args }); if (m === 'not') scan = true; if (m === 'order') race = true; return b; };
     b.select = (_c?: string, o?: { head?: boolean }) => { if (o?.head) head = true; return b; };
     b.insert = (row: Record<string, unknown>) => { inserts.push({ table, row }); ins = true; return b; };
+    b.update = (row: Record<string, unknown>) => { updates.push({ table, row }); upd = true; return b; };
     b.single = () => Promise.resolve(opts.insertError ? { data: null, error: { message: 'x' } } : { data: { id: 'draft-1' }, error: null });
-    b.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(ins ? { error: null } : head ? { count: c.count, error: c.error ?? null } : { data: c.data ?? [], error: c.error ?? null }).then(res, rej);
+    b.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(ins || upd ? { error: null } : head ? { count: c.count, error: c.error ?? null } : { data: (scan ? c.scanData : race ? c.raceData : undefined) ?? c.data ?? [], error: c.error ?? null }).then(res, rej);
     return b;
   };
   const storage = { from: () => ({ upload: (p: string) => { uploads.push(p); return Promise.resolve({ error: null }); }, remove: (p: string[]) => { removes.push(...p); return Promise.resolve({ error: null }); } }) };
-  return { db: { from, storage }, calls, inserts, uploads, removes };
+  const rpc = (fn: string, args: Record<string, unknown>) => { rpcs.push({ fn, args }); return Promise.resolve({ data: 'task-1', error: null }); };
+  return { db: { from, storage, rpc }, calls, inserts, uploads, removes, updates, rpcs };
 }
 
-Deno.test('supplyLimit counts only draft/confirmed/cancelled rows (F4)', async () => {
+Deno.test('supplyLimit counts only rows with receipt_sha256 null, any status (F4, ML-08)', async () => {
   const f = fakeDb({ inventory_receipt_drafts: { count: 3 } });
   assertEquals(await supplyLimit(f.db, USER), null);
-  const inCall = f.calls.find((c) => c.op === 'in')!;
-  assertEquals(inCall.args, ['status', ['draft', 'confirmed', 'cancelled']]);
+  assertEquals(f.calls.find((c) => c.op === 'is')!.args, ['receipt_sha256', null]);
+  assert(!f.calls.some((c) => c.op === 'in')); // no status filter: a cancelled supply draft still counts, a cancelled scan draft never does
 });
 
-Deno.test('scanLimit: counts scan_% rows, 20th is refused, a missing count fails closed', async () => {
-  const f = fakeDb({ inventory_receipt_drafts: { count: SCAN_DAILY_LIMIT - 1 } });
-  assertEquals(await scanLimit(f.db, USER), null);
-  assertEquals(f.calls.find((c) => c.op === 'like')!.args[0], 'status');
-  assert(String(f.calls.find((c) => c.op === 'like')!.args[1]).startsWith('scan'));
-  const over = await scanLimit(fakeDb({ inventory_receipt_drafts: { count: SCAN_DAILY_LIMIT } }).db, USER);
+const dayRows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ receipt_path: `p/${from + i}`, path: `p/${from + i}` }));
+
+Deno.test('scanLimit: scan, cancel, scan counts 2 (a cancelled scan draft still counts)', async () => {
+  const two = fakeDb({ inventory_receipt_drafts: { scanData: dayRows(2) }, staff_upload_hashes: { data: dayRows(2) } });
+  assertEquals(await scanLimit(two.db, USER), null);
+  assert(two.calls.some((c) => c.table === 'inventory_receipt_drafts' && c.op === 'not' && String(c.args) === 'receipt_sha256,is,'));
+  assert(!two.calls.some((c) => c.table === 'inventory_receipt_drafts' && (c.op === 'neq' || c.op === 'in' || c.op === 'like'))); // no status filter: cancelled and undone count
+  // 19 scan drafts (some cancelled) -> the 20th is allowed; 20 -> refused
+  assertEquals(await scanLimit(fakeDb({ inventory_receipt_drafts: { scanData: dayRows(SCAN_DAILY_LIMIT - 1) }, staff_upload_hashes: { data: dayRows(SCAN_DAILY_LIMIT - 1) } }).db, USER), null);
+  const over = await scanLimit(fakeDb({ inventory_receipt_drafts: { scanData: dayRows(SCAN_DAILY_LIMIT) }, staff_upload_hashes: { data: dayRows(SCAN_DAILY_LIMIT) } }).db, USER);
   assertEquals([over?.status, over?.body.error], [429, 'daily_limit']);
-  assertEquals((await scanLimit(fakeDb({ inventory_receipt_drafts: {} }).db, USER))?.status, 500);
+});
+
+Deno.test('scanLimit: failed reads count (an upload with no draft), exactly once each', async () => {
+  // 15 scan drafts + 5 uploads that never became a draft = 20 -> refused
+  const f = fakeDb({ inventory_receipt_drafts: { scanData: dayRows(15) }, staff_upload_hashes: { data: [...dayRows(15), ...dayRows(5, 100)] } });
+  assertEquals((await scanLimit(f.db, USER))?.body.error, 'daily_limit');
+  const g = fakeDb({ inventory_receipt_drafts: { scanData: dayRows(15) }, staff_upload_hashes: { data: [...dayRows(15), ...dayRows(4, 100)] } });
+  assertEquals(await scanLimit(g.db, USER), null); // 19
+});
+
+Deno.test('scanLimit: a missing answer or an error fails closed', async () => {
+  assertEquals((await scanLimit(fakeDb({ inventory_receipt_drafts: { error: { message: 'x' } } }).db, USER))?.status, 500);
+  assertEquals((await scanLimit(fakeDb({ staff_upload_hashes: { error: { message: 'x' } } }).db, USER))?.status, 500);
 });
 
 Deno.test('duplicateCheck: a draft or a non-void ledger row with the same hash is a 409', async () => {
@@ -150,17 +169,16 @@ Deno.test('duplicateCheck: a draft or a non-void ledger row with the same hash i
 const b64 = (bytes: number[]) => btoa(String.fromCharCode(...bytes));
 const JPEG = b64([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const PDF = b64([0x25, 0x50, 0x44, 0x46, 0x2d, 1, 2, 3]);
-const ITEMS = { inventory_items: { data: [{ id: ITEM_TISSUE, name: 'Bath tissue 2PLY 12S', units_per_purchase: 1 }] }, inventory_item_options: { data: [] }, receipt_item_aliases: { data: [] }, inventory_receipt_drafts: { count: 0 }, transactions: { data: [] } };
+const ITEMS: Record<string, Resp> = { staff_upload_hashes: { data: [] }, inventory_items: { data: [{ id: ITEM_TISSUE, name: 'Bath tissue 2PLY 12S', units_per_purchase: 1 }] }, inventory_item_options: { data: [] }, receipt_item_aliases: { data: [] }, inventory_receipt_drafts: { data: [], scanData: [] }, transactions: { data: [] } };
 const READ = { store: 'Demo shop', date: '2026-12-10', total: 90, paid: true, payment_method: 'cash', lines: [{ description: 'Bath tissue 2PLY 12S', qty: 2, line_total: 90 }] };
 
 function deps(f: ReturnType<typeof fakeDb>, over: Partial<ScanDeps> = {}) {
-  const log = { rpc: [] as Array<{ fn: string; args: Record<string, unknown> }>, reads: [] as string[], chats: 0, followUps: [] as unknown[] };
+  const log = { rpc: [] as Array<{ fn: string; args: Record<string, unknown> }>, reads: [] as string[], chats: 0 };
   const d: ScanDeps = {
     db: f.db, propertyId: PROP, newId: () => '00000000-0000-4000-8000-000000000001', toB64: (b) => btoa(String.fromCharCode(...b)),
     read: (_b, mime) => { log.reads.push(mime); return Promise.resolve(READ); },
     chat: () => { log.chats++; return Promise.resolve('{"suggestions":[]}'); },
     callerRpc: (fn, args) => { log.rpc.push({ fn, args }); return Promise.resolve({ data: { ok: true, status: 'scan_posted', replay: false }, error: null }); },
-    followUp: (...a) => { log.followUps.push(a); },
     ...over,
   };
   return { d, log };
@@ -199,22 +217,95 @@ Deno.test('scanHandler: bad type, too large, duplicate, limit; nothing uploaded 
   assertEquals((await scanHandler({ file_base64: JPEG, mime_type: 'image/heic' }, { userId: USER }, d)).body.error, 'bad_type');
   assertEquals((await scanHandler({ file_base64: 'A'.repeat(8_000_001), mime_type: 'image/png' }, { userId: USER }, d)).status, 413);
   assertEquals((await scanHandler({ file_base64: 'A'.repeat(7_000_001), mime_type: 'application/pdf' }, { userId: USER }, d)).body.error, 'file_too_large');
-  const dup = fakeDb({ ...ITEMS, inventory_receipt_drafts: { data: [{ id: 'd1' }], count: 0 } }); const dd = deps(dup);
+  const dup = fakeDb({ ...ITEMS, inventory_receipt_drafts: { data: [{ id: 'd1' }], scanData: [] } }); const dd = deps(dup);
   const o = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, dd.d);
   assertEquals([o.status, o.body.error], [409, 'duplicate_receipt']);
-  const full = fakeDb({ ...ITEMS, inventory_receipt_drafts: { data: [], count: SCAN_DAILY_LIMIT } }); const ff = deps(full);
+  const full = fakeDb({ ...ITEMS, inventory_receipt_drafts: { data: [], scanData: dayRows(SCAN_DAILY_LIMIT) }, staff_upload_hashes: { data: dayRows(SCAN_DAILY_LIMIT) } }); const ff = deps(full);
   assertEquals((await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, ff.d)).status, 429);
   assertEquals([f.uploads.length, dup.uploads.length, full.uploads.length, log.reads.length, dd.log.reads.length, ff.log.reads.length], [0, 0, 0, 0, 0, 0]);
 });
 
-Deno.test('scanHandler: a failed read answers ocr_failed, opens the follow-up, inserts nothing', async () => {
+Deno.test('scanHandler: a failed read answers ocr_failed, opens the follow-up task, inserts nothing', async () => {
   for (const read of [() => Promise.reject(new Error('openrouter_500')), () => Promise.resolve({ lines: [] })]) {
-    const f = fakeDb(ITEMS); const { d, log } = deps(f, { read });
+    const f = fakeDb(ITEMS); const { d } = deps(f, { read });
     const o = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, d);
     assertEquals([o.status, o.body.error], [502, 'ocr_failed']);
-    assertEquals(log.followUps.length, 1);
+    assertEquals(f.rpcs.length, 1);
+    assertEquals(f.rpcs[0].fn, 'system_task_open_v1');
+    const a = f.rpcs[0].args;
+    assertEquals([a.p_property_id, a.p_source_kind, a.p_title, a.p_priority], [PROP, 'receipt_scan_failed', 'Receipt scan could not be read', 'normal']);
+    assert(/^[0-9a-f]{64}$/.test(String(a.p_source_ref)));
+    assert(String(a.p_detail).includes(f.uploads[0]) && String(a.p_detail).includes(USER));
     assertEquals(f.inserts.filter((i) => i.table === 'inventory_receipt_drafts').length, 0);
   }
+});
+
+Deno.test('scanHandler: a task failure (error or throw) never changes the 502 answer', async () => {
+  for (const rpc of [() => Promise.resolve({ data: null, error: { message: 'denied' } }), () => Promise.reject(new Error('boom'))]) {
+    const f = fakeDb(ITEMS); f.db.rpc = rpc as never;
+    const { d } = deps(f, { read: () => Promise.reject(new Error('x')) });
+    const o = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, d);
+    assertEquals([o.status, o.body.error], [502, 'ocr_failed']);
+  }
+});
+
+// ML-24: a fake clock. The first call is t0; the later ones jump forward.
+const clock = (...ts: number[]) => { let i = 0; return () => ts[Math.min(i++, ts.length - 1)]; };
+const OPEN_READ = { ...READ, paid: false, lines: [{ description: 'Zzz unknown', qty: 1, line_total: 90 }] };
+
+Deno.test('scanHandler: past 80 s the suggestion call is skipped but the draft is still inserted', async () => {
+  const f = fakeDb(ITEMS); const { d, log } = deps(f, { read: () => Promise.resolve(OPEN_READ), now: clock(0, 0, 0, 81_000) });
+  const o = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, d);
+  assertEquals([o.status, o.body.ok, o.body.draft_id], [200, true, 'draft-1']);
+  assertEquals(log.chats, 0);
+  const row = f.inserts.find((i) => i.table === 'inventory_receipt_drafts')!.row as { lines: Array<{ suggest_item_id: unknown }> };
+  assertEquals(row.lines[0].suggest_item_id, null);
+});
+
+Deno.test('scanHandler: under 80 s the suggestion call runs', async () => {
+  const f = fakeDb(ITEMS); const { d, log } = deps(f, { read: () => Promise.resolve(OPEN_READ), now: clock(0, 0, 0, 79_000) });
+  await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, d);
+  assertEquals(log.chats, 1);
+});
+
+Deno.test('scanHandler: a slow suggestion call is cut off and the draft is still inserted without suggestions', async () => {
+  const f = fakeDb(ITEMS);
+  const { d } = deps(f, { read: () => Promise.resolve(OPEN_READ), suggestCapMs: 20, chat: () => new Promise((r) => setTimeout(() => r(JSON.stringify({ suggestions: [{ line_no: 1, item_id: ITEM_TISSUE, confidence: 0.9 }] })), 300)) });
+  const o = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, d);
+  assertEquals([o.status, o.body.draft_id], [200, 'draft-1']);
+  const row = f.inserts.find((i) => i.table === 'inventory_receipt_drafts')!.row as { lines: Array<{ suggest_item_id: unknown }> };
+  assertEquals(row.lines[0].suggest_item_id, null);
+  await new Promise((r) => setTimeout(r, 350)); // let the abandoned timer finish so the test leaks nothing
+});
+
+Deno.test('scanHandler: double tap race - an older non-cancelled draft with the same hash cancels mine and answers 409', async () => {
+  const f = fakeDb({ ...ITEMS, inventory_receipt_drafts: { data: [], scanData: [], raceData: [{ id: 'older-9' }] } }); const { d, log } = deps(f);
+  const o = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, d);
+  assertEquals([o.status, o.body.error, o.body.draft_id], [409, 'duplicate_receipt', 'older-9']);
+  assertEquals(f.updates, [{ table: 'inventory_receipt_drafts', row: { status: 'cancelled' } }]);
+  assert(f.calls.some((c) => c.op === 'eq' && String(c.args) === 'id,draft-1'));
+  assertEquals(f.removes.length, 1); assertEquals(log.rpc.length, 0); // my file is dropped and nothing auto-saves
+  // I am the oldest: proceed
+  const g = fakeDb({ ...ITEMS, inventory_receipt_drafts: { data: [], scanData: [], raceData: [{ id: 'draft-1' }] } }); const gd = deps(g);
+  assertEquals((await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, gd.d)).status, 200);
+  assertEquals(g.updates.length, 0);
+});
+
+Deno.test('suggestTokens scales with open lines and the call gets the number', async () => {
+  assertEquals([suggestTokens(0), suggestTokens(1), suggestTokens(10), suggestTokens(60), suggestTokens(500)], [200, 260, 800, 3800, 4000]);
+  const base = buildLines([1, 2, 3].map((n) => ({ description: `Zzz${n}`, qty: 1, pack_size: null, line_total: 5 })), CAT, NOALIAS);
+  let got = -1;
+  await addSuggestions(base, CAT, (_s, _q, max) => { got = max; return Promise.resolve('{}'); });
+  assertEquals(got, 380);
+});
+
+Deno.test('shapeScan masks 12-19 digit runs to the last 4 (ML-80)', () => {
+  const d = (x: string) => shapeScan({ lines: [{ description: x }] }).lines[0].description;
+  assertEquals(d('VISA 4111 1111 1111 1111'), 'VISA •••• 1111');
+  assertEquals(d('card 4111-1111-1111-9876 ok'), 'card •••• 9876 ok');
+  assertEquals(d('EAN 4800016644801'), 'EAN •••• 4801');
+  assert(!d('VISA 4111 1111 1111 1111').includes('4111'));
+  assertEquals(d('Tissue 12S'), 'Tissue 12S'); // short numbers stay
 });
 
 Deno.test('scanHandler: insert failure removes the upload', async () => {

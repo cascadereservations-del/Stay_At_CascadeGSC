@@ -22,6 +22,9 @@ export function cardLast4(v: unknown): string | null {
   return d.length >= 4 ? d.slice(-4) : null;
 }
 
+/** A run of 12-19 digits (spaces or dashes inside) is a card number or a barcode: keep only its last 4. */
+export const maskLongDigits = (s: string): string => s.replace(/\d(?:[ -]?\d){11,18}/g, (m) => `•••• ${m.replace(/\D/g, '').slice(-4)}`);
+
 const money = (v: unknown): number | null => {
   const x = typeof v === 'number' ? v : Number(String(v ?? '').replace(/[₱,\s]|php/gi, ''));
   return Number.isFinite(x) && x >= 0 ? Math.round(x * 100) / 100 : null;
@@ -64,7 +67,7 @@ export type Shaped = { store: string | null; date: string | null; total: number 
 export function shapeScan(p: any, now = Date.now()): Shaped {
   const paidRaw = typeof p?.paid === 'string' ? p.paid.toLowerCase().trim() : p?.paid;
   const lines = (Array.isArray(p?.lines) ? p.lines : []).slice(0, MAX_SCAN_LINES).map((l: any) => ({
-    description: scrubMoney(String(l?.description ?? '').slice(0, 200)),
+    description: maskLongDigits(scrubMoney(String(l?.description ?? '').slice(0, 200))),
     qty: posNum(l?.qty), pack_size: posNum(l?.pack_size), line_total: money(l?.line_total),
     raw: String(l?.description ?? '').trim(),
   })).filter((l: { raw: string }) => l.raw).map(({ raw: _r, ...l }: { raw: string }) => l);
@@ -124,13 +127,16 @@ export function buildLines(read: Shaped['lines'], cat: Catalog, aliases: Map<str
 
 export const SUGGEST_SYSTEM = `You match shop receipt lines to a guesthouse's stock items. You get "lines" (line_no, description) that could not be matched and "items" as [id, name] pairs. For each line, pick the ONE item id that is the same product, or null when none is. Never invent an id: use only ids from "items". Return JSON only: {"suggestions":[{"line_no":number,"item_id":string|null,"confidence":number}]} where confidence is 0 to 1.`;
 
+/** About 60 tokens per open line plus 200, at most 4000. */
+export const suggestTokens = (openLines: number) => Math.min(4000, 200 + 60 * openLines);
+
 /** One model call for the lines still unmatched. A failure or a bad answer costs the suggestions only; an id outside the list is dropped. */
-export async function addSuggestions(lines: ScanLine[], cat: Catalog, chat: (system: string, question: string) => Promise<string>): Promise<ScanLine[]> {
+export async function addSuggestions(lines: ScanLine[], cat: Catalog, chat: (system: string, question: string, maxTokens: number) => Promise<string>): Promise<ScanLine[]> {
   const open = lines.filter((l) => !l.match_item_id);
   if (!open.length || !cat.cands.length) return lines;
   const names = new Map(cat.cands.map((c) => [c.item_id, c.names[0] ?? '']));
   try {
-    const raw = await chat(SUGGEST_SYSTEM, JSON.stringify({ lines: open.map((l) => ({ line_no: l.line_no, description: l.description })), items: [...names].map(([id, n]) => [id, n]) }));
+    const raw = await chat(SUGGEST_SYSTEM, JSON.stringify({ lines: open.map((l) => ({ line_no: l.line_no, description: l.description })), items: [...names].map(([id, n]) => [id, n]) }), suggestTokens(open.length));
     const parsed = JSON.parse(String(raw).replace(/^```json\s*|\s*```$/g, '').trim());
     const byNo = new Map<number, { id: string; conf: number }>();
     for (const s of Array.isArray(parsed?.suggestions) ? parsed.suggestions : []) {
@@ -177,11 +183,20 @@ export function autoSaveCheck(lines: ScanLine[], x: Pick<Shaped, 'paid' | 'metho
 
 const manilaDayStart = (now: number) => `${new Date(now + 8 * 3_600_000).toISOString().slice(0, 10)}T00:00:00+08:00`;
 
-/** At most SCAN_DAILY_LIMIT scan drafts per user per Manila day, counted from scan_% rows only. A missing count fails closed. Null = under the limit. */
+/** At most SCAN_DAILY_LIMIT scan uploads per user per Manila day (ML-08). A scan upload is a draft with receipt_sha256 not null in ANY status (cancelled and undone
+ *  count) plus a failed read. A failed read leaves a file and no draft, so it is counted exactly from staff_upload_hashes (one row per upload, written best effort
+ *  next to the upload): today's rows of this user whose path is no scan draft's receipt_path. attach and extract uploads by the same user count too (stricter, never looser).
+ *  A missing answer fails closed. Null = under the limit. */
 export async function scanLimit(db: Db, userId: string, now = Date.now()): Promise<Out | null> {
-  const used = await db.from('inventory_receipt_drafts').select('id', { count: 'exact', head: true }).eq('created_by', userId).like('status', 'scan\\_%').gte('created_at', manilaDayStart(now));
-  if (used.error || typeof used.count !== 'number') { console.warn('ocr_scan_limit_check_failed', String(used.error?.message ?? 'no count').slice(0, 120)); return out(500, { ok: false, error: 'load_failed' }); }
-  if (used.count >= SCAN_DAILY_LIMIT) return out(429, { ok: false, error: 'daily_limit' });
+  const since = manilaDayStart(now);
+  const [dr, up] = await Promise.all([
+    db.from('inventory_receipt_drafts').select('receipt_path').eq('created_by', userId).not('receipt_sha256', 'is', null).gte('created_at', since).limit(500),
+    db.from('staff_upload_hashes').select('path').eq('uploaded_by', userId).gte('created_at', since).limit(500),
+  ]);
+  if (dr.error || up.error || !Array.isArray(dr.data) || !Array.isArray(up.data)) { console.warn('ocr_scan_limit_check_failed', String(dr.error?.message ?? up.error?.message ?? 'no rows').slice(0, 120)); return out(500, { ok: false, error: 'load_failed' }); }
+  const draftPaths = new Set((dr.data as Array<{ receipt_path: string }>).map((r) => r.receipt_path));
+  const failed = (up.data as Array<{ path: string }>).filter((r) => !draftPaths.has(r.path)).length;
+  if (dr.data.length + failed >= SCAN_DAILY_LIMIT) return out(429, { ok: false, error: 'daily_limit' });
   return null;
 }
 
@@ -203,17 +218,18 @@ export type ScanDeps = {
   /** The vision read of the image or PDF: the parsed model answer (SCAN_PROMPT). Throws on a failed read. */
   read: (b64: string, mime: string) => Promise<unknown>;
   /** One text model call (JSON reply) for the suggestion step. */
-  chat: (system: string, question: string) => Promise<string>;
+  chat: (system: string, question: string, maxTokens: number) => Promise<string>;
   /** The caller's own token on the RPC (F12): the post function re-checks approve_payment for the caller. */
   callerRpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string; message?: string } | null }>;
-  /** Follow-up for a failed read. No task table exists the service role can write (see report), so index.ts logs it. */
-  followUp: (kind: 'ocr_failed', info: { user_id: string; receipt_path: string; reason: string }) => void;
   now?: () => number;
+  /** Test hook: the longest the suggestion step may run (default 40 s). */
+  suggestCapMs?: number;
 };
 
 // deno-lint-ignore no-explicit-any
 export async function scanHandler(body: any, who: { userId: string }, d: ScanDeps): Promise<Out> {
   const now = d.now ?? Date.now;
+  const t0 = now();
   const f = decodeFile(body?.file_base64, body?.mime_type);
   if (!f.ok) return f.status === 413 ? out(413, { ok: false, error: 'file_too_large' }) : out(400, { ok: false, error: 'bad_type' });
   const sha = await sha256Hex(f.bytes);
@@ -233,20 +249,44 @@ export async function scanHandler(body: any, who: { userId: string }, d: ScanDep
     if (!x.lines.length) throw new Error('no_lines_read'); // an unreadable file parses to an empty receipt: that is a failed read, not a draft
   } catch (e) {
     console.warn('ocr_scan_failed', String(e).slice(0, 300));
-    d.followUp('ocr_failed', { user_id: who.userId, receipt_path: path, reason: String(e).slice(0, 120) }); // the file stays so the follow-up can find it
+    // The file stays so the task can find it. A task failure never changes the 502 answer.
+    try {
+      const t = await d.db.rpc('system_task_open_v1', { p_property_id: d.propertyId, p_source_kind: 'receipt_scan_failed', p_source_ref: sha, p_title: 'Receipt scan could not be read',
+        p_detail: `File ${path}. Uploaded by user ${who.userId}.`, p_priority: 'normal' });
+      if (t?.error) console.warn('ocr_scan_task_failed', String(t.error.message).slice(0, 120));
+    } catch (te) { console.warn('ocr_scan_task_failed', String(te).slice(0, 120)); }
     return out(502, { ok: false, error: 'ocr_failed' });
   }
 
   const cat = await loadCatalog(d.db, d.propertyId);
   if (!cat) { await drop(); return out(500, { ok: false, error: 'load_failed' }); }
   const aliases = await loadAliases(d.db, d.propertyId, new Set(cat.upp.keys()));
-  const lines = await addSuggestions(buildLines(x.lines, cat, aliases), cat, d.chat);
+  const built = buildLines(x.lines, cat, aliases);
+  // ML-24: the suggestion step is optional. Skip it past 80 s; else cap it so the insert and the post still fit under the 150 s wall clock (20 s reserve).
+  const elapsed = now() - t0;
+  let lines = built;
+  if (elapsed <= 80_000) {
+    const cap = Math.min(d.suggestCapMs ?? 40_000, 150_000 - elapsed - 20_000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    lines = await Promise.race([addSuggestions(built, cat, d.chat), new Promise<ScanLine[]>((r) => { timer = setTimeout(() => r(built), Math.max(cap, 0)); })]);
+    clearTimeout(timer);
+  }
 
   const { data: row, error } = await d.db.from('inventory_receipt_drafts').insert({
     property_id: d.propertyId, created_by: who.userId, receipt_path: path, receipt_sha256: sha, vendor: x.store, purchased_on: x.date, total: x.total, lines,
     status: 'scan_review', paid: x.paid, payment_method: x.method, card_last4: x.card_last4,
   }).select('id').single();
   if (error || !row) { console.warn('ocr_scan_insert_failed', String(error?.message).slice(0, 200)); await drop(); return out(500, { ok: false, error: 'insert_failed' }); }
+
+  // ML-09: two taps at once both pass the duplicate check. The oldest non-cancelled draft with this hash keeps the receipt; the other cancels itself.
+  const first = await d.db.from('inventory_receipt_drafts').select('id').eq('property_id', d.propertyId).eq('receipt_sha256', sha).neq('status', 'cancelled').order('created_at', { ascending: true }).order('id', { ascending: true }).limit(1);
+  if (first.error) console.warn('ocr_scan_race_check_failed', String(first.error.message).slice(0, 120));
+  else if (first.data?.length && first.data[0].id !== row.id) {
+    const c = await d.db.from('inventory_receipt_drafts').update({ status: 'cancelled' }).eq('id', row.id);
+    if (c.error) console.warn('ocr_scan_race_cancel_failed', String(c.error.message).slice(0, 120));
+    await drop();
+    return out(409, { ok: false, error: 'duplicate_receipt', draft_id: first.data[0].id });
+  }
 
   const auto = autoSaveCheck(lines, x, cat, aliases);
   if (!auto.ok) return out(200, { ok: true, draft_id: row.id, auto_saved: false });

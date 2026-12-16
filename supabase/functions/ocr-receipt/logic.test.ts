@@ -102,7 +102,7 @@ function fakeDb(cfg: Cfg = {}) {
     let ins = false, head = false;
     // deno-lint-ignore no-explicit-any
     const b: any = {};
-    for (const m of ['eq', 'neq', 'gte', 'order', 'limit', 'in']) b[m] = () => b;
+    for (const m of ['eq', 'neq', 'gte', 'order', 'limit', 'in', 'is']) b[m] = () => b;
     b.select = (_c?: string, o?: { head?: boolean }) => { if (o?.head) head = true; return b; };
     b.insert = (row: Record<string, unknown>) => { inserts.push({ table, row }); ins = true; return b; };
     b.single = () => Promise.resolve(ins ? (t.insertError ? { data: null, error: { message: 'insert broke' } } : { data: { id: 'draft-new' }, error: null }) : { data: (t.data ?? [])[0] ?? null, error: null });

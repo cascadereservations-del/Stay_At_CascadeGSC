@@ -219,10 +219,8 @@ Deno.serve(withObservability({ functionName: 'ocr-receipt', route: 'finance' }, 
     const o = await scanHandler(body, who, {
       db, propertyId: PROPERTY_ID, newId: base.newId, toB64: bytesToBase64,
       read: async (b64, mime) => parseExtraction(await visionExtractText(SCAN_PROMPT, b64, mime, 'Cascade Receipt Scan')),
-      chat: (system, question) => chatJson({ system, history: [], question, title: 'Cascade Receipt Match', temperature: 0, maxTokens: 1500, timeoutMs: 40_000 }),
+      chat: (system, question, maxTokens) => chatJson({ system, history: [], question, title: 'Cascade Receipt Match', temperature: 0, maxTokens, timeoutMs: 40_000 }),
       callerRpc: base.callerRpc,
-      // No staff task table is writable by the service role (checked 2026-12-16): the follow-up is a log line until one exists.
-      followUp: (kind, info) => console.warn('ocr_scan_follow_up', JSON.stringify({ kind, ...info })),
     });
     return json(o.body, o.status);
   }
