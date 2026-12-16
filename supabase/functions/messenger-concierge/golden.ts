@@ -149,7 +149,7 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     { id: 'first-greeting-en', group: 'first', turns: [first('Good evening', 'en', [GREET])] },
     { id: 'first-greeting-tl', group: 'first', turns: [m('Hello po, good evening', 'en', { must: [SIG], mustNot: [LINK] })] }, // an English greeting with a courtesy "po" is English (Lloyd 2026-09-13)
     // D-478: a fact answer must not carry a second welcome (the model's clause plus the code's dates nudge)
-    { id: 'first-wifi-en', group: 'first', turns: [m('Do you have wifi?', 'en', { mustNot: [/(glad|delighted|love to)[^.!?]*\byou\b[\s\S]*(glad|delighted|love to)[^.!?]*\byou\b/i] })] },
+    { id: 'first-wifi-en', group: 'first', turns: [m('Do you have wifi?', 'en', { mustNot: [/(glad|delighted|love)[^.!?]*\b(have|having|host|hosting|welcome|welcoming|see|seeing) you\b[\s\S]*(glad|delighted|love)[^.!?]*\b(have|having|host|hosting|welcome|welcoming|see|seeing) you\b/i] /* D-478: two welcomes of the guest, not any 'glad ... you' */ })] },
     { id: 'first-rate-en', group: 'first', turns: [first('How much per night?', 'en', [/1,780/, GREET])] },
     // 2026-12-15 (Lloyd: robotic Tagalog, and "inaayos na namin ang unit" before any booking): English-first, one light po, no preparation claim, a next step
     ...[['first-rate-pax-taglish', 'hello! how much po for 2 pax per night?', 'tl'], ['first-rate-pax-tagalog', 'Magandang araw po, magkano po ang isang gabi para sa dalawang tao?', 'tl'], ['first-rate-pax-en', 'Hi! How much per night for 2 guests?', 'en']].map(([id, say, lang]): GoldenCase =>
