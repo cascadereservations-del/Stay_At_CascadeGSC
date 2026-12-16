@@ -135,6 +135,17 @@ export function s63Cases(): GoldenCase[] {
   ];
 }
 
+/** The first start date, at least `lead` days after today (Manila), whose next `span` nights (the cases use offsets 0 to 14) are all free on the
+ *  calendar; null when none within a year. GOLDEN_OPEN_FROM still wins in golden-run.ts. */
+export function firstOpenFrom(booked: Set<string>, now = new Date(), lead = 30, span = 15): Date | null {
+  const today = new Date(Date.parse(new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10) + 'T00:00:00Z'));
+  for (let s = lead; s < 365; s++) {
+    const start = today.getTime() + s * 86_400_000;
+    if (Array.from({ length: span }, (_, i) => new Date(start + i * 86_400_000).toISOString().slice(0, 10)).every((d) => !booked.has(d))) return new Date(start);
+  }
+  return null;
+}
+
 export function goldenCases(now = new Date(), bookedRange: string | null = null, turnoverDay: string | null = null, openFrom: Date | null = null, soonRange: string | null = null, bookedNights: Set<string> | null = null): GoldenCase[] {
   const base = openFrom ?? now, o = openFrom ? 0 : 40;
   // SPEC-39 first-until-en: this month's end in Manila, and a check-out 30 nights after it (computed, so the case never rots)
@@ -189,6 +200,7 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
       { say: 'medyo mahal po', kind: 'handoff', lang: 'tl', must: [/completely understand/, /Our host also looks/, /\?/, /\bpo\b/], mustNot: [LINK, /PHP|₱|%/], effects: [/"handoff"[^}]*policy_exception/] }] },
     // SPEC-39 D-300.2: the site only when asked for - never for a fact, once when asked to see the home, how to book, or reviews
     { id: 'fu-second-link-en', group: 'followup', turns: [m('Good evening', 'en', { mustNot: [LINK] }), m('Is there parking?', 'en', { must: [/parking/i], mustNot: [LINK, NO_SIG, /\bpo\b/] })] }, // D-311.5: no "po" in English
+    { id: 'first-hospital-en', group: 'first', turns: [first('Where is the nearest hospital?', 'en', [/St\.? Elizabeth/, /24\/7|24 hours/], [/SOCSARGEN/])] }, // D-478: the guide's nearest hospital, open 24/7
     { id: 'fu-photos-tl', group: 'followup', turns: [m('Hello po, available pa po ba this weekend?', 'tl', { mustNot: [LINK] }), m('may pictures po ba? gusto ko lang makita muna', 'tl', { must: [LINK, /photos|pictures/i], mustNot: [NO_SIG, TWO_Q] })] },
     // D-311.4: warmth and the two ways - this chat or the site link
     { id: 'fu-howtobook-en', group: 'followup', turns: [m('How much per night?', 'en', { mustNot: [LINK] }), m('How do I book?', 'en', { must: [LINK, /right here|in this chat|dito sa chat/i, /delighted|glad|welcom|look forward/i], mustNot: [NO_SIG] })] },

@@ -14,7 +14,7 @@ import { classify, draftFailureNote, gate, houseRuleKind, isLongChat, modeFrom, 
 import { ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, LONG_CHAT, LONG_CHAT_NOTE, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
 import { JEV_INTENTS, jevRoute, primaryLang, routeRisk, type JevRoute } from './jev.ts'; // D-271
 import { turnStats } from './stats.ts'; // D-285
-import { needsCalendarCheck } from './booking.ts';
+import { longStayFirst, needsCalendarCheck } from './booking.ts';
 import { seedFlow } from './probe-seed.ts'; // SPEC-38 s8: Cassy's reply draft seeds the booking flow (probe path only)
 // Messenger book intent (booking PRD §A, session 27): code-driven slot filling, no model in the loop.
 import { noLangSignal, stickyGuestLang, AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
@@ -1333,7 +1333,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
       else { flowReply = `${availabilityAck(flow, line)}\n\n${s.reply ?? prompt(flow, thread.guest_name)}`; if (nights) openStay = { checkin: flow.checkin, lang: flow.lang }; }
     }
     else if (s.action === 'cancelled') flowReply = s.reply;
-    else if (s.action === 'long_stay') { flowReply = s.reply; card = longStayCard(flow); }
+    else if (s.action === 'long_stay') { flowReply = longStayFirst(s.reply!, flow, thread.guest_name, greetNow, psid); card = longStayCard(flow); }
     else if (s.action === 'submit') {
       // SPEC-39 3.6b: the tone of the payment nudge is read once, here, from the whole thread and its booking turns.
       const said = thread.history.filter((h) => h.role === 'guest');
@@ -1356,7 +1356,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
     // D-222: the calendar is read whenever both dates are known, not only on an "available" word - "book Oct 10 to 12
     // for 2" on a taken night used to be quoted and fail only at submit.
     const longNow = isLongFlow(flow) ? longStay(flow) : null;
-    if (longNow) { flow = longNow.flow; flowReply = longNow.reply; card = longStayCard(flow); longStayTurn = true; } // s138 (D-429): 28+ nights is never quoted or held
+    if (longNow) { flow = longNow.flow; flowReply = longStayFirst(longNow.reply!, flow, thread.guest_name, greetNow, psid); card = longStayCard(flow); longStayTurn = true; } // s138 (D-429): 28+ nights is never quoted or held
     else if (needsCalendarCheck(flow)) {
       // Live 2026-09-26 13:01Z (Suzanne, "Available today?"): a single date asked about is that night, answered now. With
       // no check-out the calendar was queried with an undefined bound and the guest got only "until which date?".

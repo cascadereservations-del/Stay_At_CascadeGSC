@@ -2,7 +2,7 @@
 // The rubric (protocol 10 section 7) must pass what the model is told to copy and fail what Lloyd rejected live.
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { SITE_URL, VOICE } from '../_shared/cascade-core/facts.ts';
-import { goldenCases, inFocus, range } from './golden.ts';
+import { firstOpenFrom, goldenCases, inFocus, range } from './golden.ts';
 import { dropNameAsk } from './voice.ts';
 import { aiFailing, allowedPesos, type Ctx, failures, heldFrom, type Reg, scoreReply } from './golden-score.ts';
 
@@ -170,4 +170,11 @@ Deno.test('D-478 focus set: free-answer groups with 3 turns or fewer; every case
   assertEquals(focus.some((c) => c.id === 'first-wifi-en'), true);
   assertEquals(focus.some((c) => c.group === 'flow' || c.group === 'payment'), false);
   assertEquals(focus.length < cs.length, true);
+});
+
+Deno.test('firstOpenFrom: the first window of 15 free nights from today + 30; an empty calendar gives today + 30', () => {
+  const now = new Date('2026-12-16T00:00:00Z'), day = (s: number) => new Date(Date.parse('2026-12-16T00:00:00Z') + s * 86_400_000).toISOString().slice(0, 10);
+  assertEquals(firstOpenFrom(new Set(), now)!.toISOString().slice(0, 10), day(30));
+  assertEquals(firstOpenFrom(new Set([day(40)]), now)!.toISOString().slice(0, 10), day(41)); // a booked night 40 pushes the start past it
+  assertEquals(firstOpenFrom(new Set([day(30), day(44)]), now)!.toISOString().slice(0, 10), day(45)); // day 31 to 44 is 14 nights: too short
 });
