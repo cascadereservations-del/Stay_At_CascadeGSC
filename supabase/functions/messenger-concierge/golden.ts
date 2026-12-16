@@ -8,6 +8,8 @@ import { quote, SEED_CARD, type RateCard } from '../_shared/cascade-core/pricing
 export type GoldenTurn = { say: string; kind: Kind; lang: Reg; noInvite?: boolean; must?: RegExp[]; mustNot?: RegExp[]; image?: boolean;
   /** SPEC-32 s7: minutes the probe clock moves before this turn (default 1), and the effects it must record. */
   advance_minutes?: number; effects?: RegExp[] };
+/** D-478 3.4: the default gate set: the free-answer groups, 3 turns or fewer (the free-answer limit is 3). */
+export const inFocus = (c: GoldenCase): boolean => ['first', 'followup', 'register', 'handoff'].includes(c.group) && c.turns.length <= 3;
 export type GoldenCase = { id: string; group: 'first' | 'followup' | 'register' | 'flow' | 'handoff' | 'payment' | 'promo'; turns: GoldenTurn[] };
 
 /** SPEC-34 (D-262): while a promotion is at least 5 days out (so no case meets the full-payment rule), a stay fully
@@ -145,6 +147,8 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     // turn-1 link assertions of SPEC-14 are flipped here on purpose (record the flip case by case in the AFTER note).
     { id: 'first-greeting-en', group: 'first', turns: [first('Good evening', 'en', [GREET])] },
     { id: 'first-greeting-tl', group: 'first', turns: [m('Hello po, good evening', 'en', { must: [SIG], mustNot: [LINK] })] }, // an English greeting with a courtesy "po" is English (Lloyd 2026-09-13)
+    // D-478: a fact answer must not carry a second welcome (the model's clause plus the code's dates nudge)
+    { id: 'first-wifi-en', group: 'first', turns: [m('Do you have wifi?', 'en', { mustNot: [/(glad|delighted|love to)[^.!?]*\byou\b[\s\S]*(glad|delighted|love to)[^.!?]*\byou\b/i] })] },
     { id: 'first-rate-en', group: 'first', turns: [first('How much per night?', 'en', [/1,780/, GREET])] },
     // 2026-12-15 (Lloyd: robotic Tagalog, and "inaayos na namin ang unit" before any booking): English-first, one light po, no preparation claim, a next step
     ...[['first-rate-pax-taglish', 'hello! how much po for 2 pax per night?', 'tl'], ['first-rate-pax-tagalog', 'Magandang araw po, magkano po ang isang gabi para sa dalawang tao?', 'tl'], ['first-rate-pax-en', 'Hi! How much per night for 2 guests?', 'en']].map(([id, say, lang]): GoldenCase =>

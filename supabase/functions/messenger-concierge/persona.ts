@@ -1027,7 +1027,19 @@ export function dedupeAssembly(answer: string, codeText: string, prep: boolean):
   if (prep) { const k = cut(out, (x) => PREP_PROMISE_RE.test(x)); if (k || codeText.trim()) out = k; }
   // A code line already welcomes the guest: a short welcome-only model sentence ("We'd love to have you.") would say it twice.
   // "gladly check" welcomes no one: the code line must welcome the guest themself (re-check cbb2a805, persona.test D-286 care)
-  if (/\b(?:glad|delighted|love|happy) to (?:have|host|welcome) you|\bwelcome you\b/i.test(codeText)) { const k = cut(out, (x) => /^\s*we(?:['\u2019](?:d|re|ll)| would| are| will)?\b[^.!?]*\b(?:glad|delighted|love|look(?:ing)? forward|welcome)\b[^.!?]*\byou\b/i.test(x) && !/\d/.test(x) && x.trim().split(/\s+/).length <= 9); if (k) out = k; }
+  // D-478 s4: "delighted po to have you" and "Delighted mi to have you" (Taglish, Bisaya nudges) welcome the guest too.
+  const FEEL = /\b(?:glad|delighted|love|happy|look(?:ing)? forward)\b/i, WELCOMES = /\b(?:have|host|hosting|welcome|see) you\b/i, words = (s: string) => s.trim().split(/\s+/).length;
+  if (/\b(?:glad|delighted|love|happy)(?: (?:po|mi))? to (?:have|host|welcome) you|\bwelcome you\b/i.test(codeText)) {
+    const k = cut(out, (x) => /^\s*we(?:['\u2019](?:d|re|ll)| would| are| will)?\b/i.test(x) && ((FEEL.test(x) && WELCOMES.test(x)) || /\bwelcome you\b/i.test(x)) && !/\d/.test(x) && words(x) <= 9);
+    if (k) out = k;
+    // a welcome clause closing a fact sentence ("..., and we'd be glad to have you stay.") is the same welcome said twice
+    const tail = out.split('\n').map((l) => sentencesOf(l).map((x) => {
+      const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(x)!, end = /[.!?]+$/.exec(m[2])?.[0] ?? '', body = m[2].slice(0, m[2].length - end.length);
+      const at = [...body.matchAll(/,?\s+and\s+we\b/gi)].pop()?.index ?? -1, clause = at < 0 ? '' : body.slice(at), rest = at < 0 ? '' : body.slice(0, at);
+      return at > 0 && FEEL.test(clause) && WELCOMES.test(clause) && !/\d/.test(clause) && words(clause) <= 12 && words(rest) >= 3 ? m[1] + rest + (end || '.') + m[3] : x;
+    }).join('').trimEnd()).join('\n');
+    if (tail.trim()) out = tail;
+  }
   return out;
 }
 

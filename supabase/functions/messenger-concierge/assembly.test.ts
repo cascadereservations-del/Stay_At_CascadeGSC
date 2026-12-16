@@ -310,3 +310,18 @@ Deno.test('re-check cce47c73: the welcome cut takes only a welcome to the guest,
     assert(P.dedupeAssembly(`${keep} Parking is free.`, ask, false).includes(keep), keep);
   assert(!P.dedupeAssembly("Parking is free. We'd love to host you.", ask, false).includes('love to host'));
 });
+
+Deno.test('D-478 welcome clause: a fact sentence that ends in a welcome loses it when the code line welcomes the guest', () => {
+  const wifi = 'Yes, we have free wifi throughout the unit, and we\'d be glad to have you stay with us.';
+  const out = (nudge: string) => P.dedupeAssembly(wifi, nudge, false);
+  for (const nudge of [P.firstDatesNudge('en'), P.firstDatesNudge('tl'), P.firstDatesNudge('bis')]) assertEquals(out(nudge), 'Yes, we have free wifi throughout the unit.');
+});
+
+Deno.test('D-478 welcome clause: facts and non-welcomes stay', () => {
+  const ask = P.firstDatesNudge('en');
+  assertEquals(P.dedupeAssembly('We welcome pets if you ask first.', ask, false), 'We welcome pets if you ask first.');
+  const slots = "Parking is free, and we'd love to show you the 2 parking slots.";
+  assertEquals(P.dedupeAssembly(slots, ask, false), slots);
+  const wifi = "Yes, we have free wifi, and we'd be glad to have you stay with us.";
+  assertEquals(P.dedupeAssembly(wifi, 'Which dates are you looking at?', false), wifi); // no welcome in the code text
+});

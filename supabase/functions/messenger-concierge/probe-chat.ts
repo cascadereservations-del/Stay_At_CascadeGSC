@@ -9,6 +9,7 @@
 // env: CASCADE_PROBE_URL (defaults to the Cascade function URL), CASCADE_PROBE_SECRET.
 // Sends nothing to anyone: every outward effect is recorded, and the probe: thread is deleted on the next run.
 import { SITE_URL } from '../_shared/cascade-core/facts.ts';
+import { HANDOFF } from './persona.ts';
 import { failures, heldFrom, type Reg, scoreReply } from './golden-score.ts';
 
 const args = [...Deno.args];
@@ -30,7 +31,9 @@ const res = await fetch(url, {
 });
 const j = await res.json().catch(() => null) as { ok?: boolean; turns?: Array<Record<string, any>>; error?: string } | null;
 if (!res.ok || !j?.ok) { console.error(`probe failed: HTTP ${res.status} ${JSON.stringify(j).slice(0, 300)}`); Deno.exit(1); }
-if (raw) { console.log(JSON.stringify(j, null, 2)); Deno.exit(0); }
+// D-478 3.2: every reply is the fallback line = the AI calls failed; the transcript would measure nothing
+const aiDown = !!j.turns?.length && j.turns.every((t) => String(t.reply).includes(HANDOFF.uncertain));
+if (raw) { console.log(JSON.stringify(j, null, 2)); Deno.exit(aiDown ? 3 : 0); }
 
 console.log(`Fresh thread · name ${name || '(unknown)'} · ${gap} min between turns${gap > 360 ? ' (each turn reads as a new first contact)' : ''}\n`);
 const said: string[] = [];
@@ -50,3 +53,4 @@ for (const [i, t] of (j.turns ?? []).entries()) {
   console.log(`       [${meta.join(' · ')}]\n`);
   prev = t.reply;
 }
+if (aiDown) { console.error('AI calls failed: result INVALID'); Deno.exit(3); }

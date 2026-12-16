@@ -28,7 +28,7 @@ import { GCASH_QRPH_BASE, qrphWithAmount, qrPng } from '../_shared/cascade-core/
 import { fbSendImage, fbSendImageBytes, HOST_HOLD_MS, laterOf } from '../_shared/cascade-core/messenger.ts';
 import { AIRBNB_URL, MAYA_FACT, OUTPUT_ANSWER, SITE_URL, factsFor, voiceCompact, voiceFor } from '../_shared/cascade-core/facts.ts';
 import { DEPOSIT_RETURN_BUSINESS_DAYS, SECURITY_DEPOSIT_PHP, currentCard, isLongStay, livePromos, loadCard, tierRate } from '../_shared/cascade-core/pricing.ts';
-import { chatJson, geminiBreaker, probeScope, probeTotals, setProviderKey } from '../_shared/cascade-core/providers.ts';
+import { chatJson, geminiBreaker, orPing, probeScope, probeTotals, setProviderKey } from '../_shared/cascade-core/providers.ts';
 // Session 26 (2026-09-16, Telegram plan §5/§6): OPS cards open with 💬 GUEST; a complaint or safety
 // handoff also raises a work order (guest_report) so the Today page sees it, not just this chat.
 import { withHeader } from '../_shared/cascade-core/format.ts';
@@ -1798,11 +1798,16 @@ async function messengerProfile(mode: 'get' | 'set' | 'clear'): Promise<Response
 
 /** Scripted turns through the real handle() on a fresh probe: thread; every outward effect is recorded, none is made.
  *  body: { psid: "probe:<uuid>", name?: string, now?: iso, turns: Array<string | { text?: string, image?: true, kind?: 'id', advance_minutes?: number }> }
- *  SPEC-45: {image: true, kind: 'id'} is an ID photo (seed a flow at receipt_sent so the thread has a booking). */
+ *  SPEC-45: {image: true, kind: 'id'} is an ID photo (seed a flow at receipt_sent so the thread has a booking).
+ *  D-478: {health: true} pings the selected key and the Jev probe key (status codes only, no thread). {review: true} uses CASCADE_OPENROUTER_REVIEW_KEY, never another key. */
 async function runProbe(body: string): Promise<Response> {
   const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
-  let p: { psid?: string; name?: string; now?: string; golden?: boolean; turns?: Array<string | { text?: string; image?: boolean; kind?: string; advance_minutes?: number }>; history?: Array<{ role?: string; text?: string }>; flow?: unknown };
+  let p: { psid?: string; name?: string; now?: string; golden?: boolean; health?: boolean; review?: boolean; turns?: Array<string | { text?: string; image?: boolean; kind?: string; advance_minutes?: number }>; history?: Array<{ role?: string; text?: string }>; flow?: unknown };
   try { p = JSON.parse(body); } catch { return json({ ok: false, error: 'bad_json' }, 400); }
+  const reviewKey = p.review ? env('CASCADE_OPENROUTER_REVIEW_KEY') : '';
+  if (p.review && !reviewKey) return json({ ok: false, error: 'review_key_unset' }, 400);
+  const runKey = p.review ? reviewKey : (p.golden ? env('CASCADE_OPENROUTER_GOLDEN_RUN_KEY') : '') || env('CASCADE_OPENROUTER_PROBE_KEY');
+  if (p.health) { const [golden, jev] = await Promise.all([orPing(runKey), orPing(env('CASCADE_OPENROUTER_PROBE_KEY'))]); return json({ ok: golden.ok && jev.ok, golden, jev }); }
   const psid = String(p.psid ?? '');
   if (!/^probe:[A-Za-z0-9-]{8,64}$/.test(psid) || !Array.isArray(p.turns) || !p.turns.length || p.turns.length > 12) return json({ ok: false, error: 'probe_psid_and_1_to_12_turns_required' }, 400);
   const db: Db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'));
@@ -1810,7 +1815,7 @@ async function runProbe(body: string): Promise<Response> {
   let now = p.now && Date.parse(p.now) ? new Date(p.now) : new Date();
   const out: unknown[] = [];
   // D-254: probes never spend the guests' budget; golden runs have a key of their own (Lloyd 2026-09-26).
-  setProviderKey((p.golden ? env('CASCADE_OPENROUTER_GOLDEN_RUN_KEY') : '') || env('CASCADE_OPENROUTER_PROBE_KEY') || null);
+  setProviderKey(runKey || null);
   const totals = probeTotals(); // S74: cost and cache hits of this probe's own model calls
   try {
     await db.from('concierge_threads').delete().eq('psid', psid); // a fresh thread, always
