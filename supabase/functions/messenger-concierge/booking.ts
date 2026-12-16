@@ -483,6 +483,10 @@ export const isLongFlow = (f: Flow): boolean => !!f.checkin && !!f.checkout && i
 export function longStay(f: Flow): Step | null {
   return isLongFlow(f) ? { flow: { ...f, step: 'cancelled' }, reply: P.longStayLine(f.lang), action: 'long_stay' } : null;
 }
+/** A long-stay reply that opens the conversation (greetNow) carries the greeting and the signature like any first reply: the host card
+ *  turns `handoff` on, which skips the signing in index.ts. */
+export const longStayFirst = (reply: string, f: Flow, name: string | null, greetNow: boolean, seed = ''): string =>
+  P.signFirst(greetNow ? P.greeting(name, f.lang, false, seed).trimEnd() + '\n\n' + reply : reply, greetNow);
 const manilaToday = (now: Date) => new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
 export const addDay = (d: string, n = 1) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
 /** Live 2026-09-26 (Suzanne, "Available today?" was answered "Sep 26 to 27 is already reserved"): one night is named the way

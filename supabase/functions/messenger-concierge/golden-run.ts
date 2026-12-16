@@ -21,7 +21,7 @@
 //      GOLDEN_SOON="Sep 20 to 21" (an OPEN one-night stay inside 5 days of check-in; without it the case is skipped).
 // Sends nothing to anyone: the probe stubs every outward effect and deletes its probe: thread. Exit 1 on any failure.
 import { SITE_URL } from '../_shared/cascade-core/facts.ts';
-import { goldenCases, inFocus } from './golden.ts';
+import { firstOpenFrom, goldenCases, inFocus } from './golden.ts';
 import { aiFailing, failedIds, failures, heldFrom, RUBRIC, scoreReply } from './golden-score.ts';
 import { HANDOFF } from './persona.ts';
 
@@ -58,7 +58,11 @@ async function bookedNights(): Promise<Set<string> | null> {
     return out;
   } catch (e) { console.warn(`Calendar not read (${String(e).slice(0, 120)}); the promo flow cases keep their fixed nights.`); return null; }
 }
-let cases = goldenCases(new Date(), Deno.env.get('GOLDEN_BOOKED') ?? null, Deno.env.get('GOLDEN_TURNOVER') ?? null, Deno.env.get('GOLDEN_OPEN_FROM') ? new Date(Deno.env.get('GOLDEN_OPEN_FROM') + 'T00:00:00Z') : null, Deno.env.get('GOLDEN_SOON') ?? null, await bookedNights()).filter((c) => !only || only.split(',').some((o) => c.group === o.trim() || c.id === o.trim())).filter((c) => !failedSet || failedSet.has(c.id)).filter((c) => only || failedSet || set === 'full' || inFocus(c)); // --only a,b,c (2026-09-24)
+const booked = await bookedNights();
+// Without GOLDEN_OPEN_FROM the open-date cases start at the first window of 15 free nights from today + 30 (a readable calendar); unreadable: today + 40 as before.
+const openFrom = Deno.env.get('GOLDEN_OPEN_FROM') ? new Date(Deno.env.get('GOLDEN_OPEN_FROM') + 'T00:00:00Z') : booked ? firstOpenFrom(booked) : null;
+if (openFrom && !Deno.env.get('GOLDEN_OPEN_FROM')) console.log(`Open-date cases start ${openFrom.toISOString().slice(0, 10)} (first 15 free nights from today + 30).`);
+let cases = goldenCases(new Date(), Deno.env.get('GOLDEN_BOOKED') ?? null, Deno.env.get('GOLDEN_TURNOVER') ?? null, openFrom, Deno.env.get('GOLDEN_SOON') ?? null, booked).filter((c) => !only || only.split(',').some((o) => c.group === o.trim() || c.id === o.trim())).filter((c) => !failedSet || failedSet.has(c.id)).filter((c) => only || failedSet || set === 'full' || inFocus(c)); // --only a,b,c (2026-09-24)
 if (failedSet) console.log(`--failed-from: ${cases.length} of ${failedSet.size} failing conversations selected.`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

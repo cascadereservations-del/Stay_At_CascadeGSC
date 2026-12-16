@@ -11,6 +11,8 @@ export function phDisplay(raw: string): string {
   const d = raw.replace(/\D/g, '').replace(/^63(?=9\d{9}$)/, '0');
   return /^09\d{9}$/.test(d) ? `+63 ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7)}` : raw.trim();
 }
+/** What a reader who is not a verified guest reads in place of the on-ground name and phone (Guide v9.3: staff send it to confirmed stays). */
+export const ONGROUND_HIDDEN = 'our on-ground partner (our team sends the number once a stay is confirmed; give no phone number here)';
 export const DEFAULT_CONTACT: Contact = { name: 'Honey', phone: '+63 991 853 8269' };
 type Db = { from: (t: string) => any };
 

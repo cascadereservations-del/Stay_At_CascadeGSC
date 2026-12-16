@@ -3,7 +3,7 @@
 // FACTS/VOICE follow the card and carry a live promotion; PHP 1,929 appears nowhere.
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { DEFAULT_CONTACT } from '../_shared/cascade-core/contact.ts';
-import { rateLine, quoteTotal, type Flow } from './booking.ts';
+import { longStayFirst, rateLine, quoteTotal, type Flow } from './booking.ts';
 import { dropNameAsk, lintReply } from './voice.ts';
 import { allowedPesos, pesosIn } from './golden-score.ts';
 import { FACTS, VOICE, factsFor, tierLine, voiceFor } from '../_shared/cascade-core/facts.ts';
@@ -61,4 +61,18 @@ Deno.test('FACTS and VOICE follow the card; the seed card leaves them byte-ident
   assert(factsFor(up, now).includes('1 night 1,900 - 2-4 nights 1,805 (5% off)'));
   assert(factsFor(up, now).includes('PHP 1,900 per night') && !factsFor(up, now).includes('PHP 1,780'));
   assert(voiceFor(up).includes('PHP 1,900') && !voiceFor(up).includes('PHP 1,780'));
+});
+
+Deno.test('Fix round 14: no rate, percentage or total for 28+ nights anywhere in the prompt; the range stops at 14 nights', () => {
+  const t = factsFor(noPromo, now);
+  assert(!/1,335|\b25%/.test(t), 'no 28+ figure in FACTS');
+  assert(t.includes('up to 20% at 14 nights') && t.includes('arranged personally by our host'));
+  assert(!tierLine(SEED_CARD).includes('1,335') && tierLine(SEED_CARD).includes('14-27 nights 1,424 (20%) - 28+ nights: no rate'));
+  assert(t.includes('St. Elizabeth Hospital, open 24/7') && !t.includes('SOCSARGEN') && t.includes('open 3 PM to 9 PM daily'));
+});
+
+Deno.test('Fix round 14: a first long-stay reply carries the greeting and the signature; a later one stays bare', () => {
+  const g = longStayFirst('LINE', f('2026-12-01', '2027-01-01'), 'Ben', true, 'psid1');
+  assert(g.startsWith('Hi Ben') && g.includes('\n\nLINE\n\n') && g.endsWith('Cassy, Cascade Concierge'), g);
+  assertEquals(longStayFirst('LINE', f('2026-12-01', '2027-01-01'), 'Ben', false), 'LINE');
 });
