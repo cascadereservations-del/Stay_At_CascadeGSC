@@ -1,0 +1,135 @@
+{
+ "version": 1,
+ "base": "https://cascadereservations-del.github.io/Stay_At_CascadeGSC/",
+ "photos": [
+  {
+   "key": "bed-bright",
+   "file": "assets/images/social/bed-bright.jpg",
+   "alt": "Queen bed with crisp white linens",
+   "kinds": [
+    "feature",
+    "guest_love"
+   ],
+   "width": 1440,
+   "height": 960
+  },
+  {
+   "key": "living-bright",
+   "file": "assets/images/social/living-bright.jpg",
+   "alt": "Sunlit living area with a sofa",
+   "kinds": [
+    "feature",
+    "guest_love"
+   ],
+   "width": 1440,
+   "height": 960
+  },
+  {
+   "key": "living-corner",
+   "file": "assets/images/social/living-corner.jpg",
+   "alt": "Cosy corner of the living area",
+   "kinds": [
+    "feature",
+    "tip"
+   ],
+   "width": 1400,
+   "height": 934
+  },
+  {
+   "key": "kitchen",
+   "file": "assets/images/social/kitchen.jpg",
+   "alt": "White kitchenette",
+   "kinds": [
+    "feature",
+    "tip"
+   ],
+   "width": 1400,
+   "height": 934
+  },
+  {
+   "key": "bathroom",
+   "file": "assets/images/social/bathroom.jpg",
+   "alt": "Bright, clean bathroom",
+   "kinds": [
+    "feature"
+   ],
+   "width": 1050,
+   "height": 1312
+  },
+  {
+   "key": "shower",
+   "file": "assets/images/social/shower.jpg",
+   "alt": "Rain shower against a light stone wall",
+   "kinds": [
+    "feature"
+   ],
+   "width": 1199,
+   "height": 1498
+  },
+  {
+   "key": "dining",
+   "file": "assets/images/social/dining.jpg",
+   "alt": "Dining counter",
+   "kinds": [
+    "feature",
+    "tip"
+   ],
+   "width": 1440,
+   "height": 1080
+  },
+  {
+   "key": "coffee-on-bed",
+   "file": "assets/images/social/coffee-on-bed.jpg",
+   "alt": "Coffee cup on white bed linen",
+   "kinds": [
+    "guest_love",
+    "tip"
+   ],
+   "width": 1400,
+   "height": 934
+  },
+  {
+   "key": "coffee-steam",
+   "file": "assets/images/social/coffee-steam.jpg",
+   "alt": "Steaming cup of coffee",
+   "kinds": [
+    "guest_love",
+    "tip"
+   ],
+   "width": 933,
+   "height": 1166
+  },
+  {
+   "key": "porch",
+   "file": "assets/images/social/porch.jpg",
+   "alt": "The porch",
+   "kinds": [
+    "tip",
+    "guest_love"
+   ],
+   "width": 1200,
+   "height": 1500
+  },
+  {
+   "key": "studio-tv",
+   "file": "assets/images/social/studio-tv.jpg",
+   "alt": "Studio with the TV wall",
+   "kinds": [
+    "feature",
+    "tip"
+   ],
+   "width": 1400,
+   "height": 1050
+  },
+  {
+   "key": "studio-wide",
+   "file": "assets/images/social/studio-wide.jpg",
+   "alt": "Wide view of the studio",
+   "kinds": [
+    "feature"
+   ],
+   "width": 1400,
+   "height": 1050
+  }
+ ]
+}
