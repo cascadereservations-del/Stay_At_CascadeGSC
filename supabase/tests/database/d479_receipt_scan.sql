@@ -4,7 +4,7 @@
 --   Houses: b1 (main; its only supplies-type expense rows are the scan's own), b3 (F6: stock + a supplies expense line), b4 (atomic rollback), b5 (controlled item).
 --   Staff: 01 owner, 03 finance (approve_payment, NOT manage_inventory), 04 cleaner (neither).
 begin;
-select plan(98);
+select plan(103);
 
 -- baseline grants for a --no-acl rehearsal restore (idempotent, rolled back with the suite)
 grant usage on schema public, auth to anon, authenticated, service_role;
@@ -391,6 +391,44 @@ select is((pg_temp.stock(pg_temp.id('d9'))).status || '/' || ((pg_temp.stock(pg_
   'promo edit: editing the 0.00 line of a scanned receipt keeps the row confirmed and complete (s134 would mark it incomplete and send it back to review)');
 select is((pg_temp.stock(pg_temp.id('d9'))).gross_amount, 50.00::numeric, 'promo edit: the amount stays 50.00 (the free line adds nothing)');
 select is(md5(replace(p.prosrc, chr(13), '')), '60418b30b928a45b74c9ca5e5691e3ef', 'the s134 sync differs from the s134 body only by the scan-group clause') from pg_proc p where p.oid = 'public.s_stock_expense_sync_v1(text)'::regprocedure;
+
+-- =============================================================================================================================================
+-- 14. cleanup minors (d479_cleanup_20270107): sub-centavo cost, the 3-day hold, a 'new' line that names a controlled item, the file of an undone scan
+-- =============================================================================================================================================
+select is((select p.unit_cost from public.inventory_purchases p where p.expense_group = 'rcpt:scan:' || pg_temp.id('db')::text and p.item_id = pg_temp.id('a7')), 0::numeric,
+  'sub-centavo: the purchase unit cost rounds to 0 (the row still carries 30.01)');
+
+-- an unlinked supplies expense of today on house b6: a receipt with a 0.00 line posts but waits for review (the sync's own 3-day rule)
+insert into public.transactions(property_id, txn_type, category, transaction_date, gross_amount, source, status)
+values (pg_temp.id('b6'), 'expense', 'supplies', public.manila_today(), 5, 'manual', 'confirmed');
+insert into public.inventory_receipt_drafts(id, property_id, created_by, vendor, purchased_on, total, status, receipt_sha256, lines)
+values (pg_temp.id('dc'), pg_temp.id('b6'), pg_temp.id('04'), 'Zz D479 Shop', public.manila_today(), 20, 'scan_review', repeat('5', 64),
+        '[{"line_no":1,"description":"Zz D479 Sponge"},{"line_no":2,"description":"Zz D479 free"}]'::jsonb),
+       (pg_temp.id('dd'), pg_temp.id('b5'), pg_temp.id('04'), 'Zz D479 Shop', public.manila_today(), 100, 'scan_review', repeat('6', 64),
+        '[{"line_no":1,"description":"Zz D479 Gas"}]'::jsonb);
+select pg_temp.as_user(pg_temp.id('03'));
+insert into _t select 'hold', public.receipt_scan_post_v1(pg_temp.id('dc'), jsonb_build_array(
+    jsonb_build_object('line_no', 1, 'kind', 'stock', 'item_id', pg_temp.id('a6'), 'packs', 1, 'pack_size', 1, 'line_total', 20),
+    jsonb_build_object('line_no', 2, 'kind', 'stock', 'item_id', pg_temp.id('a7'), 'packs', 1, 'pack_size', 1, 'line_total', 0)), '{"method":"cash"}'::jsonb, 'zz-d479-key-post-dc-1');
+insert into _t select 'ctrl_new', public.receipt_scan_post_v1(pg_temp.id('dd'), jsonb_build_array(jsonb_build_object('line_no', 1, 'kind', 'new',
+    'new_item', jsonb_build_object('name', ' zz d479 GAS ', 'category', 'Kitchen'), 'packs', 1, 'pack_size', 1, 'line_total', 100)), '{"method":"cash"}'::jsonb, 'zz-d479-key-post-dd-1');
+reset role;
+set constraints all immediate;
+select is((select v ->> 'ok' from _t where k = 'hold') || '/' || (pg_temp.stock(pg_temp.id('dc'))).status, 'true/pending_review',
+  '3-day hold: an unpriced line next to an unlinked supplies expense waits for review');
+select is((select v ->> 'error' || '/' || (v ->> 'reason') || '/' || (v ->> 'line_no') from _t where k = 'ctrl_new'), 'bad_lines/controlled_item/1',
+  'a new line that names a controlled item: the plain refusal, not a raw error');
+select is(pg_temp.qty(pg_temp.id('a5')), 2::numeric, 'the controlled item stock is still untouched');
+
+-- the file of the undone scan d1 is free for an expense again
+update public.inventory_receipt_drafts set receipt_path = pg_temp.id('b1')::text || '/' || pg_temp.id('03')::text || '/' || pg_temp.id('f1')::text || '.jpg' where id = pg_temp.id('d1');
+-- a schema-only reset (CI) has no buckets; rolled back with the test
+insert into storage.buckets(id, name) values ('expense-receipts', 'expense-receipts') on conflict do nothing;
+insert into storage.objects(bucket_id, name) select 'expense-receipts', d.receipt_path from public.inventory_receipt_drafts d where d.id = pg_temp.id('d1');
+insert into public.staff_upload_hashes(path, sha256, uploaded_by) select d.receipt_path, repeat('7', 64), pg_temp.id('03') from public.inventory_receipt_drafts d where d.id = pg_temp.id('d1');
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.id('03'), 'role', 'authenticated')::text, true);
+select is((select public.s_expense_receipt_gate_v1(d.property_id, d.receipt_path, null) ->> 'ok' from public.inventory_receipt_drafts d where d.id = pg_temp.id('d1')), 'true',
+  'an undone scan no longer holds its file (no receipt_in_use)');
 
 select * from finish();
 rollback;
