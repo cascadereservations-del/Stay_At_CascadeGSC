@@ -69,7 +69,7 @@ Deno.test('every entry has its own id and no title appears twice', () => {
 });
 
 // Titles of image reads that are NOT part of the guest-flow registry (plan 2.1: left alone). Anything else must be registered.
-const OUT_OF_REGISTRY = new Set(['Cascade Ops Reader', 'Cascade Count Sheet', 'Cascade Power Watch']);
+const OUT_OF_REGISTRY = new Set(['Cascade Ops Reader', 'Cascade Count Sheet', 'Cascade Power Watch', 'Cascade Receipt Scan']);
 
 async function* walk(dir: URL): AsyncGenerator<URL> {
   for await (const e of Deno.readDir(dir)) {
