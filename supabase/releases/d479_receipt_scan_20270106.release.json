@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261204T062103Z",
-    "verified_at": "2026-12-16T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261216T133925Z",
+    "verified_at": "2026-12-16T13:48:40.454Z",
     "production_rule": "D-479 receipt scan. Adds 5 nullable columns and 4 statuses to inventory_receipt_drafts, table receipt_item_aliases (RLS on, no client grants), a private copy of the record_inventory_receipt_v1 core (no client grants; record_inventory_receipt_v1 itself md5-guarded unchanged), 7 receipt_scan_* RPCs (authenticated only, approve_payment), patches inventory_receipt_draft_v1 so staff never read scan drafts, and patches one line of s_stock_expense_sync_v1 (md5 153348d5 -> 60418b30) so a scanned receipt with a 0.00 promo line stays complete when a purchase is edited later. Phase backfill (as s110) because the wait/cancel functions delete scan_review/cancelled drafts older than 30 days and the scan undo deletes its own purchases inside function bodies; the migration itself deletes no rows.",
     "notes": "Cut 2026-12-16, base df0ada2b. Rehearsed 2026-12-16 on backup 20261204T062103Z: migration applied, pgTAP d479_receipt_scan 98/98, rollback suite 6/6 (sync back to the s134 body). Opus 5.5 audit PASS on re-check (3a1ab345); promo edit fix 7605d277. Live rolled-back gate: d479/journal/d479-live-gate-yes.sql (needs the owner's yes)."
   },
