@@ -191,7 +191,7 @@ Deno.test('a claim lost to another run: nothing sent for that row; a failed clai
 });
 
 Deno.test('errorText: short, no control characters, long opaque runs cut out', () => {
-  assertEquals(errorText('meta_190', 'Invalid OAuth access token - Cannot parse access token EAAGm0PX4ZCpsBAKZCZBvh8aLn5rYqDZD12345678901234'), 'meta_190: Invalid OAuth access token - Cannot parse access token [x]');
+  assertEquals(errorText('meta_190', 'Invalid OAuth access token - Cannot parse access token FAKEtokenForTestsOnly0000000000000000000000'), 'meta_190: Invalid OAuth access token - Cannot parse access token [x]');
   assertEquals(errorText('meta_1', 'a\nb'), 'meta_1: a b');
   assertEquals(errorText('', ''), 'error');
   assert(errorText('x', 'y'.repeat(1000)).length <= 300);
