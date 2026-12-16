@@ -1013,15 +1013,19 @@ export function dedupeAssembly(answer: string, codeText: string, prep: boolean):
     if (!dupe(x)) return x;
     const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(x)!;
     const end = /[.!?]+$/.exec(m[2])?.[0] ?? '', body = m[2].slice(0, m[2].length - end.length);
-    const keep = body.split(/,\s+(?:and|but|plus)\s+|;\s+|,\s+(?=[a-z]+\s+(?:is|are)\b)/i).filter((c) => !(dupe(c) && figureOnly(c)));
+    // two or more repeated figures in one clause is the price restated, whatever else it names (canary a5df08a9, Mark)
+    const restated = (c: string) => dupe(c) && (pesos(c).length >= 2 || figureOnly(c));
+    const keep = body.split(/,\s+(?:and|but|plus)\s+|;\s+|,\s+(?=[a-z]+\s+(?:is|are)\b)/i).filter((c) => !restated(c));
     if (!keep.length) return '';
-    if (keep.length === 1 && !dupe(keep[0]) && body.split(/,\s+(?:and|but|plus)\s+|;\s+/i).length === 1 && dupe(body) && figureOnly(body)) return '';
+    if (keep.length === 1 && !dupe(keep[0]) && body.split(/,\s+(?:and|but|plus)\s+|;\s+/i).length === 1 && restated(body)) return '';
     const j = keep.join(', and ');
     return m[1] + j.charAt(0).toUpperCase() + j.slice(1) + (end || '.') + m[3];
   }).join('').trimEnd()).join('\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).join('\n\n');
   let out = have.size ? trimFigure(answer) : answer;
   if (have.size && !out) out = answer;
   if (prep) { const k = cut(out, (x) => PREP_PROMISE_RE.test(x)); if (k) out = k; }
+  // A code line already welcomes the guest: a short welcome-only model sentence ("We'd love to have you.") would say it twice.
+  if (WELCOME_RE.test(codeText)) { const k = cut(out, (x) => WELCOME_RE.test(x) && !/\d/.test(x) && x.trim().split(/\s+/).length <= 9); if (k) out = k; }
   return out;
 }
 

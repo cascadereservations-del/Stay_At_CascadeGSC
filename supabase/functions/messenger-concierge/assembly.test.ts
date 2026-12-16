@@ -276,3 +276,12 @@ Deno.test('canary golden x3 s78-welcome-te: "te" is Bisaya, so the reply is Engl
   assertEquals(guestLang('welcome te, ya'), 'bisaya');
   assertEquals(guestLang('Is it available?'), 'english');
 });
+
+Deno.test('canary a5df08a9: a restated price and a second welcome go', () => {
+  const card = 'Booking directly with us brings your 2 nights to PHP 1,691 per night instead of the standard PHP 1,780: PHP 3,382 for the stay.';
+  assertEquals(P.dedupeAssembly('For 2 adults from Jan 9 to 11, booking directly with us brings your 2 nights to PHP 1,691 per night instead of the standard PHP 1,780: PHP 3,382 for the stay. Parking is free.', card, true), 'Parking is free.');
+  const ask = "We'd be delighted to have you with us. Which dates are you looking at?";
+  assertEquals(P.dedupeAssembly("Our direct rate starts at PHP 1,780 per night. We'd love to have you.", ask, true), 'Our direct rate starts at PHP 1,780 per night.');
+  assertEquals(P.dedupeAssembly("We'd love to have you.", ask, true), "We'd love to have you."); // never empties
+  assertEquals(P.dedupeAssembly("Free parking is right inside the gate, and we'd be glad to show you where on arrival day.", ask, true), "Free parking is right inside the gate, and we'd be glad to show you where on arrival day.");
+});
