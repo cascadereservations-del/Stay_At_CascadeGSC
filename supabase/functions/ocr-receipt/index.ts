@@ -1,4 +1,5 @@
 // ocr-receipt — receipt OCR for the Cascade Smart Finance Layer.
+// v13 (D-479): mode scan {file_base64, mime_type} (jpg, png, webp, pdf; approve_payment): priced read, alias + score + one LLM suggestion call, draft scan_review, auto-save through receipt_scan_post_v1 with the caller's token. Logic in scan.ts. vision.ts sends a PDF to OpenRouter as a file part.
 // v12 (s134, D-405): expense receipts. New modes: sign {ids} (signed 300 s links, only pairs expense_receipt_paths_v1 returns for the caller) and attach {file_base64, mime_type, read?}
 //   (store + sha256 + upload proof row + optional read, no ledger row). extract and attach also store a PDF (<= 5 MB, %PDF-, never read). extract/attach answers gain sha256 and
 //   stock_hint. supply accepts receipt_path (own, exact-shape, existing object) in place of image_base64 and never removes that object. sign and the PDF branches run before the vision-key check.
@@ -53,6 +54,8 @@ import { requireStaffAccess, staffAuthResponse, type StaffIdentity } from '../_s
 import { attachHandler, buildPrompt, decodeFile, decodeImage, draftLines, formatLineItemsForNotes, gateAction, clamp01, isPdfMime, loadCandidates, loadSlugs, mapCategory, normalizeLineItems, NO_HINT, receiptPath, signHandler, stockHintFor, storeUpload, supplyByPath, supplyLimit, shapeExtraction, validDate, type Deps } from './logic.ts';
 // v9 (session 27): the vision call lives in cascade-core/vision.ts, shared with telegram-expense and
 // upload-booking-receipt (booking PRD task 2). Same env contract; this file only parses.
+import { scanHandler, SCAN_PROMPT } from './scan.ts';
+import { chatJson } from '../_shared/cascade-core/providers.ts';
 import { VISION_PROVIDER as PROVIDER, hasVisionKey, bytesToBase64, visionExtractText } from '../_shared/cascade-core/vision.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -210,6 +213,19 @@ Deno.serve(withObservability({ functionName: 'ocr-receipt', route: 'finance' }, 
 
   if (body.mode === 'extract') return await extractMode(body, who);
   if (body.mode === 'supply') return await supplyMode(body, who);
+  if (body.mode === 'scan') {
+    const db = createClient(SUPABASE_URL, SERVICE_ROLE);
+    const base = buildDeps(db, who.accessToken);
+    const o = await scanHandler(body, who, {
+      db, propertyId: PROPERTY_ID, newId: base.newId, toB64: bytesToBase64,
+      read: async (b64, mime) => parseExtraction(await visionExtractText(SCAN_PROMPT, b64, mime, 'Cascade Receipt Scan')),
+      chat: (system, question) => chatJson({ system, history: [], question, title: 'Cascade Receipt Match', temperature: 0, maxTokens: 1500, timeoutMs: 40_000 }),
+      callerRpc: base.callerRpc,
+      // No staff task table is writable by the service role (checked 2026-12-16): the follow-up is a log line until one exists.
+      followUp: (kind, info) => console.warn('ocr_scan_follow_up', JSON.stringify({ kind, ...info })),
+    });
+    return json(o.body, o.status);
+  }
 
   const imagePath: string | null = body.image_path ? String(body.image_path) : null;
   const imageB64In: string | null = body.image_base64 ? String(body.image_base64) : null;

@@ -380,7 +380,7 @@ export const SUPPLY_DAILY_LIMIT = 20;
 /** At most SUPPLY_DAILY_LIMIT drafts per user per Manila day (one vision read each). Null = under the limit. */
 export async function supplyLimit(db: Db, userId: string): Promise<Out | null> {
   const dayStart = `${new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)}T00:00:00+08:00`;
-  const used = await db.from('inventory_receipt_drafts').select('id', { count: 'exact', head: true }).eq('created_by', userId).gte('created_at', dayStart);
+  const used = await db.from('inventory_receipt_drafts').select('id', { count: 'exact', head: true }).eq('created_by', userId).in('status', ['draft', 'confirmed', 'cancelled']).gte('created_at', dayStart); // D-479 F4: scan drafts have their own limit
   if (used.error) { console.warn('ocr_supply_limit_check_failed', used.error.message); return out(500, { ok: false, error: 'load_failed' }); }
   if ((used.count ?? 0) >= SUPPLY_DAILY_LIMIT) return out(429, { ok: false, error: 'daily_limit' });
   return null;
