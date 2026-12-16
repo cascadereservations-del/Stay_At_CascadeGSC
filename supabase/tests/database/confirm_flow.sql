@@ -308,8 +308,8 @@ select ok((public.notices_v1('e5500000-0000-4000-8000-000000000055') ->> 'inbox_
 reset role;
 select ok((select prosrc like '%public.s_cf_waiting_v1() w where w.needs_reply%' and prosrc not like '%from public.concierge_handoffs h where h.status = ''open'';%'
              from pg_proc where oid = 'public.notices_v1(uuid)'::regprocedure), 'notices_v1: the anchored replace is in the live body and the old count is gone');
-select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.notices_v1(uuid)'::regprocedure), '06204588643539a7a6b0e01df58a1d2a',
-  'notices_v1: the body is the s91 body with that one line replaced (md5 pinned)');
+select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.notices_v1(uuid)'::regprocedure), '26dd61279ffa2faf9defafb570149070',
+  'notices_v1: the body is the s136 optional-item body (md5 pinned; the s91 body with that one line replaced was 06204588643539a7a6b0e01df58a1d2a)');
 
 select * from finish();
 rollback;
