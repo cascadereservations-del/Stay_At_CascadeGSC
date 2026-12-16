@@ -104,15 +104,16 @@ function fakeDb(t: Record<string, Resp> = {}, opts: { insertError?: boolean } = 
   const calls: Call[] = [], inserts: Array<{ table: string; row: Record<string, unknown> }> = [], uploads: string[] = [], removes: string[] = [], updates: Array<{ table: string; row: Record<string, unknown> }> = [], rpcs: Array<{ fn: string; args: Record<string, unknown> }> = [];
   // deno-lint-ignore no-explicit-any
   const from = (table: string): any => {
-    const c = t[table] ?? {}; let ins = false, upd = false, head = false, scan = false, race = false;
+    const c = t[table] ?? {}; let ins = false, upd = false, del = false, head = false, scan = false, race = false;
     // deno-lint-ignore no-explicit-any
     const b: any = {};
     for (const m of ['eq', 'neq', 'gte', 'like', 'in', 'limit', 'is', 'not', 'order']) b[m] = (...args: unknown[]) => { calls.push({ table, op: m, args }); if (m === 'not') scan = true; if (m === 'order') race = true; return b; };
     b.select = (_c?: string, o?: { head?: boolean }) => { if (o?.head) head = true; return b; };
     b.insert = (row: Record<string, unknown>) => { inserts.push({ table, row }); ins = true; return b; };
     b.update = (row: Record<string, unknown>) => { updates.push({ table, row }); upd = true; return b; };
+    b.delete = () => { del = true; return b; };
     b.single = () => Promise.resolve(opts.insertError ? { data: null, error: { message: 'x' } } : { data: { id: 'draft-1' }, error: null });
-    b.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(ins || upd ? { error: null } : head ? { count: c.count, error: c.error ?? null } : { data: (scan ? c.scanData : race ? c.raceData : undefined) ?? c.data ?? [], error: c.error ?? null }).then(res, rej);
+    b.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve((upd || del) && table === 'inventory_receipt_drafts' ? { error: { message: 'permission denied' } } : ins || upd || del ? { error: null } : head ? { count: c.count, error: c.error ?? null } : { data: (scan ? c.scanData : race ? c.raceData : undefined) ?? c.data ?? [], error: c.error ?? null }).then(res, rej);
     return b;
   };
   const storage = { from: () => ({ upload: (p: string) => { uploads.push(p); return Promise.resolve({ error: null }); }, remove: (p: string[]) => { removes.push(...p); return Promise.resolve({ error: null }); } }) };
@@ -127,30 +128,42 @@ Deno.test('supplyLimit counts only rows with receipt_sha256 null, any status (F4
   assert(!f.calls.some((c) => c.op === 'in')); // no status filter: a cancelled supply draft still counts, a cancelled scan draft never does
 });
 
-const dayRows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ receipt_path: `p/${from + i}`, path: `p/${from + i}` }));
+const dayRows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ receipt_path: `${PROP}/${USER}/${from + i}`, path: `${PROP}/${USER}/${from + i}` }));
 
 Deno.test('scanLimit: scan, cancel, scan counts 2 (a cancelled scan draft still counts)', async () => {
   const two = fakeDb({ inventory_receipt_drafts: { scanData: dayRows(2) }, staff_upload_hashes: { data: dayRows(2) } });
-  assertEquals(await scanLimit(two.db, USER), null);
+  assertEquals(await scanLimit(two.db, PROP, USER), null);
   assert(two.calls.some((c) => c.table === 'inventory_receipt_drafts' && c.op === 'not' && String(c.args) === 'receipt_sha256,is,'));
   assert(!two.calls.some((c) => c.table === 'inventory_receipt_drafts' && (c.op === 'neq' || c.op === 'in' || c.op === 'like'))); // no status filter: cancelled and undone count
   // 19 scan drafts (some cancelled) -> the 20th is allowed; 20 -> refused
-  assertEquals(await scanLimit(fakeDb({ inventory_receipt_drafts: { scanData: dayRows(SCAN_DAILY_LIMIT - 1) }, staff_upload_hashes: { data: dayRows(SCAN_DAILY_LIMIT - 1) } }).db, USER), null);
-  const over = await scanLimit(fakeDb({ inventory_receipt_drafts: { scanData: dayRows(SCAN_DAILY_LIMIT) }, staff_upload_hashes: { data: dayRows(SCAN_DAILY_LIMIT) } }).db, USER);
+  assertEquals(await scanLimit(fakeDb({ inventory_receipt_drafts: { scanData: dayRows(SCAN_DAILY_LIMIT - 1) }, staff_upload_hashes: { data: dayRows(SCAN_DAILY_LIMIT - 1) } }).db, PROP, USER), null);
+  const over = await scanLimit(fakeDb({ inventory_receipt_drafts: { scanData: dayRows(SCAN_DAILY_LIMIT) }, staff_upload_hashes: { data: dayRows(SCAN_DAILY_LIMIT) } }).db, PROP, USER);
   assertEquals([over?.status, over?.body.error], [429, 'daily_limit']);
 });
 
 Deno.test('scanLimit: failed reads count (an upload with no draft), exactly once each', async () => {
   // 15 scan drafts + 5 uploads that never became a draft = 20 -> refused
   const f = fakeDb({ inventory_receipt_drafts: { scanData: dayRows(15) }, staff_upload_hashes: { data: [...dayRows(15), ...dayRows(5, 100)] } });
-  assertEquals((await scanLimit(f.db, USER))?.body.error, 'daily_limit');
+  assertEquals((await scanLimit(f.db, PROP, USER))?.body.error, 'daily_limit');
   const g = fakeDb({ inventory_receipt_drafts: { scanData: dayRows(15) }, staff_upload_hashes: { data: [...dayRows(15), ...dayRows(4, 100)] } });
-  assertEquals(await scanLimit(g.db, USER), null); // 19
+  assertEquals(await scanLimit(g.db, PROP, USER), null); // 19
+});
+
+Deno.test('scanLimit: an upload-photo row is not a failed read', async () => {
+  const photos = [{ path: `items/item-1/a.jpg` }, { path: `${PROP}/${USER}/sub-1/a-photo.jpg` }, { path: `${PROP}/other/a.jpg` }];
+  const f = fakeDb({ inventory_receipt_drafts: { scanData: dayRows(19) }, staff_upload_hashes: { data: [...dayRows(19), ...photos] } });
+  assertEquals(await scanLimit(f.db, PROP, USER), null);
+});
+
+Deno.test('fake db: like the live grants, the service role cannot update or delete a draft', async () => {
+  const f = fakeDb();
+  assert((await f.db.from('inventory_receipt_drafts').update({ status: 'cancelled' }).eq('id', 'x')).error);
+  assert((await f.db.from('inventory_receipt_drafts').delete().eq('id', 'x')).error);
 });
 
 Deno.test('scanLimit: a missing answer or an error fails closed', async () => {
-  assertEquals((await scanLimit(fakeDb({ inventory_receipt_drafts: { error: { message: 'x' } } }).db, USER))?.status, 500);
-  assertEquals((await scanLimit(fakeDb({ staff_upload_hashes: { error: { message: 'x' } } }).db, USER))?.status, 500);
+  assertEquals((await scanLimit(fakeDb({ inventory_receipt_drafts: { error: { message: 'x' } } }).db, PROP, USER))?.status, 500);
+  assertEquals((await scanLimit(fakeDb({ staff_upload_hashes: { error: { message: 'x' } } }).db, PROP, USER))?.status, 500);
 });
 
 Deno.test('duplicateCheck: a draft or a non-void ledger row with the same hash is a 409', async () => {
@@ -233,6 +246,7 @@ Deno.test('scanHandler: a failed read answers ocr_failed, opens the follow-up ta
     assertEquals([o.status, o.body.error], [502, 'ocr_failed']);
     assertEquals(f.rpcs.length, 1);
     assertEquals(f.rpcs[0].fn, 'system_task_open_v1');
+    assert(String(f.rpcs[0].args.p_detail).includes(`staff_upload_hashes, sha256 ${f.rpcs[0].args.p_source_ref}`));
     const a = f.rpcs[0].args;
     assertEquals([a.p_property_id, a.p_source_kind, a.p_title, a.p_priority], [PROP, 'receipt_scan_failed', 'Receipt scan could not be read', 'normal']);
     assert(/^[0-9a-f]{64}$/.test(String(a.p_source_ref)));
