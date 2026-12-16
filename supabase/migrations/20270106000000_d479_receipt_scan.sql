@@ -7,7 +7,8 @@
 --           (private, NO grant to any client role): s_d479_inventory_receipt_core_v1 (F2: record_inventory_receipt_v1 without its manage_inventory check; built from the live body, md5 guarded),
 --           s_d479_scan_check_v1, s_d479_scan_dup_v1, s_d479_scan_post_core_v1, s_d479_alias_norm_v1.
 --           (replaced) inventory_receipt_draft_v1: the one-line patch that makes a scan draft not_found for the staff reader. Nothing else of the staff supply flow changes.
--- NOT CHANGED (md5 pinned by the guard or by the suite): record_inventory_receipt_v1 (s144 body 9a56518a), the s134 sync bodies and trigger, admin_save_transaction_v2, inventory_receipt_confirm / cancel / undo.
+--           (replaced) s_stock_expense_sync_v1: one line (4b) so a scan group (rcpt:scan:<draft>) is never "incomplete"; a 0.00 line there is a free promo pack. md5 153348d5 -> 60418b30.
+-- NOT CHANGED (md5 pinned by the guard or by the suite): record_inventory_receipt_v1 (s144 body 9a56518a), the s134 trigger and the other s134 bodies, admin_save_transaction_v2, inventory_receipt_confirm / cancel / undo.
 -- The post runs: stock lines (private core, key scan:<draft>:g<n>) -> SET CONSTRAINTS public.s134_stock_expense_sync IMMEDIATE (F1: the sync builds the one ledger row now, not at commit) -> payment_method, card_last4,
 -- the exact stock total and the receipt hash on that row -> SET CONSTRAINTS ... DEFERRED -> expense-only lines through admin_save_transaction_v2 (F6: after the sync, so the sync never sees them as an unlinked supplies row).
 -- Any refusal inside the post rolls back every write of that call (an inner block with its own savepoint) and answers {ok:false, error}.
@@ -119,6 +120,24 @@ begin
 end $g$;
 revoke all on function public.inventory_receipt_draft_v1(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.inventory_receipt_draft_v1(uuid) to authenticated;
+
+-- 4b. the s134 sync keeps a scanned receipt complete (Lloyd 2026-12-16: "fix it the promo edit gap") ----------------------------------------------------------------
+-- In a scan group (rcpt:scan:<draft>) finance priced every line on review, so a 0.00 line is a free promo pack, not a missing price. Without this, any later edit of a purchase in the
+-- group re-ran the sync, which counted the 0.00 line as unpriced and sent the row back to pending_review with s134_incomplete. One line of the live s134 body changes; md5-guarded both ways.
+do $g$
+declare v_src text; v_new text;
+  v_old text := E'v_incomplete := v_amt > 0 and v_priced < v_n and v_total is null;';
+  v_rep text := E'v_incomplete := v_amt > 0 and v_priced < v_n and v_total is null\n                    and not (p_group like ''rcpt:scan:%'' and exists (select 1 from public.inventory_receipt_drafts sd where sd.id = public.try_uuid(substr(p_group, 11)) and left(sd.status, 5) = ''scan_''));';
+begin
+  select replace(p.prosrc, chr(13), '') into v_src from pg_proc p where p.oid = to_regprocedure('public.s_stock_expense_sync_v1(text)');
+  if md5(v_src) = '60418b30b928a45b74c9ca5e5691e3ef' then raise notice 'd479: s_stock_expense_sync_v1 already keeps scan groups complete'; return; end if;
+  if md5(v_src) is distinct from '153348d5516ecdf9f6783db258d24fc6' then raise exception 'd479: s_stock_expense_sync_v1 is not the s134 body (md5 %)', md5(v_src) using errcode = '55000'; end if;
+  v_new := replace(v_src, v_old, v_rep);
+  if md5(v_new) is distinct from '60418b30b928a45b74c9ca5e5691e3ef' then raise exception 'd479: the s_stock_expense_sync_v1 patch did not come out as expected (md5 %)', md5(v_new) using errcode = '55000'; end if;
+  execute format($e$create or replace function public.s_stock_expense_sync_v1(p_group text)
+    returns void language plpgsql security definer set search_path = '' as %L$e$, v_new);
+end $g$;
+revoke all on function public.s_stock_expense_sync_v1(text) from public, anon, authenticated, service_role;
 
 -- 5. validation of the person's decisions (one entry per draft line) ---------------------------------------------------------------------------------------------------
 -- Answers {ok:true, lines:[normalised], method, card_last4, auto} or {ok:false, error, line_no?}. Reads only; the caller decides when to write. Unknown is refused, never defaulted (ML-05, ML-64).

@@ -1,7 +1,7 @@
 -- Rollback of release d479_receipt_scan_20270106. Restores exactly what the forward migration changed: the scan RPCs and private helpers, the receipt_item_aliases table,
 -- the draft columns, index and status check, and the inventory_receipt_draft_v1 not_found filter. Nothing wider (ML-77).
 -- Refuses (55000, nothing changes) once a scan draft or an alias row exists: dropping them would destroy data and strand posted ledger rows. Undo or cancel them first, or keep the release.
--- record_inventory_receipt_v1, the s134 sync and admin_save_transaction_v2 were never changed, so they are not touched.
+-- record_inventory_receipt_v1 and admin_save_transaction_v2 were never changed, so they are not touched. The s134 sync gets its s134 body back (one line).
 -- run-sql-on-host.sh does NOT wrap a file: this script carries its own begin/commit.
 
 begin;
@@ -33,6 +33,22 @@ begin
 end $g$;
 revoke all on function public.inventory_receipt_draft_v1(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.inventory_receipt_draft_v1(uuid) to authenticated;
+
+-- the s134 sync: back to the s134 body (md5-guarded)
+do $g$
+declare v_src text; v_new text;
+  v_old text := E'v_incomplete := v_amt > 0 and v_priced < v_n and v_total is null;';
+  v_rep text := E'v_incomplete := v_amt > 0 and v_priced < v_n and v_total is null\n                    and not (p_group like ''rcpt:scan:%'' and exists (select 1 from public.inventory_receipt_drafts sd where sd.id = public.try_uuid(substr(p_group, 11)) and left(sd.status, 5) = ''scan_''));';
+begin
+  select replace(p.prosrc, chr(13), '') into v_src from pg_proc p where p.oid = to_regprocedure('public.s_stock_expense_sync_v1(text)');
+  if md5(v_src) = '153348d5516ecdf9f6783db258d24fc6' then raise notice 'd479 rollback: s_stock_expense_sync_v1 is already the s134 body'; return; end if;
+  if md5(v_src) is distinct from '60418b30b928a45b74c9ca5e5691e3ef' then raise exception 'd479 rollback: s_stock_expense_sync_v1 is not the d479 body (md5 %)', md5(v_src) using errcode = '55000'; end if;
+  v_new := replace(v_src, v_rep, v_old);
+  if md5(v_new) is distinct from '153348d5516ecdf9f6783db258d24fc6' then raise exception 'd479 rollback: the s_stock_expense_sync_v1 restore did not come out as expected' using errcode = '55000'; end if;
+  execute format($e$create or replace function public.s_stock_expense_sync_v1(p_group text)
+    returns void language plpgsql security definer set search_path = '' as %L$e$, v_new);
+end $g$;
+revoke all on function public.s_stock_expense_sync_v1(text) from public, anon, authenticated, service_role;
 
 drop function if exists public.receipt_scan_read_v1(uuid);
 drop function if exists public.receipt_scan_post_v1(uuid, jsonb, jsonb, text);

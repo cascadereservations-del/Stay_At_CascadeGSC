@@ -4,7 +4,7 @@
 --   Houses: b1 (main; its only supplies-type expense rows are the scan's own), b3 (F6: stock + a supplies expense line), b4 (atomic rollback), b5 (controlled item).
 --   Staff: 01 owner, 03 finance (approve_payment, NOT manage_inventory), 04 cleaner (neither).
 begin;
-select plan(95);
+select plan(98);
 
 -- baseline grants for a --no-acl rehearsal restore (idempotent, rolled back with the suite)
 grant usage on schema public, auth to anon, authenticated, service_role;
@@ -383,6 +383,14 @@ select is((pg_temp.stock(pg_temp.id('da'))).status || '/' || ((pg_temp.stock(pg_
 select is((pg_temp.stock(pg_temp.id('db'))).status || '/' || (pg_temp.stock(pg_temp.id('db'))).gross_amount || '/' || ((pg_temp.stock(pg_temp.id('db'))).ocr_raw ->> 's134_incomplete'), 'confirmed/30.01/false',
   'a sub-centavo unit price: confirmed at 30.01, not incomplete');
 select is(pg_temp.nrows(pg_temp.id('db')), 1, 'one ledger row for the sub-centavo receipt');
+
+-- promo edit gap (Lloyd 2026-12-16): a later edit of a purchase in a scan group with a 0.00 line keeps the row complete and confirmed
+update public.inventory_purchases set qty = qty * 2 where expense_group = 'rcpt:scan:' || pg_temp.id('d9')::text and item_id = pg_temp.id('a7');
+set constraints all immediate;
+select is((pg_temp.stock(pg_temp.id('d9'))).status || '/' || ((pg_temp.stock(pg_temp.id('d9'))).ocr_raw ->> 's134_incomplete'), 'confirmed/false',
+  'promo edit: editing the 0.00 line of a scanned receipt keeps the row confirmed and complete (s134 would mark it incomplete and send it back to review)');
+select is((pg_temp.stock(pg_temp.id('d9'))).gross_amount, 50.00::numeric, 'promo edit: the amount stays 50.00 (the free line adds nothing)');
+select is(md5(replace(p.prosrc, chr(13), '')), '60418b30b928a45b74c9ca5e5691e3ef', 'the s134 sync differs from the s134 body only by the scan-group clause') from pg_proc p where p.oid = 'public.s_stock_expense_sync_v1(text)'::regprocedure;
 
 select * from finish();
 rollback;
