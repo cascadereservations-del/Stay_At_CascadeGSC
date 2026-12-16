@@ -73,7 +73,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": true,
-    "evidence": "Nullable columns, new statuses only written by the new RPCs, inventory_receipt_draft_v1 returns not_found for scan_% drafts. Rehearsal pgTAP 95/95 includes the staff refusals."
+    "evidence": "Nullable columns, new statuses only written by the new RPCs, inventory_receipt_draft_v1 returns not_found for scan_% drafts. Rehearsal pgTAP 98/98 includes the staff refusals."
   },
   "approvals": {
     "production_required": true,
