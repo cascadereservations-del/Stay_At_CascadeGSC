@@ -1211,7 +1211,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
   // is evidence, not an attachment handoff; a slot answer is code-parsed; a question mid-flow passes
   // through to the model with the flow kept where it is.
   let flow: Flow | null = isActive(thread.booking_flow, now) ? thread.booking_flow! : null;
-  let flowReply: string | null = null, flowImage: string | null = null, flowFollowUp: string | null = null;
+  let flowReply: string | null = null, flowImage: string | null = null, flowFollowUp: string | null = null, takenAsked = false;
   let startText: string | null = null;
   let afterQr: ReturnType<typeof answer> | null = null; // SPEC-39 3.6b: the guest's reply after the card and QR
   const payHold = !!flow && ['await_receipt', 'receipt_sent'].includes(flow.step); // SPEC-31 s4: the QR is out; the model answers questions only
@@ -1350,7 +1350,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
       const alt = nights && nights.size ? await nearestWindow(db, probe) : null;
       const line = availabilityLine(probe, nights, alt, now, true);
       if (nights && !RESERVED_RE.test(line)) openStay = { checkin: probe.checkin!, lang: flow.lang };
-      if (RESERVED_RE.test(line)) { flow = { ...flow, step: 'dates', checkin: undefined, checkout: undefined, alt: alt && !alt.open_ended ? alt : undefined }; flowReply = (greetNow ? greeting(thread.guest_name, flow.lang).trimEnd() + '\n\n' : '') + line; } // SPEC-28 section 3; SPEC-39 3.5 (s73 F3): the greeting is its own paragraph
+      if (RESERVED_RE.test(line)) { flow = { ...flow, step: 'dates', checkin: undefined, checkout: undefined, alt: alt && !alt.open_ended ? alt : undefined }; if (flow.question) { flowFollowUp = line; takenAsked = true; } else flowReply = (greetNow ? greeting(thread.guest_name, flow.lang).trimEnd() + '\n\n' : '') + line; } // Lloyd 2026-12-16: a second question ("and wifi?") with taken dates is still answered, the taken line follows. SPEC-28 section 3; SPEC-39 3.5 (s73 F3): the greeting is its own paragraph
       // SPEC-28 section 2: "is Oct 26 to 28 open? is there wifi?" - the model answers the wifi, then the dates line and the
       // flow's ask follow. The model's reply carries the one greeting (ensureGreeting), so the flow's part has none.
       else if (flow.asked === 'question' || flow.question) flowFollowUp = flowLead(flow, thread.guest_name, flow.question ? line : '', now);
@@ -1440,7 +1440,7 @@ Reply in Messenger: ${link}`));
       // s74 G1: "5 days from Dec 25" is the whole stay, not just its first date (the model asked for the nights again).
       const phrased = stayFromPhrase(text, now);
       if (phrased) datesKnown.splice(0, datesKnown.length, dmRange(phrased.checkin, phrased.checkout));
-      const datesHint = datesKnown.length ? `[Guest's dates already given: ${datesKnown.join('; ')} - answer for these days, do not ask for dates.] ` : '';
+      const datesHint = datesKnown.length && !takenAsked ? `[Guest's dates already given: ${datesKnown.join('; ')} - answer for these days, do not ask for dates.] ` : '';
       // Capacity rides on the guest turn too: "pwede 5 adults?" got "we can accommodate 5 adults" (live 2026-09-13).
       const capHint = /\b([4-9]|1\d)\s*(adults?|pax|persons?|people|guests?|tao|matanda)\b/i.test(text) ? '[Capacity is a hard limit: 3 adults, or 3 adults + 1 child, or 2 adults + 2 children. This group does not fit - say so warmly and suggest a larger place; never say we can accommodate them.] ' : '';
       const priced = priceAnchor(guestTexts, now, lang);
@@ -1468,7 +1468,7 @@ Reply in Messenger: ${link}`));
       // SPEC-39 Q2 (default): a nameless first contact with no dates gets the dates question alone - the details step takes the name.
       const nameHint = !thread.guest_name && !followUp && datesKnown.length ? '[Guest name unknown: put one warm question for their name in "ask".] ' : '';
       // Lloyd 2026-09-17 14:30: mid-flow answers read bland and transactional. The model is told where it is and what follows.
-      const flowHint = flowFollowUp ? '[The guest is in the middle of booking with us, and their booking summary follows your answer. Reply in two or three warm, unhurried sentences: the answer first, then the one reassurance or offer of help that fits it. No stay details, no amounts, no link, no closing question.] ' : '';
+      const flowHint = takenAsked ? '[The calendar shows the guest\'s dates are already reserved and code says so right after your answer. Answer only the other question in one or two warm sentences; never call any date open, never mention dates, rates, booking or the site.] ' : flowFollowUp ? '[The guest is in the middle of booking with us, and their booking summary follows your answer. Reply in two or three warm, unhurried sentences: the answer first, then the one reassurance or offer of help that fits it. No stay details, no amounts, no link, no closing question.] ' : '';
       // SPEC-31 s4 (F4, F7): the hold is open and the QR is out - the booking is arranged; the model answers the question only.
       // s78: a booking past the flow's 24 h (lastRef) gets the same hint - its guest's questions were answered as a prospect's.
       const hf = heldFlow;

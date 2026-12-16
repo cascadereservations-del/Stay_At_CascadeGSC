@@ -146,29 +146,32 @@ export const datesChecking = (dates: string, lang?: Lang) => by(lang, {
   tl: `Iche-check po namin ang ${dates} sa calendar and we'll confirm shortly`,
   bis: `Amo i-check ang ${dates} sa calendar and we'll confirm shortly`,
 });
+/** "Those dates are" / "That night is" for the taken line (Lloyd 2026-12-16: thank the guest first, then the fact). */
+const THOSE = (dates: string) => /^(tonight|the night)/i.test(dates) ? 'That night is' : 'Those dates are';
 /** Taken, nothing near to offer: the honest reason and one easy way on. index.ts matches "already reserved" / "reserved na". */
 export const datesReserved = (dates: string, lang?: Lang) => by(lang, {
-  en: `I'm sorry, ${dates} is already reserved, as the home welcomes one party at a time. If other dates suit you, just share your check-in and check-out and we'll gladly check them for you.`,
-  tl: `Pasensya na po, reserved na ang ${dates}, one party lang ang tinatanggap namin per stay. If may ibang dates kayong gusto, share lang po ang check-in and check-out and iche-check namin agad.`,
-  bis: `Pasensya, reserved na ang ${dates}, one party ra ang ma-accommodate namo per stay. If naa moy other dates, share lang ang check-in and check-out and amo dayon i-check.`,
+  en: `Thank you for thinking of us for ${dates}. ${THOSE(dates)} already reserved, as the home welcomes one party at a time. If other dates suit you, just share your check-in and check-out and we'll gladly check them for you.`,
+  tl: `Salamat po sa pag-consider sa amin para sa ${dates}. Ang dates na iyon ay reserved na, one party lang ang tinatanggap namin per stay. If may ibang dates kayong gusto, share lang po ang check-in and check-out and iche-check namin agad.`,
+  bis: `Salamat sa pagpili namo para sa ${dates}. Ang dates nga na kay reserved na, one party ra ang ma-accommodate namo per stay. If naa moy other dates, share lang ang check-in and check-out and amo dayon i-check.`,
 });
 /** Taken, with the nearest open window (`when`: "Oct 2", "Oct 2 to 4", "Oct 2 onwards"). `ask`: offered as the same
  *  one-yes question the price path uses (holdOffer), so a guest is one "yes" from the next step whichever way they came. */
 export function datesReservedNearest(dates: string, when: string, one: boolean, ask: boolean, lang?: Lang): string {
+  const nearPos = one ? `our nearest open night is ${when}` : `our nearest open window is ${when}`;
   const near = by(lang, {
     en: one ? `The nearest open night is ${when}` : `The nearest open dates are ${when}`,
     tl: `Ang nearest open ${one ? 'night' : 'dates'} ay ${when}`,
     bis: `Ang nearest open ${one ? 'night' : 'dates'} kay ${when}`,
   });
   if (ask) return by(lang, {
-    en: `I'm sorry, ${dates} is already reserved. ${near}.\n\n${holdOffer(one, lang)} If other dates work better, just share them and we'll gladly check.`,
-    tl: `Pasensya na po, reserved na ang ${dates}. ${near}.\n\n${holdOffer(one, lang)} If may ibang dates kayong gusto, share lang and iche-check namin agad.`,
-    bis: `Pasensya, reserved na ang ${dates}. ${near}.\n\n${holdOffer(one, lang)} If naa moy lain nga dates, share lang ug amo dayon i-check.`,
+    en: `Thank you for thinking of us for ${dates}. ${THOSE(dates)} already reserved, and ${nearPos}.\n\n${holdOffer(one, lang)} If other dates work better, just share them and we'll gladly check.`,
+    tl: `Salamat po sa pag-consider sa amin para sa ${dates}. Ang dates na iyon ay reserved na. ${near}.\n\n${holdOffer(one, lang)} If may ibang dates kayong gusto, share lang and iche-check namin agad.`,
+    bis: `Salamat sa pagpili namo para sa ${dates}. Ang dates nga na kay reserved na. ${near}.\n\n${holdOffer(one, lang)} If naa moy lain nga dates, share lang ug amo dayon i-check.`,
   });
   return by(lang, {
-    en: `I'm sorry, ${dates} is already reserved. ${near}, and we'd be delighted to welcome you then. If other dates suit you better, just share your check-in and check-out and we'll gladly check them for you.`,
-    tl: `Pasensya na po, reserved na ang ${dates}. ${near}, and we'd be glad to have you then. If may ibang dates kayong gusto, share lang po ang check-in at check-out and iche-check namin agad.`,
-    bis: `Pasensya, reserved na ang ${dates}. ${near}, ug looking forward mi to have you then. If naa moy lain nga dates, share lang ang check-in ug check-out ug amo dayon i-check.`,
+    en: `Thank you for thinking of us for ${dates}. ${THOSE(dates)} already reserved, and ${nearPos}. We'd be delighted to welcome you then. If other dates suit you better, just share your check-in and check-out and we'll gladly check them for you.`,
+    tl: `Salamat po sa pag-consider sa amin para sa ${dates}. Ang dates na iyon ay reserved na. ${near}, and we'd be glad to have you then. If may ibang dates kayong gusto, share lang po ang check-in at check-out and iche-check namin agad.`,
+    bis: `Salamat sa pagpili namo para sa ${dates}. Ang dates nga na kay reserved na. ${near}, ug looking forward mi to have you then. If naa moy lain nga dates, share lang ang check-in ug check-out ug amo dayon i-check.`,
   });
 }
 /** Mid-flow, new dates are open: the answer, then the welcome (protocol rule 1, live 2026-09-17 10:57). */

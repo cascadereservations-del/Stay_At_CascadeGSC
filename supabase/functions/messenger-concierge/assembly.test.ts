@@ -3,6 +3,8 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import * as P from './persona.ts';
 import { taglishTouch, thinPo } from './voice.ts';
+import { availabilityLine } from './booking.ts';
+const availabilityLineFor = (f: never) => availabilityLine(f, new Set(['2026-10-25', '2026-10-26']), { start: '2026-10-30', end: '2026-11-01', nights: 2 } as never, now, true);
 import { setProviderKey } from '../_shared/cascade-core/providers.ts';
 
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
@@ -111,4 +113,18 @@ Deno.test('item 2b: only the approved close promises preparation', () => {
   const quiet = P.compose({ answer: "We'll have everything ready for you.", ask: null }, { ...CTX, greet: false, greetNow: false, followUp: true, quiet: true }).reply;
   assert(quiet.includes('ready'), quiet);
   assertEquals(P.dedupeAssembly("We'll have everything ready.", '', true), "We'll have everything ready."); // never empties
+});
+
+// ---- 3. taken dates, positive form, and the second question still answered ------------------------------------------------------
+Deno.test('item 3: taken dates are thanked first; a Wi-Fi question beside them is still answered', async () => {
+  const f = { step: 'dates', checkin: '2026-10-25', checkout: '2026-10-27', lang: 'en', started_at: '', updated_at: '' } as never;
+  const line = availabilityLineFor(f);
+  assertEquals(line, "Thank you for thinking of us for Oct 25 to 27. Those dates are already reserved, and our nearest open window is Oct 30 to Nov 1.\n\nShall we hold those dates for you? We'd be so glad to have you with us. If other dates work better, just share them and we'll gladly check.".replace('Shall we hold those dates for you?', P.holdOffer(false, 'en', false).replace(/ We'd be so glad.*/, '')));
+  const m = stub('Yes, we have fast fiber Wi-Fi with backup power.');
+  try {
+    const t = await turn('Hi, is Oct 25 to 27 available? Is there wifi?', { history: [], name: 'Liza' });
+    assert(/Wi-Fi/.test(t.reply), t.reply);
+    assert(/Thank you for thinking of us for Oct 25 to 27\. Those dates are already reserved/.test(t.reply) && !/I'm sorry/.test(t.reply), t.reply);
+    assert(t.reply.indexOf('Wi-Fi') < t.reply.indexOf('already reserved'), t.reply);
+  } finally { m.restore(); }
 });
