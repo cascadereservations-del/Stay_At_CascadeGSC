@@ -6,7 +6,7 @@
 -- Weeks of the fixtures are fixed in 2030 and 2031; coming_up and the time checks read today's Manila date and now(), as the functions do.
 -- Nothing in this file can run without a Postgres that holds the Cascade schema: it is run by the rehearsal (scripts/recovery/p6/migration-rehearsal-on-host.sh <backup> <release.json> <this file>).
 begin;
-select plan(91);
+select plan(94);
 
 -- baseline grants a --no-acl restore lacks (idempotent, rolled back with the suite)
 do $sr$ begin if not (select rolbypassrls from pg_roles where rolname = 'service_role') then alter role service_role bypassrls; end if; end $sr$;
@@ -171,7 +171,7 @@ select is((select jsonb_agg(e ->> 'status') from jsonb_array_elements(pg_temp.li
   'list: posted = published and skipped, newest first');
 select is((select e from jsonb_array_elements(pg_temp.list(pg_temp.id('b1')) -> 'posted') e limit 1) - 'publish_at' - 'approved_at',
   jsonb_build_object('id', pg_temp.id('04'), 'kind', 'feature', 'kind_label', 'Room feature', 'photo_key', 'bath', 'image_url', 'https://example.invalid/4.jpg', 'caption', 'Zz four',
-                     'hashtags', '[]'::jsonb, 'status', 'published', 'approved_by_name', 'Olga', 'ig_permalink', 'https://www.instagram.com/p/zz/', 'fb_post_id', null, 'error', null),
+                     'hashtags', '[]'::jsonb, 'status', 'published', 'approved_by_name', 'Olga', 'ig_permalink', 'https://www.instagram.com/p/zz/', 'fb_post_id', null, 'error', null, 'stuck', false),
   'list: the post object');
 select is((select e ->> 'error' from jsonb_array_elements(pg_temp.list(pg_temp.id('b1')) -> 'scheduled') e where e ->> 'status' = 'failed'), 'meta_190', 'list: a failed post carries its error');
 -- coming_up: the first Monday from today has a post, so the next two Mondays after it, each with its kind
@@ -254,6 +254,18 @@ select is(public.social_cron_v1('telegram-cassy'), false, 'cron: only social-dra
 select is(public.social_cron_v1('social-publish'), false, 'cron: no house property here (or no secret), so nothing is sent and nothing raises');
 select ok(not has_function_privilege('service_role', 'public.social_cron_v1(text)', 'execute') and not has_function_privilege('authenticated', 'public.social_cron_v1(text)', 'execute'),
   'cron: the helper is closed to the API roles');
+
+-- 11. a post left in publishing: refused while fresh, freed by retry after 15 minutes (p7 was put in publishing 10 minutes ago at insert; updated_at is now())
+select pg_temp.as_user(pg_temp.id('a1'));
+select is(pg_temp.decide(pg_temp.id('07'), 'retry'), '{"ok":false,"reason":"bad_state","status":"publishing"}'::jsonb, 'stuck: a post being published right now cannot be retried');
+reset role;
+alter table public.social_posts disable trigger s_social_posts_touch;
+update public.social_posts set updated_at = now() - interval '20 minutes' where id = pg_temp.id('07');
+alter table public.social_posts enable trigger s_social_posts_touch;
+select pg_temp.as_user(pg_temp.id('a1'));
+select is((pg_temp.list(pg_temp.id('b1')) -> 'scheduled') @> '[{"status":"publishing","stuck":true}]'::jsonb, true, 'stuck: the list marks a post left in publishing for over 15 minutes');
+select is(pg_temp.decide(pg_temp.id('07'), 'retry') #>> '{post,status}', 'approved', 'stuck: retry frees it for the next run');
+reset role;
 
 select * from finish();
 rollback;

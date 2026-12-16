@@ -29,6 +29,7 @@
 --          social_cron_v1(text)            pg_cron social-draft-mon-0900 (Monday 01:00 UTC = 09:00 Manila) and social-publish-15m (every 15 minutes): net.http_post to that edge function with
 --                                          x-cascade-cron-secret from vault secret cascade_cron_shared_secret, the pattern of supply_push_v1 (20270104000000). Only while the Cascade house
 --                                          property exists and app_settings social.on is not false. No net, no vault secret: nothing, never an error.
+-- Retry also frees a post left in publishing for over 15 minutes (the run stopped partway); the ids already saved keep Instagram and the Page from a second copy.
 -- Retry: social_due_v1 picks attempts < 3 and a post fails at attempts = 3, so retry sets attempts to 2 (the count is kept as history, one more try per press) and clears the error.
 -- NOT touched: every other table, setting and function.
 
@@ -133,7 +134,8 @@ returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('id', p.id, 'kind', p.kind, 'kind_label', public.social_kind_label_v1(p.kind), 'photo_key', p.photo_key, 'image_url', p.image_url,
                             'caption', p.caption, 'hashtags', to_jsonb(p.hashtags), 'status', p.status, 'publish_at', p.publish_at, 'approved_at', p.approved_at,
                             'approved_by_name', case when p.approved_by is null then null else coalesce(public.s_inventory_actor_name_v1(p.approved_by), 'Staff') end,
-                            'ig_permalink', p.ig_permalink, 'fb_post_id', p.fb_post_id, 'error', p.error);
+                            'ig_permalink', p.ig_permalink, 'fb_post_id', p.fb_post_id, 'error', p.error,
+                            'stuck', p.status = 'publishing' and p.updated_at < now() - interval '15 minutes');
 $$;
 
 -- ask the edge function. Guarded and dynamic like supply_push_v1: no pg_net or no vault secret (a rehearsal copy) = nothing; only while the Cascade house property exists and the
@@ -240,7 +242,7 @@ begin
   if not coalesce(public.current_staff_authorized('manage_operations', p.property_id), false) then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
   if p_action is null or p_action not in ('approve', 'skip', 'unapprove', 'retry') then return jsonb_build_object('ok', false, 'reason', 'bad_action'); end if;
   if (p_action = 'approve' and p.status <> 'draft') or (p_action = 'skip' and p.status not in ('draft', 'approved'))
-     or (p_action = 'unapprove' and p.status <> 'approved') or (p_action = 'retry' and p.status <> 'failed') then
+     or (p_action = 'unapprove' and p.status <> 'approved') or (p_action = 'retry' and not (p.status = 'failed' or (p.status = 'publishing' and p.updated_at < now() - interval '15 minutes'))) then
     return jsonb_build_object('ok', false, 'reason', 'bad_state', 'status', p.status);
   end if;
   if p_action = 'approve' then
@@ -298,7 +300,7 @@ grant execute on function public.social_post_decide_v1(uuid, text) to authentica
 
 comment on function public.social_posts_list_v1(uuid) is 's137: manage_operations (owner, admin). {ok, publish_live, to_approve (draft), scheduled (approved, publishing, failed), posted (published, skipped; newest 20), coming_up (next two Mondays without a row)} or {ok:false, reason:not_authorized}.';
 comment on function public.social_post_save_v1(uuid, text, text[], timestamptz) is 's137: manage_operations. Edit a draft or approved post (approved goes back to draft); null = leave as is; publish_at in the future, within 14 days. {ok:true, post, approval_reset} or {ok:false, reason: not_authorized | not_found | locked | bad_caption | bad_hashtags | bad_time}.';
-comment on function public.social_post_decide_v1(uuid, text) is 's137: manage_operations. approve (draft), skip (draft, approved), unapprove (approved), retry (failed: one more try). {ok:true, post} or {ok:false, reason: not_authorized | not_found | bad_action | bad_state}.';
+comment on function public.social_post_decide_v1(uuid, text) is 's137: manage_operations. approve (draft), skip (draft, approved), unapprove (approved), retry (failed, or publishing for over 15 minutes: one more try). {ok:true, post} or {ok:false, reason: not_authorized | not_found | bad_action | bad_state}.';
 comment on function public.social_due_v1(uuid) is 's137: service_role (social-publish). Approved posts of the property (default the Cascade house) with publish_at <= now() and attempts < 3, oldest first, at most 3.';
 comment on function public.social_cron_v1(text) is 's137: internal, pg_cron social-draft-mon-0900 and social-publish-15m. net.http_post to the edge function with the vault cron secret; nothing without net, the secret, the house property or with social.on false.';
 
