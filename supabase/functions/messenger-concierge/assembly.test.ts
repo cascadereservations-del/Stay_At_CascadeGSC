@@ -285,3 +285,13 @@ Deno.test('canary a5df08a9: a restated price and a second welcome go', () => {
   assertEquals(P.dedupeAssembly("We'd love to have you.", ask, true), "We'd love to have you."); // never empties
   assertEquals(P.dedupeAssembly("Free parking is right inside the gate, and we'd be glad to show you where on arrival day.", ask, true), "Free parking is right inside the gate, and we'd be glad to show you where on arrival day.");
 });
+
+Deno.test('canary cbb2a805: a price question on known dates always carries the price; a lone prep promise goes', async () => {
+  const m = stub("Opo, the dates are open, and we'd be glad to host the two of you po.");
+  try {
+    const t = await turn('hello! how much po for 2 pax? and available po for oct 20-21?', { history: [], name: 'Julia' });
+    assert(/(?:PHP|₱)\s?1,780/.test(t.reply), t.reply);
+  } finally { m.restore(); }
+  assertEquals(P.dedupeAssembly('We\'ll have everything prepared so you can enjoy a smooth, restful arrival.', 'Jan 9 to 11 is available.', true), '');
+  assertEquals(P.dedupeAssembly('We\'ll have everything prepared so you can enjoy a smooth, restful arrival.', '', true), 'We\'ll have everything prepared so you can enjoy a smooth, restful arrival.');
+});

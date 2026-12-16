@@ -1603,6 +1603,10 @@ Reply in Messenger: ${link}`));
         return a;
       };
       let answer = guard(out.reply, lang === 'english' || lang === 'english_po');
+      // Canary 2026-12-16 (Julia, "how much po ... available po for 17-18?"): a price asked on known dates and an answer with no
+      // figure gets code's own rate line, so a price question is never left without the price. Not mid-flow (its card has it).
+      if (stay && sq && !isLongStay(sq.nights) && priceAsked(text) && !hostAsk && !flowFollowUp && !/(?:PHP|\u20b1)\s?\d/.test(answer))
+        answer = [answer.trim(), rateLine({ checkin: stay.checkin, checkout: stay.checkout, lang: 'en' } as Flow, now)].filter(Boolean).join('\n\n');
       if (promoAsk) answer = promoFirst(answer, promos, l3); // D-311.1: the live promotions and the direct price, first paragraph
       if (flowFollowUp) { answer = dropPassingRange(answer, flowFollowUp); flowFollowUp = dedupeAvailability(answer, flowFollowUp); } // D-311.5: the dates said open once
       const reviewsShown = thread.history.filter((h) => h.role === 'bot').some((h) => h.text.includes(AIRBNB_URL));
