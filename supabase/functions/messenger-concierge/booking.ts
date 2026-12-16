@@ -113,7 +113,7 @@ export function settleLang(_prev: Lang | undefined, detected: Lang, bisTurns: nu
  *  particle, not Taglish - it gets English back (one "po" welcome). Taglish needs a Tagalog content word. */
 export function guestLang(text: string): 'taglish' | 'bisaya' | 'english_po' | 'english' {
   const t = ` ${text.toLowerCase()} `;
-  if (/\b(naa|unsa|asa|kanus-a|pila|maayong|salamat kaayo|ba mo|mo ba|nimo|karon|kaayo|kini|namo|nako|unya|gani|diri|didto|wala'y|walay|palihog|tagpila|pila ka|usbon|usba|mi|kabuok|tawo|ug|og|dili|among|ugma|gahapon|muabot|moabot)\b/.test(t)) return 'bisaya';
+  if (/\b(naa|unsa|asa|kanus-a|pila|maayong|salamat kaayo|ba mo|mo ba|nimo|karon|kaayo|kini|namo|nako|unya|gani|diri|didto|wala'y|walay|palihog|tagpila|pila ka|usbon|usba|mi|kabuok|tawo|ug|og|dili|among|ugma|gahapon|muabot|moabot|te)\b/.test(t)) return 'bisaya';
   if (/\b(ang|ng|mga|kayo|ninyo|magkano|pwede|puwede|salamat|meron|kailan|saan|paano|bukas|ngayon|opo|hindi|kasi|namin|natin|sige|okay lang|ayos|kami|ako|niyo|nyo|gusto|bakante|kaming|muna|lng|pwde|nasa|yung|dito)\b/.test(t)) return 'taglish'; // s78 G10: text-speak Taglish ("2 nights lng po ang pwde", "pag nasa area na")
   const particles = (t.match(/\b(po|ba|lang|naman|opo)\b/g) ?? []).length;
   if (particles >= 2 || /\bhm po\b|\bhm\b[^.?!]{0,20}\b(night|gabi|rate)\b/.test(t)) return 'taglish';      // "may parking po ba?"; "hm po per night?" is Filipino text-speak (golden run 2026-09-17: it got plain English)

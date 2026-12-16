@@ -46,7 +46,7 @@ export const noPo = (text: string, keep = 0): string => thinPo(text.replace(/\b(
  *  Deterministic and idempotent: "Yes," opening a sentence becomes "Opo," (not counted); then "po" is added in natural slots,
  *  in this order, until the message holds 2: "Thank you", "is open / is available / are available", a question's "?".
  *  Never a URL line, the 👉 line, the signature, a number-only line or a stay-card bullet line. At most 3 in all (thinPo). */
-const PO_SKIP_RE = /(?:PHP|₱)\s?\d|https?:\/\/|^\s*👉|^\s*Cassy, Cascade Concierge\s*$|^[\s\d.,:₱+()/-]*(?:PHP)?[\s\d.,:₱+()/-]*$|^\s*(?:👤|📅|📞|💰|🏷️|🔐|⏳|•|·|-\s)/u;
+const PO_SKIP_RE = /https?:\/\/|^\s*👉|^\s*Cassy, Cascade Concierge\s*$|^[\s\d.,:₱+()/-]*(?:PHP)?[\s\d.,:₱+()/-]*$|^\s*(?:👤|📅|📞|💰|🏷️|🔐|⏳|•|·|-\s)/u;
 export function taglishTouch(text: string): string {
   const lines = text.split('\n');
   const skip = lines.map((l) => PO_SKIP_RE.test(l));
@@ -60,9 +60,9 @@ export function taglishTouch(text: string): string {
     if (i >= 0) lines[i] = lines[i].replace(re, to);
   };
   once(/\b(thank you)\b(?! po)/i, '$1 po');
-  once(/\b((?:most |very )?welcome|our pleasure)\b(?! po)/i, '$1 po'); // the closer: "You're most welcome po, Ella."
+  once(/\b((?:you['\u2019]re|you are) (?:most |very )?welcome|our pleasure)\b(?! po)/i, '$1 po'); // the closer: "You're most welcome po, Ella."
   once(/\b(is open|is available|are available)\b(?! po)/, '$1 po');
-  if (have() < 2) { const i = lines.findIndex((l, k) => !skip[k] && /\?\s*$/.test(l) && !/ po\b/.test(l)); if (i >= 0) lines[i] = lines[i].replace(/\?(\s*)$/, ' po?$1'); }
+  if (have() < 2) { const i = lines.findIndex((l, k) => !skip[k] && !/(?:PHP|₱)\s?\d/.test(l) && /\?\s*$/.test(l) && !/ po\b/.test(l)); if (i >= 0) lines[i] = lines[i].replace(/\?(\s*)$/, ' po?$1'); }
   return thinPo(lines.join('\n'), Math.max(3, before)); // never thins the po that code-written Tagalog text already had
 }
 /** Audit 2026-12-16: a first reply whose greeting already thanks the guest ("thank you for reaching out...") must not thank again at the

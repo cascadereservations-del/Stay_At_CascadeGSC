@@ -53,7 +53,7 @@ export function range(now: Date, offset: number, nights: number): string {
 
 const LINK = /tinyurl\.com\/Stay-at-Cascade/;
 /** The first-message opener rotates (Lloyd 2026-12-16): all three name Cascade Hideaway. */
-const GREET = /thank you for (reaching out to|messaging) Cascade Hideaway|so glad you found Cascade Hideaway/i;
+const GREET = /thank you (?:po )?for (reaching out to|messaging) Cascade Hideaway|so glad you found Cascade Hideaway/i;
 /** D-311.1: booking direct is itself the better price; D-311.6/.7: the host line, which a plain promo question never gets. */
 const DIRECT = /lower than (?:on )?Airbnb|kaysa sa Airbnb|other booking apps|ibang booking apps/i, HOST = /Our host also looks/;
 // SPEC-39 (D-299.10, D-300.1-5): the first message is signed and carries no introduction. D-477 (2026-12-16): a first reply that answers a price, open dates or how to book may end with the two routes and the link; one that only asks for dates has none.

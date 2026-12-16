@@ -3,7 +3,7 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import * as P from './persona.ts';
 import { taglishTouch, thinPo } from './voice.ts';
-import { availabilityLine } from './booking.ts';
+import { availabilityLine, guestLang } from './booking.ts';
 const availabilityLineFor = (f: never) => availabilityLine(f, new Set(['2026-10-25', '2026-10-26']), { start: '2026-10-30', end: '2026-11-01', nights: 2 } as never, now, true);
 import { setProviderKey } from '../_shared/cascade-core/providers.ts';
 
@@ -74,7 +74,13 @@ Deno.test('taglishTouch: slots in order, cap of 3, skipped lines, idempotent', (
   assertEquals((taglishTouch('Thank you. Oct 1 is open. Is it ok? Is it fine?').match(/ po\b/g) ?? []).length, 2);
   // idempotent when the sentence already holds a po; a peso line is skipped
   assertEquals(taglishTouch('Shall we hold it po?'), 'Shall we hold it po?');
-  assertEquals(taglishTouch('PHP 1,780 is available?'), 'PHP 1,780 is available?');
+  assertEquals(taglishTouch('PHP 1,780 is available?'), 'PHP 1,780 is available po?'); // a peso line takes the slot words, never the "?" slot
+  assertEquals(taglishTouch('Total ₱5,073 for 3 nights?'), 'Total ₱5,073 for 3 nights?');
+  // canary golden x3 pay-full-tl turn 4: the QR line carries a peso figure and still gets its "po"
+  assertEquals(taglishTouch('Thank you, Ben. The QR above already carries the ₱5,073 payment.'), 'Thank you po, Ben. The QR above already carries the ₱5,073 payment.');
+  // canary golden x3 first-avail-tl: "welcome po the two of you" - only the closer's "you're welcome" is a slot
+  assertEquals(taglishTouch("We'd be delighted to welcome the two of you."), "We'd be delighted to welcome the two of you.");
+  assertEquals(taglishTouch("You're most welcome, Ella."), "You're most welcome po, Ella.");
   // skipped: URL line, 👉 line, signature, number-only line, stay-card bullets
   const keep = ['https://tinyurl.com/Stay-at-Cascade?', '👉', 'Cassy, Cascade Concierge', '0917 123 4567', '📅 Oct 19 to 21, is it?', '- Thank you?'].join('\n');
   assertEquals(taglishTouch(keep), keep);
@@ -264,4 +270,9 @@ Deno.test('fix 8: the availability line comes before the price', async () => {
     assert(t.reply.includes('PHP 1,780') && /available|open/.test(t.reply), t.reply);
     assert(t.reply.search(/is available|is open/) < t.reply.indexOf('PHP 1,780'), t.reply);
   } finally { m.restore(); }
+});
+
+Deno.test('canary golden x3 s78-welcome-te: "te" is Bisaya, so the reply is English', () => {
+  assertEquals(guestLang('welcome te, ya'), 'bisaya');
+  assertEquals(guestLang('Is it available?'), 'english');
 });
