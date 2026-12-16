@@ -42,6 +42,27 @@ export function thinPo(text: string, keep = 2): string {
 /** D-311.5 (golden fu-second-link-en, "Ben, yes po, free parking..."): an English reply carries no "po" ("opo" is "yes");
  *  `keep` 1 for a guest who wrote English with a courtesy "po" (D-245). */
 export const noPo = (text: string, keep = 0): string => thinPo(text.replace(/\b([Oo])po\b/g, (_m, o: string) => (o === 'O' ? 'Yes' : 'yes')), keep);
+/** Lloyd 2026-12-16 (light Taglish, supersedes D-474's "at most one po"): a Taglish guest reads English with 2-3 "po".
+ *  Deterministic and idempotent: "Yes," opening a sentence becomes "Opo," (not counted); then "po" is added in natural slots,
+ *  in this order, until the message holds 2: "Thank you", "is open / is available / are available", a question's "?".
+ *  Never a URL line, the 👉 line, the signature, a number-only line or a stay-card bullet line. At most 3 in all (thinPo). */
+const PO_SKIP_RE = /https?:\/\/|^\s*👉|^\s*Cassy, Cascade Concierge\s*$|^[\s\d.,:₱+()/-]*(?:PHP)?[\s\d.,:₱+()/-]*$|^\s*(?:👤|📅|📞|💰|🏷️|🔐|⏳|•|·|-\s)/u;
+export function taglishTouch(text: string): string {
+  const lines = text.split('\n');
+  const skip = lines.map((l) => PO_SKIP_RE.test(l));
+  const each = (fn: (l: string) => string) => lines.forEach((l, i) => { if (!skip[i]) lines[i] = fn(l); });
+  each((l) => l.replace(/(^|[.!?]["']?\s+)Yes,/g, '$1Opo,'));
+  const have = () => (lines.join('\n').match(/ po\b/g) ?? []).length;
+  const once = (re: RegExp, to: string) => {
+    if (have() >= 2) return;
+    const i = lines.findIndex((l, k) => !skip[k] && re.test(l));
+    if (i >= 0) lines[i] = lines[i].replace(re, to);
+  };
+  once(/\b(thank you)\b(?! po)/i, '$1 po');
+  once(/\b(is open|is available|are available)\b(?! po)/, '$1 po');
+  if (have() < 2) { const i = lines.findIndex((l, k) => !skip[k] && /\?\s*$/.test(l) && !/ po\b/.test(l)); if (i >= 0) lines[i] = lines[i].replace(/\?(\s*)$/, ' po?$1'); }
+  return thinPo(lines.join('\n'), 3);
+}
 /** D-311.7 (golden promo-ask-tl, "automated na ring bumababa"): "automated" is a robot word; a Taglish reply says "kusa". Audit of
  *  3bd0e1b (D4): "kusang" only before a verb (nag-/mag-/i- or an -um- form: "kusang bumababa"), else "kusa" ("applies kusa",
  *  "kusa po ang discount", "kusa na ring"); a capital stays a capital. */
@@ -90,7 +111,7 @@ const CARE_RE = /\b(personally|passed it along|expect a reply|glad|look(ing)? fo
 const TL_MARK_RE = /\b(po|lang|dito|kayo|ninyo|namin|aming|puwede|pwede|salamat|kami|ang|sa|ng|mga|para|kaya|ba)\b/gi;
 export function offRegister(reply: string, lang: 'en' | 'tl' | 'bis'): boolean {
   const n = (reply.match(TL_MARK_RE) ?? []).length;
-  if (lang === 'en') return n >= 3;
+  if (lang === 'en') return n - (reply.match(/\bpo\b/gi) ?? []).length >= 3; // a Taglish guest's English carries 2-3 "po" on purpose (2026-12-16)
   if (lang === 'bis') return /\b(po|opo|kayo|namin|niyo|kasya|hindi|ngayon|dito|aming)\b/i.test(reply);
   return reply.length > 120 && n < 2;
 }

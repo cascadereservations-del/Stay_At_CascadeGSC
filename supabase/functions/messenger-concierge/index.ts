@@ -18,7 +18,7 @@ import { needsCalendarCheck } from './booking.ts';
 import { seedFlow } from './probe-seed.ts'; // SPEC-38 s8: Cassy's reply draft seeds the booking flow (probe path only)
 // Messenger book intent (booking PRD §A, session 27): code-driven slot filling, no model in the loop.
 import { AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
-import { addTurnoverNotice, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
+import { addTurnoverNotice, taglishTouch, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
 import { loadContact } from '../_shared/cascade-core/contact.ts';
 import { attachmentMarker, closerKind, replyNeed, type InTurn } from '../_shared/cascade-core/reply-need.ts'; // Cassy inbox: the one "needs a reply" rule
 import { dropJunctionDays, fetchChains, stayContinues } from '../_shared/cascade-core/chains.ts'; // D-290
@@ -409,7 +409,7 @@ const systemPrompt = (thread: Thread, availability: string, landmarks = '', comp
 // models honour it: guestLang() in booking.ts, the one detector (SPEC-28 section 4).
 const LANG_HINT = {
   // Lloyd 2026-12-15 (live Taglish inquiry read robotic): a Taglish guest gets warm English, one light "po", no Tagalog sentences.
-  taglish: '[The guest wrote Taglish. Reply in warm, natural, polished English with contractions; one "po" is welcome, no Tagalog sentences. End with the next step: hold the dates, or how to book.] ',
+  taglish: '[The guest wrote Taglish. Reply in warm, natural, polished English with contractions: English sentences with two or three "po", an "Opo" for a leading "Yes" is welcome, no full Tagalog sentences. End with the next step: hold the dates, or how to book.] ',
   // D-311.8 (Lloyd 2026-10-07): the s74 Bisaya replies mixed English price paragraphs with Bisaya, and one was full Bisaya.
   bisaya: '[The guest wrote Bisaya. Reply in warm, natural English with contractions - Bisaya and Bislish guests get English replies (D-311). No "po", no Tagalog or Bisaya sentences.] ',
   english_po: '[The guest wrote English with a courtesy "po". Reply in warm English; one "po" is welcome, no Tagalog sentences.] ',
@@ -1034,7 +1034,11 @@ export function probeEffects(calls: ProbeCall[], guestName: string | null, now =
   };
 }
 
-export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: Effects = liveEffects, now = new Date()): Promise<void> {
+export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0: Effects = liveEffects, now = new Date()): Promise<void> {
+  // Lloyd 2026-12-16 (light Taglish): every guest-visible text of a Taglish turn goes out through taglishTouch, once, here.
+  // `taglishReg` is set where thisLang is settled; a send before that point (priority, house asks) is left as written.
+  let taglishReg = false;
+  const fx: Effects = { ...fx0, send: (p, t, c) => fx0.send(p, taglishReg ? taglishTouch(t) : t, c) };
   // Session 59: a priority-help postback or m.me referral has no message; it becomes an empty turn. Any other menu tap is the
   // guest's question in the button's words (the Page's "How much? Available?" menu items reached no one before: the webhook
   // had no postback field and this function dropped every event without a message).
@@ -1368,6 +1372,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx: 
   // courtesy "po" keeps the thread's Taglish when one of the guest's last two turns was Taglish.
   const thisLang = readLang === 'english_po' && thread.history.filter((h) => h.role === 'guest').slice(-2).some((h) => guestLang(h.text) === 'taglish') ? 'taglish' : readLang;
   const turnLang = thisLang === 'bisaya' ? 'english' : thisLang;
+  taglishReg = thisLang === 'taglish';
   // D-282: house how-tos for the model (HOUSE block). A verified current guest reads the guest tier; anyone else reads
   // public rows, and a question whose best answer is guest-tier gets the stay check instead (never mid-booking).
   const house = text && g.reply ? matchHouse(await loadHouse(db).catch((e) => { console.error('house_load_failed', String(e).slice(0, 200)); return []; }), text, verified ? 'guest' : 'public') : null;
@@ -1499,7 +1504,7 @@ Reply in Messenger: ${link}`));
       // is decided in code, so it is checked in code: one rewrite, the same pattern as the negative opener.
       if (offRegister(out.reply, mL3)) {
         console.warn('off_register_retry', mL3, out.reply.slice(0, 160));
-        const fix = mL3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : (lang === 'taglish' ? 'The guest wrote Taglish; Cascade answers Taglish guests in English' : 'The guest wrote in English') + ' and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'english_po' || lang === 'taglish' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
+        const fix = mL3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : (lang === 'taglish' ? 'The guest wrote Taglish; Cascade answers Taglish guests in English' : 'The guest wrote in English') + ' and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'taglish' ? ' (two or three "po" and an "Opo" are welcome, no full Tagalog sentences)' : lang === 'english_po' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
           : mL3 === 'bis' ? `[REWRITE REQUIRED. The guest writes Bisaya and your draft used Tagalog words. Write it in natural Bislish: no "po", no "kayo", "namin", "dito", "hindi". Keep every fact.] `
           : `[REWRITE REQUIRED. The guest wrote in Tagalog / Taglish and your draft was plain English. Write it in natural Taglish with "po" once or twice, English for the hospitality and money terms. Keep every fact.] `;
         out = await draft(thread, fix + hints + langHint + asked, context, 'full', followUp).catch(() => out);

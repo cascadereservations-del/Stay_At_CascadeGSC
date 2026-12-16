@@ -1,0 +1,91 @@
+// deno test --no-check -A messenger-concierge/assembly.test.ts
+// Cassy assembly + light Taglish (Lloyd 2026-12-16): pure pieces and the real handle() with probe effects and a stubbed model.
+import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import * as P from './persona.ts';
+import { taglishTouch, thinPo } from './voice.ts';
+import { setProviderKey } from '../_shared/cascade-core/providers.ts';
+
+(Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
+const { handle, probeEffects } = await import('./index.ts');
+
+const now = new Date('2026-10-18T01:55:00Z');
+const ago = (m: number) => new Date(now.getTime() - m * 60_000).toISOString();
+const CAL = [
+  { checkin_date: '2026-10-16', checkout_date: '2026-10-19', status: 'confirmed', guest_name: 'Shaneen', raw_summary: 'Airbnb', source: 'airbnb' },
+  { checkin_date: '2026-10-25', checkout_date: '2026-10-27', status: 'confirmed', guest_name: null, raw_summary: 'Blocked', source: 'airbnb' },
+];
+type Call = { fx: string; text?: string; detail?: { risk?: string; note?: string } };
+// deno-lint-ignore no-explicit-any
+function fakeDb(row: any) {
+  // deno-lint-ignore no-explicit-any
+  const writes: Array<{ table: string; v: any }> = [];
+  // deno-lint-ignore no-explicit-any
+  const q = (table: string, f: Array<(r: any) => boolean> = []): any => new Proxy({}, { get(_t, k) {
+    if (k === 'then') return (res: (x: unknown) => void) => res({ data: table === 'calendar_events' ? CAL.filter((r) => f.every((p) => p(r))) : [], error: null });
+    if (k === 'maybeSingle' || k === 'single') return () => Promise.resolve({ data: table === 'concierge_threads' ? row : null, error: null });
+    // deno-lint-ignore no-explicit-any
+    if (k === 'upsert' || k === 'insert' || k === 'update') return (v: any) => { writes.push({ table, v }); return q(table, f); };
+    // deno-lint-ignore no-explicit-any
+    const cmp: Record<string, (a: any, b: any) => boolean> = { eq: (a, b) => a === b, neq: (a, b) => a !== b, lt: (a, b) => a < b, lte: (a, b) => a <= b, gt: (a, b) => a > b, gte: (a, b) => a >= b };
+    if (typeof k === 'string' && cmp[k]) return (col: string, v: unknown) => q(table, [...f, (r) => cmp[k as string](r[col], v)]);
+    return () => q(table, f);
+  } });
+  return { db: { from: (t: string) => q(t), rpc: (fn: string) => Promise.resolve({ data: fn === 'stay_continues_v1' ? false : [], error: null }) }, writes };
+}
+function stub(answerText: string, ask: string | null = null) {
+  const seen: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
+    if (!String(url).includes('openrouter.ai')) return Promise.resolve(new Response('{}', { status: 500 }));
+    seen.push(String(JSON.parse(String(init?.body ?? '{}')).messages?.at(-1)?.content ?? ''));
+    return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: answerText, ask, uncertain: false }) }, finish_reason: 'stop' }] }), { status: 200 }));
+  }) as typeof fetch;
+  setProviderKey('test');
+  return { seen, restore: () => { globalThis.fetch = real; setProviderKey(null); } };
+}
+async function turn(text: string, o: { flow?: unknown; history?: Array<[string, string]>; name?: string | null; human?: string | null } = {}) {
+  const history = o.history ?? [['I would like to book Oct 19-22', 'Oct 19 to 22 is available...'], ['2 adults', 'Shall we hold those dates?']];
+  const row = { psid: 'probe:asm', guest_name: o.name === undefined ? 'Angel' : o.name, human_until: o.human ?? null, bot_turns: history.length, last_risk: null, last_mid: null, booking_flow: o.flow ?? null,
+    history: history.flatMap(([g, b], i) => [{ role: 'guest', text: g, at: ago(40 - 2 * i) }, { role: 'bot', text: b, at: ago(39 - 2 * i) }]) };
+  const { db, writes } = fakeDb(row);
+  const calls: Call[] = [];
+  // deno-lint-ignore no-explicit-any
+  await handle(db as any, { sender: { id: 'probe:asm' }, recipient: { id: 'page' }, message: { mid: 'm-' + Math.random(), text } }, 'auto', probeEffects(calls as any, o.name === undefined ? 'Angel' : o.name, now), now);
+  const reply = calls.filter((c) => c.fx === 'send').map((c) => c.text).join('\n\n');
+  if (Deno.env.get('S78_SHOW')) console.log(`\n>>> ${text}\n${reply}\n<<<`);
+  const saved = writes.filter((w) => w.table === 'concierge_threads').at(-1)?.v;
+  return { reply, calls, saved };
+}
+
+
+// ---- 1. light Taglish -----------------------------------------------------------------------------------------------------------
+Deno.test('taglishTouch: slots in order, cap of 3, skipped lines, idempotent', () => {
+  // "Yes," becomes "Opo," and does not count; then "Thank you" and "is open" take the two po
+  const a = taglishTouch('Yes, Oct 19 to 21 is open. Thank you for asking.');
+  assertEquals(a, 'Opo, Oct 19 to 21 is open po. Thank you po for asking.');
+  assertEquals(taglishTouch(a), a); // idempotent: two po already there
+  // a question with no po gets one before its "?" when nothing earlier did
+  assertEquals(taglishTouch('Shall we hold those dates for you?'), 'Shall we hold those dates for you po?');
+  // total never above 3, counting the po already there
+  assertEquals((taglishTouch('Hi po. Thank you po. Salamat po. Sige po. Okay po.').match(/ po\b/g) ?? []).length, 3);
+  // skipped: URL line, 👉 line, signature, number-only line, stay-card bullets
+  const keep = ['https://tinyurl.com/Stay-at-Cascade?', '👉', 'Cassy, Cascade Concierge', '0917 123 4567', '📅 Oct 19 to 21, is it?', '- Thank you?'].join('\n');
+  assertEquals(taglishTouch(keep), keep);
+  // one slot per message: "Thank you" once only
+  assertEquals(taglishTouch('Thank you. Thank you again.\nOct 1 is open.'), 'Thank you po. Thank you again.\nOct 1 is open po.');
+  assertEquals(thinPo(taglishTouch('x'), 3), 'x');
+});
+
+Deno.test('light Taglish end to end: a Taglish guest gets 2-3 po on every send; an English guest is untouched', async () => {
+  const m = stub('Yes, Oct 20 is available, and we have free parking in front of the unit.');
+  try {
+    const t = await turn('magkano po per night? may parking po ba?', { history: [] });
+    const n = (t.reply.match(/ po\b/g) ?? []).length;
+    assert(n >= 2 && n <= 3, t.reply);
+  } finally { m.restore(); }
+  const e = stub('Yes, Oct 20 is available, and we have free parking in front of the unit.');
+  try {
+    const t = await turn('How much per night? Is there parking?', { history: [] });
+    assertEquals(/\bpo\b/i.test(t.reply), false, t.reply);
+  } finally { e.restore(); }
+});
