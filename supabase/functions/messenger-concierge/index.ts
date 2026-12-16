@@ -17,8 +17,8 @@ import { turnStats } from './stats.ts'; // D-285
 import { needsCalendarCheck } from './booking.ts';
 import { seedFlow } from './probe-seed.ts'; // SPEC-38 s8: Cassy's reply draft seeds the booking flow (probe path only)
 // Messenger book intent (booking PRD §A, session 27): code-driven slot filling, no model in the loop.
-import { AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
-import { addTurnoverNotice, dropStockTails, taglishTouch, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
+import { noLangSignal, stickyGuestLang, AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
+import { thinPo, addTurnoverNotice, dropStockTails, onceThanked, taglishTouch, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
 import { loadContact } from '../_shared/cascade-core/contact.ts';
 import { attachmentMarker, closerKind, replyNeed, type InTurn } from '../_shared/cascade-core/reply-need.ts'; // Cassy inbox: the one "needs a reply" rule
 import { dropJunctionDays, fetchChains, stayContinues } from '../_shared/cascade-core/chains.ts'; // D-290
@@ -175,7 +175,7 @@ export function priceAnchor(guestTexts: string[], now: Date, lang = 'english'): 
   const long = '[28 nights or more: quote no total; the host arranges long stays, the first month to confirm and then monthly.] ';
   if (stay && sq && isLongStay(sq.nights)) return { text: long, total: null };
   if (stay && sq)
-    return { text: `[Stay figures computed by code for ${dmRange(stay.checkin, stay.checkout)} - say exactly these figures in one warm paragraph: "${rateLine({ checkin: stay.checkin, checkout: stay.checkout, lang: l3Of(lang) } as Flow, now)}" Never mention any other "was" or "usual" price.] `, total: sq.total };
+    return { text: `[Stay figures computed by code for ${dmRange(stay.checkin, stay.checkout)} - say exactly these figures in one warm paragraph: "${rateLine({ checkin: stay.checkin, checkout: stay.checkout, lang: 'en' } as Flow, now)}" Never mention any other "was" or "usual" price.] `, total: sq.total };
   const n = stayNights(said.join(' '));
   if (!stay && n && isLongStay(n)) return { text: long, total: null };
   const text = stayAnchor(said.join(' '), lang);
@@ -905,6 +905,8 @@ async function bookingRow(db: Db, bookingId: string, now: Date): Promise<{ name:
 
 /** availabilityLine's taken-dates line in any register ("I'm sorry, ... already reserved", "Pasensya na po, reserved na"). */
 const RESERVED_RE = /already reserved|reserved na/i;
+/** The guest declined or deferred the hold we just offered ("not yet", "let me think", "later"). */
+const DEFER_RE = /\b(?:not yet|think about|let me think|later|maybe|will let you know|pag-?isipan|mamaya|hindi pa|di pa|dili pa|unya)\b/i;
 /** Booked nights overlapping the flow's stay (calendar_events, cancelled excluded). */
 /** Booked nights that overlap the stay, or null when the calendar could not be read (session 30: a failed read
  *  used to return an empty set, and the guest was told the dates were available). */
@@ -1034,11 +1036,19 @@ export function probeEffects(calls: ProbeCall[], guestName: string | null, now =
   };
 }
 
+/** The register of this turn. Sticky (Lloyd 2026-12-16): a message with no language signal keeps the thread's last one (6 guest turns back).
+ *  D-271 hybrid: Jev overrides only an English reading, when sure. s78 G10: English with a courtesy "po" keeps a Taglish thread
+ *  when one of the guest's last two turns was Taglish. A Bisaya reading still wins and is answered in English. */
+function settleLang(text: string, history: Thread['history'], jev: JevRoute | null): ReturnType<typeof guestLang> {
+  const guestTexts = history.filter((h) => h.role === 'guest').map((h) => h.text);
+  const read = noLangSignal(text) ? stickyGuestLang(text, guestTexts) : primaryLang(guestLang(text), jev);
+  return read === 'english_po' && guestTexts.slice(-2).some((t) => guestLang(t) === 'taglish') ? 'taglish' : read;
+}
 export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0: Effects = liveEffects, now = new Date()): Promise<void> {
   // Lloyd 2026-12-16 (light Taglish): every guest-visible text of a Taglish turn goes out through taglishTouch, once, here.
   // `taglishReg` is set where thisLang is settled; a send before that point (priority, house asks) is left as written.
   let taglishReg = false;
-  const fx: Effects = { ...fx0, send: (p, t, c) => fx0.send(p, taglishReg ? taglishTouch(t) : t, c) };
+  const fx: Effects = { ...fx0, send: (p, t, c) => fx0.send(p, taglishReg ? taglishTouch(onceThanked(t)) : onceThanked(t), c) };
   // Session 59: a priority-help postback or m.me referral has no message; it becomes an empty turn. Any other menu tap is the
   // guest's question in the button's words (the Page's "How much? Available?" menu items reached no one before: the webhook
   // had no postback field and this function dropped every event without a message).
@@ -1130,6 +1140,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
     }
   }
   const text = houseQuestion || said;
+  taglishReg = settleLang(text, thread.history, null) === 'taglish'; // early sends (priority, house asks) follow the same register; refined with Jev below
   // Conversation stage, computed here rather than guessed by the model: a greeting belongs to the
   // first exchange or after a long silence; every other turn continues the chat. The same gap
   // resets the 12-turn cap (2026-09-13: bot_turns only ever grew, so a chatty guest was handed to
@@ -1367,10 +1378,10 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
   // D-311.8 (Lloyd 2026-10-07): a Bisaya or Bislish guest gets English - the register D-172 settled (Taglish on the first Bisaya
   // turn, Bislish from the second) is retired. Settled once per turn, so the code-owned lines follow the same register as the model.
   const prevGuest = thread.history.filter((h) => h.role === 'guest').slice(-1)[0]?.text ?? '';
-  const readLang = primaryLang(guestLang(text), jev); // D-271 hybrid: Jev overrides only an English reading, when sure
+  const readLang = settleLang(text, thread.history, jev);
   // s78 G10 (Angel replay turn 20: "We are here na po, waiting for confirmation" got English on a Taglish thread): English with a
   // courtesy "po" keeps the thread's Taglish when one of the guest's last two turns was Taglish.
-  const thisLang = readLang === 'english_po' && thread.history.filter((h) => h.role === 'guest').slice(-2).some((h) => guestLang(h.text) === 'taglish') ? 'taglish' : readLang;
+  const thisLang = readLang;
   const turnLang = thisLang === 'bisaya' ? 'english' : thisLang;
   taglishReg = thisLang === 'taglish';
   // D-282: house how-tos for the model (HOUSE block). A verified current guest reads the guest tier; anyone else reads
@@ -1406,7 +1417,7 @@ Reply in Messenger: ${link}`));
   // Session 58 live probe: "salamat" alone reads as Taglish, so a settled Bisaya thread got "It's our pleasure po". A
   // Taglish-reading closer keeps Bislish when the last two guest turns were Bisaya (D-172's own two-turn rule).
   // D-311.8: a thanks from a Bisaya thread is closed in English ("salamat" alone reads as Taglish, so the thread decides).
-  else if (closer) reply = closingReply(thread.guest_name, thisLang === 'taglish' && thread.history.filter((h) => h.role === 'guest').slice(-2).some((h) => guestLang(h.text) === 'bisaya') ? 'english' : turnLang, closer === 'thanks', thread.history.filter((h) => h.role === 'bot').slice(-2).map((h) => h.text).join('\n'));
+  else if (closer) reply = ((r) => thisLang === 'english_po' ? thinPo(/ po\b/.test(taglishTouch(r)) ? taglishTouch(r) : r.replace(/^([^.!?\n]*?)([.!?])/, '$1 po$2'), 1) : r)(closingReply(thread.guest_name, thisLang === 'taglish' && thread.history.filter((h) => h.role === 'guest').slice(-2).some((h) => guestLang(h.text) === 'bisaya') ? 'english' : turnLang, closer === 'thanks', thread.history.filter((h) => h.role === 'bot').slice(-2).map((h) => h.text).join('\n')));
   else if (BOT_RE.test(text)) reply = botReply(thread.guest_name, turnLang);
   else if (houseLocked) { reply = houseVerifyAsk(l3Of(turnLang)); houseAskSent = true; } // D-282: never says what the fact is
   // s74 G1: a past stay told about and a price asked ("last time we stayed Sep 5 to 7, how much now?") - no quote, no hold, ask the new dates.
@@ -1458,8 +1469,15 @@ Reply in Messenger: ${link}`));
       // fact, so the model answers the rest and code opens with the understanding line and closes with the host line.
       const haggle = hostAsk && !houseMixed;
       // TASKS #8 (s78): a second ask with no "?" ("discount please, parking available") is not pure either - haggleRest reads it.
-      const pureHaggle = haggle && !stayNights(text) && (!parseDates(text, now).length || !priceAsked(text)) && // Lloyd 2026-12-16 (Dan, "1,500 a night for jan 13-14?"): dates beside the proposal are not a price ask - no rate line, no prep claim
+      const pureShape = haggle && !stayNights(text) && (!parseDates(text, now).length || !priceAsked(text)) && // Lloyd 2026-12-16 (Dan, "1,500 a night for jan 13-14?"): dates beside the proposal are not a price ask - no rate line, no prep claim
          (text.match(/\?/g) ?? []).length <= 1 && !haggleRest(text);
+      // audit 2026-12-16: a haggle on dates with a taken night is never a pure haggle - the reply says the dates are reserved (positive form) and the nearest window
+      let takenLine = '';
+      if (haggle && stay && sq && sq.nights <= 60) {
+        const hn = await bookedNightsFor(db, { ...stay } as Flow);
+        if (hn && hn.size) { const hp: Flow = { ...(stay as Flow) }; const alt = await nearestWindow(db, hp); takenLine = availabilityLine(hp, hn, alt, now, false); if (!RESERVED_RE.test(takenLine)) takenLine = ''; }
+      }
+      const pureHaggle = pureShape && !takenLine, takenPure = pureShape && !!takenLine;
       // D-311.1: the promotions this turn's card holds, as sealed facts for the promo answer.
       const promos: PromoFacts[] = livePromos(currentCard(), now).map((p) => ({ name: p.name, when: dmRange(p.first_night, p.last_night), rate: peso(p.nightly_rate), base: peso(currentCard().base) }));
       const discHint = houseMixed ? `[A house rule is asked (${ruleKind ?? 'pets, parties or guests'}): state it warmly from FACTS, then answer every other question in the message, dates from AVAILABILITY. The host decides exceptions; never grant one.] `
@@ -1489,7 +1507,7 @@ Reply in Messenger: ${link}`));
       if (haggle && stay && sq && sq.nights <= 60) { const n = await bookedNightsFor(db, { ...stay } as Flow); if (n && !n.size) haggleDates = dmRange(stay.checkin, stay.checkout); }
       // "medyo mahal po" reads as English with a courtesy "po": the line keeps that one "po"; the hold question follows the turn's register.
       const haggleL: L3 = l3 === 'tl' || lang === 'english_po' ? 'tl' : 'en', holdL: L3 = l3;
-      let out: Draft = pureHaggle ? { reply: haggleLine(haggleL), ask: haggleHold(haggleDates, holdL), uncertain: false } : await draft(thread, hints + langHint + asked, context, 'full', followUp);
+      let out: Draft = pureHaggle ? { reply: haggleLine(haggleL), ask: haggleHold(haggleDates, holdL), uncertain: false } : takenPure ? { reply: `${haggleLine(haggleL)}\n\n${takenLine}`, ask: '', uncertain: false } : await draft(thread, hints + langHint + asked, context, 'full', followUp);
       // A name the guest states ("Hi, this is Ben") wins over the Facebook profile name (live
       // 2026-09-13: profile said Löyd, guest said Ben).
       out.guest_name = addressName(out.guest_name); // s78 G8
@@ -1525,7 +1543,7 @@ Reply in Messenger: ${link}`));
       }
       // D1: a haggle inside a wider message - code's understanding line first, the model's answer, the hold question; the host line
       // is compose()'s alone, so any forward the model wrote anyway goes (said exactly once).
-      if (haggle && !pureHaggle) out = { ...out, reply: `${haggleLine(haggleL)}\n\n${dropForward(out.reply)}`, ask: haggleHold(haggleDates, holdL) };
+      if (haggle && !pureHaggle && !takenPure) out = { ...out, reply: `${haggleLine(haggleL)}\n\n${dropForward(out.reply)}${takenLine ? `\n\n${takenLine}` : ''}`, ask: takenLine ? '' : haggleHold(haggleDates, holdL) };
       // K18 (D-182): the early check-in fee is computed in code; a contradicting peso figure is corrected (mid-flow too:
       // this runs on the answer before the flow's card is added).
       const feeFixed = fixEarlyFee(out.reply, text);
@@ -1610,7 +1628,7 @@ Reply in Messenger: ${link}`));
       // Lloyd 2026-12-15 ("very transactional"; playbook reference reply): the two routes and the link, then compose()'s warm
       // close; the bare hold question only once the site was shown in this stretch. Both are CHAT_OFFER_RE offers, so "yes" books.
       const holdAsk = (l: L3) => siteShown ? holdOffer(sq!.nights === 1, l) : nudgeReady(l);
-      let holdQ = stay && sq && sq.nights <= 60 && !capHint && !flow && !hostAsk && !promoAsk && !quiet && (priceAsked(text) || parseDates(text, now).length > 0) ? // R2-5, R2-8; Lloyd 2026-12-16: a message that names dates always ends on the one next step (Liza, Carla)
+      let holdQ = stay && sq && sq.nights <= 60 && !capHint && !flow && !hostAsk && !promoAsk && !quiet && (priceAsked(text) || parseDates(text, now).length > 0) && !(/\bhold\b/i.test(lastBot?.text ?? '') && DEFER_RE.test(text)) ? // audit: no second hold offer after "not yet" - R2-5, R2-8; Lloyd 2026-12-16: a message that names dates always ends on the one next step (Liza, Carla)
          holdAsk(mL3) : null; // 2026-12-15: English for a Taglish guest
       if (holdQ) { const n = await bookedNightsFor(db, { ...stay } as Flow); if (!n || n.size) holdQ = null; }
       let composed = compose({ answer, ask: holdQ ?? out.ask ?? null }, frame(l3));

@@ -80,7 +80,7 @@ Deno.test('s73 F3: the first reply keeps the greeting as its own paragraph - no 
   }
   // SPEC-39 3.5: the reserved first reply too
   const r = await turn('Hello, is Oct 19 to 21 available?', null, [], [{ checkin_date: '2026-10-18', checkout_date: '2026-10-22' }]);
-  assert(r.reply.startsWith('Hi Ben, thank you for reaching out to Cascade Hideaway.\n\nThank you for thinking of us for Oct 19 to 21. Those dates are already reserved'), r.reply);
+  assert(r.reply.startsWith('Hi Ben, thank you for reaching out to Cascade Hideaway.\n\nThose dates are already reserved'), r.reply);
 });
 
 Deno.test('s73 F4: a bare count closing a dated "available?" is the party; dates and other counts are untouched', () => {

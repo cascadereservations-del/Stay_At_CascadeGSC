@@ -46,23 +46,32 @@ export const noPo = (text: string, keep = 0): string => thinPo(text.replace(/\b(
  *  Deterministic and idempotent: "Yes," opening a sentence becomes "Opo," (not counted); then "po" is added in natural slots,
  *  in this order, until the message holds 2: "Thank you", "is open / is available / are available", a question's "?".
  *  Never a URL line, the 👉 line, the signature, a number-only line or a stay-card bullet line. At most 3 in all (thinPo). */
-const PO_SKIP_RE = /https?:\/\/|^\s*👉|^\s*Cassy, Cascade Concierge\s*$|^[\s\d.,:₱+()/-]*(?:PHP)?[\s\d.,:₱+()/-]*$|^\s*(?:👤|📅|📞|💰|🏷️|🔐|⏳|•|·|-\s)/u;
+const PO_SKIP_RE = /(?:PHP|₱)\s?\d|https?:\/\/|^\s*👉|^\s*Cassy, Cascade Concierge\s*$|^[\s\d.,:₱+()/-]*(?:PHP)?[\s\d.,:₱+()/-]*$|^\s*(?:👤|📅|📞|💰|🏷️|🔐|⏳|•|·|-\s)/u;
 export function taglishTouch(text: string): string {
   const lines = text.split('\n');
   const skip = lines.map((l) => PO_SKIP_RE.test(l));
   const each = (fn: (l: string) => string) => lines.forEach((l, i) => { if (!skip[i]) lines[i] = fn(l); });
   each((l) => l.replace(/(^|[.!?]["']?\s+)Yes,/g, '$1Opo,'));
   const have = () => (lines.join('\n').match(/ po\b/g) ?? []).length;
+  const before = have();
   const once = (re: RegExp, to: string) => {
     if (have() >= 2) return;
     const i = lines.findIndex((l, k) => !skip[k] && re.test(l));
     if (i >= 0) lines[i] = lines[i].replace(re, to);
   };
   once(/\b(thank you)\b(?! po)/i, '$1 po');
+  once(/\b((?:most |very )?welcome|our pleasure)\b(?! po)/i, '$1 po'); // the closer: "You're most welcome po, Ella."
   once(/\b(is open|is available|are available)\b(?! po)/, '$1 po');
   if (have() < 2) { const i = lines.findIndex((l, k) => !skip[k] && /\?\s*$/.test(l) && !/ po\b/.test(l)); if (i >= 0) lines[i] = lines[i].replace(/\?(\s*)$/, ' po?$1'); }
-  return thinPo(lines.join('\n'), 3);
+  return thinPo(lines.join('\n'), Math.max(3, before)); // never thins the po that code-written Tagalog text already had
 }
+/** Audit 2026-12-16: a first reply whose greeting already thanks the guest ("thank you for reaching out...") must not thank again at the
+ *  taken-dates line ("Thank you for thinking of us for Jan 25 to 27."): that sentence goes and the reserved line opens on its fact. */
+export const onceThanked = (text: string): string => {
+  const [head] = text.split(/\n\s*\n/);
+  if (!/thank you for|salamat/i.test(head) || !/cascade hideaway|pag-message/i.test(head)) return text;
+  return text.replace(/(\n\s*\n)(?:Thank you for thinking of us for|Salamat po sa pag-consider sa amin para sa|Salamat sa pagpili namo para sa) [^.\n]*\.\s+/, '$1');
+};
 /** D-311.7 (golden promo-ask-tl, "automated na ring bumababa"): "automated" is a robot word; a Taglish reply says "kusa". Audit of
  *  3bd0e1b (D4): "kusang" only before a verb (nag-/mag-/i- or an -um- form: "kusang bumababa"), else "kusa" ("applies kusa",
  *  "kusa po ang discount", "kusa na ring"); a capital stays a capital. */

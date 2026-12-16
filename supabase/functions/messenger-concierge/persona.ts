@@ -996,13 +996,29 @@ const joinLast = (answer: string, s: string) => {
  *  peso figures are all already in a code-owned line of the message goes. (b) Only the approved close ARRIVE_CLOSE may promise
  *  preparation: a model sentence that does ("We'll have everything set up and ready", "clean, cool, and ready") goes before a
  *  booking exists (`prep`). Never empties the answer for (b). */
-export const PREP_PROMISE_RE = /\b(?:we['\u2019]?ll|we will)\s+(?:have|get|make|keep)\b[^.!?\n]{0,60}\b(?:ready|prepared|set up|in place)\b|\b(?:clean|cool|fresh)\b[^.!?\n]{0,40}\bready\b|\beverything (?:is |will be )?(?:ready|prepared|set up)\b/i;
+export const PREP_PROMISE_RE = /\b(?:we['\u2019]?ll|we will)\s+(?:have|get|make|keep)\b[^.!?\n]{0,60}\b(?:ready|prepared|set up|in place)\b|\b(?:clean|cool|fresh)\b[^.!?\n]{0,40}\bready\b|\beverything (?:is |will be )?(?:ready|prepared|set up|set|fresh)\b|\b(?:freshly|newly) (?:prepared|made|cleaned|set up)\b|\bmake sure (?:that )?everything\b|\b(?:ready|fresh|prepared) for your (?:arrival|stay)\b/i;
 const PESO_RE = /(?:PHP|\u20b1)\s?([\d,]+)/gi;
 const pesos = (t: string) => [...t.matchAll(PESO_RE)].map((m) => m[1].replace(/,/g, ''));
+const FIGURE_FILLER = /\b(?:total|rate|per|night|nights|for|the|stay|comes?|costs?|price|amount|is|are|of|a|an|your|our|will|be|only|just|it|at|that|this|and|then|so|balance|deposit|fee|now|today|with|us|brings?|instead|standard|booking|directly|direct|offer|rates?|we|can|you|per)\b/gi;
+/** A clause that is only the repeated figure: the peso phrase and filler words leave fewer than 4 content words. */
+const figureOnly = (c: string) => (c.replace(PESO_RE, ' ').replace(FIGURE_FILLER, ' ').match(/[A-Za-z\u00C0-\u024F]{2,}/g) ?? []).length < 4;
 export function dedupeAssembly(answer: string, codeText: string, prep: boolean): string {
   const have = new Set(pesos(codeText));
   const cut = (text: string, drop: (s: string) => boolean) => text.split('\n').map((l) => sentencesOf(l).filter((x) => !drop(x)).join('').trimEnd()).join('\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).join('\n\n');
-  let out = have.size ? cut(answer, (x) => { const p = pesos(x); return p.length > 0 && p.every((n) => have.has(n)); }) : answer;
+  // (a) cut only the clause that holds the repeated figure; a sentence with another fact keeps it (Lloyd 2026-12-16 audit)
+  const dupe = (x: string) => { const p = pesos(x); return p.length > 0 && p.every((n) => have.has(n)); };
+  const trimFigure = (text: string) => text.split('\n').map((l) => sentencesOf(l).map((x) => {
+    if (!dupe(x)) return x;
+    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(x)!;
+    const end = /[.!?]+$/.exec(m[2])?.[0] ?? '', body = m[2].slice(0, m[2].length - end.length);
+    const keep = body.split(/,\s+(?:and|but|plus)\s+|;\s+|,\s+(?=[a-z]+\s+(?:is|are)\b)/i).filter((c) => !(dupe(c) && figureOnly(c)));
+    if (!keep.length) return '';
+    if (keep.length === 1 && !dupe(keep[0]) && body.split(/,\s+(?:and|but|plus)\s+|;\s+/i).length === 1 && dupe(body) && figureOnly(body)) return '';
+    const j = keep.join(', and ');
+    return m[1] + j.charAt(0).toUpperCase() + j.slice(1) + (end || '.') + m[3];
+  }).join('').trimEnd()).join('\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).join('\n\n');
+  let out = have.size ? trimFigure(answer) : answer;
+  if (have.size && !out) out = answer;
   if (prep) { const k = cut(out, (x) => PREP_PROMISE_RE.test(x)); if (k) out = k; }
   return out;
 }
@@ -1029,7 +1045,7 @@ export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx
   const clean = cleanAnswer(m.answer, { greeted: c.greet, followUp: c.followUp, name: c.name, codeCloses: !!close, datesAsked });
   // Lloyd 2026-12-16: nothing the code lines already say, and no preparation promise but the approved close (before a booking exists).
   const codeText = [c.flowFollowUp, c.seeHome, c.hostLine, step, askInAnswer ? ask : ''].filter(Boolean).join('\n');
-  const deduped = dedupeAssembly(clean.text, codeText, !c.quiet);
+  const deduped = dedupeAssembly(clean.text, codeText, !c.quiet || close === ARRIVE_CLOSE);
   let answer = splitLong(c.flowFollowUp ? answerOnly(deduped) : deduped);
   if (c.hostLine) answer = joinLast(answer, c.hostLine);
   if (askInAnswer) answer = joinLast(answer, ask!);
@@ -1046,7 +1062,13 @@ export function compose(m: { answer: string; ask: string | null }, c: ComposeCtx
   // Audit of 3bd0e1b (D3): the flow's own lines are frozen, so the cap is taken from the head (the answer) and they stay whole.
   const flowPo = c.flowFollowUp ? (`${c.seeHome ?? ''}\n${c.flowFollowUp}`.match(/ po\b/g) ?? []).length : 0;
   reply = thinPo(reply, c.lang === 'bis' ? 0 : c.lang === 'tl' ? Math.max(0, Math.min(2, 3 - flowPo)) : 2);
-  if (c.flowFollowUp) reply = [reply, c.seeHome ?? '', c.flowFollowUp].filter(Boolean).join('\n\n');
+  if (c.flowFollowUp) {
+    // Lloyd 2026-12-16 (Ken, Mark): the availability line comes before the price, never after it - the guest's dates answered first.
+    const ff = c.flowFollowUp.split(/\n\s*\n/), ps = reply.split(/\n\s*\n/);
+    if (ff.length > 1 && pesos(fit).length && !pesos(ff[0]).length && /\b(?:available|open|reserved)\b|\bbakante\b/i.test(ff[0]) && (!g || ps[0] === g))
+      reply = [...(g ? [g] : []), ff[0], ...ps.slice(g ? 1 : 0), c.seeHome ?? '', ...ff.slice(1)].filter(Boolean).join('\n\n');
+    else reply = [reply, c.seeHome ?? '', c.flowFollowUp].filter(Boolean).join('\n\n');
+  }
   reply = capName(reply, c.name, c.greet && !c.flowFollowUp ? 1 : 2);
   // Nothing left (an answer that was all frame, and no step): the model's words without links or leaves, never silence.
   if (!reply.trim()) reply = m.answer.split('\n').filter((l) => !URL_LINE_RE.test(l)).join('\n').replace(/[ \t]*🌿/gu, '').trim();

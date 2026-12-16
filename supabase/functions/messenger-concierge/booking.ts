@@ -120,6 +120,24 @@ export function guestLang(text: string): 'taglish' | 'bisaya' | 'english_po' | '
   if (particles === 1) return 'english_po';  // "how far from SM po"
   return 'english';
 }
+/** Lloyd 2026-12-16 (sticky register): a message with no language signal - "ok", "yes", "sige", "thanks" alone, contact details, numbers or
+ *  dates only, a photo - takes the register of the latest guest message that has one. An English sentence is a signal (English). */
+const NOSIGNAL_FILLER = /\b(?:ok|okay|k|yes|yep|yup|sige|thanks?|thank|you|noted|hi|hello|hey|good|morning|afternoon|evening|night|am|pm|to|and|the|a|for|from|st|nd|rd|th|pax|adults?|guests?|kids?|mr|mrs|ms|opo)\b/gi;
+export function noLangSignal(text: string): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (guestLang(t) !== 'english') return false;
+  if (/\?/.test(t) && t.split(/\s+/).length >= 3) return false;
+  const words = t.replace(/[\w.+-]+@[\w.-]+/g, ' ').replace(/\+?\d[\d\s().-]*/g, ' ')
+    .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b/gi, ' ').replace(NOSIGNAL_FILLER, ' ').match(/[A-Za-z\u00C0-\u024F']{2,}/g) ?? [];
+  return words.length <= 3;
+}
+/** The register of `text`, looking back up to 6 guest turns (newest last in `guestHistory`) when it carries no signal. */
+export function stickyGuestLang(text: string, guestHistory: string[]): ReturnType<typeof guestLang> {
+  if (!noLangSignal(text)) return guestLang(text);
+  for (const h of guestHistory.slice(-6).reverse()) if (!noLangSignal(h)) return guestLang(h);
+  return guestLang(text);
+}
 export const detectLang = (text: string): Lang => ({ taglish: 'en', bisaya: 'bis', english_po: 'en', english: 'en' } as const)[guestLang(text)];
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
 const MON3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];

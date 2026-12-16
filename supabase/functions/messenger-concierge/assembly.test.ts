@@ -69,7 +69,12 @@ Deno.test('taglishTouch: slots in order, cap of 3, skipped lines, idempotent', (
   // a question with no po gets one before its "?" when nothing earlier did
   assertEquals(taglishTouch('Shall we hold those dates for you?'), 'Shall we hold those dates for you po?');
   // total never above 3, counting the po already there
-  assertEquals((taglishTouch('Hi po. Thank you po. Salamat po. Sige po. Okay po.').match(/ po\b/g) ?? []).length, 3);
+  // audit 2026-12-16: po that code-written text already holds is never thinned; the touch adds none past what is there
+  assertEquals((taglishTouch('Hi po. Thank you po. Salamat po. Sige po. Okay po.').match(/ po\b/g) ?? []).length, 5);
+  assertEquals((taglishTouch('Thank you. Oct 1 is open. Is it ok? Is it fine?').match(/ po\b/g) ?? []).length, 2);
+  // idempotent when the sentence already holds a po; a peso line is skipped
+  assertEquals(taglishTouch('Shall we hold it po?'), 'Shall we hold it po?');
+  assertEquals(taglishTouch('PHP 1,780 is available?'), 'PHP 1,780 is available?');
   // skipped: URL line, 👉 line, signature, number-only line, stay-card bullets
   const keep = ['https://tinyurl.com/Stay-at-Cascade?', '👉', 'Cassy, Cascade Concierge', '0917 123 4567', '📅 Oct 19 to 21, is it?', '- Thank you?'].join('\n');
   assertEquals(taglishTouch(keep), keep);
@@ -124,7 +129,8 @@ Deno.test('item 3: taken dates are thanked first; a Wi-Fi question beside them i
   try {
     const t = await turn('Hi, is Oct 25 to 27 available? Is there wifi?', { history: [], name: 'Liza' });
     assert(/Wi-Fi/.test(t.reply), t.reply);
-    assert(/Thank you for thinking of us for Oct 25 to 27\. Those dates are already reserved/.test(t.reply) && !/I'm sorry/.test(t.reply), t.reply);
+    assert(/Those dates are already reserved/.test(t.reply) && !/I'm sorry/.test(t.reply), t.reply);
+    assert(!/Thank you for thinking of us/.test(t.reply), 'a greeting that already thanks is not followed by a second thank-you: ' + t.reply);
     assert(t.reply.indexOf('Wi-Fi') < t.reply.indexOf('already reserved'), t.reply);
   } finally { m.restore(); }
 });
@@ -182,4 +188,76 @@ Deno.test('item 6: stock tails are cut and listed as boilerplate; human-voice ru
   assert(lintReply('We keep it quiet so you can settle in without a second thought.').includes('boilerplate'));
   assert(VOICE.includes('about 20 words at most') && OUTPUT_ANSWER.includes('one amenity each'));
   assert(!OUTPUT_ANSWER.includes('so you can settle in without a second thought"'));
+});
+
+// ---- audit fixes (2026-12-16) -------------------------------------------------------------------------------------------------------
+Deno.test('fix 1: the peso cut never empties the answer and keeps another fact in the same sentence', () => {
+  assertEquals(P.dedupeAssembly('Your total is ₱5,000.', 'Total ₱5,000', true), 'Your total is ₱5,000.');
+  assertEquals(P.dedupeAssembly('The deposit is PHP 1,000.', 'Deposit PHP 1,000', true), 'The deposit is PHP 1,000.');
+  const r = P.dedupeAssembly('The total is ₱3,382, and free parking is right inside the gate.', '💰 Total ₱3,382', true);
+  assert(/free parking is right inside the gate/i.test(r) && !r.includes('3,382'), r);
+  assertEquals(P.dedupeAssembly('Parking is free. The total is ₱3,382.', 'Total ₱3,382', true), 'Parking is free.');
+});
+Deno.test('fix 2: a haggle on taken dates says they are reserved and gives the nearest window', async () => {
+  const m = stub('Of course.');
+  try {
+    const t = await turn('Discount for oct 25-26?', { history: [], name: 'Dan' });
+    assert(/already reserved/.test(t.reply) && /nearest open/.test(t.reply), t.reply);
+    assert(/host also looks at special requests/.test(t.reply) && !/Shall we hold (those|that)/.test(t.reply), t.reply);
+  } finally { m.restore(); }
+});
+Deno.test('fix 3c/3d: no second thank-you after a thanking opener; no second hold offer after "not yet"', async () => {
+  const m = stub('Of course.');
+  try {
+    const t = await turn('Hi, is Oct 25 to 27 available?', { history: [], name: 'Ana' });
+    assert(/so glad you found|thank you for/i.test(t.reply) && !/Thank you for thinking of us/.test(t.reply), t.reply);
+    const d = await turn('not yet, maybe oct 20-21 later', { history: [['how much for oct 20-21?', 'One night with us comes to PHP 1,780.\n\nShall we hold those dates for you?']], name: 'Ana' });
+    assert(!/Shall we hold/i.test(d.reply), d.reply);
+  } finally { m.restore(); }
+});
+Deno.test('fix 4: the register is sticky - "ok" after Taglish turns keeps po; a full English sentence switches back', async () => {
+  const hist: Array<[string, string]> = [['Available po ba ang Oct 19 to 21? 2 kami', 'Oct 19 to 21 is available.'], ['opo', 'Thank you.']];
+  const m = stub('Yes, there is free parking.');
+  try {
+    const a = await turn('ok', { history: hist, name: 'Ben' });
+    assert(/ po\b/.test(a.reply), a.reply);
+    const b = await turn('Is there free parking for two cars at the property?', { history: hist, name: 'Ben' });
+    assert(!/ po\b/.test(b.reply), b.reply);
+  } finally { m.restore(); }
+  const { stickyGuestLang, noLangSignal } = await import('./booking.ts');
+  assertEquals(stickyGuestLang('ok', ['Available po ba ang Jan 15 to 18? 2 kami']), 'taglish');
+  assertEquals(stickyGuestLang('Maria Santos 09171234567 m@example.com', ['opo po sige', 'Available po ba?']), 'taglish');
+  assertEquals(stickyGuestLang('', ['Available po ba ang Jan 15 to 18? 2 kami']), 'taglish');
+  assertEquals(stickyGuestLang('ok', ['naa pa bay bakante?']), 'bisaya');
+  assertEquals(noLangSignal('Could you send the receipt details again please'), false);
+});
+Deno.test('fix 5: a Taglish guest gets the English price line, never "po ang isang gabi"', async () => {
+  const m = stub('Yes, the home is lovely.');
+  try {
+    const t = await turn('hello! how much po for 2 pax? and available po for oct 20-21?', { history: [], name: 'Julia' });
+    assert(!/po ang isang gabi/.test(t.reply) && /1,780|1,691/.test(t.reply), t.reply);
+    assert(m.seen.every((x) => !/po ang isang gabi/.test(x)), 'the model hint carries no tl price line');
+  } finally { m.restore(); }
+});
+Deno.test('fix 6: prep promises (Mark, Carla) go; the approved close and the turnover line stay', () => {
+  const mark = P.dedupeAssembly("We'll have the queen bed freshly prepared and everything ready for your arrival.\n\nJan 9 to 11 is available.", '', true);
+  assertEquals(mark, 'Jan 9 to 11 is available.');
+  const turnover = "Jan 30 is open for 1 night. Check-in is from 2:00 PM, since we're preparing the unit after our earlier guest checks out. If it's ready a little sooner, we'll gladly message you right away.";
+  assertEquals(P.dedupeAssembly(`${turnover} We'll make sure everything is fresh for your arrival.`, '', true), turnover);
+  assertEquals(P.dedupeAssembly('We\'ll have everything prepared before you arrive. Parking is free.', '', false), 'We\'ll have everything prepared before you arrive. Parking is free.');
+});
+Deno.test('fix 7: the closer after "thank you po!" carries a po', async () => {
+  const m = stub('x');
+  try {
+    const t = await turn('thank you po!', { history: [['how much?', 'One night is PHP 1,780.']], name: 'Ella' });
+    assert(/ po\b/.test(t.reply), t.reply);
+  } finally { m.restore(); }
+});
+Deno.test('fix 8: the availability line comes before the price', async () => {
+  const m = stub('One night with us comes to PHP 1,780.');
+  try {
+    const t = await turn('Available oct 20? how much', { history: [], name: 'Ken' });
+    assert(t.reply.includes('PHP 1,780') && /available|open/.test(t.reply), t.reply);
+    assert(t.reply.search(/is available|is open/) < t.reply.indexOf('PHP 1,780'), t.reply);
+  } finally { m.restore(); }
 });
