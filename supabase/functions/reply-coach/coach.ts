@@ -123,20 +123,22 @@ export function numbersOf(text: string): string[] {
   return out;
 }
 
-const SENSITIVE = /\b(door\s*code|pass\s*code|passcode|door\s*pin|pin\s*code|wi-?fi\s*(?:password|pass|pw)|password|gcash|account\s*(?:no|number)|card\s*(?:no|number)|cvv|otp)\b/i;
+// Audit 2026-12-16: any code, PIN, lockbox, bank or account mention blocks a suggestion (in the draft or the suggestion).
+const SENSITIVE = /\b(codes?|pin\s*(?:code|number|no)|pin\W+(?:is\W+)?\d+|lock\s*box|lockbox|passcode|wi-?fi\s*(?:password|pass|pw)|password|gcash|maya|paymaya|bdo|bpi|metrobank|unionbank|landbank|security\s*bank|bank|accounts?|acct|card\s*(?:no|number)|cvv|otp)\b/i;
 
-/** Contract post-check. A suggestion with a number, time or price that is in neither the draft nor the guest text is dropped.
+/** Contract post-check. A suggestion that adds a number, time or price not in the draft, or drops one that is, is dropped.
  *  A draft that carries a code or payment detail never gets a suggestion, and gets the templates tip. No em dash survives. */
 export function postCheck(c: Coach, i: CoachInput): Coach {
   let { good, tips, suggestion } = c;
   if (suggestion) suggestion = suggestion.replace(/\s*\u2014\s*/g, ', ');
-  if (SENSITIVE.test(i.reply_text)) {
+  if (SENSITIVE.test(i.reply_text) || (suggestion && SENSITIVE.test(suggestion))) {
     suggestion = null;
     if (!tips.some((t) => /template/i.test(t))) tips = [...tips.slice(0, MAX_TIPS - 1), CODES_TIP];
   }
   if (suggestion) {
-    const known = new Set([...numbersOf(i.reply_text), ...numbersOf(i.guest_text)]);
-    if (numbersOf(suggestion).some((n) => !known.has(n))) suggestion = null;
+    // Facts come from the draft only: no new number, and every draft number kept (audit 2026-12-16).
+    const known = new Set(numbersOf(i.reply_text)), got = new Set(numbersOf(suggestion));
+    if ([...got].some((n) => !known.has(n)) || [...known].some((n) => !got.has(n))) suggestion = null;
   }
   if (suggestion && suggestion.replace(/\s+/g, ' ').trim() === i.reply_text.replace(/\s+/g, ' ').trim()) suggestion = null;
   return { good, tips, suggestion };

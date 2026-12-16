@@ -147,7 +147,10 @@ Deno.test('postCheck: a new number, time or price drops the suggestion', () => {
   const keep = postCheck(MIA_OUT, MIA);
   assertEquals(keep.suggestion, MIA_OUT.suggestion); // 2 PM is in the draft
   assertEquals(postCheck({ ...MIA_OUT, suggestion: 'Hi Mia, check-in is at 2:00 PM.' }, MIA).suggestion, 'Hi Mia, check-in is at 2:00 PM.');
-  assertEquals(postCheck({ ...MIA_OUT, suggestion: 'Hi Mia, we can do 11 AM for you.' }, MIA).suggestion, 'Hi Mia, we can do 11 AM for you.'); // 11 is in the guest text
+  assertEquals(postCheck({ ...MIA_OUT, suggestion: 'Hi Mia, we can do 11 AM for you.' }, MIA).suggestion, null); // guest numbers are not facts (audit 2026-12-16)
+  assertEquals(postCheck({ ...MIA_OUT, suggestion: 'Hi Mia, early check-in is not possible, sorry.' }, MIA).suggestion, null); // drops the draft's 2 PM
+  assertEquals(postCheck({ good: null, tips: [], suggestion: 'Hi, the PIN is 4821.' }, { ...MIA, reply_text: 'the code is 4821' }).suggestion, null);
+  assertEquals(postCheck({ good: null, tips: [], suggestion: 'Hi, send it to our BDO account.' }, { ...MIA, reply_text: 'send it to us' }).suggestion, null);
   assertEquals(postCheck({ ...MIA_OUT, suggestion: 'Hi Mia, early check-in from 12 PM is PHP 500.' }, MIA).suggestion, null);
   assertEquals(postCheck({ ...MIA_OUT, suggestion: 'Hi Mia, check-in is at 3 PM.' }, MIA).suggestion, null);
   const r = postCheck({ ...MIA_OUT, suggestion: 'Call us at 0917 555 0101.' }, MIA);
