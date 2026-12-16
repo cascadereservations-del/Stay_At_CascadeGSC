@@ -157,7 +157,8 @@ Deno.test('duplicateCheck: a draft or a non-void ledger row with the same hash i
   const f = fakeDb({ inventory_receipt_drafts: { data: [{ id: 'd9' }] } });
   const r = await duplicateCheck(f.db, PROP, 'a'.repeat(64));
   assertEquals([r?.status, r?.body], [409, { ok: false, error: 'duplicate_receipt', draft_id: 'd9' }]);
-  assertEquals(f.calls.find((c) => c.op === 'neq')!.args, ['status', 'cancelled']);
+  // an undone or cancelled scan does not hold the hash (L1 s_d479_scan_dup_v1): it may be scanned again
+  assertEquals(f.calls.find((c) => c.table === 'inventory_receipt_drafts' && c.op === 'in')!.args, ['status', ['scan_review', 'scan_waiting', 'scan_posted']]);
   const g = fakeDb({ transactions: { data: [{ id: 't7' }] } });
   const r2 = await duplicateCheck(g.db, PROP, 'b'.repeat(64));
   assertEquals(r2?.body, { ok: false, error: 'duplicate_receipt', transaction_id: 't7' });

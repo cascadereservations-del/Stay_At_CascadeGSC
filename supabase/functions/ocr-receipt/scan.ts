@@ -200,9 +200,9 @@ export async function scanLimit(db: Db, userId: string, now = Date.now()): Promi
   return null;
 }
 
-/** F3: the same file (sha256) as a non-cancelled draft or a non-void ledger row. Returns the 409 answer, null when new, or a 500 when the check could not run. */
+/** F3: the same file (sha256) as a draft that is not cancelled or undone (an undone scan may be scanned again), or a non-void ledger row. Returns the 409 answer, null when new, or a 500 when the check could not run. */
 export async function duplicateCheck(db: Db, propertyId: string, sha: string): Promise<Out | null> {
-  const dr = await db.from('inventory_receipt_drafts').select('id').eq('property_id', propertyId).eq('receipt_sha256', sha).neq('status', 'cancelled').limit(1);
+  const dr = await db.from('inventory_receipt_drafts').select('id').eq('property_id', propertyId).eq('receipt_sha256', sha).in('status', ['scan_review', 'scan_waiting', 'scan_posted']).limit(1);
   if (dr.error) { console.warn('ocr_scan_dup_check_failed', String(dr.error.message).slice(0, 120)); return out(500, { ok: false, error: 'load_failed' }); }
   if (dr.data?.length) return out(409, { ok: false, error: 'duplicate_receipt', draft_id: dr.data[0].id });
   const tx = await db.from('transactions').select('id').eq('property_id', propertyId).eq('ocr_raw->>receipt_sha256', sha).neq('status', 'void').limit(1);
@@ -279,7 +279,7 @@ export async function scanHandler(body: any, who: { userId: string }, d: ScanDep
   if (error || !row) { console.warn('ocr_scan_insert_failed', String(error?.message).slice(0, 200)); await drop(); return out(500, { ok: false, error: 'insert_failed' }); }
 
   // ML-09: two taps at once both pass the duplicate check. The oldest non-cancelled draft with this hash keeps the receipt; the other cancels itself.
-  const first = await d.db.from('inventory_receipt_drafts').select('id').eq('property_id', d.propertyId).eq('receipt_sha256', sha).neq('status', 'cancelled').order('created_at', { ascending: true }).order('id', { ascending: true }).limit(1);
+  const first = await d.db.from('inventory_receipt_drafts').select('id').eq('property_id', d.propertyId).eq('receipt_sha256', sha).in('status', ['scan_review', 'scan_waiting', 'scan_posted']).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(1);
   if (first.error) console.warn('ocr_scan_race_check_failed', String(first.error.message).slice(0, 120));
   else if (first.data?.length && first.data[0].id !== row.id) {
     // The service role has no UPDATE on the drafts (L1 grants): cancel through the caller's own RPC (approve_payment, the same gate as scan).
