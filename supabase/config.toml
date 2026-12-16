@@ -397,6 +397,9 @@ verify_jwt = true
 [functions.staff-reply-context]
 verify_jwt = true
 
+[functions.reply-coach]
+verify_jwt = true
+
 [functions.staff-payment-proof]
 verify_jwt = true
 
