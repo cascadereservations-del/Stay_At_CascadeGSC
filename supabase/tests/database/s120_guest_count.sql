@@ -274,7 +274,7 @@ reset role;
 select is((select count(*)::int from public.stay_staying where property_id = 'e1200001-0000-4000-8000-0000000000b1'), 0, 'nothing was written in property B');
 
 -- 50-52. the re-cut body -------------------------------------------------------------------------------------------------------------------------------
-select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.staff_home_v1(uuid)'::regprocedure), 'b85530233f55696b136e4a49d1ed255c', 'staff_home_v1 is the s120 guest-count body');
+select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.staff_home_v1(uuid)'::regprocedure), '712641c666cb3b070592dec5f7470e85', 'staff_home_v1 is the s136 optional-item body (s120 guest-count body was b85530233f55696b136e4a49d1ed255c)');
 select ok((select prosecdef and provolatile = 's' and proconfig = array['search_path=""'] from pg_proc where oid = 'public.staff_home_v1(uuid)'::regprocedure), 'staff_home_v1 is still stable, security definer, empty search_path');
 select is((select (length(prosrc) - length(replace(prosrc, 'stay_guest_count_json_v1', ''))) / length('stay_guest_count_json_v1') from pg_proc where oid = 'public.staff_home_v1(uuid)'::regprocedure), 2,
   'the helper is called exactly twice in staff_home_v1 (current and next)');

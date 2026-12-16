@@ -28,8 +28,8 @@ select ok(not has_function_privilege('authenticated', 'public.staff_guest_compan
   'no API role has execute on the helper (revoke repeated by the migration)');
 select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.staff_guest_companions_v1(uuid)'::regprocedure), 'f1dac1d94870fb2575343b796fb94485',
   'staff_guest_companions_v1 is the s129 body (original owner/admin body was ab34f947cec8caa410540216fd3b39f1)');
-select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.staff_home_v1(uuid)'::regprocedure), 'b85530233f55696b136e4a49d1ed255c',
-  'staff_home_v1 is NOT replaced: still the s120 guest-count body');
+select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.staff_home_v1(uuid)'::regprocedure), '712641c666cb3b070592dec5f7470e85',
+  'staff_home_v1 is NOT replaced by s129: the s136 optional-item body (s120 guest-count body was b85530233f55696b136e4a49d1ed255c)');
 
 -- fixtures ---------------------------------------------------------------------------------------------------------------------------------------------
 insert into public.properties(id, name, is_active) values ('e1290010-0000-4000-8000-0000000000b0', 'Synthetic S129 Staying', true);

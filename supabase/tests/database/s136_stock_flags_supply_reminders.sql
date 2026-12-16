@@ -267,8 +267,8 @@ select is((select count(*)::integer from public.supply_reminders s where s.kind 
 
 -- 9. Sunday count ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- active items of p1: Toilet paper, Water, Candles (optional included), Soap. Toilet paper was counted yesterday (reconcile movement): 3 rows.
-insert into public.inventory_stock_movements(item_id, property_id, kind, quantity_before, quantity_after, reason, idempotency_key)
-values (pg_temp.id('11'), pg_temp.id('b1'), 'reconcile', 1, 1, 'Zz s136 count', 'zz-s136-count-movement-1');
+insert into public.inventory_stock_movements(item_id, property_id, kind, quantity_before, quantity_after, reason, actor_user_id, idempotency_key)
+values (pg_temp.id('11'), pg_temp.id('b1'), 'reconcile', 1, 1, 'Zz s136 count', pg_temp.id('a1'), 'zz-s136-count-movement-1');
 select is(public.supply_sunday_v1('2030-03-03', pg_temp.id('b1')), '{"on":"2030-03-03","week":"2030-W09","reminders":3}'::jsonb, 'sunday: three items not counted in 7 days');
 select ok(exists (select 1 from public.supply_reminders s where s.kind = 'sunday_count' and s.item_id = pg_temp.id('13')), 'sunday: an optional item is still in the count');
 select is(public.supply_sunday_v1('2030-03-03', pg_temp.id('b1')) -> 'reminders', '0'::jsonb, 'sunday: once per item per week');
