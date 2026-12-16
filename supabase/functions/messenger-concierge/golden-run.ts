@@ -1,9 +1,10 @@
 // Voice close-out (2026-09-17): runs the golden conversations through the DEPLOYED function's probe and scores them.
 //   deno run --allow-net --allow-env --allow-write --allow-read golden-run.ts [--runs 1|3] [--only <group|id>] [--set focus|full] [--out GOLDEN-RUN.md] [--pause 3000]
-//        [--concurrency 2] [--failed-from GOLDEN-RUN-x.md] [--max-convs N] [--budget-usd X] [--review-key]
+//        [--concurrency 2] [--failed-from GOLDEN-RUN-x.md] [--max-convs N] [--budget-usd X] [--review-key | --probe-key]
 //   First call (USD 0 on failure): {health:true} pings the run key and the Jev probe key. Not ok: print the status codes, exit 2.
 //   --set focus|full focus (default) = the first, followup, register and handoff cases with 3 turns or fewer; full = every case. --only and --failed-from ignore --set.
 //   --review-key     use CASCADE_OPENROUTER_REVIEW_KEY (the review-run key) instead of the golden-run key; an unset secret fails the health call (exit 2), never falls back.
+//   --probe-key      use CASCADE_OPENROUTER_PROBE_KEY (golden:false) when the golden-run key is capped or blocked; same cases and scoring.
 //   --concurrency N  N conversations in flight at once (default 2; --pause is per worker). Rows still print in case order, then run.
 //   --failed-from F  run only the conversations that have any failing (red cross) row in a previous GOLDEN-RUN*.md table (with --only: the overlap).
 //                    No file or no failures: exit 0.
@@ -28,15 +29,16 @@ const arg = (k: string, d = '') => { const i = Deno.args.indexOf(k); return i >=
 const url = Deno.env.get('CASCADE_PROBE_URL') ?? '', secret = Deno.env.get('CASCADE_PROBE_SECRET') ?? '';
 if (!url || !secret) { console.error('Set CASCADE_PROBE_URL and CASCADE_PROBE_SECRET.'); Deno.exit(2); }
 const runs = Number(arg('--runs', '1')) /* one pass by default: 43 calls, USD 0.10 on 2.5-flash (measured 2026-09-24); --runs 3 before a voice release */, only = arg('--only'), pause = Number(arg('--pause', '3000')), outPath = arg('--out'), conc = Math.max(1, Number(arg('--concurrency', '2'))), failedFrom = arg('--failed-from'), maxConvs = Number(arg('--max-convs', '0'));
-const set = arg('--set', 'focus'), review = Deno.args.includes('--review-key'), budgetArg = arg('--budget-usd', '');
+const set = arg('--set', 'focus'), review = Deno.args.includes('--review-key'), probeKey = !review && Deno.args.includes('--probe-key'), budgetArg = arg('--budget-usd', '');
 if (set !== 'focus' && set !== 'full') { console.error('--set is focus or full.'); Deno.exit(2); }
-const budget = budgetArg === '' ? runs * (set === 'full' ? 1.5 : 0.6) : Number(budgetArg); // D-478 3.5: 0 = no limit
+const budget = budgetArg === '' ? runs * (set === 'full' || only || failedFrom ? 1.5 : 0.6) : Number(budgetArg); // D-478 3.5: 0 = no limit; a selection may hold flow cases, so it gets the full rate
+if (!Number.isFinite(budget) || budget < 0) { console.error(`--budget-usd must be a number >= 0 (got ${budgetArg}).`); Deno.exit(2); }
 const NAME = 'Ben';
 const probeHeaders = { 'Content-Type': 'application/json', 'x-cascade-probe': secret };
 { // D-478 3.1: one health call before any conversation; a dead key costs USD 0
-  const r = await fetch(url, { method: 'POST', headers: probeHeaders, body: JSON.stringify({ health: true, golden: true, review }) }).catch((e) => { console.error(`Key health call failed: ${String(e).slice(0, 120)}`); return null; });
+  const r = await fetch(url, { method: 'POST', headers: probeHeaders, body: JSON.stringify({ health: true, golden: !probeKey, review }) }).catch((e) => { console.error(`Key health call failed: ${String(e).slice(0, 120)}`); return null; });
   const h = await r?.json().catch(() => null);
-  if (!r?.ok || !h?.ok) { console.error(`Key health NOT ok (HTTP ${r?.status ?? 0}): ${review ? 'review' : 'golden-run'} key status ${h?.golden?.status ?? h?.error ?? '?'}, Jev probe key status ${h?.jev?.status ?? '?'}. No conversation ran; cost USD 0.`); Deno.exit(2); }
+  if (!r?.ok || !h?.ok) { console.error(`Key health NOT ok (HTTP ${r?.status ?? 0}): ${review ? 'review' : probeKey ? 'probe' : 'golden-run'} key status ${h?.golden?.status ?? h?.error ?? '?'}, Jev probe key status ${h?.jev?.status ?? '?'}. No conversation ran; cost USD 0.`); Deno.exit(2); }
 }
 let failedSet: Set<string> | null = null;
 if (failedFrom) {
@@ -75,7 +77,7 @@ const failRow = (c: (typeof jobs)[number]['c'], ci: number, run: number, why: st
 async function attempt({ c, ci, run }: (typeof jobs)[number]): Promise<Attempt> {
   const stat: Stat = { modelTurns: c.turns.filter((t) => t.kind === 'model' || t.kind === 'midflow').length, cost: 0, fallbacks: 0 };
   const res = await fetch(url, { method: 'POST', headers: probeHeaders,
-    body: JSON.stringify({ psid: `probe:${crypto.randomUUID()}`, name: NAME, golden: true, ...(review ? { review } : {}), turns: c.turns.map((t) => (t.image || t.advance_minutes ? { text: t.say || undefined, image: t.image, advance_minutes: t.advance_minutes } : t.say)) }) });
+    body: JSON.stringify({ psid: `probe:${crypto.randomUUID()}`, name: NAME, golden: !probeKey, ...(review ? { review } : {}), turns: c.turns.map((t) => (t.image || t.advance_minutes ? { text: t.say || undefined, image: t.image, advance_minutes: t.advance_minutes } : t.say)) }) });
   const j = await res.json().catch(() => null);
   if (!res.ok || !j?.ok) return { rows: [failRow(c, ci, run, `HTTP ${res.status} ${JSON.stringify(j).slice(0, 200)}`)], status: res.status, bad: false, stat };
   compactChars = j.voice_compact_chars; stat.cost = Number(j.cost_usd) || 0; cost += stat.cost; cachedTok += Number(j.cached_tokens) || 0; inputTok += Number(j.input_tokens) || 0;
