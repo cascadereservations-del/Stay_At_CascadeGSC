@@ -229,7 +229,7 @@ declare
   e jsonb; r record; it public.inventory_items%rowtype; v_no integer; v_kind text; v_item uuid; v_ni jsonb; v_name text; v_sort integer; v_units numeric; v_upp numeric; v_cpacks numeric; v_tot numeric;
   v_res jsonb; v_before numeric; v_after numeric; v_pid uuid; v_pids uuid[] := '{}'; v_ucb jsonb := '{}'::jsonb; v_newi jsonb := '[]'::jsonb; v_desc text; v_norm text;
   v_stock_total numeric := 0; v_exp_total numeric := 0; v_stock_id uuid; v_stock_status text; v_exp_ids uuid[] := '{}'; v_n integer := 0; v_row jsonb; v_sr public.transactions%rowtype;
-  v_meta jsonb; v_out jsonb;
+  v_meta jsonb; v_out jsonb; v_inc boolean; v_pend boolean;
 begin
   select * into d from public.inventory_receipt_drafts where id = p_draft_id;
   if not found then return jsonb_build_object('ok', false, 'error', 'not_found'); end if;
@@ -300,9 +300,19 @@ begin
         v_stock_id := v_sr.id;
         perform public.admin_audit_context_v1('receipt scan', null, null);
         -- F10: the sync adds qty x unit cost (rounded to 4 decimals per unit); the person's line totals are exact to the centavo, so the row carries their sum
+        -- a line the person priced at 0.00 (a free promo pack), or at a price that rounds to 0.0000 a unit, leaves the sync with an "incomplete" group (pending_review, s134_incomplete).
+        -- The person's line totals ARE the full amount, so the row ends as a fully priced receipt's row does: complete, and confirmed unless the sync's own 3-day rule (an unlinked
+        -- supplies / maintenance / repairs expense nearby) would hold it. Still sync-owned: s134_amount = gross_amount.
+        v_inc := coalesce(v_sr.ocr_raw ->> 's134_incomplete', 'false') = 'true';
+        v_pend := v_inc and exists (select 1 from public.transactions o
+                   where o.property_id = v_prop and o.txn_type = 'expense' and o.status <> 'void' and o.category in ('supplies', 'maintenance', 'repairs') and o.id <> v_sr.id
+                     and o.source not in ('airbnb', 'airbnb_email') and abs(o.transaction_date - v_sr.transaction_date) <= 3
+                     and not exists (select 1 from public.inventory_purchases ip where ip.transaction_id = o.id));
         update public.transactions set payment_method = v_meth, updated_at = now(),
                gross_amount = case when v_stock_total > 0 then v_stock_total else gross_amount end,
+               status = case when v_inc and not v_pend then 'confirmed' else status end,
                ocr_raw = coalesce(ocr_raw, '{}'::jsonb) || v_meta || case when v_stock_total > 0 then jsonb_build_object('s134_amount', v_stock_total) else '{}'::jsonb end
+                         || case when v_inc then jsonb_build_object('s134_incomplete', false, 's134_auto', not v_pend) else '{}'::jsonb end
          where id = v_stock_id returning status into v_stock_status;
         perform public.admin_audit_context_v1('', null, null);
       elsif v_stock_total > 0 then

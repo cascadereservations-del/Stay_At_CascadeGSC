@@ -4,7 +4,7 @@
 --   Houses: b1 (main; its only supplies-type expense rows are the scan's own), b3 (F6: stock + a supplies expense line), b4 (atomic rollback), b5 (controlled item).
 --   Staff: 01 owner, 03 finance (approve_payment, NOT manage_inventory), 04 cleaner (neither).
 begin;
-select plan(86);
+select plan(95);
 
 -- baseline grants for a --no-acl rehearsal restore (idempotent, rolled back with the suite)
 grant usage on schema public, auth to anon, authenticated, service_role;
@@ -50,9 +50,9 @@ create trigger zz_d479_boom before insert on public.transactions for each row ex
 -- =============================================================================================================================================
 insert into auth.users(id, email) select pg_temp.id('0' || n), 'zz479-u' || n || '@example.com' from generate_series(1, 4) n;
 insert into public.properties(id, name, is_active) values (pg_temp.id('b1'), 'Zz D479 House', true), (pg_temp.id('b3'), 'Zz D479 Clean Room', true),
-  (pg_temp.id('b4'), 'Zz D479 Boom House', true), (pg_temp.id('b5'), 'Zz D479 Controlled House', true);
+  (pg_temp.id('b4'), 'Zz D479 Boom House', true), (pg_temp.id('b5'), 'Zz D479 Controlled House', true), (pg_temp.id('b6'), 'Zz D479 Unpriced House', true);
 insert into public.staff_access_profiles(user_id, role) values (pg_temp.id('01'), 'owner'), (pg_temp.id('03'), 'finance'), (pg_temp.id('04'), 'cleaner');
-insert into public.staff_property_access(user_id, property_id) select pg_temp.id('03'), x from unnest(array[pg_temp.id('b1'), pg_temp.id('b3'), pg_temp.id('b4'), pg_temp.id('b5')]) x;
+insert into public.staff_property_access(user_id, property_id) select pg_temp.id('03'), x from unnest(array[pg_temp.id('b1'), pg_temp.id('b3'), pg_temp.id('b4'), pg_temp.id('b5'), pg_temp.id('b6')]) x;
 insert into public.staff_property_access(user_id, property_id) values (pg_temp.id('04'), pg_temp.id('b1'));
 insert into public.expense_categories(property_id, slug, label, sort_order) select x.p, c.slug, c.label, c.o
   from (values (pg_temp.id('b1')), (pg_temp.id('b3')), (pg_temp.id('b4')), (pg_temp.id('b5'))) x(p), (values ('supplies', 'Supplies', 1), ('maintenance', 'Maintenance', 2), ('repairs', 'Repairs', 3),
@@ -64,7 +64,10 @@ insert into public.inventory_items(id, property_id, name, category, unit, qty_on
   (pg_temp.id('a2'), pg_temp.id('b1'), 'Zz D479 Soap', 'Toiletries', 'pc', 4, true, true, 1, 20),
   (pg_temp.id('a3'), pg_temp.id('b3'), 'Zz D479 Tissue', 'Toiletries', 'pc', 8, true, true, 1, 10),
   (pg_temp.id('a4'), pg_temp.id('b4'), 'Zz D479 Bleach', 'Cleaning', 'pc', 3, true, true, 1, 5),
-  (pg_temp.id('a5'), pg_temp.id('b5'), 'Zz D479 Gas', 'Kitchen', 'pc', 2, true, true, 1, 100);
+  (pg_temp.id('a5'), pg_temp.id('b5'), 'Zz D479 Gas', 'Kitchen', 'pc', 2, true, true, 1, 100),
+  (pg_temp.id('a6'), pg_temp.id('b6'), 'Zz D479 Sponge', 'Cleaning', 'pc', 5, true, true, 1, 10),
+  (pg_temp.id('a7'), pg_temp.id('b6'), 'Zz D479 Promo Soap', 'Toiletries', 'pc', 0, true, true, 1, 0),
+  (pg_temp.id('a8'), pg_temp.id('b6'), 'Zz D479 Rice Sack', 'Kitchen', 'pc', 1, true, true, 1, 1);
 update public.inventory_items set movement_controlled_at = now() where id = pg_temp.id('a5');
 -- drafts: description is the store text the alias is made from
 insert into public.inventory_receipt_drafts(id, property_id, created_by, vendor, purchased_on, total, status, receipt_sha256, lines)
@@ -78,7 +81,10 @@ select d.id, d.prop, pg_temp.id('04'), d.vendor, public.manila_today(), d.total,
     (pg_temp.id('d5'), pg_temp.id('b4'), 'Zz D479 Boom', 160::numeric, 'scan_review', 'd', array['Zz D479 Bleach', 'Zz D479 Lamp']),
     (pg_temp.id('d6'), pg_temp.id('b5'), 'Zz D479 Shop', 300::numeric, 'scan_review', 'e', array['Zz D479 Gas']),
     (pg_temp.id('d7'), pg_temp.id('b1'), 'Zz D479 Shop', 20::numeric, 'scan_review', 'f', array['Zz D479 Soap bar', 'Zz D479 Towel']),
-    (pg_temp.id('d8'), pg_temp.id('b1'), 'Zz D479 Shop', 20::numeric, 'scan_review', '1', array['Zz D479 Soap bar'])) d(id, prop, vendor, total, status, sha, t0)
+    (pg_temp.id('d8'), pg_temp.id('b1'), 'Zz D479 Shop', 20::numeric, 'scan_review', '1', array['Zz D479 Soap bar']),
+    (pg_temp.id('d9'), pg_temp.id('b6'), 'Zz D479 Shop', 50::numeric, 'scan_review', '2', array['Zz D479 Sponge', 'Zz D479 Promo Soap 6 free']),
+    (pg_temp.id('da'), pg_temp.id('b6'), 'Zz D479 Shop', 1000::numeric, 'scan_review', '3', array['Zz D479 Rice Sack']),
+    (pg_temp.id('db'), pg_temp.id('b6'), 'Zz D479 Shop', 30.01::numeric, 'scan_review', '4', array['Zz D479 Sponge', 'Zz D479 Promo Soap 9999'])) d(id, prop, vendor, total, status, sha, t0)
   , lateral (select d.t0 as t) l;
 insert into public.inventory_receipt_drafts(id, property_id, vendor, total, status, lines) values
   (pg_temp.id('e1'), pg_temp.id('b1'), 'Zz D479 Staff', 10, 'draft', '[{"line_no":1,"description":"x","qty":1,"unit_cost":10}]'::jsonb);
@@ -349,6 +355,34 @@ select is((select v ->> 'error' from _t where k = 'repost1'), 'bad_status', 'F9:
 select is(pg_temp.nrows(pg_temp.id('d1')) || '/' || pg_temp.qty(pg_temp.id('a1')), '0/10.00', 'the refused re-post wrote nothing');
 -- the other receipts on the same house are untouched by the undo
 select is((pg_temp.stock(pg_temp.id('d2'))).status || '/' || pg_temp.nrows(pg_temp.id('d2')), 'confirmed/1', 'ML-79: the undo voided only its own rows (d2 is untouched)');
+
+-- =============================================================================================================================================
+-- 13. unpriced lines (house b6): the person's line totals are the whole amount, so the row ends like a fully priced receipt's row (complete, confirmed, sync-owned)
+--   d9  Sponge 1 x 1 at 50.00 + a free promo pack 1 x 6 at 0.00        -> +1 and +6 units; row 50.00        (Sponge 5 -> 6, Promo Soap 0 -> 6)
+--   d10 Rice 1 x 9999 units at 1000.00: the unit cost 0.1000 x 9999 = 999.90 is what the sync adds; the row must say 1000.00 (F10: drift 0.10 >= 0.005)
+--   d11 Sponge 1 x 1 at 30.00 + Promo 1 x 9999 at 0.01: unit cost 0.01 / 9999 rounds to 0.0000 -> unpriced for the sync; row 30.01   (Sponge 6 -> 7, Promo 6 -> 10005)
+-- =============================================================================================================================================
+select pg_temp.as_user(pg_temp.id('03'));
+insert into _t select 'post9', public.receipt_scan_post_v1(pg_temp.id('d9'), jsonb_build_array(
+    jsonb_build_object('line_no', 1, 'kind', 'stock', 'item_id', pg_temp.id('a6'), 'packs', 1, 'pack_size', 1, 'line_total', 50),
+    jsonb_build_object('line_no', 2, 'kind', 'stock', 'item_id', pg_temp.id('a7'), 'packs', 1, 'pack_size', 6, 'line_total', 0)), '{"method":"cash"}'::jsonb, 'zz-d479-key-post-d9-1');
+insert into _t select 'post10', public.receipt_scan_post_v1(pg_temp.id('da'), jsonb_build_array(
+    jsonb_build_object('line_no', 1, 'kind', 'stock', 'item_id', pg_temp.id('a8'), 'packs', 1, 'pack_size', 9999, 'line_total', 1000)), '{"method":"cash"}'::jsonb, 'zz-d479-key-post-d10-1');
+insert into _t select 'post11', public.receipt_scan_post_v1(pg_temp.id('db'), jsonb_build_array(
+    jsonb_build_object('line_no', 1, 'kind', 'stock', 'item_id', pg_temp.id('a6'), 'packs', 1, 'pack_size', 1, 'line_total', 30),
+    jsonb_build_object('line_no', 2, 'kind', 'stock', 'item_id', pg_temp.id('a7'), 'packs', 1, 'pack_size', 9999, 'line_total', 0.01)), '{"method":"cash"}'::jsonb, 'zz-d479-key-post-d11-1');
+reset role;
+set constraints all immediate;
+select is((select v ->> 'ok' from _t where k = 'post9'), 'true', 'a receipt with a 0.00 stock line posts');
+select is(pg_temp.qty(pg_temp.id('a7')) || '/' || pg_temp.qty(pg_temp.id('a8')), '10005.00/10000.00', 'the 0.00 line still adds its 6 units; 9999 units of Rice (6 + 9999 Promo after d11 = 10005; Rice 1 + 9999 = 10000)');
+select is((pg_temp.stock(pg_temp.id('d9'))).status || '/' || (pg_temp.stock(pg_temp.id('d9'))).gross_amount, 'confirmed/50.00', 'a 0.00 line: the row is confirmed at 50.00, as a fully priced receipt');
+select is((pg_temp.stock(pg_temp.id('d9'))).ocr_raw ->> 's134_incomplete', 'false', 'a 0.00 line: s134_incomplete is cleared');
+select is((pg_temp.stock(pg_temp.id('d9'))).ocr_raw ->> 's134_auto' || '/' || ((pg_temp.stock(pg_temp.id('d9'))).ocr_raw ->> 's134_amount')::numeric, 'true/50', 'a 0.00 line: the row stays sync-owned (s134_auto true, s134_amount = gross)');
+select is((pg_temp.stock(pg_temp.id('da'))).gross_amount, 1000.00::numeric, 'F10: 9999 units for 1000.00 -> the row is 1000.00, not the sync sum 999.90 (fails if the exact-total override is dropped)');
+select is((pg_temp.stock(pg_temp.id('da'))).status || '/' || ((pg_temp.stock(pg_temp.id('da'))).ocr_raw ->> 's134_amount')::numeric, 'confirmed/1000', 'F10: confirmed, s134_amount = gross');
+select is((pg_temp.stock(pg_temp.id('db'))).status || '/' || (pg_temp.stock(pg_temp.id('db'))).gross_amount || '/' || ((pg_temp.stock(pg_temp.id('db'))).ocr_raw ->> 's134_incomplete'), 'confirmed/30.01/false',
+  'a sub-centavo unit price: confirmed at 30.01, not incomplete');
+select is(pg_temp.nrows(pg_temp.id('db')), 1, 'one ledger row for the sub-centavo receipt');
 
 select * from finish();
 rollback;
