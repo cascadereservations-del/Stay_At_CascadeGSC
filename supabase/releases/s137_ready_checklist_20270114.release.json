@@ -4,7 +4,7 @@
   "phase": "backfill",
   "source": {
     "branch": "claude/s137-ready-checklist",
-    "commit": "54386ab4b15fa187ee1734d97be2093d14e23ebf"
+    "commit": "bc7e2b46ee8f4767ab1d40cd138b9d0f2fc2d0d5"
   },
   "migrations": [
     "20270114000000_s137_ready_checklist.sql"
