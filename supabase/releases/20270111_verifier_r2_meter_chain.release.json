@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/verifier-r2-meter-sql",
-    "commit": "79cfa2d60597ffdca9b687de186c96bb33605be9"
+    "commit": "7145d1e70005d2e7d9bde4fa323fe01adc9ad400"
   },
   "migrations": [
     "20270111000000_verifier_r2_meter_chain.sql"
