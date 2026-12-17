@@ -13,6 +13,7 @@
 // never skip_user; staff_push_role_recipients_v1) and their own words (push_title, push_body), composed and redacted by the database (s137 migration). One push per row.
 // s137 Addendum A: two hand-off kinds, prep_laundry_ready (laundry tells the cleaner side the linens and pack are ready) and prep_tell_laundry (the cleaner side tells
 // laundry what is short), go the same way; ref is the stay key. No staff member's name is ever on the lock screen (the database writes role words only).
+// s137 review: when the s137 columns cannot be read (the fallback read), an event row is left unstamped for a retry, never stamped no_recipients.
 import type { PushResult } from '../_shared/C_webpush.ts';
 
 export type Sub = { id: string; endpoint: string; p256dh: string; auth: string };
@@ -160,10 +161,13 @@ export type SupplyDeps = {
 };
 
 export type GroupOutcome = { kind: SupplyKind; rows: number; status: string; sent: number; gone: number; failed: number; subscriptions: number };
-export type SupplyOutcome = { ok: boolean; reason?: string; skipped?: string; rows: number; not_due: number; already_pushed: number; groups: GroupOutcome[] };
+export type SupplyOutcome = { ok: boolean; reason?: string; skipped?: string; rows: number; not_due: number; already_pushed: number; no_s137_columns: number; groups: GroupOutcome[] };
+
+/** s137: an event row read without the s137 columns (the fallback read: the database or its API cache does not have them yet) has no audience or words. */
+export const missingEventCols = (r: ReminderRow): boolean => isEvent(r.kind) && !('audience_roles' in r);
 
 export async function runSupply(ids: string[], d: SupplyDeps): Promise<SupplyOutcome> {
-  const out: SupplyOutcome = { ok: true, rows: 0, not_due: 0, already_pushed: 0, groups: [] };
+  const out: SupplyOutcome = { ok: true, rows: 0, not_due: 0, already_pushed: 0, no_s137_columns: 0, groups: [] };
   const read = await d.reminders(ids);
   if (read === null) return { ...out, ok: false, reason: 'rpc_failed' };
   const rows = read.filter((r) => KINDS.includes(r.kind)).sort((a, b) => a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1);
@@ -172,11 +176,17 @@ export async function runSupply(ids: string[], d: SupplyDeps): Promise<SupplyOut
   const now = d.nowMs();
   const fresh = rows.filter((r) => r.pushed_at == null);
   out.already_pushed = rows.length - fresh.length;
-  const due = fresh.filter((r) => r.push_due_at == null || Date.parse(r.push_due_at) <= now + DUE_SLACK_MS);
-  const later = fresh.filter((r) => !due.includes(r));
+  // s137: an event row read without its columns is left unstamped (push_status null, not claimed) so a later call or sweep sends it once the columns are readable,
+  // instead of stamping it no_recipients for want of an audience.
+  const blind = fresh.filter(missingEventCols);
+  out.no_s137_columns = blind.length;
+  if (blind.length) { d.log(`supply push: ${blind.length} s137 row(s) read without the s137 columns, left for a retry`); await d.stamp(blind.map((r) => r.id), { pushed_at: null, push_status: null }); }
+  const ready = fresh.filter((r) => !blind.includes(r));
+  const due = ready.filter((r) => r.push_due_at == null || Date.parse(r.push_due_at) <= now + DUE_SLACK_MS);
+  const later = ready.filter((r) => !due.includes(r));
   out.not_due = later.length;
   if (later.length) await d.stamp(later.map((r) => r.id), { pushed_at: null, push_status: null }); // the 07:00 job picks these up
-  if (!due.length) return { ...out, skipped: later.length ? 'not_due' : 'already_pushed' };
+  if (!due.length) return { ...out, skipped: blind.length ? 'no_s137_columns' : later.length ? 'not_due' : 'already_pushed' };
   if (!d.push) {
     await d.stamp(due.map((r) => r.id), { pushed_at: null, push_status: 'push_not_configured' });
     return { ...out, skipped: 'push_not_configured' };

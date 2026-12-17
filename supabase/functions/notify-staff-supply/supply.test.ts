@@ -84,7 +84,7 @@ Deno.test('a staff reminder: owners/admins, one claim per row, one push for all 
   assertEquals(f.sent[0].m, { title: 'Cascade', body: 'Running low: Toilet paper, Drinking water', url: './#stock', tag: 'supply' });
   assertEquals(Object.keys(f.sent[0].m as object), ['title', 'body', 'url', 'tag']);
   assertEquals(f.stamps, [{ ids: [id(1), id(2)], s: { pushed_at: new Date(NOW).toISOString(), push_status: 'sent' } }]);
-  assertEquals(out, { ok: true, rows: 2, not_due: 0, already_pushed: 0, groups: [{ kind: 'staff', rows: 2, status: 'sent', sent: 2, gone: 0, failed: 0, subscriptions: 2 }] });
+  assertEquals(out, { ok: true, rows: 2, not_due: 0, already_pushed: 0, no_s137_columns: 0, groups: [{ kind: 'staff', rows: 2, status: 'sent', sent: 2, gone: 0, failed: 0, subscriptions: 2 }] });
 });
 
 Deno.test('audience: critical_out, arrival and sunday_count go to everyone of the property; daily_low and proposed_stale to owners/admins', async () => {
@@ -311,6 +311,24 @@ Deno.test('s137 makeDeps: a database without the s137 columns (42703) is read ag
   const rows = await makeDeps(db, null, () => NOW).reminders([id(1)]);
   assertEquals(rows, [{ id: id(1) }] as unknown as ReminderRow[]);
   assertEquals(sel, [`${BASE_COLS},${S137_COLS}`, BASE_COLS]);
+});
+
+Deno.test('s137: event rows read without the s137 columns are left unstamped (null) for a retry, never stamped no_recipients; supply rows still go', async () => {
+  const bare = (n: number, kind: ReminderRow['kind']) => row(n, kind, null, { ref: 'zz137-nextairbnbcom' }); // the fallback read: no audience_roles key at all
+  const f = fake([row(1, 'staff', 1), bare(2, 'item_request_new'), bare(3, 'prep_ask'), bare(4, 'prep_tell_laundry')]);
+  const out = await runSupply([id(1), id(2), id(3), id(4)], f.deps);
+  assertEquals(out.no_s137_columns, 3);
+  assertEquals(f.stamps[0], { ids: [id(2), id(3), id(4)], s: { pushed_at: null, push_status: null } });
+  assert(!f.calls.some((c) => c.startsWith('roles:') || c === `claim:supply:${id(2)}` || c === `claim:supply:${id(3)}` || c === `claim:supply:${id(4)}`));
+  assert(!f.stamps.some((x) => x.s.push_status === 'no_recipients'));
+  assertEquals(out.groups.map((g) => [g.kind, g.status]), [['staff', 'sent']]);
+  const g = fake([bare(1, 'item_request_resolved')]);
+  const o2 = await runSupply([id(1)], g.deps);
+  assertEquals([o2.skipped, g.sent.length, g.stamps], ['no_s137_columns', 0, [{ ids: [id(1)], s: { pushed_at: null, push_status: null } }]]);
+  // with the columns read (even empty), the usual path: nobody named is no_recipients
+  const h = fake([ev(1, 'item_request_resolved', { audience_roles: null, to_user: null })]);
+  await runSupply([id(1)], h.deps);
+  assertEquals(h.stamps, [{ ids: [id(1)], s: { pushed_at: null, push_status: 'no_recipients' } }]);
 });
 
 // ---- s137 Addendum A: the hand-off pushes (prep_handoff_v1) -----------------------------------------------------------------------------------------------------------------
