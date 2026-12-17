@@ -1,5 +1,6 @@
 -- Session 137 (SQL, Staff app): release s137_ready_checklist_20270113. Ready for the next booking (Lloyd 2026-12-17 "Build them").
--- Contract: Cascade/build-dec17/CONTRACT.md "Database" items 1 to 5 (item 6 is the notify-staff-supply edge function, its own PR on codex/cascade-waves-0-1-sol).
+-- Contract: Cascade/build-dec17/CONTRACT.md "Database" items 1 to 5 and Addendum A items 7 and 8 (item 6 is the notify-staff-supply edge function, its own PR on
+-- codex/cascade-waves-0-1-sol). Addendum A decisions: the cleaner side is cleaner + inspector; no staff member's name on a lock screen (in-app text may name them).
 -- Spec: the approved mockup boards (Main, Honey, Request, Admin, Flow, Returning, Ask). Flow.dc.html "Who gets told" decides every push below.
 -- NOT APPLIED. Rollback: supabase/rollbacks/20270113_s137_ready_checklist.sql. pgTAP: supabase/tests/database/s137_ready_checklist.sql.
 -- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction.
@@ -36,10 +37,20 @@
 --             Every returning guest gets the default 1 chocolate and 2 extra water (lib.js PERKS std). Labels go through staff_redact_v1; no phone, email or ID field is read out.
 --   5. REPLACED supply_arrival_v1(date, uuid) (pg_cron supply-arrival-1600, 16:00 Manila the day before a check-in; s136 body, guarded by md5): it now also writes ONE
 --             prep_ask row per stay ("What are you preparing for <first name>?"), audience the cleaner side and laundry, which the edge function opens at ?ask=<stay_key>.
---   push      supply_reminders gains kinds item_request_new, item_request_resolved, prep_ask and the columns audience_roles, to_user, skip_user, push_title, push_body, request_id.
+--   7. staff  prep_handoff_v1(p_property_id uuid, p_stay_key text, p_kind text 'laundry_ready'|'tell_laundry', p_short text)   (Addendum A item 7)
+--             laundry_ready: laundry, owner or admin; push (kind prep_laundry_ready) to the cleaner side only, "Linens and pack ready", the body names what is short.
+--             tell_laundry: the cleaner side, owner or admin; p_short required; push (kind prep_tell_laundry) to laundry only.
+--             No admin push, no item_requests row, no shopping list. Quiet hours as every staff push (supply_push_due_v1). The same kind for the same stay within
+--             10 minutes is one push: {ok:true, push:'now'|'deferred'|'skipped'} or {ok:false, reason: not_authorized | bad_kind | bad_stay_key | bad_short | short_required}.
+--   8. table  guest_prep_memory_hidden              a From-last-stay line the owner or admin left out for a guest (guest key + normalised label). RLS on, no policy, no API grant.
+--      staff  guest_prep_memory_hide_v1(p_property_id uuid, p_stay_key text, p_label text)     manage_operations (owner, admin). {ok:true} or {ok:false, reason: not_authorized | bad_label | no_guest}
+--             guest_prep_memory_unhide_v1(same args)   the undo. guest_prep_memory_v1 omits a hidden line on every later stay of that guest.
+--   push      supply_reminders gains kinds item_request_new, item_request_resolved, prep_ask, prep_laundry_ready, prep_tell_laundry and the columns audience_roles, to_user, skip_user, push_title, push_body, request_id.
 --             staff_push_role_recipients_v1(p_property_id, p_roles, p_to_user, p_skip_user)  service_role only: the phones of active staff of the property in those roles, plus one person,
 --             never skip_user. A phone counts when it holds the notices topic, or the inbox topic for an owner or admin.
---   internal  v7_staff_ctx(), s137_role_v1(), s137_stay_key_v1(text), s137_stay_v1(uuid, text), s137_other_side_v1(text), s137_items_text_v1(jsonb): granted to nobody.
+--   internal  v7_staff_ctx(), s137_role_v1(), s137_stay_key_v1(text), s137_stay_v1(uuid, text), s137_other_side_v1(text), s137_items_text_v1(jsonb),
+--             s137_role_label_v1(text), s137_label_norm_v1(text): granted to nobody.
+-- Lock screen (push_title, push_body): never a staff member's name. A request names the side that asked (s137_role_label_v1), never the person.
 --
 -- Sides: the cleaner side is the roles cleaner and inspector (the cleaner layout); laundry is the role laundry. No person's name is in this file.
 -- Stay key: the app's CS.V7_stayKey, the calendar uid with every character outside [0-9A-Za-z_-] removed, 64 at most (s137_stay_key_v1).
@@ -258,10 +269,28 @@ returns text language sql stable set search_path = '' as $$
     from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) with ordinality as t(x, o)
 $$;
 
--- 3. supply_reminders: the push queue gains three event kinds -----------------------------------------------------------------------------------------------------------------------
+-- The lock-screen word for who asked: a role, never a person (Addendum A: no staff name on the lock screen).
+create or replace function public.s137_role_label_v1(p_role text)
+returns text language sql immutable set search_path = '' as $$
+  select case when p_role = 'laundry' then 'Laundry'
+              when p_role in ('cleaner', 'inspector') then 'Cleaning'
+              when p_role in ('owner', 'admin') then 'Admin'
+              when p_role = 'finance' then 'Finance'
+              when p_role = 'maintenance' then 'Maintenance'
+              else 'Staff' end
+$$;
+
+-- A memory line as compared for "Leave one out": lower case, spaces collapsed, trimmed, 300 at most.
+create or replace function public.s137_label_norm_v1(p_label text)
+returns text language sql immutable set search_path = '' as $$
+  select nullif(left(lower(btrim(regexp_replace(coalesce(p_label, ''), '[[:space:][:cntrl:]]+', ' ', 'g'))), 300), '')
+$$;
+
+-- 3. supply_reminders: the push queue gains five event kinds -----------------------------------------------------------------------------------------------------------------------
 alter table public.supply_reminders drop constraint if exists supply_reminders_kind_check;
 alter table public.supply_reminders add constraint supply_reminders_kind_check
-  check (kind in ('staff', 'arrival', 'critical_out', 'daily_low', 'sunday_count', 'proposed_stale', 'item_request_new', 'item_request_resolved', 'prep_ask'));
+  check (kind in ('staff', 'arrival', 'critical_out', 'daily_low', 'sunday_count', 'proposed_stale', 'item_request_new', 'item_request_resolved', 'prep_ask',
+                  'prep_laundry_ready', 'prep_tell_laundry'));
 alter table public.supply_reminders add column if not exists audience_roles text[];
 alter table public.supply_reminders add column if not exists to_user uuid;
 alter table public.supply_reminders add column if not exists skip_user uuid;
@@ -276,11 +305,12 @@ begin
   end if;
 end $c$;
 create unique index if not exists supply_reminders_prep_ask_uq on public.supply_reminders(property_id, kind, ref) where kind = 'prep_ask';
-comment on column public.supply_reminders.audience_roles is 's137: for item_request_new, item_request_resolved and prep_ask: the roles whose phones hear it (notify-staff-supply audience roles).';
+create index if not exists supply_reminders_handoff_idx on public.supply_reminders(property_id, kind, ref, created_at desc) where kind in ('prep_laundry_ready', 'prep_tell_laundry');
+comment on column public.supply_reminders.audience_roles is 's137: for the five s137 kinds (item_request_new, item_request_resolved, prep_ask, prep_laundry_ready, prep_tell_laundry): the roles whose phones hear it (notify-staff-supply audience roles).';
 comment on column public.supply_reminders.to_user is 's137: one person who hears it as well (the requester of a resolved request).';
 comment on column public.supply_reminders.skip_user is 's137: never this person (the one who asked or resolved).';
-comment on column public.supply_reminders.push_title is 's137: the lock-screen title, composed and redacted by the database for the three s137 kinds.';
-comment on column public.supply_reminders.push_body is 's137: the lock-screen line, composed and redacted by the database for the three s137 kinds.';
+comment on column public.supply_reminders.push_title is 's137: the lock-screen title, composed and redacted by the database for the five s137 kinds. Never a staff member''s name.';
+comment on column public.supply_reminders.push_body is 's137: the lock-screen line, composed and redacted by the database for the five s137 kinds. Never a staff member''s name.';
 
 -- the phones for an audience of roles: active staff of the property in those roles (an owner reaches every property), plus one person, never skip_user.
 -- A phone counts when it holds the notices topic, or the inbox topic for an owner or admin (the two audiences notify-staff-supply already uses).
@@ -408,7 +438,7 @@ begin
   if v_free = 0 and v_recent = v_cat then
     v_push := 'skipped';
   else
-    v_title := left('Item request from ' || v_by, 80);
+    v_title := left('Item request: ' || public.s137_role_label_v1(v_role), 80); -- the side that asked, never the person (the in-app task above names them)
     v_body := left(v_what || coalesce(' for ' || v_st.first_name || ' (' || to_char(v_st.checkin_date, 'Dy') || ')', ''), 200);
     insert into public.supply_reminders(property_id, kind, ref, sent_by, created_at, push_due_at, audience_roles, skip_user, push_title, push_body, request_id)
     values (p_property_id, 'item_request_new', v_req::text, v_uid, v_now, v_due, array['owner', 'admin'] || public.s137_other_side_v1(v_role), v_uid, v_title, v_body, v_req)
@@ -549,6 +579,19 @@ begin
 end $$;
 
 -- 6. guest_prep_memory_v1 ---------------------------------------------------------------------------------------------------------------------------------------------------------
+-- Addendum A item 8: the lines an owner or admin left out for a guest ("Leave one out"). Keyed on the guest (guest key = the guest id, as stay_prep_answers.guest_key).
+create table if not exists public.guest_prep_memory_hidden (
+  guest_key   text not null check (char_length(guest_key) between 1 and 80),
+  label_norm  text not null check (char_length(label_norm) between 1 and 300 and label_norm = lower(label_norm) and label_norm = btrim(label_norm)),
+  property_id uuid not null references public.properties(id),
+  hidden_by   uuid not null,
+  hidden_at   timestamptz not null default now(),
+  primary key (guest_key, label_norm)
+);
+alter table public.guest_prep_memory_hidden enable row level security;
+revoke all on public.guest_prep_memory_hidden from public, anon, authenticated, service_role;
+comment on table public.guest_prep_memory_hidden is 's137 (Addendum A item 8): a From-last-stay line left out for a guest (normalised label). guest_prep_memory_v1 omits it on every later stay. RLS on, no policy.';
+
 create or replace function public.guest_prep_memory_v1(p_property_id uuid, p_stay_key text)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -606,7 +649,10 @@ begin
     select 5, '1', 'Chocolate', 1, 'default' where v_returning
     union all
     select 5, '2', 'Extra water', 2, 'default' where v_returning),
-  one as (select distinct on (lower(btrim(s.label))) s.* from src s where nullif(btrim(s.label), '') is not null order by lower(btrim(s.label)), s.o, s.t)
+  one as (select distinct on (lower(btrim(s.label))) s.* from src s where nullif(btrim(s.label), '') is not null
+              -- Addendum A item 8: a line left out for this guest stays out on every later stay
+              and not exists (select 1 from public.guest_prep_memory_hidden h where h.guest_key = v_st.guest_id::text and h.label_norm = public.s137_label_norm_v1(s.label))
+            order by lower(btrim(s.label)), s.o, s.t)
   select coalesce(jsonb_agg(jsonb_build_object('label', btrim(one.label), 'qty', one.qty, 'source', one.source) order by one.o, one.t), '[]'::jsonb) into v_items
     from (select * from one order by o, t limit 20) one;
 
@@ -667,13 +713,104 @@ begin
   return jsonb_build_object('on', v_today, 'stays', v_stays, 'reminders', v_rows, 'asks', v_asks);
 end $$;
 
--- 8. grants (ML-21) ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- 8. prep_handoff_v1 (Addendum A item 7): "Mark ready" tells the cleaner side, "Tell laundry: N short" tells laundry ---------------------------------------------------------
+-- One push row (kind prep_laundry_ready or prep_tell_laundry, ref = the stay key). No admin push, no item_requests row, no shopping list, no Follow-ups task.
+-- Lock screen: a role's words and the guest's first name, never a staff member's name. The same kind for the same stay within 10 minutes is one push.
+create or replace function public.prep_handoff_v1(p_property_id uuid, p_stay_key text, p_kind text, p_short text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_uid uuid := auth.uid(); v_role text; v_now timestamptz := now(); v_due timestamptz; v_short text; v_kind text; v_roles text[];
+  v_st record; v_for text; v_title text; v_body text; v_rid uuid; v_push text;
+begin
+  v_role := public.s137_role_v1();
+  if v_uid is null or v_role is null or p_property_id is null or not coalesce(public.current_staff_authorized('read_operations', p_property_id), false) then
+    return jsonb_build_object('ok', false, 'reason', 'not_authorized');
+  end if;
+  if p_kind is null or p_kind not in ('laundry_ready', 'tell_laundry') then return jsonb_build_object('ok', false, 'reason', 'bad_kind'); end if;
+  -- laundry_ready: laundry (or owner, admin). tell_laundry: the cleaner side, cleaner and inspector (or owner, admin).
+  if (p_kind = 'laundry_ready' and v_role not in ('laundry', 'owner', 'admin'))
+     or (p_kind = 'tell_laundry' and v_role not in ('cleaner', 'inspector', 'owner', 'admin')) then
+    return jsonb_build_object('ok', false, 'reason', 'not_authorized');
+  end if;
+  if p_stay_key is null or p_stay_key !~ '^[0-9A-Za-z_-]{1,80}$' then return jsonb_build_object('ok', false, 'reason', 'bad_stay_key'); end if;
+  v_short := btrim(regexp_replace(coalesce(p_short, ''), '[[:space:][:cntrl:]]+', ' ', 'g'));
+  if char_length(v_short) > 300 then return jsonb_build_object('ok', false, 'reason', 'bad_short'); end if;
+  v_short := nullif(v_short, '');
+  if p_kind = 'tell_laundry' and v_short is null then return jsonb_build_object('ok', false, 'reason', 'short_required'); end if;
+  v_kind := 'prep_' || p_kind;
+  v_roles := case when p_kind = 'laundry_ready' then array['cleaner', 'inspector'] else array['laundry'] end;
+
+  perform pg_advisory_xact_lock(hashtextextended('s137_prep_handoff:' || p_property_id::text || ':' || v_kind || ':' || p_stay_key, 0));
+  if exists (select 1 from public.supply_reminders s where s.property_id = p_property_id and s.kind = v_kind and s.ref = p_stay_key
+                and s.created_at > v_now - interval '10 minutes') then
+    return jsonb_build_object('ok', true, 'push', 'skipped');
+  end if;
+
+  select * into v_st from public.s137_stay_v1(p_property_id, p_stay_key);
+  v_for := case when v_st.checkin_date is null then 'the next guest'
+                else coalesce(v_st.first_name, 'the guest') || ' (' || to_char(v_st.checkin_date, 'Dy') || ')' end;
+  v_short := public.staff_redact_v1(v_short);
+  if p_kind = 'laundry_ready' then
+    v_title := 'Linens and pack ready';
+    v_body := 'Ready for ' || v_for || '.' || coalesce(' Short: ' || v_short, '');
+  else
+    v_title := 'Short for the next guest';
+    v_body := 'Short: ' || v_short || '. For ' || v_for || '.';
+  end if;
+  v_body := left(v_body, 200);
+  v_due := public.supply_push_due_v1(v_now);
+  insert into public.supply_reminders(property_id, kind, ref, sent_by, created_at, push_due_at, audience_roles, skip_user, push_title, push_body)
+  values (p_property_id, v_kind, p_stay_key, v_uid, v_now, v_due, v_roles, v_uid, v_title, v_body)
+  returning id into v_rid;
+  if v_due <= v_now then perform public.supply_push_v1(array[v_rid]); v_push := 'now'; else v_push := 'deferred'; end if;
+  return jsonb_build_object('ok', true, 'push', v_push);
+end $$;
+
+-- 9. "Leave one out" (Addendum A item 8): owner and admin hide a From-last-stay line for the guest of a stay, or undo it ----------------------------------------------------------
+create or replace function public.guest_prep_memory_hide_v1(p_property_id uuid, p_stay_key text, p_label text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_uid uuid := auth.uid(); v_norm text; v_st record;
+begin
+  if v_uid is null or p_property_id is null or not coalesce(public.current_staff_authorized('manage_operations', p_property_id), false) then
+    return jsonb_build_object('ok', false, 'reason', 'not_authorized');
+  end if;
+  v_norm := public.s137_label_norm_v1(p_label);
+  if v_norm is null then return jsonb_build_object('ok', false, 'reason', 'bad_label'); end if;
+  if p_stay_key is null or p_stay_key !~ '^[0-9A-Za-z_-]{1,80}$' then return jsonb_build_object('ok', false, 'reason', 'bad_stay_key'); end if;
+  select * into v_st from public.s137_stay_v1(p_property_id, p_stay_key);
+  if v_st.guest_id is null then return jsonb_build_object('ok', false, 'reason', 'no_guest'); end if;
+  insert into public.guest_prep_memory_hidden(guest_key, label_norm, property_id, hidden_by)
+  values (v_st.guest_id::text, v_norm, p_property_id, v_uid)
+  on conflict (guest_key, label_norm) do update set hidden_by = excluded.hidden_by, hidden_at = now(), property_id = excluded.property_id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.guest_prep_memory_unhide_v1(p_property_id uuid, p_stay_key text, p_label text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_uid uuid := auth.uid(); v_norm text; v_st record; v_n integer;
+begin
+  if v_uid is null or p_property_id is null or not coalesce(public.current_staff_authorized('manage_operations', p_property_id), false) then
+    return jsonb_build_object('ok', false, 'reason', 'not_authorized');
+  end if;
+  v_norm := public.s137_label_norm_v1(p_label);
+  if v_norm is null then return jsonb_build_object('ok', false, 'reason', 'bad_label'); end if;
+  if p_stay_key is null or p_stay_key !~ '^[0-9A-Za-z_-]{1,80}$' then return jsonb_build_object('ok', false, 'reason', 'bad_stay_key'); end if;
+  select * into v_st from public.s137_stay_v1(p_property_id, p_stay_key);
+  if v_st.guest_id is null then return jsonb_build_object('ok', false, 'reason', 'no_guest'); end if;
+  delete from public.guest_prep_memory_hidden h where h.guest_key = v_st.guest_id::text and h.label_norm = v_norm;
+  get diagnostics v_n = row_count;
+  return jsonb_build_object('ok', true, 'removed', v_n > 0);
+end $$;
+
+-- 10. grants (ML-21) ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 revoke all on function public.v7_staff_ctx() from public, anon, authenticated, service_role;
 revoke all on function public.s137_role_v1() from public, anon, authenticated, service_role;
 revoke all on function public.s137_stay_key_v1(text) from public, anon, authenticated, service_role;
 revoke all on function public.s137_stay_v1(uuid, text) from public, anon, authenticated, service_role;
 revoke all on function public.s137_other_side_v1(text) from public, anon, authenticated, service_role;
 revoke all on function public.s137_items_text_v1(jsonb) from public, anon, authenticated, service_role;
+revoke all on function public.s137_role_label_v1(text) from public, anon, authenticated, service_role;
+revoke all on function public.s137_label_norm_v1(text) from public, anon, authenticated, service_role;
 revoke all on function public.supply_arrival_v1(date, uuid) from public, anon, authenticated, service_role;
 revoke all on function public.staff_push_role_recipients_v1(uuid, text[], uuid, uuid) from public, anon, authenticated;
 grant execute on function public.staff_push_role_recipients_v1(uuid, text[], uuid, uuid) to service_role;
@@ -688,6 +825,9 @@ revoke all on function public.item_request_resolve_v1(uuid, text, text) from pub
 revoke all on function public.stay_prep_answer_save_v1(uuid, text, text, text[], text, text) from public, anon, service_role;
 revoke all on function public.stay_prep_answers_v1(uuid, text) from public, anon, service_role;
 revoke all on function public.guest_prep_memory_v1(uuid, text) from public, anon, service_role;
+revoke all on function public.prep_handoff_v1(uuid, text, text, text) from public, anon, service_role;
+revoke all on function public.guest_prep_memory_hide_v1(uuid, text, text) from public, anon, service_role;
+revoke all on function public.guest_prep_memory_unhide_v1(uuid, text, text) from public, anon, service_role;
 grant execute on function public.staff_stay_marks_v1(text, date) to authenticated;
 grant execute on function public.staff_prep_tick_v1(text, text, boolean) to authenticated;
 grant execute on function public.staff_request_answer_v1(text, text, text) to authenticated;
@@ -699,6 +839,9 @@ grant execute on function public.item_request_resolve_v1(uuid, text, text) to au
 grant execute on function public.stay_prep_answer_save_v1(uuid, text, text, text[], text, text) to authenticated;
 grant execute on function public.stay_prep_answers_v1(uuid, text) to authenticated;
 grant execute on function public.guest_prep_memory_v1(uuid, text) to authenticated;
+grant execute on function public.prep_handoff_v1(uuid, text, text, text) to authenticated;
+grant execute on function public.guest_prep_memory_hide_v1(uuid, text, text) to authenticated;
+grant execute on function public.guest_prep_memory_unhide_v1(uuid, text, text) to authenticated;
 
 comment on function public.staff_stay_marks_v1(text, date) is 's137: every staff role (laundry included). {ok, ticks:{id:true}, answers (owner, admin), room_ready:{day, at}|null} or {ok:false, reason:not_authorized}.';
 comment on function public.staff_prep_tick_v1(text, text, boolean) is 's137: every staff role (laundry included). Adds (true) or removes (false) one Prepare tick for the stay.';
@@ -710,7 +853,10 @@ comment on function public.item_requests_v1(uuid, text) is 's137: read_operation
 comment on function public.item_request_resolve_v1(uuid, text, text) is 's137: manage_operations (owner, admin). done | cant_get an open request; closes its task; push: done = requester and the other side, cant_get = requester only.';
 comment on function public.stay_prep_answer_save_v1(uuid, text, text, text[], text, text) is 's137: read_operations. One "Anything else for this guest?" answer. No push.';
 comment on function public.stay_prep_answers_v1(uuid, text) is 's137: read_operations. The answers for one stay, newest first.';
-comment on function public.guest_prep_memory_v1(uuid, text) is 's137: read_operations. Returning-guest memory for a stay: last stay ticks, requests and answers, saved preferences, the returning default (1 chocolate, 2 extra water). No phone, email or ID data.';
+comment on function public.guest_prep_memory_v1(uuid, text) is 's137: read_operations. Returning-guest memory for a stay: last stay ticks, requests and answers, saved preferences, the returning default (1 chocolate, 2 extra water). Lines left out for the guest (guest_prep_memory_hidden) are omitted. No phone, email or ID data.';
+comment on function public.prep_handoff_v1(uuid, text, text, text) is 's137 (Addendum A item 7): laundry_ready (laundry, owner, admin) pushes the cleaner side; tell_laundry (cleaner, inspector, owner, admin; p_short required) pushes laundry. No admin push, no request row, no shopping list. Quiet hours; one push per kind and stay per 10 minutes. No staff name on the lock screen.';
+comment on function public.guest_prep_memory_hide_v1(uuid, text, text) is 's137 (Addendum A item 8): manage_operations (owner, admin). Leave one From-last-stay line out for the guest of the stay, on every later stay.';
+comment on function public.guest_prep_memory_unhide_v1(uuid, text, text) is 's137 (Addendum A item 8): manage_operations (owner, admin). The undo of guest_prep_memory_hide_v1. {ok:true, removed}.';
 comment on function public.staff_push_role_recipients_v1(uuid, text[], uuid, uuid) is 's137 (service role): phones of active staff of the property in the given roles (notices topic, or inbox for owner/admin), plus to_user, never skip_user.';
 comment on function public.supply_arrival_v1(date, uuid) is 's136 + s137: internal, pg_cron supply-arrival-1600. The day before a check-in: the items low now (one set per stay) and one prep_ask per stay to the cleaner side and laundry.';
 
@@ -718,7 +864,7 @@ comment on function public.supply_arrival_v1(date, uuid) is 's136 + s137: intern
 do $f$
 declare r record;
 begin
-  for r in select * from (values ('public.staff_stay_marks'), ('public.item_requests'), ('public.stay_prep_answers')) t(rel) loop
+  for r in select * from (values ('public.staff_stay_marks'), ('public.item_requests'), ('public.stay_prep_answers'), ('public.guest_prep_memory_hidden')) t(rel) loop
     if not (select relrowsecurity from pg_class where oid = r.rel::regclass) then raise exception 's137: RLS is not on for %', r.rel; end if;
     if has_table_privilege('anon', r.rel, 'select') or has_table_privilege('authenticated', r.rel, 'select') or has_table_privilege('authenticated', r.rel, 'insert') then
       raise exception 's137: an API role can reach %', r.rel; end if;
@@ -727,13 +873,17 @@ begin
   for r in select p.oid::regprocedure sig, p.prosecdef, p.proconfig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'public' and p.proname in ('staff_stay_marks_v1', 'staff_prep_tick_v1', 'staff_request_answer_v1', 'staff_room_ready_v1', 'staff_stay_mark_set_v1',
               'item_request_create_v1', 'item_requests_v1', 'item_request_resolve_v1', 'stay_prep_answer_save_v1', 'stay_prep_answers_v1', 'guest_prep_memory_v1',
-              'v7_staff_ctx', 's137_role_v1', 's137_stay_v1', 'staff_push_role_recipients_v1', 'supply_arrival_v1') loop
+              'v7_staff_ctx', 's137_role_v1', 's137_stay_v1', 'staff_push_role_recipients_v1', 'supply_arrival_v1',
+              'prep_handoff_v1', 'guest_prep_memory_hide_v1', 'guest_prep_memory_unhide_v1') loop
     if not r.prosecdef or not coalesce(r.proconfig @> array['search_path=""'], false) then raise exception 's137: % is not security definer with search_path ''''', r.sig; end if;
   end loop;
   if has_function_privilege('authenticated', 'public.v7_staff_ctx()', 'execute') or has_function_privilege('authenticated', 'public.s137_stay_v1(uuid,text)', 'execute')
      or has_function_privilege('authenticated', 'public.staff_push_role_recipients_v1(uuid,text[],uuid,uuid)', 'execute')
      or has_function_privilege('anon', 'public.item_request_create_v1(uuid,text,jsonb,text)', 'execute')
-     or not has_function_privilege('authenticated', 'public.guest_prep_memory_v1(uuid,text)', 'execute') then
+     or not has_function_privilege('authenticated', 'public.guest_prep_memory_v1(uuid,text)', 'execute')
+     or not has_function_privilege('authenticated', 'public.prep_handoff_v1(uuid,text,text,text)', 'execute')
+     or has_function_privilege('anon', 'public.guest_prep_memory_hide_v1(uuid,text,text)', 'execute')
+     or has_function_privilege('authenticated', 'public.s137_role_label_v1(text)', 'execute') then
     raise exception 's137: grants are wrong'; end if;
   if (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.supply_arrival_v1(date,uuid)'::regprocedure) <> '68c72d97e3977dce115a0e95037d84b3' then
     raise exception 's137: supply_arrival_v1 is not this release''s body'; end if;

@@ -1,8 +1,9 @@
 -- Rollback of 20270113000000_s137_ready_checklist.sql (s137 ready for the next booking). NOT APPLIED.
 -- Restores supply_arrival_v1 to the s136 body (md5 of prosrc e4036face20afa2e2a9cc3221e26f82b) and removes everything s137 added.
--- Data note: the Prepare ticks, request answers and room-ready marks (staff_stay_marks), every item request and every "Anything else" answer are DELETED with their tables.
+-- Data note: the Prepare ticks, request answers and room-ready marks (staff_stay_marks), every item request, every "Anything else" answer and every "Leave one out" line
+-- (guest_prep_memory_hidden) are DELETED with their tables.
 -- The app keeps working: it feature-detects every function and falls back to the marks on the device. Copy the three tables out first if they should be kept.
--- Shopping-list rows and Follow-ups tasks the requests made stay (they are ordinary rows); supply_reminders rows of the three s137 kinds are deleted, the in_request staff rows stay.
+-- Shopping-list rows and Follow-ups tasks the requests made stay (they are ordinary rows); supply_reminders rows of the five s137 kinds are deleted, the in_request staff rows stay.
 begin;
 
 create or replace function public.supply_arrival_v1(p_on date default null, p_property_id uuid default null)
@@ -37,6 +38,9 @@ begin
   return jsonb_build_object('on', v_today, 'stays', v_stays, 'reminders', v_rows);
 end $$;
 
+drop function if exists public.guest_prep_memory_unhide_v1(uuid, text, text);
+drop function if exists public.guest_prep_memory_hide_v1(uuid, text, text);
+drop function if exists public.prep_handoff_v1(uuid, text, text, text);
 drop function if exists public.guest_prep_memory_v1(uuid, text);
 drop function if exists public.stay_prep_answers_v1(uuid, text);
 drop function if exists public.stay_prep_answer_save_v1(uuid, text, text, text[], text, text);
@@ -55,9 +59,12 @@ drop function if exists public.s137_other_side_v1(text);
 drop function if exists public.s137_stay_v1(uuid, text);
 drop function if exists public.s137_stay_key_v1(text);
 drop function if exists public.s137_role_v1();
+drop function if exists public.s137_label_norm_v1(text);
+drop function if exists public.s137_role_label_v1(text);
 
-delete from public.supply_reminders where kind in ('item_request_new', 'item_request_resolved', 'prep_ask');
+delete from public.supply_reminders where kind in ('item_request_new', 'item_request_resolved', 'prep_ask', 'prep_laundry_ready', 'prep_tell_laundry');
 drop index if exists public.supply_reminders_prep_ask_uq;
+drop index if exists public.supply_reminders_handoff_idx;
 drop index if exists public.supply_reminders_request_idx;
 alter table public.supply_reminders drop constraint if exists supply_reminders_push_text_check;
 alter table public.supply_reminders drop column if exists request_id;
@@ -70,6 +77,7 @@ alter table public.supply_reminders drop constraint if exists supply_reminders_k
 alter table public.supply_reminders add constraint supply_reminders_kind_check
   check (kind in ('staff', 'arrival', 'critical_out', 'daily_low', 'sunday_count', 'proposed_stale'));
 
+drop table if exists public.guest_prep_memory_hidden;
 drop table if exists public.stay_prep_answers;
 drop table if exists public.item_requests;
 drop table if exists public.staff_stay_marks;

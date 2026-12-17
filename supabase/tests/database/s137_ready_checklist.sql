@@ -1,9 +1,11 @@
--- Release s137_ready_checklist_20270113 (contract build-dec17 items 1 to 5): marks, item requests, prep answers, returning-guest memory, the 16:00 prep ask.
+-- Release s137_ready_checklist_20270113 (contract build-dec17 items 1 to 5, Addendum A items 7 and 8): marks, item requests, prep answers, returning-guest memory,
+-- the 16:00 prep ask, the laundry / cleaner hand-off pushes and "Leave one out".
 -- Synthetic fixtures only (uuids 51370000-..., names "Zz S137 ..."); everything rolls back. Fixtures and table reads run as the owner role; only the RPC calls run as the staff roles.
---   Houses: b1 (main), b2 (another house). Staff: 01 owner (no property row: reaches every house), 02 admin, 04 cleaner, 05 laundry, 06 cleaner of b2 only, 07 laundry (disabled).
+--   Houses: b1 (main), b2 (another house). Staff: 01 owner (no property row: reaches every house), 02 admin, 04 cleaner, 05 laundry, 06 cleaner of b2 only, 07 laundry (disabled),
+--   08 inspector (the cleaner side, no phone).
 --   Guests: g1 returning VIP (one earlier stay 12 to 15 Oct 2026, arrives tomorrow), g2 first stay. No pgTAP case depends on the hour except where it says so (quiet hours 21:00 to 07:00 Manila).
 begin;
-select plan(80);
+select plan(113);
 
 -- baseline grants for a --no-acl rehearsal restore (idempotent, rolled back with the suite)
 grant usage on schema public, auth to anon, authenticated, service_role;
@@ -31,13 +33,13 @@ grant all on _t to public;
 -- =============================================================================================================================================
 -- Fixtures
 -- =============================================================================================================================================
-insert into auth.users(id, email) select pg_temp.id('0' || n), 'zz137-u' || n || '@example.com' from generate_series(1, 7) n;
+insert into auth.users(id, email) select pg_temp.id('0' || n), 'zz137-u' || n || '@example.com' from generate_series(1, 8) n;
 insert into public.properties(id, name, is_active) values (pg_temp.id('b1'), 'Zz S137 House', true), (pg_temp.id('b2'), 'Zz S137 Other House', true);
 insert into public.staff_access_profiles(user_id, role) values (pg_temp.id('01'), 'owner'), (pg_temp.id('02'), 'admin'), (pg_temp.id('04'), 'cleaner'), (pg_temp.id('05'), 'laundry'),
-  (pg_temp.id('06'), 'cleaner');
+  (pg_temp.id('06'), 'cleaner'), (pg_temp.id('08'), 'inspector');
 insert into public.staff_access_profiles(user_id, role, disabled_at) values (pg_temp.id('07'), 'laundry', now() - interval '1 day');
 insert into public.staff_property_access(user_id, property_id) values (pg_temp.id('02'), pg_temp.id('b1')), (pg_temp.id('04'), pg_temp.id('b1')), (pg_temp.id('05'), pg_temp.id('b1')),
-  (pg_temp.id('06'), pg_temp.id('b2')), (pg_temp.id('07'), pg_temp.id('b1'));
+  (pg_temp.id('06'), pg_temp.id('b2')), (pg_temp.id('07'), pg_temp.id('b1')), (pg_temp.id('08'), pg_temp.id('b1'));
 insert into public.staff_push_subscriptions(id, user_id, endpoint, p256dh, auth, topics) values
   (pg_temp.id('a1'), pg_temp.id('01'), 'https://push.example.com/zz137-1', repeat('a', 87), repeat('b', 22), array['inbox']),
   (pg_temp.id('a2'), pg_temp.id('02'), 'https://push.example.com/zz137-2', repeat('a', 87), repeat('b', 22), array['inbox', 'notices']),
@@ -161,7 +163,7 @@ select is((select s.audience_roles from public.supply_reminders s where s.kind =
 select is((select s.skip_user from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c1')),
   pg_temp.id('05'), 'never the requester');
 select is((select s.push_title || ' / ' || s.push_body from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c1')),
-  'Item request from Zz137-U5 / Zz S137 Towel x2, Rubber slippers x2 for Mira (' || to_char(public.manila_today() + 1, 'Dy') || ')', 'the lock-screen words: who, what, for which guest');
+  'Item request: Laundry / Zz S137 Towel x2, Rubber slippers x2 for Mira (' || to_char(public.manila_today() + 1, 'Dy') || ')', 'the lock-screen words: which side (never the person), what, for which guest');
 select is((select count(*)::integer from public.follow_up_tasks t where t.source_kind = 'item_request' and t.status = 'open' and t.source_ref = (select v ->> 'request_id' from _t where k = 'c1')), 1,
   'one Follow-ups task per request');
 select ok((select t.detail like '%Note: Call me at [hidden]%' from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 'c1')), 'the task text hides the phone number');
@@ -278,6 +280,110 @@ select is((select s.audience_roles::text || '|' || s.push_title || '|' || s.push
   '{cleaner,inspector,laundry}|VIP arriving tomorrow|What are you preparing for Mira?', 'the cleaner side and laundry are asked, by the guest''s first name; ref is the app''s stay key');
 select is((select (v ->> 'asks')::integer from _t where k = 'arr2'), 0, 'a second run asks nothing again');
 select is((select (v ->> 'stays')::integer from _t where k = 'arr1'), 1, 'the s136 low-stock part still runs (the towel is low)');
+
+-- =============================================================================================================================================
+-- 6. hand-off pushes (Addendum A item 7)
+-- =============================================================================================================================================
+create temp table _n0 as select (select count(*) from public.item_requests) r, (select count(*) from public.inventory_shopping_list) l, (select count(*) from public.follow_up_tasks) f;
+grant all on _n0 to public;
+select pg_temp.as_user(pg_temp.id('05'));
+insert into _t values ('h1', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-nextairbnbcom', 'laundry_ready', '  2 bath towels,
+call 0917 123 4567 ')$$));
+insert into _t values ('h1again', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-nextairbnbcom', 'laundry_ready', null)$$));
+insert into _t values ('h5tell', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-nextairbnbcom', 'tell_laundry', 'Hand towel')$$));
+insert into _t values ('hkind', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-nextairbnbcom', 'ready', null)$$));
+insert into _t values ('hstay', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'a b', 'laundry_ready', null)$$));
+insert into _t values ('hlong', pg_temp.try(format($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-firstairbnbcom', 'laundry_ready', %L)$$, repeat('x', 301))));
+select pg_temp.as_user(pg_temp.id('04'));
+insert into _t values ('h4ready', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-nextairbnbcom', 'laundry_ready', null)$$));
+insert into _t values ('h4empty', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-nextairbnbcom', 'tell_laundry', '   ')$$));
+insert into _t values ('h4tell', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-nextairbnbcom', 'tell_laundry', 'Hand towel x2')$$));
+select pg_temp.as_user(pg_temp.id('08'));
+insert into _t values ('h8tell', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-firstairbnbcom', 'tell_laundry', 'Bath mat')$$));
+select pg_temp.as_user(pg_temp.id('06'));
+insert into _t values ('h6', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-nextairbnbcom', 'tell_laundry', 'Bath mat')$$));
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t values ('h2', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-unknownstay', 'laundry_ready', null)$$));
+reset role;
+-- ten minutes on: the same kind for the same stay pushes again
+update public.supply_reminders set created_at = created_at - interval '11 minutes' where kind = 'prep_laundry_ready' and ref = 'zz137-nextairbnbcom';
+select pg_temp.as_user(pg_temp.id('05'));
+insert into _t values ('h1later', pg_temp.try($$select public.prep_handoff_v1('51370000-0000-4000-8000-0000000000b1', 'zz137-nextairbnbcom', 'laundry_ready', null)$$));
+reset role;
+
+select ok((select v ->> 'ok' = 'true' and v ->> 'push' in ('now', 'deferred') from _t where k = 'h1'), 'laundry marks the linens and pack ready: one push (now, or 07:00 in quiet hours)');
+select is((select s.audience_roles::text || '|' || s.skip_user::text || '|' || s.push_title || '|' || s.push_body from public.supply_reminders s
+            where s.kind = 'prep_laundry_ready' and s.ref = 'zz137-nextairbnbcom' order by s.created_at limit 1),
+  '{cleaner,inspector}|' || pg_temp.id('05')::text || '|Linens and pack ready|Ready for Mira (' || to_char(public.manila_today() + 1, 'Dy') || '). Short: 2 bath towels, call [hidden]',
+  'ready: the cleaner side only, never the sender; the body names what is short (redacted)');
+select is((select v from _t where k = 'h1again'), '{"ok": true, "push": "skipped"}'::jsonb, 'the same kind for the same stay within 10 minutes: one push, not two');
+select is((select v ->> 'reason' from _t where k = 'h5tell'), 'not_authorized', 'laundry cannot tell laundry');
+select is((select v ->> 'reason' from _t where k = 'hkind'), 'bad_kind', 'kind is laundry_ready or tell_laundry');
+select is((select v ->> 'reason' from _t where k = 'hstay'), 'bad_stay_key', 'a stay key outside the app''s alphabet is refused');
+select is((select v ->> 'reason' from _t where k = 'hlong'), 'bad_short', 'a short list over 300 characters is refused');
+select is((select v ->> 'reason' from _t where k = 'h4ready'), 'not_authorized', 'the cleaner side cannot mark the laundry ready');
+select is((select v ->> 'reason' from _t where k = 'h4empty'), 'short_required', 'tell laundry needs what is short');
+select is((select v ->> 'ok' from _t where k = 'h4tell'), 'true', 'a cleaner tells laundry');
+select is((select s.audience_roles::text || '|' || s.skip_user::text || '|' || s.push_title || '|' || s.push_body from public.supply_reminders s
+            where s.kind = 'prep_tell_laundry' and s.ref = 'zz137-nextairbnbcom'),
+  '{laundry}|' || pg_temp.id('04')::text || '|Short for the next guest|Short: Hand towel x2. For Mira (' || to_char(public.manila_today() + 1, 'Dy') || ').',
+  'tell laundry: laundry only, never the sender');
+select is((select v ->> 'ok' from _t where k = 'h8tell'), 'true', 'an inspector is the cleaner side too');
+select is((select v ->> 'reason' from _t where k = 'h6'), 'not_authorized', 'staff of another house cannot hand off here');
+select is((select s.push_body from public.supply_reminders s where s.kind = 'prep_laundry_ready' and s.ref = 'zz137-unknownstay'), 'Ready for the next guest.',
+  'an admin may mark ready; a stay the calendar does not know reads "the next guest"');
+select ok((select v ->> 'push' in ('now', 'deferred') from _t where k = 'h1later'), 'ten minutes on, the same hand-off pushes again');
+select is((select count(*)::integer from public.supply_reminders s where s.kind in ('prep_laundry_ready', 'prep_tell_laundry')), 5, 'five hand-off rows: two ready for Mira, one unknown stay, two tell-laundry');
+select is((select count(*)::integer from public.supply_reminders s where s.kind in ('prep_laundry_ready', 'prep_tell_laundry') and s.audience_roles && array['owner', 'admin']), 0,
+  'no hand-off push goes to owners or admins');
+select ok((select (select count(*) from public.item_requests) = r and (select count(*) from public.inventory_shopping_list) = l and (select count(*) from public.follow_up_tasks) = f from _n0),
+  'a hand-off writes no item request, no shopping row and no task');
+select is((select array_agg(r.id order by r.id) from public.supply_reminders s, public.staff_push_role_recipients_v1(s.property_id, s.audience_roles, s.to_user, s.skip_user) r
+            where s.kind = 'prep_tell_laundry' and s.ref = 'zz137-nextairbnbcom'), array[pg_temp.id('a5')], 'tell laundry reaches the laundry phone only');
+select is((select count(*)::integer from public.supply_reminders s, auth.users u
+            where s.kind in ('item_request_new', 'item_request_resolved', 'prep_ask', 'prep_laundry_ready', 'prep_tell_laundry')
+              and u.id::text like '51370000-%' and position(lower(public.s_inventory_actor_name_v1(u.id)) in lower(s.push_title || ' ' || s.push_body)) > 0), 0,
+  'no lock-screen title or body of any s137 push names a staff member');
+
+-- =============================================================================================================================================
+-- 7. Leave one out (Addendum A item 8)
+-- =============================================================================================================================================
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t values ('hd1', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', 'Flowers on the table')$$, pg_temp.id('b1'))));
+insert into _t values ('hd2', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', E'  CHOCOLATE \n')$$, pg_temp.id('b1'))));
+insert into _t values ('hd2again', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', 'chocolate')$$, pg_temp.id('b1'))));
+insert into _t values ('hdblank', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', '   ')$$, pg_temp.id('b1'))));
+insert into _t values ('hdnoguest', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-unknownstay', 'Chocolate')$$, pg_temp.id('b1'))));
+select pg_temp.as_user(pg_temp.id('04'));
+insert into _t values ('hd4', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', 'Bath mat')$$, pg_temp.id('b1'))));
+insert into _t values ('un4', pg_temp.try(format($$select public.guest_prep_memory_unhide_v1(%L, 'zz137-nextairbnbcom', 'Chocolate')$$, pg_temp.id('b1'))));
+select pg_temp.as_user(pg_temp.id('05'));
+insert into _t values ('mh', pg_temp.try(format($$select public.guest_prep_memory_v1(%L, 'zz137-nextairbnbcom')$$, pg_temp.id('b1'))));
+select pg_temp.as_user(pg_temp.id('01'));
+insert into _t values ('un1', pg_temp.try(format($$select public.guest_prep_memory_unhide_v1(%L, 'zz137-nextairbnbcom', 'flowers  ON the table')$$, pg_temp.id('b1'))));
+insert into _t values ('un1again', pg_temp.try(format($$select public.guest_prep_memory_unhide_v1(%L, 'zz137-nextairbnbcom', 'Flowers on the table')$$, pg_temp.id('b1'))));
+select pg_temp.as_user(pg_temp.id('05'));
+insert into _t values ('mu', pg_temp.try(format($$select public.guest_prep_memory_v1(%L, 'zz137-nextairbnbcom')$$, pg_temp.id('b1'))));
+reset role;
+
+select is((select v from _t where k = 'hd1'), '{"ok": true}'::jsonb, 'an admin leaves one line out');
+select is((select v from _t where k = 'hd2'), '{"ok": true}'::jsonb, 'the returning default can be left out too');
+select is((select v from _t where k = 'hd2again'), '{"ok": true}'::jsonb, 'leaving the same line out again is fine');
+select is((select v ->> 'reason' from _t where k = 'hdblank'), 'bad_label', 'a blank line is refused');
+select is((select v ->> 'reason' from _t where k = 'hdnoguest'), 'no_guest', 'a stay with no guest has nothing to leave out');
+select is((select v ->> 'reason' from _t where k = 'hd4'), 'not_authorized', 'a cleaner cannot leave a line out');
+select is((select v ->> 'reason' from _t where k = 'un4'), 'not_authorized', 'a cleaner cannot undo one either');
+select is((select string_agg(h.guest_key || ':' || h.label_norm, ',' order by h.label_norm) from public.guest_prep_memory_hidden h),
+  pg_temp.id('d1')::text || ':chocolate', 'stored on the guest, normalised, once (the undone line is gone)');
+select is((select jsonb_agg(x ->> 'label') from _t, jsonb_array_elements(v -> 'items') x where k = 'mh'),
+  '["Bath mat", "Flowers", "Birthday note", "sunflowers in the blue vase", "Extra pillow", "AC at 24C", "call [hidden]", "Extra water"]'::jsonb,
+  'the memory omits the hidden lines for everyone (laundry reads it)');
+select is((select v from _t where k = 'un1'), '{"ok": true, "removed": true}'::jsonb, 'the owner undoes it (any case or spacing)');
+select is((select v from _t where k = 'un1again'), '{"ok": true, "removed": false}'::jsonb, 'undo twice is harmless');
+select ok((select v -> 'items' @> '[{"label": "Flowers on the table"}]' and not (v -> 'items' @> '[{"label": "Chocolate"}]') from _t where k = 'mu'),
+  'after the undo the line is back; the other hidden line stays out');
+select ok(not has_table_privilege('authenticated', 'public.guest_prep_memory_hidden', 'select') and not has_function_privilege('anon', 'public.guest_prep_memory_hide_v1(uuid,text,text)', 'execute'),
+  'the hidden lines are reached only through the functions');
 
 select * from finish();
 rollback;
