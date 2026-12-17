@@ -23,7 +23,7 @@
   "forward_verification": [
     {
       "name": "health_checks_core_v1_is_r3",
-      "query": "select md5(replace(prosrc, chr(13), '')) = '212e57b9508e96921c51608b03e1768c' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'health_checks_core_v1'",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '4c498773515554d9c7b1c8711518b257' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'health_checks_core_v1'",
       "expect": true
     },
     {

@@ -18,7 +18,7 @@ do $$
 declare r record; v_md5 text;
 begin
   for r in select * from (values
-    ('health_checks_core_v1', '8fa278d109b83976fa07dc06c5d19826', '212e57b9508e96921c51608b03e1768c'),
+    ('health_checks_core_v1', '8fa278d109b83976fa07dc06c5d19826', '4c498773515554d9c7b1c8711518b257'),
     ('run_system_verifier_v1', 'bb709544080df0208be141673daeb5d6', '4035d69ce2b34dda8099f052811e3afd'),
     ('health_check_problem_v1', 'b82f2501d89dc04b38a1c062fb0bf944', '5e19137803c15ffcfd2f3e7228809dc3')
   ) as t(fn, live_md5, new_md5) loop
@@ -774,7 +774,7 @@ do $$
 declare r record;
 begin
   for r in select * from (values
-    ('health_checks_core_v1', '212e57b9508e96921c51608b03e1768c'),
+    ('health_checks_core_v1', '4c498773515554d9c7b1c8711518b257'),
     ('run_system_verifier_v1', '4035d69ce2b34dda8099f052811e3afd'),
     ('health_check_problem_v1', '5e19137803c15ffcfd2f3e7228809dc3')
   ) as t(fn, new_md5) loop
