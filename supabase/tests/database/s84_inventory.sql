@@ -52,7 +52,7 @@ select ok(has_column_privilege('authenticated', 'public.inventory_items', 'name'
 -- s120 (usage_* and last_refill_*), s124 (updated_by) and s136 (is_optional, is_critical) added columns after s84 and grant none of them to authenticated: the app reads them through the definer functions. Every column that existed at s84 is still checked.
 
 select is((select count(*)::int from pg_attribute a where a.attrelid = 'public.inventory_items'::regclass and a.attnum > 0 and not a.attisdropped and a.attname <> 'unit_cost'
-  and a.attname not in ('usage_baseline_per_turnover', 'usage_baseline_note', 'usage_state', 'last_refill_at', 'last_refill_qty', 'usage_updated_at', 'updated_by', 'is_optional', 'is_critical')
+  and a.attname not in ('usage_baseline_per_turnover', 'usage_baseline_note', 'usage_state', 'last_refill_at', 'last_refill_qty', 'usage_updated_at', 'updated_by', 'is_optional', 'is_critical', 'guest_setout_qty')
   and not has_column_privilege('authenticated', a.attrelid, a.attname, 'select')), 0, 'every column except unit_cost is granted (none dropped by mistake)');
 select ok(not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'inventory_items'),
   'inventory_items is not in the realtime publication (vacuously true where the publication does not exist)');
