@@ -1,0 +1,103 @@
+{
+ "schema_version": 1,
+ "release_id": "s139_prep_list_changed_20270116",
+ "phase": "expand",
+ "source": {
+  "branch": "claude/s139-prep-list-changed",
+  "commit": "ac92b08166394c11f70fcf8fdcd03addf685c679"
+ },
+ "migrations": [
+  "20270116000000_s139_prep_list_changed.sql"
+ ],
+ "migration_sha256": {
+  "20270116000000_s139_prep_list_changed.sql": "1916a7583788d23799c6d7dae93917f0e9a3c2f7fde1d9e68ff892e3d28eb2b2"
+ },
+ "backup": {
+  "required": true,
+  "scope": "production",
+  "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T164525Z",
+  "verified_at": "2026-12-17T16:52:29.648Z",
+  "production_rule": "Staff 3.5.1 (s139, Lloyd 2026-12-18 01:17 Manila \"Build them\" and \"run a fable review and build it\", plan build-dec18/PLAN.md). Adds prep_list_changed_v1(uuid, text, text) for authenticated (owner and admin by manage_operations): one supply_reminders row of the existing kind item_request_new (request_id null, ref the stay key, audience cleaner, inspector and laundry, skip_user the sender, title Prepare list changed, body For <first name> (<Dy>): <summary> through staff_redact_v1, at most 200 characters; the same body within 10 minutes is skipped). Replaces staff_prep_tick_v1 between md5 guards (s137 db84adc42733cda7ead36d2dc874c736 to f0a589b8a16250b8784bee352aaa03f4): the s137 body plus one check, an E: edit mark from any role other than owner or admin returns not_authorized. Adds the marker table s139_release_objects (RLS on, no policy, no API grant). No existing row changes.",
+  "notes": "restore_point and verified_at are placeholders (the s138 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Phase expand: one new function, one replaced function body with the same signature and grants, one marker table; no data is written. The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/s136_pre_grants.sql and the pgTAP suite s139_prep_list_changed (30 assertions) before the apply. No edge function deploy: notify-staff-supply (s137, live) already sends item_request_new rows by audience_roles, push_title and push_body."
+ },
+ "forward_verification": [
+  {
+   "name": "s139_marker_closed_and_lists_its_function",
+   "query": "select (select relrowsecurity from pg_class where oid = 'public.s139_release_objects'::regclass) and not exists (select 1 from unnest(array['anon', 'authenticated']) r where has_table_privilege(r, 'public.s139_release_objects', 'select') or has_table_privilege(r, 'public.s139_release_objects', 'insert')) and (select array_agg(object order by object) from public.s139_release_objects) = array['function:prep_list_changed_v1']",
+   "expect": true
+  },
+  {
+   "name": "s139_prep_list_changed_secdef_empty_search_path",
+   "query": "select coalesce((select p.prosecdef and coalesce(p.proconfig @> array['search_path=\"\"'], false) from pg_proc p where p.oid = to_regprocedure('public.prep_list_changed_v1(uuid,text,text)')), false)",
+   "expect": true
+  },
+  {
+   "name": "s139_prep_list_changed_authenticated_not_anon",
+   "query": "select has_function_privilege('authenticated', 'public.prep_list_changed_v1(uuid,text,text)', 'execute') and not has_function_privilege('anon', 'public.prep_list_changed_v1(uuid,text,text)', 'execute')",
+   "expect": true
+  },
+  {
+   "name": "s139_staff_prep_tick_new_body_md5",
+   "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_prep_tick_v1(text,text,boolean)')) = 'f0a589b8a16250b8784bee352aaa03f4', false)",
+   "expect": true
+  },
+  {
+   "name": "s139_staff_prep_tick_still_authenticated_not_anon",
+   "query": "select has_function_privilege('authenticated', 'public.staff_prep_tick_v1(text,text,boolean)', 'execute') and not has_function_privilege('anon', 'public.staff_prep_tick_v1(text,text,boolean)', 'execute')",
+   "expect": true
+  },
+  {
+   "name": "s139_supply_reminders_kind_check_has_item_request_new",
+   "query": "select coalesce((select pg_get_constraintdef(k.oid) ~ 'item_request_new' from pg_constraint k where k.conrelid = 'public.supply_reminders'::regclass and k.conname = 'supply_reminders_kind_check'), false)",
+   "expect": true
+  }
+ ],
+ "rollback": {
+  "strategy": "compensating",
+  "safe_until": "any time, without data loss: supabase/rollbacks/20270116_s139_prep_list_changed.sql drops prep_list_changed_v1, puts back the s137 body of staff_prep_tick_v1 (md5 checked) and drops the marker. Alert rows already sent stay in supply_reminders as ordinary item_request_new rows; edit marks already saved stay in staff_stay_marks and Staff 3.5.0 ignores them. It refuses (55000) when the marker is missing.",
+  "steps": [
+   {
+    "name": "revert_release",
+    "action": "apply supabase/rollbacks/20270116_s139_prep_list_changed.sql with run-sql-on-host.sh (the file has its own begin/commit), then delete the ledger row version 20270116000000 only if the migration is to be re-applied later"
+   },
+   {
+    "name": "revert_app",
+    "action": "revert the Cascade-Staff merge commit of the Staff 3.5.1 PR on main with git revert -m 1, so GitHub Pages serves Staff 3.5.0 (cs-shell-v126) again"
+   }
+  ]
+ },
+ "feature_flags": [
+  {
+   "name": "no_edge_function_change",
+   "required_state": "notify-staff-supply stays as deployed by s137 (PR #84). s139 writes only the s137 kind item_request_new with audience_roles cleaner, inspector, laundry."
+  },
+  {
+   "name": "no_flag_app_ships_after",
+   "required_state": "Staff 3.5.1 merges after this apply. Staff 3.5.0 keeps working after the apply: it never writes E: marks and never calls prep_list_changed_v1. If 3.5.1 is live without s139, Done shows a failed toast and the edits stay saved."
+  }
+ ],
+ "compatibility": {
+  "mode": "additive",
+  "old_reader": true,
+  "old_writer": true,
+  "verified": false,
+  "evidence": "Pending rehearsal on a fresh backup set (the release script runs it: forward 6/6 and pgTAP s139_prep_list_changed 30/30 expected). md5 guards 254 checked, 0 failing."
+ },
+ "approvals": {
+  "production_required": true,
+  "owner_mfa_required": false,
+  "automatic_deployment_authorized": false
+ },
+ "stop_conditions": [
+  "the live staff_prep_tick_v1 md5 is not db84adc42733cda7ead36d2dc874c736",
+  "any forward verification query returns anything other than its expected value",
+  "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+  "the migration guard raises 55000 (an s139 object exists already, or staff_prep_tick_v1 is not the s137 body)",
+  "the rehearsal pgTAP suite s139_prep_list_changed has not passed 30/30 on this commit",
+  "the Cascade CI database job is red on the s139 PR"
+ ],
+ "risks": [
+  "Cleaners, inspectors and laundry can no longer write E: marks; the app never offered them that, so nothing visible changes for them.",
+  "Each Done after an edit pushes once to laundry, the cleaner and the inspector, also on a quiet day (07:00 in quiet hours)."
+ ]
+}
