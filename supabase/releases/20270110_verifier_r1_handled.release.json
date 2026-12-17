@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/verifier-r1-handled",
-    "commit": "50e55c09b37594df85b1982cbd436640c53150c3"
+    "commit": "54a475cfe2c4616988487933bc155b15319262c4"
   },
   "migrations": [
     "20270110000000_verifier_r1_handled.sql"
