@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "release_id": "verifier_r2_meter_chain_20270111",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/verifier-r2-meter-sql",
+    "commit": "set at commit"
+  },
+  "migrations": [
+    "20270111000000_verifier_r2_meter_chain.sql"
+  ],
+  "migration_sha256": {
+    "20270111000000_verifier_r2_meter_chain.sql": "1eb53a8cf88d11304db9cd8f3ee64608360169f87c3d0a231f163461ad46bf9e"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261216T150620Z",
+    "verified_at": "2026-12-16T15:16:44.278Z",
+    "production_rule": "Replaces one function body, meter_guard_findings_v1, by one md5-guarded replace (same signature and columns). No table change, no rows changed. Restamp the restore point at apply (fill-restore-point.mjs).",
+    "notes": "Rehearsal contract. Run supabase/tests/database/verifier_r2_meter_chain.sql, verifier_fixtures_r0.sql and meter_guard.sql after the apply."
+  },
+  "forward_verification": [
+    {
+      "name": "meter_guard_findings_v1_exists",
+      "query": "select to_regprocedure('public.meter_guard_findings_v1(uuid, timestamptz)') is not null",
+      "expect": true
+    },
+    {
+      "name": "findings_grants_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute') and not has_function_privilege('anon', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "findings_body_is_r2",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '49a355457868d922d49a0591fd9f855e' from pg_proc where oid = 'public.meter_guard_findings_v1(uuid,timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "findings_run_on_all_rows",
+      "query": "select count(*) >= 0 from public.meter_guard_findings_v1()",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "always: one function body only",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270111_verifier_r2_meter_chain.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "edge_ships_first",
+      "required_state": "Deploy the system-verifier Edge Function (claude/verifier-r2-meter-fn) BEFORE this SQL. The new Edge reads the old SQL fine; the old Edge skips the two new kinds, so with this SQL it would silently drop a double save and close its open finding."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Rehearsed 2026-12-17 on backup 20261216T150620Z: forward 4/4, pgTAP verifier_r2_meter_chain 19/19, verifier_fixtures_r0 47/47, meter_guard 33/33. Production copy: old 3 red (Aug x2, Mar), new 1 red (Aug span_twice) + 1 yellow gap_by_flag (Mar); after fixes 1 and 2: 0 red. Log docs/verifier-fixes-20261217/r2-rehearsal.log."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the guard raises 55000",
+    "the restore point is older than one hour",
+    "the pgTAP suites verifier_r2_meter_chain, verifier_fixtures_r0 and meter_guard have not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed"
+  ],
+  "risks": [
+    "The guard raises 55000 if the live meter_guard_findings_v1 body changed since 2026-12-17.",
+    "Apply order: Edge first, then this SQL (an old Edge skips unknown kinds, and apply_verifier_run_v1 would close the open V24 finding)."
+  ]
+}
