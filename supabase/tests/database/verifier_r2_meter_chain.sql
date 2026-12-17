@@ -1,11 +1,11 @@
 -- Verifier Release 2 (docs/verifier-fixes-20261217/r2-meter-brief.md): meter_guard_findings_v1 knows double saves and flagged gaps.
 -- Every case is one bad row set on its OWN synthetic property and every call is scoped to it, so the answers are the same on the row-less CI database and on a restored production copy.
 begin;
-select plan(23);
+select plan(25);
 
 insert into auth.users(id) values ('d8200000-0000-4000-8000-000000000001') on conflict(id) do nothing;
 insert into public.properties(id, name, is_active)
-select ('d8100000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'Synthetic Verifier R2 ' || n, true from generate_series(1, 10) n;
+select ('d8100000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'Synthetic Verifier R2 ' || n, true from generate_series(1, 11) n;
 
 create function pg_temp.pid(p int) returns uuid language sql as $$ select ('d8100000-0000-4000-8000-' || lpad(p::text, 12, '0'))::uuid $$;
 create function pg_temp.mk(p int, n int, co date, nights int, ep numeric, ec numeric, wp numeric, wc numeric, rec timestamptz, flag text default null) returns void
@@ -99,13 +99,21 @@ select pg_temp.mk(9, 1021, '2026-11-10', 2, 1000, 1100, 100, 110, '2026-11-10 06
 select pg_temp.mk(9, 1022, '2026-11-12', 2, 1099.7, 1150, 110, 115, '2026-11-12 06:00+00');
 select is(pg_temp.mg(9), '', 'overlap of 0.3 kWh is inside the chain tolerance: nothing');
 
--- 10. One flagged reading that explains two breaks gives ONE finding (the earliest break).
+-- 10. A flagged reading explains a break only on the meter that broke (here water is flat, so it cannot explain the second electric break).
 select pg_temp.mk(10, 1031, '2026-11-10', 2, 1000, 1100, 100, 110, '2026-11-10 06:00+00');
 select pg_temp.mk(10, 1032, '2026-11-11', 2, 1100, 1130, 110, 110, '2026-11-11 06:00+00', 'misread');
 select pg_temp.mk(10, 1033, '2026-11-12', 2, 1150, 1200, 110, 110, '2026-11-12 06:00+00');
 select pg_temp.mk(10, 1034, '2026-11-14', 2, 1250, 1300, 110, 111, '2026-11-14 06:00+00');
-select is(pg_temp.mg(10), '032:meter_gap_by_flag/yellow', 'one flagged reading, two breaks: one yellow finding');
-select is(pg_temp.dt(10, 'meter_gap_by_flag') ->> 'next', pg_temp.rid(1033)::text, 'one flagged reading, two breaks: next is the earliest break');
+select is(pg_temp.mg(10), '032:meter_gap_by_flag/yellow,034:meter_chain_broken/red', 'a flag that matches only on the unbroken meter does not hide a later electric break');
+select is(pg_temp.dt(10, 'meter_gap_by_flag') ->> 'next', pg_temp.rid(1033)::text, 'the flag explains only the first break');
+
+-- 10b. One flagged reading that truly explains two breaks: ONE yellow (the earliest), the other break stays red.
+select pg_temp.mk(11, 1041, '2026-11-10', 2, 1000, 1100, 100, 110, '2026-11-10 06:00+00');
+select pg_temp.mk(11, 1042, '2026-11-11', 1, 1150, 1200, 110, 110, '2026-11-11 06:00+00');
+select pg_temp.mk(11, 1043, '2026-11-12', 1, 1100, 1150, 110, 120, '2026-11-12 06:00+00', 'misread');
+select pg_temp.mk(11, 1044, '2026-11-13', 1, 1200, 1210, 120, 121, '2026-11-13 06:00+00');
+select is(pg_temp.mg(11), '043:meter_gap_by_flag/yellow,044:meter_chain_broken/red', 'one flag, two breaks: one yellow, the second break stays red');
+select is(pg_temp.dt(11, 'meter_gap_by_flag') ->> 'next', pg_temp.rid(1042)::text, 'one flag, two breaks: next is the earliest break');
 
 -- 11. Grants stay service_role only.
 select ok(not has_function_privilege('anon', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute'), 'anon cannot run the findings');

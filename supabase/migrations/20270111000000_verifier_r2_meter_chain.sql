@@ -19,7 +19,7 @@ begin
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.proname = 'meter_guard_findings_v1';
   if v_md5 is null then raise exception 'verifier r2: public.meter_guard_findings_v1 is missing' using errcode = '55000'; end if;
-  if v_md5 not in ('59440c0c354e3e19a7ce457bebc05b0a', '6fc345f88e30c72eb753ccb424c492a8') then
+  if v_md5 not in ('59440c0c354e3e19a7ce457bebc05b0a', '41b6724d96b2a639940e1dc92ae0638f') then
     raise exception 'verifier r2: public.meter_guard_findings_v1 is not the body this release was cut from (md5 %)', v_md5 using errcode = '55000'; end if;
 end $$;
 
@@ -112,10 +112,18 @@ gapx as (
          x.water_prev xwp, coalesce(x.water_curr, x.water_prev + x.water_delta) xwc
     from brk b
     join base x on x.property_id = b.property_id and not x.counted and x.meter_flag in ('misread', 'under_review', 'duplicate')
-               and ((x.rt > b.prt and x.rt < b.rt
-                    and (abs(coalesce(x.electric_curr, x.electric_prev + x.electric_delta) - b.electric_prev) <= 0.5 or abs(coalesce(x.water_curr, x.water_prev + x.water_delta) - b.water_prev) <= 0.01))
-                 or abs(x.electric_prev - b.pe) <= 0.5 or abs(x.water_prev - b.pw) <= 0.01)
+               -- each meter that broke must be bridged by X on that meter: X starts at the predecessor's end, or X (read between the two) ends at E's start
+               and (abs(b.electric_prev - b.pe) <= 0.5
+                    or abs(x.electric_prev - b.pe) <= 0.5
+                    or (x.rt > b.prt and x.rt < b.rt and abs(coalesce(x.electric_curr, x.electric_prev + x.electric_delta) - b.electric_prev) <= 0.5))
+               and (abs(b.water_prev - b.pw) <= 0.01
+                    or abs(x.water_prev - b.pw) <= 0.01
+                    or (x.rt > b.prt and x.rt < b.rt and abs(coalesce(x.water_curr, x.water_prev + x.water_delta) - b.water_prev) <= 0.01))
    order by b.id, (abs(x.electric_prev - b.pe) <= 0.5 or abs(x.water_prev - b.pw) <= 0.01) desc, x.rt desc, x.id
+),
+-- one finding per flagged reading: the earliest break it explains; any other break it matched stays red below
+gx1 as (
+  select distinct on (x.xid) x.* from gapx x join brk e on e.id = x.eid order by x.xid, e.rt, e.id
 )
 select e.id as reading_id, 'meter_chain_broken'::text as kind, 'red'::text as severity,
        jsonb_build_object('session_id', e.session_id, 'checkout', e.cd, 'reading', e.ec, 'prev', e.electric_prev, 'before', e.pe,
@@ -124,13 +132,13 @@ select e.id as reading_id, 'meter_chain_broken'::text as kind, 'red'::text as se
                                         when abs(e.electric_prev - e.pe) > 0.5 then 'electric' else 'water' end,
                           'fp', e.pid::text || ',' || e.id::text) as details
   from brk e
- where not exists (select 1 from gapx x where x.eid = e.id)
+ where not exists (select 1 from gx1 x where x.eid = e.id)
 union all
 select t.comp, 'meter_span_twice', 'red',
        jsonb_build_object('readings', to_jsonb(t.ids), 'spans', t.spans, 'suggest_flag', t.suggest, 'fp', array_to_string(t.ids, ','))
   from twice t
 union all
-(select distinct on (x.xid) x.xid, 'meter_gap_by_flag', 'yellow',
+select x.xid, 'meter_gap_by_flag', 'yellow',
        jsonb_build_object('flagged', x.xid, 'flag', x.xflag, 'next', e.id, 'session_id', e.session_id, 'checkout', e.cd,
                           'meter', case when abs(e.electric_prev - e.pe) > 0.5 and abs(e.water_prev - e.pw) > 0.01 then 'both'
                                         when abs(e.electric_prev - e.pe) > 0.5 then 'electric' else 'water' end,
@@ -138,8 +146,7 @@ union all
                           'expected_electric', e.electric_prev, 'expected_water', e.water_prev,
                           'flagged_electric_prev', x.xep, 'flagged_electric', x.xec, 'flagged_water_prev', x.xwp, 'flagged_water', x.xwc,
                           'fp', x.xid::text || ',' || e.id::text)
-  from gapx x join brk e on e.id = x.eid
- order by x.xid, e.rt, e.id)   -- one finding per flagged reading: the earliest break it explains
+  from gx1 x join brk e on e.id = x.eid
 union all
 select b.id, 'meter_photo_date', 'yellow',
        jsonb_build_object('session_id', b.session_id, 'checkout', b.checkout_date, 'taken', b.read_day, 'source', b.read_at_source)
