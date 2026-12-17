@@ -244,7 +244,7 @@ select is((select array(select jsonb_object_keys(e -> 'detail') order by 1) from
 select is((select e -> 'detail' from _t, jsonb_array_elements(v -> 'findings') e where k = 'vf' and e ->> 'key' = 'zzqk:k5'), '{}'::jsonb, 'a malformed array detail answers {} and does not raise');
 select is((select e -> 'detail' from _t, jsonb_array_elements(v -> 'findings') e where k = 'vf' and e ->> 'key' = 'zzqk:k6'), '{}'::jsonb, 'a malformed scalar detail answers {} and does not raise');
 select is((select array(select jsonb_object_keys(e) order by 1) from _t, jsonb_array_elements(v -> 'findings') e where k = 'vf' and e ->> 'key' = 'zzqk:k1'),
-  array['check_id', 'detail', 'first_seen', 'key', 'last_seen', 'severity', 'title'], 'each finding has exactly the contract keys');
+  array['check_id', 'detail', 'first_seen', 'key', 'last_seen', 'reopen_cause', 'severity', 'title'], 'each finding has exactly the contract keys (R1 added reopen_cause)');
 select ok((select v ->> 'err' = '42501' and v ->> 'msg' = 'staff access denied' from _t where k = 'vf_cleaner') and (select v ->> 'err' = '42501' from _t where k = 'vf_anon'), 'a cleaner and anon are refused (42501)');
 
 -- 5. staff_site_funnel_v1 ----------------------------------------------------------------------------------------------------------------------------

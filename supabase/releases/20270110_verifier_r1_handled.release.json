@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "release_id": "verifier_r1_handled_20270110",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/verifier-r1-handled",
+    "commit": "54a475cfe2c4616988487933bc155b15319262c4"
+  },
+  "migrations": [
+    "20270110000000_verifier_r1_handled.sql"
+  ],
+  "migration_sha256": {
+    "20270110000000_verifier_r1_handled.sql": "373aa8a83cc458686ad970a1375f763206c78297d27d87a458710027fe62f195"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/PLACEHOLDER-stamped-at-apply",
+    "verified_at": "PLACEHOLDER-stamped-at-apply",
+    "production_rule": "Adds the verifier_finding_events table, four verifier_findings columns (ack_kind, ack_reason, ack_fp, reopen_cause), verifier_fp_v1, the event trigger and accept_verifier_finding_v1; replaces apply_verifier_run_v1, ack_verifier_finding_v1, telegram_ack_verifier_finding_v1 and staff_verifier_findings_v1 (each only when its live body matches the guarded md5). No existing row is changed.",
+    "notes": "Rehearsal contract. restore_point and verified_at are placeholders and must be stamped before production; source.commit is the base commit and must be restamped with the lane commit. Run supabase/tests/database/verifier_r1_handled.sql, verifier_fixtures_r0.sql, quirks.sql, meter_guard.sql, system_verifier_phase1.sql, health_checks_core_v10.sql, kpi_reconcile_v1.sql and verifier_ack_dashboard.sql after the apply."
+  },
+  "forward_verification": [
+    {
+      "name": "four_ack_columns_exist",
+      "query": "select count(*) = 4 from information_schema.columns where table_schema = 'public' and table_name = 'verifier_findings' and column_name in ('ack_kind', 'ack_reason', 'ack_fp', 'reopen_cause')",
+      "expect": true
+    },
+    {
+      "name": "events_table_and_trigger_exist",
+      "query": "select to_regclass('public.verifier_finding_events') is not null and exists (select 1 from pg_trigger where tgrelid = 'public.verifier_findings'::regclass and tgname = 'verifier_finding_event_trg' and not tgisinternal)",
+      "expect": true
+    },
+    {
+      "name": "accept_and_fp_functions_exist",
+      "query": "select to_regprocedure('public.accept_verifier_finding_v1(text, text)') is not null and to_regprocedure('public.verifier_fp_v1(jsonb)') is not null",
+      "expect": true
+    },
+    {
+      "name": "no_api_role_reads_events",
+      "query": "select not has_table_privilege('anon', 'public.verifier_finding_events', 'select') and not has_table_privilege('authenticated', 'public.verifier_finding_events', 'select') and has_table_privilege('service_role', 'public.verifier_finding_events', 'select')",
+      "expect": true
+    },
+    {
+      "name": "existing_findings_untouched",
+      "query": "select count(*) = count(*) filter (where ack_kind is null and ack_reason is null and ack_fp is null and reopen_cause is null) from public.verifier_findings",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. Apply supabase/rollbacks/20270110_verifier_r1_handled.sql with run-sql-on-host.sh. Restores the four function bodies and drops only what this release added.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270110_verifier_r1_handled.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_callers_ship_after",
+      "required_state": "Apply before the Edge Function and Staff UI that call accept_verifier_finding_v1 or read reopen_cause ship."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Pending rehearsal."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite verifier_r1_handled has not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed"
+  ],
+  "risks": [
+    "The guard raises 55000 if a replaced function body changed since 2026-12-17.",
+    "Reopen 1 moved from the upsert into a separate update before it; on a restored copy run the R0 and ack-dashboard suites to prove the same outcomes."
+  ]
+}
