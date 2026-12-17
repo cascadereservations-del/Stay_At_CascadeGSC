@@ -274,7 +274,7 @@ Deno.serve(withObservability({ functionName: 'system-verifier', route: 'ops' }, 
       // The ack button only goes on a card that IS one finding. A card carrying
       // five of them has nothing sensible to acknowledge.
       const buttons = c.ackKey
-        ? [[{ text: '🙈 Known, stop reminding', callback_data: `vf:ack:${await ackHash(c.ackKey)}` }]]
+        ? [[{ text: c.red ? '😴 Snooze 3 days' : '🙈 Known, stop reminding', callback_data: `vf:ack:${await ackHash(c.ackKey)}` }]]
         : [];
       if (await tgSend(chat, c.text, buttons)) sent += 1;
     }
