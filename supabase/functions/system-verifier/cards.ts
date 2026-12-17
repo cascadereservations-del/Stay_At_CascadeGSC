@@ -114,12 +114,15 @@ function healthRows(check: string, d: Record<string, any>): string[] {
       return [...take.map((r) => parts(dm(r.date), peso(r.amount))), ...more];
     case 'ledger_duplicates':
       return [...take.map((r) => r.kind === 'duplicate'
-        ? `Same payment recorded twice: ${str(r.source, 'unknown source')} ref ${str(r.ref, 'unknown')}, ${Number(r.n) || 2} rows`
+        ? (r.source === 'airbnb_payout_email' && str(r.ref)
+          ? `Same payment recorded twice: Airbnb payout ref ${str(r.ref)}, ${Number(r.n) || 2} rows`
+          : `Same payment recorded twice: ${r.source === 'airbnb_payout_email' ? 'Airbnb payout' : r.source === 'cleaner_fee' ? 'Cleaner fee' : 'Ledger'}, ${Number(r.n) || 2} rows share one reference`)
         : r.kind === 'lookalike'
           ? `${Number(r.n) > 2 ? `${Number(r.n)} rows look` : 'Two rows look'} alike: ${parts(dm(r.date), peso(r.amount), str(r.payee, 'unnamed'))}; check they are not the same payment`
           : parts(dm(r.date), str(r.payee, 'unnamed'), peso(r.amount) && `${peso(r.amount)} x${r.n}`)), ...plus];
     case 'cleaner_fee_dated_by_checkout':
-      return [...take.map((r) => `Fee ${peso(r.amount) ?? 'amount unknown'} dated ${dm(r.ledger)}, stay checked out ${dm(r.expected)}`), ...plus];
+    { const ok = rows.filter((r) => str(r.expected) && str(r.ledger)); // a row with a missing date says nothing useful
+      return [...ok.slice(0, 3).map((r) => `Fee ${peso(r.amount) ?? 'amount unknown'} dated ${dm(r.ledger)}, stay checked out ${dm(r.expected)}`), ...(ok.length > 3 ? [`+${ok.length - 3} more`] : [])]; }
     case 'cleaner_fees_all_months':
       return [...take.map((r) => `${monthOf(r.month)}: ledger ${peso(r.ledger) ?? 'unknown'}, reports ${peso(r.sessions) ?? 'unknown'}`), ...plus];
     case 'meter_readings_reviewed':

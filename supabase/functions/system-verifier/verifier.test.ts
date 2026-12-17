@@ -8,7 +8,7 @@ import { assert, assertEquals, assertStringIncludes } from 'https://deno.land/st
 import { ackHash, ago, buildCards, byUrgency, dm, promoted, redCard, yellowCard, type Finding, type Resolved } from './cards.ts';
 import { templateOf } from '../_shared/cascade-core/format.ts';
 import { budgetFinding } from './budget.ts';
-import { HEALTH_LABELS, HEALTH_KEYS } from '../_shared/cascade-core/health-labels.ts';
+import { HEALTH_LABELS, HEALTH_KEYS, problemSentence } from '../_shared/cascade-core/health-labels.ts';
 
 const NOW = new Date('2026-10-10T02:00:00Z');
 const TODAY = '10 Oct';
@@ -265,8 +265,8 @@ Deno.test('no card shouts', () => {
 
 // SPEC-18 (D-211): the assertion that would have caught the first live card. Property, not wording:
 // for EVERY health check, a failing card never quotes any three-word run of its own passing label,
-// never shows the raw key, and always carries the number that caused it. A twelfth check added to
-// the SQL without a phrase here fails the count.
+// never shows the raw key, and always carries the number that caused it. A new check added to
+// the SQL without a phrase here fails the count (14 after R3).
 const SCALAR: Record<string, number> = { payout_totals_agree: 2590.78, ledger_position: 7704.52 };
 Deno.test('no failing check ever quotes its own pass-phrased label, and every card carries its number', () => {
   assertEquals(HEALTH_KEYS.length, 14, 'health_checks_core_v10.sql defines eleven checks plus kpi_reconciled (s91) plus the two R3 cleaner-fee checks');
@@ -554,12 +554,12 @@ Deno.test('R1: the button text and the tap reply follow the severity (red = Snoo
 const v10 = (check: string, status: string, d: unknown, n = 1) =>
   f({ key: `V10:${check}`, check_id: 'V10', severity: status === 'fail' ? 'red' : 'yellow', title: 'x', detail: { check, status, n, d } });
 const textOf = (x: Finding) => (x.severity === 'red' ? redCard(x, NOW) : yellowCard([x], [], 'finance', NOW, TODAY)!).text;
-const DUP = { kind: 'duplicate', identity: 'a', source: 'airbnb_payout', ref: 'HM123', n: 2, ids: ['1', '2'] };
+const DUP = { kind: 'duplicate', identity: 'a', source: 'airbnb_payout_email', ref: 'HM123', n: 2, ids: ['1', '2'] };
 const ALIKE = { kind: 'lookalike', identity: 'b', source: 'manual', date: '2026-06-25', amount: 650, payee: 'Honey', type: 'expense', n: 2, ids: ['3', '4'] };
 
 Deno.test('R3 ledger_duplicates: a true duplicate and a look-alike read differently', () => {
   const dup = textOf(v10('ledger_duplicates', 'fail', [DUP]));
-  assertStringIncludes(dup, 'Same payment recorded twice: airbnb_payout ref HM123, 2 rows');
+  assertStringIncludes(dup, 'Same payment recorded twice: Airbnb payout ref HM123, 2 rows');
   const alike = textOf(v10('ledger_duplicates', 'warn', [ALIKE]));
   assertStringIncludes(alike, 'Two rows look alike: 25 Jun, \u20b1650.00, Honey; check they are not the same payment');
   const mixed = textOf(v10('ledger_duplicates', 'fail', [DUP, ALIKE], 2));
@@ -593,4 +593,23 @@ Deno.test('R3 V10 cards do not throw on empty or malformed d', () => {
       for (const bad of ['undefined', 'NaN', '[object']) assert(!t.includes(bad), `${check} ${JSON.stringify(d)}: ${t}`);
     }
   }
+});
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-/i;
+Deno.test('R3 fix: a cleaner-fee duplicate shows no uuid and no ref; the sentence has none either', () => {
+  const row = { kind: 'duplicate', identity: 'x', source: 'cleaner_fee', ref: 'cleanfee:0a1b2c3d-1111-4222-8333-444455556666', n: 2, ids: ['1', '2'] };
+  const x = v10('ledger_duplicates', 'fail', [row]);
+  const t = textOf(x);
+  assertStringIncludes(t, 'Same payment recorded twice: Cleaner fee, 2 rows share one reference');
+  assert(!UUID.test(t) && !t.includes('cleanfee:'), t);
+  const sentence = problemSentence('ledger_duplicates', 1, { d: [row] });
+  assert(!UUID.test(sentence) && !sentence.includes('cleanfee:'), sentence);
+  assertStringIncludes(textOf(v10('ledger_duplicates', 'fail', [{ ...row, source: 'manual', ref: 'claim:abc' }])), 'Ledger, 2 rows share one reference');
+});
+
+Deno.test('R3 fix: look-alike group of 3, no-kind sentence unchanged, fee row without a date skipped', () => {
+  assertStringIncludes(textOf(v10('ledger_duplicates', 'warn', [{ ...ALIKE, n: 3 }])), '3 rows look alike: 25 Jun');
+  assertEquals(problemSentence('ledger_duplicates', 2, { d: [{ n: 3, date: '2026-06-25' }] }), '2 sets of duplicate ledger rows.');
+  const t = textOf(v10('cleaner_fee_dated_by_checkout', 'warn', [{ ledger: '2026-06-15', amount: 650 }, { expected: '2026-06-25', ledger: '2026-06-15', amount: 650 }]));
+  assertEquals(t.split('Fee \u20b1650.00').length - 1, 1, t);
 });
