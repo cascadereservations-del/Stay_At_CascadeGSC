@@ -4,6 +4,22 @@
 -- changed detail reopens it and a red one reopens after 3 days like any snooze. Run the Edge Function / Staff rollback first (they call accept and read reopen_cause), then this file.
 begin;
 
+-- Guard (cleanup R1 M7 / R3 minor 2): refuse (55000, nothing changes) unless each function is still the body this release wrote, or already the restored body. A later release that replaced one is never reverted by accident.
+do $$
+declare r record; v_md5 text;
+begin
+  for r in select * from (values
+    ('apply_verifier_run_v1', 'af22e5144024e1bc5a0448d10465377d', '3c6f92c08cb44f6aa42208ebfa296ad7'),
+    ('ack_verifier_finding_v1', 'a156453a4008a6aaffd2f52acf179e8e', 'ab4a1f471bd403334600db15da0fb6c6'),
+    ('telegram_ack_verifier_finding_v1', 'b0fea62212966862b8e8790293d0dc8d', '1a25ab60f9f354eed719d77b8fef5736'),
+    ('staff_verifier_findings_v1', '92153aa52f56fa3d1c2934876c0ddf51', 'a3105f802f8bec48bedf3da5af0df0fb')
+  ) as t(fn, release_md5, restored_md5) loop
+    select md5(replace(p.prosrc, E'\r', '')) into v_md5 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = r.fn;
+    if v_md5 is null then raise exception 'verifier r1 rollback: public.% is missing', r.fn using errcode = '55000'; end if;
+    if v_md5 not in (r.release_md5, r.restored_md5) then raise exception 'verifier r1 rollback: public.% is not the body this release wrote (md5 %)', r.fn, v_md5 using errcode = '55000'; end if;
+  end loop;
+end $$;
+
 drop trigger if exists verifier_finding_event_trg on public.verifier_findings;
 
 create or replace function public.apply_verifier_run_v1(p_scope text, p_found jsonb, p_now timestamp with time zone DEFAULT now())

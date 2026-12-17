@@ -38,5 +38,7 @@ supabase/rollbacks/20270101_*.sql text eol=lf
 supabase/tests/database/guide_name.sql text eol=lf
 supabase/releases/guide_name_20270101.release.json text eol=lf
 # Smart verifier R1-R3 releases are hashed by sha256 in their release contracts; keep them LF on every checkout.
-supabase/migrations/2027011[0-2]*.sql text eol=lf
-supabase/rollbacks/2027011[0-2]_*.sql text eol=lf
+supabase/migrations/2027011[0-3]*.sql text eol=lf
+supabase/rollbacks/2027011[0-3]_*.sql text eol=lf
+supabase/releases/20270113_verifier_cleanup.release.json text eol=lf
+supabase/tests/database/verifier_cleanup.sql text eol=lf
