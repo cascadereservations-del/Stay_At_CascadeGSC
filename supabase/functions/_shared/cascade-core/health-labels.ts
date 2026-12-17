@@ -21,6 +21,8 @@ export const HEALTH_LABELS: Record<string, string> = {
   journals_balanced:           'Posted journals balance',
   concierge_handoffs_open:     'Messenger handoffs awaiting a human reply',
   kpi_reconciled:              'Month KPIs reconcile with the raw books',
+  cleaner_fee_dated_by_checkout: 'Cleaner fees dated by the stay\'s checkout day',
+  cleaner_fees_all_months:     'Cleaner fees agree with the reports in every older month',
 };
 export const HEALTH_KEYS = Object.keys(HEALTH_LABELS);
 
@@ -37,6 +39,8 @@ const SUBJECT: Record<string, string> = {
   journals_balanced: 'journal does not balance',
   concierge_handoffs_open: 'guest handoff waiting',
   kpi_reconciled: 'KPIs do not reconcile',
+  cleaner_fee_dated_by_checkout: 'cleaner fee not dated by its checkout day',
+  cleaner_fees_all_months: 'cleaner fees differ from the cleaning reports in an older month',
 };
 
 /** Short subject for an alert header. Never the label. */
@@ -59,6 +63,15 @@ function feeSentence(n: number, d?: Record<string, any> | null): string {
   ].filter(Boolean).join('; ') + '.';
 }
 
+/** R3: a true duplicate (same source and ref) is a defect; a look-alike only needs a check. Rows without a kind keep the old wording. */
+function ledgerSentence(n: number, d?: Record<string, any> | null): string {
+  const rows: any[] = Array.isArray(d?.d) ? d.d : [];
+  const dup = rows.filter((r) => r?.kind === 'duplicate').length;
+  const alike = rows.filter((r) => r?.kind === 'lookalike').length;
+  if (!dup && !alike) return `${plural(n, 'set of duplicate ledger rows', 'sets of duplicate ledger rows')}.`;
+  return [dup && `${plural(dup, 'payment is', 'payments are')} recorded twice`, alike && `${plural(alike, 'set of rows looks', 'sets of rows look')} alike`].filter(Boolean).join('; ') + '.';
+}
+
 /** One sentence that states the PROBLEM with its number in it. `d` is the stored detail; the scalar
  *  checks read their amount from d.d and say nothing about an amount they cannot read. */
 export function problemSentence(check: string, n: number, d?: Record<string, any> | null): string {
@@ -72,7 +85,9 @@ export function problemSentence(check: string, n: number, d?: Record<string, any
     case 'cleaner_fees_settled':        return feeSentence(n, d);
     case 'meter_readings_reviewed':     return `${plural(n, 'odd meter reading has', 'odd meter readings have')} not been reviewed.`;
     case 'inventory_ledger_consistent': return `${plural(n, 'inventory item disagrees', 'inventory items disagree')} with its own last stock movement.`;
-    case 'ledger_duplicates':           return `${plural(n, 'set of duplicate ledger rows', 'sets of duplicate ledger rows')}.`;
+    case 'ledger_duplicates':           return ledgerSentence(n, d);
+    case 'cleaner_fee_dated_by_checkout': return `${plural(n, 'cleaner fee is', 'cleaner fees are')} not dated by the stay's checkout day.`;
+    case 'cleaner_fees_all_months':     return `${plural(n, 'older month has', 'older months have')} cleaner fees that differ from the cleaning reports.`;
     case 'ledger_position':             return net ? `Cash position does not balance: ${net} unaccounted after expenses and drawings.` : 'Cash position does not balance after expenses and drawings.';
     case 'journals_balanced':           return `${plural(n, 'posted journal does', 'posted journals do')} not balance.`;
     case 'concierge_handoffs_open':     return `${plural(n, 'guest handoff is', 'guest handoffs are')} waiting for a person.`;

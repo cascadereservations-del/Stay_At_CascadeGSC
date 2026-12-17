@@ -269,7 +269,7 @@ Deno.test('no card shouts', () => {
 // the SQL without a phrase here fails the count.
 const SCALAR: Record<string, number> = { payout_totals_agree: 2590.78, ledger_position: 7704.52 };
 Deno.test('no failing check ever quotes its own pass-phrased label, and every card carries its number', () => {
-  assertEquals(HEALTH_KEYS.length, 12, 'health_checks_core_v10.sql defines eleven checks plus kpi_reconciled (s91)');
+  assertEquals(HEALTH_KEYS.length, 14, 'health_checks_core_v10.sql defines eleven checks plus kpi_reconciled (s91) plus the two R3 cleaner-fee checks');
   for (const [check, label] of Object.entries(HEALTH_LABELS)) {
     const scalar = SCALAR[check] !== undefined;
     const detail = scalar
@@ -548,4 +548,49 @@ Deno.test('R1: the button text and the tap reply follow the severity (red = Snoo
   const tg = await Deno.readTextFile(new URL('../telegram-expense/index.ts', import.meta.url));
   assertStringIncludes(tg, 'Snoozed for 3 days.');
   assertStringIncludes(tg, "p_key:key");
+});
+
+// R3 edge: ledger_duplicates is kind-aware and the two new cleaner-fee checks print their own rows.
+const v10 = (check: string, status: string, d: unknown, n = 1) =>
+  f({ key: `V10:${check}`, check_id: 'V10', severity: status === 'fail' ? 'red' : 'yellow', title: 'x', detail: { check, status, n, d } });
+const textOf = (x: Finding) => (x.severity === 'red' ? redCard(x, NOW) : yellowCard([x], [], 'finance', NOW, TODAY)!).text;
+const DUP = { kind: 'duplicate', identity: 'a', source: 'airbnb_payout', ref: 'HM123', n: 2, ids: ['1', '2'] };
+const ALIKE = { kind: 'lookalike', identity: 'b', source: 'manual', date: '2026-06-25', amount: 650, payee: 'Honey', type: 'expense', n: 2, ids: ['3', '4'] };
+
+Deno.test('R3 ledger_duplicates: a true duplicate and a look-alike read differently', () => {
+  const dup = textOf(v10('ledger_duplicates', 'fail', [DUP]));
+  assertStringIncludes(dup, 'Same payment recorded twice: airbnb_payout ref HM123, 2 rows');
+  const alike = textOf(v10('ledger_duplicates', 'warn', [ALIKE]));
+  assertStringIncludes(alike, 'Two rows look alike: 25 Jun, \u20b1650.00, Honey; check they are not the same payment');
+  const mixed = textOf(v10('ledger_duplicates', 'fail', [DUP, ALIKE], 2));
+  assertStringIncludes(mixed, 'Same payment recorded twice');
+  assertStringIncludes(mixed, 'Two rows look alike');
+  assertStringIncludes(mixed, '1 payment is recorded twice; 1 set of rows looks alike.');
+});
+
+Deno.test('R3 ledger_duplicates: at most three groups, then +N more', () => {
+  const t = textOf(v10('ledger_duplicates', 'fail', [1, 2, 3, 4, 5].map((i) => ({ ...DUP, ref: `R${i}` })), 5));
+  for (const i of [1, 2, 3]) assertStringIncludes(t, `ref R${i},`);
+  assert(!t.includes('ref R4'), t);
+  assertStringIncludes(t, '+2 more');
+});
+
+Deno.test('R3 cleaner_fee_dated_by_checkout: one line per fee', () => {
+  const t = textOf(v10('cleaner_fee_dated_by_checkout', 'warn', [{ session: 's', txn: 't', expected: '2026-06-25', ledger: '2026-06-15', amount: 650 }]));
+  assertStringIncludes(t, 'Fee \u20b1650.00 dated 15 Jun, stay checked out 25 Jun');
+  assertStringIncludes(t, 'cleaner fee is not dated by the stay');
+});
+
+Deno.test('R3 cleaner_fees_all_months: one line per month', () => {
+  const t = textOf(v10('cleaner_fees_all_months', 'warn', [{ month: '2026-10', ledger: 1300, sessions: 1950, diff: -650 }], 1));
+  assertStringIncludes(t, 'Oct 2026: ledger \u20b11,300.00, reports \u20b11,950.00');
+});
+
+Deno.test('R3 V10 cards do not throw on empty or malformed d', () => {
+  for (const check of ['ledger_duplicates', 'cleaner_fee_dated_by_checkout', 'cleaner_fees_all_months']) {
+    for (const d of [[], null, undefined, 'x', {}, [null, 7, 'x'], [{}], [{ kind: 'duplicate' }, { kind: 'lookalike' }]]) {
+      const t = textOf(v10(check, 'warn', d));
+      for (const bad of ['undefined', 'NaN', '[object']) assert(!t.includes(bad), `${check} ${JSON.stringify(d)}: ${t}`);
+    }
+  }
 });
