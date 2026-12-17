@@ -1,7 +1,8 @@
 -- Rollback for release s139_prep_list_changed_20270116 (supabase/migrations/20270116000000_s139_prep_list_changed.sql).
 -- Drops exactly what s139 made (public.s139_release_objects), puts the s137 body of staff_prep_tick_v1 back (md5 checked), then drops the marker.
 -- The Prepare edit marks (E:...) stay in staff_stay_marks: Staff 3.5.0 ignores them, so roll the app back to 3.5.0 with this. Alert rows already sent stay in
--- supply_reminders (history). No begin/commit: run it in one transaction (the release script wraps it).
+-- supply_reminders (history). One transaction: any refusal changes nothing.
+begin;
 do $r$
 begin
   if to_regclass('public.s139_release_objects') is null then
@@ -47,3 +48,4 @@ begin
     raise exception 's139 rollback: staff_prep_tick_v1 is not the s137 body'; end if;
 end $c$;
 notify pgrst, 'reload schema';
+commit;
