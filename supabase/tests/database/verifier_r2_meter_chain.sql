@@ -88,7 +88,7 @@ select is(pg_temp.mg(7), '901:meter_span_twice/red,903:meter_span_twice/red', 't
 -- 8. The fix is a flag: flagging the long reading duplicate in case 1 left the chain in the KPI intact (V23 untouched).
 select is((select count(*) from public.meter_chain_v1(pg_temp.pid(1)) where not chain_ok), 0::bigint, 'after the flag the KPI chain of the Aug shape is whole');
 
--- 8. A stale copy of an old reading (500->510, flagged duplicate) entered between P and E explains nothing: the 200 kWh gap stays a red chain_broken.
+-- 8b. A stale copy of an old reading (500->510, flagged duplicate) entered between P and E explains nothing: the 200 kWh gap stays a red chain_broken.
 select pg_temp.mk(8, 1011, '2026-11-10', 2, 1000, 1100, 100, 110, '2026-11-10 06:00+00');
 select pg_temp.mk(8, 1012, '2026-11-11', 2, 500, 510, 50, 51, '2026-11-11 06:00+00', 'duplicate');
 select pg_temp.mk(8, 1013, '2026-11-12', 2, 1300, 1350, 110, 115, '2026-11-12 06:00+00');

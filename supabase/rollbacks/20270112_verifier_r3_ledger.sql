@@ -2,6 +2,21 @@
 -- Data note: nothing is stored by this release. The two new health rows (cleaner_fee_dated_by_checkout, cleaner_fees_all_months) stay in admin_health_check_runs until deleted below; the daily run would otherwise keep reading them as V10 findings.
 begin;
 
+-- Guard (cleanup R1 M7 / R3 minor 2): refuse (55000, nothing changes) unless each function is still the body this release wrote, or already the restored body. A later release that replaced one is never reverted by accident.
+do $$
+declare r record; v_md5 text;
+begin
+  for r in select * from (values
+    ('health_checks_core_v1', '4c498773515554d9c7b1c8711518b257', '8fa278d109b83976fa07dc06c5d19826'),
+    ('run_system_verifier_v1', '4035d69ce2b34dda8099f052811e3afd', 'bb709544080df0208be141673daeb5d6'),
+    ('health_check_problem_v1', '5e19137803c15ffcfd2f3e7228809dc3', 'b82f2501d89dc04b38a1c062fb0bf944')
+  ) as t(fn, release_md5, restored_md5) loop
+    select md5(replace(p.prosrc, E'\r', '')) into v_md5 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = r.fn;
+    if v_md5 is null then raise exception 'verifier r3 rollback: public.% is missing', r.fn using errcode = '55000'; end if;
+    if v_md5 not in (r.release_md5, r.restored_md5) then raise exception 'verifier r3 rollback: public.% is not the body this release wrote (md5 %)', r.fn, v_md5 using errcode = '55000'; end if;
+  end loop;
+end $$;
+
 CREATE OR REPLACE FUNCTION public.health_checks_core_v1(p_property_id uuid, p_fin boolean)
  RETURNS jsonb
  LANGUAGE plpgsql
