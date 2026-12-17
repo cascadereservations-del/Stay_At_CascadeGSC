@@ -74,6 +74,6 @@
   ],
   "risks": [
     "The guard raises 55000 if the live verifier_finding_event_v1 body changed since 2026-12-17.",
-    "The R1 and R3 rollbacks now refuse (55000) once a later release replaces their functions; that is intended."
+    "To undo: run the 20270113 rollback first. The R1 and R3 rollbacks refuse (55000) when their own function bodies were replaced; the R1 rollback alone also drops verifier_finding_event_v1 and its trigger."
   ]
 }
