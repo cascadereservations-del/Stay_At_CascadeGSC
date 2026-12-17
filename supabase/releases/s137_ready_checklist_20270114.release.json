@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "release_id": "s137_ready_checklist_20270114",
+  "phase": "backfill",
+  "source": {
+    "branch": "claude/s137-ready-checklist",
+    "commit": "453283c2479c2b046edd9e4e46e09d5a78a39854"
+  },
+  "migrations": [
+    "20270114000000_s137_ready_checklist.sql"
+  ],
+  "migration_sha256": {
+    "20270114000000_s137_ready_checklist.sql": "d67919b2b52974c08665aeade732e25f261279c5901e4b12b730780d998b64e1"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T142712Z",
+    "verified_at": "2026-12-17T14:34:06.837Z",
+    "production_rule": "Ready for the next booking (s137, Lloyd 2026-12-17 \"Build them\"). Adds three tables (item_requests, stay_prep_answers, guest_prep_memory_hidden) and the marker s137_release_objects, and takes over the v7 draft staff_stay_marks with its rows when it exists in the draft shape (pasted by hand on 2026-12-15, outside the ledger; otherwise it is created), all RLS on with no policy and no API grant; 24 functions, of which v7_staff_ctx and the four staff_* mark functions replace the v7 draft bodies when present (their v7 definition, grants and comment are kept in the marker for the rollback) (14 staff RPCs for authenticated, staff_push_role_recipients_v1 for service_role only, 9 internal helpers for no API role); six nullable columns, two indexes, one unique partial index and one check constraint on supply_reminders, and its kind check re-added wider (the six s136 kinds plus five). Replaces supply_arrival_v1 (pg_cron supply-arrival-1600) only when its live body is the s136 body (md5 e4036face20afa2e2a9cc3221e26f82b), so it also writes one prep_ask row per stay. No existing row is changed. The guard raises 55000 and changes nothing if any object it makes already exists or the s136 body differs. Run /mnt/project-files/cascade/build-dec17/PRECHECKS.sql first: every row must be ok.",
+    "notes": "restore_point and verified_at are placeholders (the R3 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Phase backfill, not expand: the expand scan reads the staff tick undo inside the function bodies (delete from staff_stay_marks, guest_prep_memory_hidden) as destructive SQL, as with d479_cleanup. The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/s136_pre_grants.sql and the pgTAP suite s137_ready_checklist (121 assertions) before the apply. Deploy notify-staff-supply from PR #84 BEFORE this apply: the old function stamps the new kinds no_recipients."
+  },
+  "forward_verification": [
+    {
+      "name": "s137_tables_exist_rls_on_no_policy",
+      "query": "select count(*) = 5 from pg_class c where c.oid in (select to_regclass('public.' || t) from unnest(array['staff_stay_marks', 'item_requests', 'stay_prep_answers', 'guest_prep_memory_hidden', 's137_release_objects']) t) and c.relrowsecurity and not exists (select 1 from pg_policy p where p.polrelid = c.oid)",
+      "expect": true
+    },
+    {
+      "name": "s137_tables_closed_to_api_roles",
+      "query": "select not exists (select 1 from unnest(array['staff_stay_marks', 'item_requests', 'stay_prep_answers', 'guest_prep_memory_hidden', 's137_release_objects']) t cross join unnest(array['anon', 'authenticated']) r where has_table_privilege(r, 'public.' || t, 'select') or has_table_privilege(r, 'public.' || t, 'insert') or has_table_privilege(r, 'public.' || t, 'update') or has_table_privilege(r, 'public.' || t, 'delete'))",
+      "expect": true
+    },
+    {
+      "name": "s137_functions_security_definer_empty_search_path",
+      "query": "select count(*) = 19 and bool_and(p.prosecdef and coalesce(p.proconfig @> array['search_path=\"\"'], false)) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = any (array['staff_stay_marks_v1', 'staff_prep_tick_v1', 'staff_request_answer_v1', 'staff_room_ready_v1', 'staff_stay_mark_set_v1', 'item_request_create_v1', 'item_requests_v1', 'item_request_resolve_v1', 'stay_prep_answer_save_v1', 'stay_prep_answers_v1', 'guest_prep_memory_v1', 'v7_staff_ctx', 's137_role_v1', 's137_stay_v1', 'staff_push_role_recipients_v1', 'supply_arrival_v1', 'prep_handoff_v1', 'guest_prep_memory_hide_v1', 'guest_prep_memory_unhide_v1'])",
+      "expect": true
+    },
+    {
+      "name": "supply_arrival_v1_is_s137_body",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '68c72d97e3977dce115a0e95037d84b3' from pg_proc where oid = 'public.supply_arrival_v1(date,uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "app_rpcs_authenticated_not_anon",
+      "query": "select bool_and(has_function_privilege('authenticated', 'public.' || f, 'execute') and not has_function_privilege('anon', 'public.' || f, 'execute')) from unnest(array['staff_stay_marks_v1(text,date)', 'staff_prep_tick_v1(text,text,boolean)', 'staff_request_answer_v1(text,text,text)', 'staff_room_ready_v1(date,boolean)', 'staff_stay_mark_set_v1(text,text,text,text)', 'item_request_create_v1(uuid,text,jsonb,text)', 'item_requests_v1(uuid,text)', 'item_request_resolve_v1(uuid,text,text)', 'stay_prep_answer_save_v1(uuid,text,text,text[],text,text)', 'stay_prep_answers_v1(uuid,text)', 'guest_prep_memory_v1(uuid,text)', 'prep_handoff_v1(uuid,text,text,text)', 'guest_prep_memory_hide_v1(uuid,text,text)', 'guest_prep_memory_unhide_v1(uuid,text,text)']) f",
+      "expect": true
+    },
+    {
+      "name": "internal_helpers_granted_to_no_api_role",
+      "query": "select not bool_or(has_function_privilege('authenticated', 'public.' || f, 'execute') or has_function_privilege('anon', 'public.' || f, 'execute')) from unnest(array['v7_staff_ctx()', 's137_role_v1()', 's137_stay_key_v1(text)', 's137_stay_v1(uuid,text)', 's137_other_side_v1(text)', 's137_items_text_v1(jsonb)', 's137_push_items_text_v1(jsonb)', 's137_role_label_v1(text)', 's137_label_norm_v1(text)', 'supply_arrival_v1(date,uuid)']) f",
+      "expect": true
+    },
+    {
+      "name": "role_recipients_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.staff_push_role_recipients_v1(uuid,text[],uuid,uuid)', 'execute') and not has_function_privilege('authenticated', 'public.staff_push_role_recipients_v1(uuid,text[],uuid,uuid)', 'execute') and not has_function_privilege('anon', 'public.staff_push_role_recipients_v1(uuid,text[],uuid,uuid)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "supply_reminders_has_s137_columns_and_kinds",
+      "query": "select (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'supply_reminders' and column_name = any (array['audience_roles', 'to_user', 'skip_user', 'push_title', 'push_body', 'request_id'])) = 6 and (select pg_get_constraintdef(k.oid) ~ 'prep_ask' and pg_get_constraintdef(k.oid) ~ 'item_request_new' and pg_get_constraintdef(k.oid) ~ 'prep_tell_laundry' and pg_get_constraintdef(k.oid) ~ 'arrival' from pg_constraint k where k.conrelid = 'public.supply_reminders'::regclass and k.conname = 'supply_reminders_kind_check')",
+      "expect": true
+    },
+    {
+      "name": "release_marker_lists_38_objects",
+      "query": "select count(*) = 38 from public.s137_release_objects",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, with data loss: supabase/rollbacks/20270114_s137_ready_checklist.sql drops exactly the objects s137_release_objects lists as made (the new tables WITH their rows: item requests, prep answers, Leave one out lines; staff_stay_marks only when s137 made it) and restores the adopted v7 objects (the five v7 function definitions, grants and comments; staff_stay_marks is kept with its rows), deletes the supply_reminders rows of the five s137 kinds, cancels open item_request tasks and puts the s136 supply_arrival_v1 body back (md5 checked). Copy the new tables out first if their rows should be kept. It refuses (55000) when the marker is missing.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270114_s137_ready_checklist.sql with run-sql-on-host.sh (the file has its own begin/commit), then delete the ledger row version 20270114000000 only if the migration is to be re-applied later"
+      },
+      {
+        "name": "revert_edge_function",
+        "action": "redeploy notify-staff-supply from the codex/cascade-waves-0-1-sol head before PR #84 merged (the release script prints that sha)"
+      },
+      {
+        "name": "revert_app",
+        "action": "revert the Cascade-Staff merge commit of PR #30 (and #29) on main with git revert -m 1, so GitHub Pages serves Staff 3.4.97 again; the 3.4.98 app also feature-detects every s137 RPC and falls back when they are missing"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "edge_function_first",
+      "required_state": "notify-staff-supply from PR #84 (audience roles, the five s137 kinds) is deployed before this apply. It reads the s137 columns only when they exist and leaves a row unstamped for a retry otherwise."
+    },
+    {
+      "name": "no_flag_app_ships_after",
+      "required_state": "Staff 3.4.98 (Cascade-Staff PRs #29 and #30) merges after this apply. It feature-detects every s137 RPC, so it also runs against the database before the apply."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed and applied 2026-12-17 on backup cascade-supabase-20261217T142712Z: forward 9/9 and pgTAP s137_ready_checklist 121/121 on the copy; production forward 9/9."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any row of PRECHECKS.sql is not ok",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000 (an s137 object exists already, or supply_arrival_v1 is not the s136 body)",
+    "the rehearsal pgTAP suite s137_ready_checklist has not passed 121/121 on this commit",
+    "the Cascade CI database job is red on PR #83 (2026-12-17: s136_stock_flags_supply_reminders tests 64, 66 and 67 expect the s136 return shape of supply_arrival_v1, which now adds asks)",
+    "notify-staff-supply from PR #84 is not deployed yet"
+  ],
+  "risks": [
+    "The first 16:00 run after the apply asks the cleaner side and laundry about every stay that checks in the next day (one prep_ask per stay, unique per stay).",
+    "Staff 3.4.98 phones already read and write the server marks through the v7 draft functions (live since 2026-12-15); the s137 bodies keep those calls and their rows, and add laundry.",
+    "The rollback deletes every row the new tables hold."
+  ]
+}

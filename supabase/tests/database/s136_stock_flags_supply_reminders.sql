@@ -237,10 +237,10 @@ update public.inventory_items set qty_on_hand = case id when pg_temp.id('12') th
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name) values
   (pg_temp.id('b1'), 'zz-s136-stay-a', 'direct', 'confirmed', '2030-03-02', '2030-03-04', 'Zz Guest'),
   (pg_temp.id('b1'), 'zz-s136-block', 'airbnb', 'blocked', '2030-03-02', '2030-03-03', null);
-select is(public.supply_arrival_v1('2030-03-01', pg_temp.id('b1')), '{"on":"2030-03-01","stays":1,"reminders":1}'::jsonb, 'arrival: one stay, one low item');
+select is(public.supply_arrival_v1('2030-03-01', pg_temp.id('b1')) - 'asks', '{"on":"2030-03-01","stays":1,"reminders":1}'::jsonb, 'arrival: one stay, one low item');
 select is((select jsonb_agg(s.item_id) from public.supply_reminders s where s.kind = 'arrival' and s.ref = 'zz-s136-stay-a'), jsonb_build_array(pg_temp.id('11')), 'arrival: the row names the stay');
-select is(public.supply_arrival_v1('2030-03-01', pg_temp.id('b1')), '{"on":"2030-03-01","stays":0,"reminders":0}'::jsonb, 'arrival: once per stay');
-select is(public.supply_arrival_v1('2030-03-05', pg_temp.id('b1')), '{"on":"2030-03-05","stays":0,"reminders":0}'::jsonb, 'arrival: no check-in tomorrow, nothing');
+select is(public.supply_arrival_v1('2030-03-01', pg_temp.id('b1')) - 'asks', '{"on":"2030-03-01","stays":0,"reminders":0}'::jsonb, 'arrival: once per stay');
+select is(public.supply_arrival_v1('2030-03-05', pg_temp.id('b1')) - 'asks', '{"on":"2030-03-05","stays":0,"reminders":0}'::jsonb, 'arrival: no check-in tomorrow, nothing');
 
 -- 8. the 07:00 job --------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- (a) one staff row deferred to an hour ago (written at 21:30 yesterday) and never asked: picked up, push_status no_push (synthetic property)
