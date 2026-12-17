@@ -97,9 +97,10 @@ const parts = (...xs: Array<string | null | undefined>) => xs.filter((x): x is s
 
 /** The rows behind a health check, named so somebody can act without opening the dashboard. */
 function healthRows(check: string, d: Record<string, any>): string[] {
-  const rows: any[] = Array.isArray(d?.d) ? d.d : [];
+  const rows: any[] = (Array.isArray(d?.d) ? d.d : []).filter((r: unknown) => r && typeof r === 'object');
   const take = rows.slice(0, 3);
   const more = rows.length > 3 ? [`and ${rows.length - 3} more`] : [];
+  const plus = rows.length > 3 ? [`+${rows.length - 3} more`] : [];
   switch (check) {
     case 'inventory_ledger_consistent':
       return [...take.map((r) => `${str(r.item, 'an item')}: counted ${r.onHand}, last movement said ${r.lastMovement}`), ...more];
@@ -112,7 +113,18 @@ function healthRows(check: string, d: Record<string, any>): string[] {
     case 'payout_rows_linked':
       return [...take.map((r) => parts(dm(r.date), peso(r.amount))), ...more];
     case 'ledger_duplicates':
-      return [...take.map((r) => parts(dm(r.date), str(r.payee, 'unnamed'), peso(r.amount) && `${peso(r.amount)} x${r.n}`)), ...more];
+      return [...take.map((r) => r.kind === 'duplicate'
+        ? (r.source === 'airbnb_payout_email' && str(r.ref)
+          ? `Same payment recorded twice: Airbnb payout ref ${str(r.ref)}, ${Number(r.n) || 2} rows`
+          : `Same payment recorded twice: ${r.source === 'airbnb_payout_email' ? 'Airbnb payout' : r.source === 'cleaner_fee' ? 'Cleaner fee' : 'Ledger'}, ${Number(r.n) || 2} rows share one reference`)
+        : r.kind === 'lookalike'
+          ? `${Number(r.n) > 2 ? `${Number(r.n)} rows look` : 'Two rows look'} alike: ${parts(dm(r.date), peso(r.amount), str(r.payee, 'unnamed'))}; check they are not the same payment`
+          : parts(dm(r.date), str(r.payee, 'unnamed'), peso(r.amount) && `${peso(r.amount)} x${r.n}`)), ...plus];
+    case 'cleaner_fee_dated_by_checkout':
+    { const ok = rows.filter((r) => str(r.expected) && str(r.ledger)); // a row with a missing date says nothing useful
+      return [...ok.slice(0, 3).map((r) => `Fee ${peso(r.amount) ?? 'amount unknown'} dated ${dm(r.ledger)}, stay checked out ${dm(r.expected)}`), ...(ok.length > 3 ? [`+${ok.length - 3} more`] : [])]; }
+    case 'cleaner_fees_all_months':
+      return [...take.map((r) => `${monthOf(r.month)}: ledger ${peso(r.ledger) ?? 'unknown'}, reports ${peso(r.sessions) ?? 'unknown'}`), ...plus];
     case 'meter_readings_reviewed':
       return [...take.map((r) => `reading of ${dm(r.recorded)}`), ...more];
     case 'concierge_handoffs_open':
