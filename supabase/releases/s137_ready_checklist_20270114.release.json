@@ -10,14 +10,14 @@
     "20270114000000_s137_ready_checklist.sql"
   ],
   "migration_sha256": {
-    "20270114000000_s137_ready_checklist.sql": "4410d762e82851f027fd636152f0809f046685e5c1470ee477f9305f65e5687e"
+    "20270114000000_s137_ready_checklist.sql": "d67919b2b52974c08665aeade732e25f261279c5901e4b12b730780d998b64e1"
   },
   "backup": {
     "required": true,
     "scope": "production",
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T105024Z",
     "verified_at": "2026-12-17T10:57:42.383Z",
-    "production_rule": "Ready for the next booking (s137, Lloyd 2026-12-17 \"Build them\"). Adds four tables (staff_stay_marks, item_requests, stay_prep_answers, guest_prep_memory_hidden) and the marker s137_release_objects, all RLS on with no policy and no API grant; 24 new functions (14 staff RPCs for authenticated, staff_push_role_recipients_v1 for service_role only, 9 internal helpers for no API role); six nullable columns, two indexes, one unique partial index and one check constraint on supply_reminders, and its kind check re-added wider (the six s136 kinds plus five). Replaces supply_arrival_v1 (pg_cron supply-arrival-1600) only when its live body is the s136 body (md5 e4036face20afa2e2a9cc3221e26f82b), so it also writes one prep_ask row per stay. No existing row is changed. The guard raises 55000 and changes nothing if any object it makes already exists or the s136 body differs. Run /mnt/project-files/cascade/build-dec17/PRECHECKS.sql first: every row must be ok.",
+    "production_rule": "Ready for the next booking (s137, Lloyd 2026-12-17 \"Build them\"). Adds three tables (item_requests, stay_prep_answers, guest_prep_memory_hidden) and the marker s137_release_objects, and takes over the v7 draft staff_stay_marks with its rows when it exists in the draft shape (pasted by hand on 2026-12-15, outside the ledger; otherwise it is created), all RLS on with no policy and no API grant; 24 functions, of which v7_staff_ctx and the four staff_* mark functions replace the v7 draft bodies when present (their v7 definition, grants and comment are kept in the marker for the rollback) (14 staff RPCs for authenticated, staff_push_role_recipients_v1 for service_role only, 9 internal helpers for no API role); six nullable columns, two indexes, one unique partial index and one check constraint on supply_reminders, and its kind check re-added wider (the six s136 kinds plus five). Replaces supply_arrival_v1 (pg_cron supply-arrival-1600) only when its live body is the s136 body (md5 e4036face20afa2e2a9cc3221e26f82b), so it also writes one prep_ask row per stay. No existing row is changed. The guard raises 55000 and changes nothing if any object it makes already exists or the s136 body differs. Run /mnt/project-files/cascade/build-dec17/PRECHECKS.sql first: every row must be ok.",
     "notes": "restore_point and verified_at are placeholders (the R3 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Phase backfill, not expand: the expand scan reads the staff tick undo inside the function bodies (delete from staff_stay_marks, guest_prep_memory_hidden) as destructive SQL, as with d479_cleanup. The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/s136_pre_grants.sql and the pgTAP suite s137_ready_checklist (121 assertions) before the apply. Deploy notify-staff-supply from PR #84 BEFORE this apply: the old function stamps the new kinds no_recipients."
   },
   "forward_verification": [
@@ -69,7 +69,7 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time, with data loss: supabase/rollbacks/20270114_s137_ready_checklist.sql drops exactly the objects in s137_release_objects (the four tables WITH their rows: Prepare ticks, request answers, room-ready marks, item requests, prep answers, Leave one out lines), deletes the supply_reminders rows of the five s137 kinds, cancels open item_request tasks and puts the s136 supply_arrival_v1 body back (md5 checked). Copy the four tables out first if their rows should be kept. It refuses (55000) when the marker is missing.",
+    "safe_until": "any time, with data loss: supabase/rollbacks/20270114_s137_ready_checklist.sql drops exactly the objects s137_release_objects lists as made (the new tables WITH their rows: item requests, prep answers, Leave one out lines; staff_stay_marks only when s137 made it) and restores the adopted v7 objects (the five v7 function definitions, grants and comments; staff_stay_marks is kept with its rows), deletes the supply_reminders rows of the five s137 kinds, cancels open item_request tasks and puts the s136 supply_arrival_v1 body back (md5 checked). Copy the new tables out first if their rows should be kept. It refuses (55000) when the marker is missing.",
     "steps": [
       {
         "name": "revert_release",
@@ -118,7 +118,7 @@
   ],
   "risks": [
     "The first 16:00 run after the apply asks the cleaner side and laundry about every stay that checks in the next day (one prep_ask per stay, unique per stay).",
-    "Staff 3.4.97 phones start reading and writing the server marks (staff_stay_marks_v1, staff_prep_tick_v1) as soon as the apply commits; the marks on the device are not copied up.",
+    "Staff 3.4.98 phones already read and write the server marks through the v7 draft functions (live since 2026-12-15); the s137 bodies keep those calls and their rows, and add laundry.",
     "The rollback deletes every row the new tables hold."
   ]
 }

@@ -1,7 +1,9 @@
 -- Rollback of 20270114000000_s137_ready_checklist.sql (s137 ready for the next booking). NOT APPLIED.
 -- Drops exactly what s137 made, as listed in its marker public.s137_release_objects (the migration refused to run if any of those objects existed before it),
+-- and puts back the v7 draft objects it took over (marker rows with adopted = true): v7_staff_ctx and the four staff_* functions get their v7 definition,
+-- grants and comment again, and the staff_stay_marks table is KEPT with its rows (only its grants and comment are put back).
 -- and restores supply_arrival_v1 to the s136 body (md5 of prosrc e4036face20afa2e2a9cc3221e26f82b). Refuses to run when the marker is missing.
--- Data note: the Prepare ticks, request answers and room-ready marks (staff_stay_marks), every item request, every "Anything else" answer and every "Leave one out" line
+-- Data note: the Prepare ticks, request answers and room-ready marks (staff_stay_marks) are deleted only when s137 made that table (not when it was adopted); every item request, every "Anything else" answer and every "Leave one out" line
 -- (guest_prep_memory_hidden) are DELETED with their tables.
 -- The app keeps working: it feature-detects every function and falls back to the marks on the device. Copy the tables out first if they should be kept.
 -- Follow-ups: the open item_request tasks are cancelled with a short note first (their requests are gone); closed ones and shopping-list rows stay (ordinary rows).
@@ -65,7 +67,7 @@ do $d$
 declare r record;
 begin
   for r in select p.oid::regprocedure sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'public' and p.proname in (select substr(o.object, 10) from public.s137_release_objects o where o.object like 'function:%')
+            where n.nspname = 'public' and p.proname in (select substr(o.object, 10) from public.s137_release_objects o where o.object like 'function:%' and not o.adopted)
             order by p.proname loop
     execute format('drop function %s', r.sig);
   end loop;
@@ -78,11 +80,35 @@ begin
   for r in select substr(o.object, 25) n from public.s137_release_objects o where o.object like 'column:supply_reminders.%' order by o.object loop
     execute format('alter table public.supply_reminders drop column if exists %I', r.n);
   end loop;
-  for r in select substr(o.object, 7) n from public.s137_release_objects o where o.object like 'table:%'
+  for r in select substr(o.object, 7) n from public.s137_release_objects o where o.object like 'table:%' and not o.adopted
             order by array_position(array['guest_prep_memory_hidden', 'stay_prep_answers', 'item_requests', 'staff_stay_marks'], substr(o.object, 7)) loop
     execute format('drop table if exists public.%I', r.n);
   end loop;
 end $d$;
+
+-- the adopted v7 draft objects: definition (functions), grants and comment as they were before s137
+do $a$
+declare r record; g record; v_sig regprocedure; v_owner oid;
+begin
+  for r in select o.object, o.prior_def, o.prior_acl, o.prior_comment from public.s137_release_objects o where o.adopted and o.object like 'function:%' order by o.object loop
+    execute r.prior_def;
+    select p.oid::regprocedure, p.proowner into v_sig, v_owner from pg_proc p
+     where p.pronamespace = 'public'::regnamespace and p.proname = substr(r.object, 10);
+    execute format('revoke all on function %s from public, anon, authenticated, service_role', v_sig);
+    for g in select distinct a.grantee from aclexplode(r.prior_acl::aclitem[]) a where a.privilege_type = 'EXECUTE' and a.grantee <> v_owner loop
+      execute format('grant execute on function %s to %s', v_sig, case when g.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(g.grantee)) end);
+    end loop;
+    execute format('comment on function %s is %L', v_sig, r.prior_comment);
+  end loop;
+  for r in select o.object, o.prior_acl, o.prior_comment from public.s137_release_objects o where o.adopted and o.object = 'table:staff_stay_marks' loop
+    select c.relowner into v_owner from pg_class c where c.oid = 'public.staff_stay_marks'::regclass;
+    revoke all on public.staff_stay_marks from public, anon, authenticated, service_role;
+    for g in select a.grantee, a.privilege_type from aclexplode(r.prior_acl::aclitem[]) a where a.grantee <> v_owner loop
+      execute format('grant %s on public.staff_stay_marks to %s', g.privilege_type, case when g.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(g.grantee)) end);
+    end loop;
+    execute format('comment on table public.staff_stay_marks is %L', r.prior_comment);
+  end loop;
+end $a$;
 
 alter table public.supply_reminders drop constraint if exists supply_reminders_kind_check;
 alter table public.supply_reminders add constraint supply_reminders_kind_check

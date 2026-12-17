@@ -6,7 +6,11 @@
 -- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction.
 --
 -- WHAT IT ADDS
---   1. table  staff_stay_marks                     the never-applied draft docs v7_today_marks (20261215000000), now real. RLS on, no policy, no API grant.
+--   1. table  staff_stay_marks                     the draft docs v7_today_marks (20261215000000), fixed. RLS on, no policy, no API grant.
+--      ADOPTION: production already has that draft, pasted by hand on 2026-12-15 (outside the migration ledger): the table and v7_staff_ctx() plus the four staff_* functions.
+--      When they exist with exactly the draft's shape (columns, primary key, one signature per name) this release takes them over: the table and its rows stay,
+--      the five functions get the s137 bodies, and the marker keeps each one's v7 definition, grants and comment, so the rollback puts the v7 version back
+--      and keeps the table with its rows. Any other shape still refuses.
 --      staff  staff_stay_marks_v1(p_stay_key text, p_day date)                        {ok, ticks:{id:true}, answers:{key:'yes'|'no'} (owner, admin), room_ready:{day, at}|null}
 --             staff_prep_tick_v1(p_stay_key text, p_item_id text, p_done boolean)    the name and arguments cascade-staff app.js already calls (V7_srv)
 --             staff_request_answer_v1(p_stay_key text, p_request_key text, p_answer text)   owner, admin
@@ -53,8 +57,9 @@
 --             never skip_user. A phone counts when it holds the notices topic, or the inbox topic for an owner or admin.
 --   internal  v7_staff_ctx(), s137_role_v1(), s137_stay_key_v1(text), s137_stay_v1(uuid, text), s137_other_side_v1(text), s137_items_text_v1(jsonb),
 --             s137_push_items_text_v1(jsonb), s137_role_label_v1(text), s137_label_norm_v1(text): granted to nobody.
---   marker    table s137_release_objects: every object this release made. On a first run the guard REFUSES if any of them already exists (any signature of a function
---             name, the tables, the supply_reminders columns, constraint and indexes), so the rollback, which drops exactly the marker's list, never drops something older.
+--   marker    table s137_release_objects: every object this release made or took over. On a first run the guard REFUSES if any of them already exists (any signature of a
+--             function name, the tables, the supply_reminders columns, constraint and indexes), except the v7 draft objects in their exact draft shape, which are marked
+--             adopted with their prior definition. The rollback drops exactly the marker's made objects and restores the adopted ones, so it never drops something older.
 --   ends with notify pgrst, 'reload schema'.
 -- Lock screen (push_title, push_body): never a staff member's name. A request names the side that asked (s137_role_label_v1), never the person.
 --
@@ -63,7 +68,7 @@
 
 -- 0. guards -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
 do $g$
-declare r record; v_found text;
+declare r record; v_found text; v_v7_fns oid[]; v_v7_table boolean;
 begin
   for r in select * from (values ('public.properties'), ('public.staff_access_profiles'), ('public.staff_property_access'), ('public.inventory_items'), ('public.inventory_shopping_list'),
                                   ('public.follow_up_tasks'), ('public.calendar_events'), ('public.supply_reminders'), ('public.airbnb_reservations'), ('public.booking_inquiries'),
@@ -83,12 +88,24 @@ begin
   -- Rollback safety: the rollback drops only what s137 made (public.s137_release_objects, section 0b). So on a first run NONE of the objects s137 makes may exist yet
   -- (any signature of its function names, its four tables, its supply_reminders columns, constraint and indexes): the release refuses instead of taking them over.
   -- A second run (the marker is there) goes through: every statement below is if-not-exists or create-or-replace.
+  -- The v7 draft objects (docs v7_today_marks, pasted by hand on 2026-12-15) may exist in exactly the draft's shape: they are adopted (marker 0b), not refused.
+  perform set_config('s137.first_run', case when to_regclass('public.s137_release_objects') is null then 'on' else 'off' end, true);
+  select coalesce(array_agg(o) filter (where o is not null), '{}') into v_v7_fns from unnest(array[to_regprocedure('public.v7_staff_ctx()'),
+         to_regprocedure('public.staff_stay_marks_v1(text,date)'), to_regprocedure('public.staff_prep_tick_v1(text,text,boolean)'),
+         to_regprocedure('public.staff_request_answer_v1(text,text,text)'), to_regprocedure('public.staff_room_ready_v1(date,boolean)')]::oid[]) o;
+  v_v7_table := coalesce(to_regclass('public.staff_stay_marks') is not null
+    and (select string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod), ',' order by a.attnum) from pg_attribute a
+          where a.attrelid = to_regclass('public.staff_stay_marks') and a.attnum > 0 and not a.attisdropped)
+        = 'property_id uuid,stay_key text,kind text,item_key text,value text,updated_by uuid,updated_at timestamp with time zone'
+    and exists (select 1 from pg_constraint k where k.conrelid = to_regclass('public.staff_stay_marks') and k.contype = 'p'
+                 and pg_get_constraintdef(k.oid) = 'PRIMARY KEY (property_id, stay_key, kind, item_key)'), false);
   if to_regclass('public.s137_release_objects') is null then
     select string_agg(x, ', ' order by x) into v_found from (
-      select 'table ' || t as x from unnest(array['staff_stay_marks', 'item_requests', 'stay_prep_answers', 'guest_prep_memory_hidden']) t where to_regclass('public.' || t) is not null
+      select 'table ' || t as x from unnest(array['staff_stay_marks', 'item_requests', 'stay_prep_answers', 'guest_prep_memory_hidden']) t
+       where to_regclass('public.' || t) is not null and not (t = 'staff_stay_marks' and v_v7_table)
       union all
       select distinct 'function ' || p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public' and p.proname = any (array['v7_staff_ctx', 'staff_stay_marks_v1', 'staff_prep_tick_v1', 'staff_request_answer_v1', 'staff_room_ready_v1',
+       where n.nspname = 'public' and not (p.oid = any (v_v7_fns)) and p.proname = any (array['v7_staff_ctx', 'staff_stay_marks_v1', 'staff_prep_tick_v1', 'staff_request_answer_v1', 'staff_room_ready_v1',
              'staff_stay_mark_set_v1', 's137_role_v1', 's137_stay_key_v1', 's137_stay_v1', 's137_other_side_v1', 's137_items_text_v1', 's137_push_items_text_v1', 's137_role_label_v1',
              's137_label_norm_v1', 'staff_push_role_recipients_v1', 'item_request_create_v1', 'item_requests_v1', 'item_request_resolve_v1', 'stay_prep_answer_save_v1',
              'stay_prep_answers_v1', 'guest_prep_memory_v1', 'prep_handoff_v1', 'guest_prep_memory_hide_v1', 'guest_prep_memory_unhide_v1'])
@@ -111,16 +128,32 @@ begin
   end if;
 end $g$;
 
--- 0b. the marker: what s137 made, so the rollback drops exactly that ---------------------------------------------------------------------------------------------------------------
--- The guard above refused to run if any of these existed before s137, so every name listed here is s137's own. supply_arrival_v1 is not listed: it is replaced, not made,
+-- 0b. the marker: what s137 made or took over, so the rollback drops or restores exactly that ---------------------------------------------------------------------------------------------------------------
+-- The guard above refused to run if any of these existed before s137 (the v7 draft objects aside, recorded first as adopted), so every other name listed here is s137's own. supply_arrival_v1 is not listed: it is replaced, not made,
 -- and the rollback puts the s136 body back (md5 checked). RLS on, no policy, no API grant.
 create table if not exists public.s137_release_objects (
-  object     text primary key check (object ~ '^(table|function|column|constraint|index):[a-z0-9_.]{1,80}$'),
-  created_at timestamptz not null default now()
+  object        text primary key check (object ~ '^(table|function|column|constraint|index):[a-z0-9_.]{1,80}$'),
+  created_at    timestamptz not null default now(),
+  adopted       boolean not null default false,  -- true: a v7 draft object that existed before s137; the rollback restores it instead of dropping it
+  prior_def     text,                            -- adopted function: pg_get_functiondef before s137 replaced it
+  prior_acl     text,                            -- adopted object: its grants before s137 (aclitem[] as text; the default spelled out when it had none)
+  prior_comment text                             -- adopted object: its comment before s137
 );
 alter table public.s137_release_objects enable row level security;
 revoke all on public.s137_release_objects from public, anon, authenticated, service_role;
-comment on table public.s137_release_objects is 's137: the objects release s137_ready_checklist_20270114 created (none existed before it: its guard refuses otherwise). The rollback drops exactly these, then this table.';
+comment on table public.s137_release_objects is 's137: the objects release s137_ready_checklist_20270114 created, plus the v7 draft objects it took over (adopted). The rollback drops exactly the created ones, restores the adopted ones, then drops this table.';
+-- First run only: the v7 draft objects that exist now (the guard checked their shape) are recorded as adopted, with what the rollback needs to put them back.
+insert into public.s137_release_objects(object, adopted, prior_def, prior_acl, prior_comment)
+select 'function:' || p.proname, true, pg_get_functiondef(p.oid), coalesce(p.proacl, acldefault('f', p.proowner))::text, obj_description(p.oid, 'pg_proc')
+  from pg_proc p
+ where current_setting('s137.first_run', true) = 'on'
+   and p.oid in (select o from unnest(array[to_regprocedure('public.v7_staff_ctx()'), to_regprocedure('public.staff_stay_marks_v1(text,date)'),
+                   to_regprocedure('public.staff_prep_tick_v1(text,text,boolean)'), to_regprocedure('public.staff_request_answer_v1(text,text,text)'),
+                   to_regprocedure('public.staff_room_ready_v1(date,boolean)')]::oid[]) o where o is not null)
+union all
+select 'table:staff_stay_marks', true, null, coalesce(c.relacl, acldefault('r', c.relowner))::text, obj_description(c.oid, 'pg_class')
+  from pg_class c where current_setting('s137.first_run', true) = 'on' and c.oid = to_regclass('public.staff_stay_marks')
+on conflict (object) do nothing;
 insert into public.s137_release_objects(object)
 select k || ':' || n from (values
   ('table', 'staff_stay_marks'), ('table', 'item_requests'), ('table', 'stay_prep_answers'), ('table', 'guest_prep_memory_hidden'),
