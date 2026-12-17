@@ -85,7 +85,7 @@ select set_config('request.jwt.claims', '{"sub":"e2000000-0000-4000-8000-0000000
 
 select is(
   (select jsonb_array_length(public.run_health_checks_v1('e1000000-0000-4000-8000-000000000001')->'checks')),
-  14, 'an admin sees all fourteen checks, finance included');   -- R3: two finance checks added (cleaner_fee_dated_by_clean, cleaner_fees_all_months)
+  14, 'an admin sees all fourteen checks, finance included');   -- R3: two finance checks added (cleaner_fee_dated_by_checkout, cleaner_fees_all_months)
 
 select is(
   (select jsonb_agg(e - 'ran_at' - 'ran_by' order by e->>'check_key')
@@ -113,7 +113,7 @@ select is(
 select is(
   (select count(*) from jsonb_array_elements(
       public.run_health_checks_v1('e1000000-0000-4000-8000-000000000001')->'checks') e
-    where e->>'check_key' in ('cleaner_fees_settled','ledger_duplicates','cleaner_fee_dated_by_clean','cleaner_fees_all_months','ledger_position','journals_balanced','kpi_reconciled')),
+    where e->>'check_key' in ('cleaner_fees_settled','ledger_duplicates','cleaner_fee_dated_by_checkout','cleaner_fees_all_months','ledger_position','journals_balanced','kpi_reconciled')),
   0::bigint, 'and not one of the seven is among them');
 select is(
   (select jsonb_agg(e - 'ran_at' - 'ran_by' order by e->>'check_key')

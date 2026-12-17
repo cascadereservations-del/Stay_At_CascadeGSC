@@ -2,10 +2,10 @@
 -- Each case is one row set on its OWN synthetic property and every call is scoped to it, so the answers are the same on the row-less CI database and on a restored production copy.
 -- Everything lives inside this transaction and goes with the closing rollback.
 begin;
-select plan(41);
+select plan(42);
 
 insert into public.properties(id, name, is_active)
-select ('d8100000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid, 'Synthetic Verifier R3 ' || n, true from generate_series(1, 12) n;
+select ('d8100000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid, 'Synthetic Verifier R3 ' || n, true from generate_series(1, 13) n;
 insert into public.app_settings(key, value) values ('operating_start_date', '"2026-01-01"'::jsonb) on conflict (key) do update set value = excluded.value;
 
 create function pg_temp.pid(p int) returns uuid language sql as $$ select ('d8100000-0000-4000-8000-0000000000' || lpad(p::text, 2, '0'))::uuid $$;
@@ -17,13 +17,13 @@ create function pg_temp.hc(p int, k text) returns jsonb language sql as $$
 create function pg_temp.found(p int, s text) returns jsonb language sql as $$ select public.run_system_verifier_v1(pg_temp.pid(p), s, now()) -> 'found' $$;
 create function pg_temp.fkey(f jsonb, k text) returns jsonb language sql as $$ select e from jsonb_array_elements(f) e where e ->> 'key' = k $$;
 -- a cleaning session with a fee row linked to it: cleaned_at in Manila time, fee row dated d, ref cleanfee:<session>
-create function pg_temp.fee(p int, n int, cleaned timestamptz, d date, ledger numeric, session_fee numeric) returns void language plpgsql as $f$
+create function pg_temp.fee(p int, n int, cleaned timestamptz, d date, ledger numeric, session_fee numeric, checkout date default null) returns void language plpgsql as $f$
 declare tid uuid := ('d8600000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid; sid uuid := ('d8700000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid;
 begin
   insert into public.transactions(id, property_id, txn_type, category, status, source, transaction_date, gross_amount, payee_name, external_ref, income_stage)
   values (tid, pg_temp.pid(p), 'expense', 'cleaning', 'confirmed', 'cleaner_fee', d, ledger, 'Fixture cleaner', 'cleanfee:' || sid, 'confirmed');
-  insert into public.cleaning_sessions(id, property_id, submission_id, cleaner_name, cleaned_at, cleaning_type, fee_amount, fee_paid_at, fee_txn_id)
-  values (sid, pg_temp.pid(p), 'vr3-fee-' || n, 'Fixture', cleaned, 'turnover', session_fee, cleaned, tid);
+  insert into public.cleaning_sessions(id, property_id, submission_id, cleaner_name, cleaned_at, cleaning_type, fee_amount, fee_paid_at, fee_txn_id, checkout_date)
+  values (sid, pg_temp.pid(p), 'vr3-fee-' || n, 'Fixture', cleaned, 'turnover', session_fee, cleaned, tid, checkout);
 end $f$;
 
 -- 1. five fees on one date with five distinct cleanfee refs: five cleans, no finding
@@ -92,20 +92,24 @@ select pg_temp.tx(7, 51, '2026-11-05', 300, 'Not Dup', 'manual', null);
 select pg_temp.tx(7, 52, '2026-11-05', 310, 'Not Dup', 'manual', null);
 select is(pg_temp.hc(7, 'ledger_duplicates') ->> 'status', 'pass', 'control: different amounts do not duplicate');
 
--- 7. cleaner_fee_dated_by_clean: the fee is dated by the Manila day of cleaned_at
-select pg_temp.fee(8, 61, '2026-11-05 17:30+00', '2026-11-06', 650, 650);   -- 06 Nov 01:30 Manila, dated 06 Nov: right
-select pg_temp.fee(8, 62, '2026-11-10 02:00+00', '2026-11-12', 650, 650);   -- cleaned 10 Nov, dated 12 Nov (the checkout/payment day): wrong
-select is(pg_temp.hc(8, 'cleaner_fee_dated_by_clean') ->> 'status', 'warn', 'a fee dated off its cleaning day: warn');
-select is(pg_temp.hc(8, 'cleaner_fee_dated_by_clean') ->> 'count', '1', 'a fee dated off its cleaning day: only the wrong row counts (the Manila day is used)');
-select is((pg_temp.hc(8, 'cleaner_fee_dated_by_clean') -> 'detail' -> 0 ->> 'cleaned') || '/' || (pg_temp.hc(8, 'cleaner_fee_dated_by_clean') -> 'detail' -> 0 ->> 'ledger') || '/' || trim_scale((pg_temp.hc(8, 'cleaner_fee_dated_by_clean') -> 'detail' -> 0 ->> 'amount')::numeric)::text,
-  '2026-11-10/2026-11-12/650', 'the row names the cleaning day, the ledger date and the amount');
-select is(pg_temp.hc(8, 'cleaner_fee_dated_by_clean') -> 'detail' -> 0 ->> 'session', 'd8700000-0000-4000-8000-000000000062', 'the row names the session');
-select is(pg_temp.fkey(pg_temp.found(8, 'daily'), 'V10:cleaner_fee_dated_by_clean') ->> 'title', 'Cleaner fee not dated by its cleaning day', 'the daily verifier raises it with its plain title');
-select pg_temp.fee(9, 63, '2026-11-05 17:30+00', '2026-11-06', 650, 650);
-select is(pg_temp.hc(9, 'cleaner_fee_dated_by_clean') ->> 'status', 'pass', 'a fee dated by its cleaning day: pass');
+-- 7. cleaner_fee_dated_by_checkout: the fee is dated by the stay's checkout day (owner 2026-12-17, the pay writer's rule); cleaned_at is the last fallback
+select pg_temp.fee(8, 61, '2026-11-05 17:30+00', '2026-11-06', 650, 650, '2026-11-06');   -- checkout 06 Nov, dated 06 Nov: right
+select pg_temp.fee(8, 62, '2026-11-10 02:00+00', '2026-11-12', 650, 650, '2026-11-12');   -- cleaned 10 Nov, checkout 12 Nov, dated 12 Nov (the checkout day): right
+select pg_temp.fee(8, 65, '2026-11-14 02:00+00', '2026-11-14', 650, 650, '2026-11-16');   -- checkout 16 Nov, moved by hand to the cleaning day 14 Nov: wrong
+select is(pg_temp.hc(8, 'cleaner_fee_dated_by_checkout') ->> 'status', 'warn', 'a fee moved by hand off the checkout day: warn');
+select is(pg_temp.hc(8, 'cleaner_fee_dated_by_checkout') ->> 'count', '1', 'a fee dated on checkout passes even when cleaned_at is another day: only the moved row counts');
+select is((pg_temp.hc(8, 'cleaner_fee_dated_by_checkout') -> 'detail' -> 0 ->> 'expected') || '/' || (pg_temp.hc(8, 'cleaner_fee_dated_by_checkout') -> 'detail' -> 0 ->> 'ledger') || '/' || trim_scale((pg_temp.hc(8, 'cleaner_fee_dated_by_checkout') -> 'detail' -> 0 ->> 'amount')::numeric)::text,
+  '2026-11-16/2026-11-14/650', 'the row names the checkout day, the ledger date and the amount');
+select is(pg_temp.hc(8, 'cleaner_fee_dated_by_checkout') -> 'detail' -> 0 ->> 'session', 'd8700000-0000-4000-8000-000000000065', 'the row names the session');
+select is(pg_temp.fkey(pg_temp.found(8, 'daily'), 'V10:cleaner_fee_dated_by_checkout') ->> 'title', 'Cleaner fee not dated by its checkout day', 'the daily verifier raises it with its plain title');
+select pg_temp.fee(9, 63, '2026-11-05 17:30+00', '2026-11-06', 650, 650);   -- no checkout or checkin date: the Manila day of cleaned_at (06 Nov) is used
+select is(pg_temp.hc(9, 'cleaner_fee_dated_by_checkout') ->> 'status', 'pass', 'a fee dated by the fallback day (no checkout date): pass');
 -- an advance without a cleanfee: ref and a void row are not compared
 select pg_temp.tx(9, 64, '2026-11-20', 650, 'Advance', 'cleaner_fee', 'cleanadv:x');
-select is(pg_temp.hc(9, 'cleaner_fee_dated_by_clean') ->> 'status', 'pass', 'an advance (cleanadv: ref) is not compared');
+select is(pg_temp.hc(9, 'cleaner_fee_dated_by_checkout') ->> 'status', 'pass', 'an advance (cleanadv: ref) is not compared');
+-- newest first: with more than 20 misdated fees the list shows the newest, so a new one is never hidden
+select pg_temp.fee(13, 200 + g, ('2026-10-01'::date + g)::timestamptz, ('2026-10-01'::date + g)::date, 650, 650, ('2026-10-02'::date + g)::date) from generate_series(1, 22) g;
+select is(pg_temp.hc(13, 'cleaner_fee_dated_by_checkout') -> 'detail' -> 0 ->> 'ledger', '2026-10-23', 'more than 20 misdated fees: the list starts with the newest');
 
 -- 8. cleaner_fees_all_months: a mismatch six months back; the current month belongs to V19
 insert into public.acct_settings(property_id, accounting_start) values (pg_temp.pid(10), (date_trunc('month', public.manila_today()::timestamp) - interval '8 months')::date);
@@ -132,7 +136,7 @@ select ok((select p.prosrc !~ 'V23:meter_chain' and p.prosrc !~ 'K16' from pg_pr
 
 -- 10. the two new checks are finance only; grants
 select is((select count(*) from jsonb_array_elements(public.health_checks_core_v1(pg_temp.pid(10), false) -> 'checks') e
-            where e ->> 'check_key' in ('cleaner_fee_dated_by_clean', 'cleaner_fees_all_months', 'ledger_duplicates')), 0::bigint, 'without finance the two new checks and the duplicates check are withheld');
+            where e ->> 'check_key' in ('cleaner_fee_dated_by_checkout', 'cleaner_fees_all_months', 'ledger_duplicates')), 0::bigint, 'without finance the two new checks and the duplicates check are withheld');
 select ok(not has_function_privilege('anon', 'public.health_checks_core_v1(uuid,boolean)', 'execute') and not has_function_privilege('authenticated', 'public.health_checks_core_v1(uuid,boolean)', 'execute')
           and has_function_privilege('service_role', 'public.health_checks_core_v1(uuid,boolean)', 'execute'), 'the core is service_role only, as live');
 

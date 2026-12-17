@@ -1,5 +1,5 @@
 -- Rollback of 20270112000000_verifier_r3_ledger.sql (Lloyd 2026-12-17). Restores the three live function bodies read 2026-12-17 (md5 of prosrc with CR stripped: health_checks_core_v1 8fa278d109b83976fa07dc06c5d19826, run_system_verifier_v1 bb709544080df0208be141673daeb5d6, health_check_problem_v1 b82f2501d89dc04b38a1c062fb0bf944).
--- Data note: nothing is stored by this release. The two new health rows (cleaner_fee_dated_by_clean, cleaner_fees_all_months) stay in admin_health_check_runs until deleted below; the daily run would otherwise keep reading them as V10 findings.
+-- Data note: nothing is stored by this release. The two new health rows (cleaner_fee_dated_by_checkout, cleaner_fees_all_months) stay in admin_health_check_runs until deleted below; the daily run would otherwise keep reading them as V10 findings.
 begin;
 
 CREATE OR REPLACE FUNCTION public.health_checks_core_v1(p_property_id uuid, p_fin boolean)
@@ -718,7 +718,7 @@ $function$;
 revoke all on function public.health_check_problem_v1(text) from public, anon, authenticated, service_role;
 grant execute on function public.health_check_problem_v1(text) to service_role;
 
-delete from public.admin_health_check_runs where check_key in ('cleaner_fee_dated_by_clean', 'cleaner_fees_all_months');
+delete from public.admin_health_check_runs where check_key in ('cleaner_fee_dated_by_checkout', 'cleaner_fees_all_months');
 
 do $$
 declare r record;

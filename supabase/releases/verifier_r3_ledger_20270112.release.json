@@ -17,8 +17,8 @@
     "scope": "production",
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261216T150620Z",
     "verified_at": "2026-12-16T15:06:20Z",
-    "production_rule": "Replaces health_checks_core_v1, run_system_verifier_v1 and health_check_problem_v1 (each only when its live body matches the guarded md5). No table or row is written. Adds two health rows (cleaner_fee_dated_by_clean, cleaner_fees_all_months) on the next health run. The stored finding V10:ledger_duplicates (accepted by K16) resolves on the next daily run once the Honey fee dates are fixed (3-honey-fee-dates.sql).",
-    "notes": "Rehearsal contract. restore_point and verified_at are placeholders and must be restamped before production. Run supabase/tests/database/verifier_r3_ledger.sql (41 assertions), verifier_fixtures_r0.sql, health_checks_core_v10.sql, system_verifier_phase1.sql after the apply."
+    "production_rule": "Replaces health_checks_core_v1, run_system_verifier_v1 and health_check_problem_v1 (each only when its live body matches the guarded md5). No table or row is written. Adds two health rows (cleaner_fee_dated_by_checkout, cleaner_fees_all_months) on the next health run. The stored finding V10:ledger_duplicates (accepted by K16) resolves on the next daily run once the Honey fee dates are fixed (3-honey-fee-dates.sql).",
+    "notes": "Rehearsal contract. restore_point and verified_at are placeholders and must be restamped before production. Run supabase/tests/database/verifier_r3_ledger.sql (42 assertions), verifier_fixtures_r0.sql, health_checks_core_v10.sql, system_verifier_phase1.sql after the apply."
   },
   "forward_verification": [
     {
@@ -43,7 +43,7 @@
     },
     {
       "name": "new_titles_exist",
-      "query": "select public.health_check_problem_v1('cleaner_fees_all_months') is not null and public.health_check_problem_v1('cleaner_fee_dated_by_clean') is not null",
+      "query": "select public.health_check_problem_v1('cleaner_fees_all_months') is not null and public.health_check_problem_v1('cleaner_fee_dated_by_checkout') is not null",
       "expect": true
     },
     {

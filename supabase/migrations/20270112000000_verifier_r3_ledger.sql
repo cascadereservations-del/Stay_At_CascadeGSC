@@ -2,7 +2,7 @@
 --
 --   health_checks_core_v1       REPLACED. ledger_duplicates: a true duplicate (2+ live rows, same source and non-null external_ref) is fail; a look-alike (same date, amount, payee, type, source, not every row with its
 --                               own distinct ref) is warn; 5 fee rows with 5 cleanfee: refs are no finding. n = the full group count, d = the first 20 groups by identity, each with kind, identity and row ids (W9).
---                               NEW cleaner_fee_dated_by_clean (finance): live cleanfee: rows whose date is not the Manila day of the session's cleaned_at (owner 2026-12-17; the rule of 3-honey-fee-dates.sql).
+--                               NEW cleaner_fee_dated_by_checkout (finance): live cleanfee: rows whose date is not the stay's checkout day (coalesce checkout_date, checkin_date, Manila day of cleaned_at; owner 2026-12-17 option 2, the pay writer's rule).
 --                               NEW cleaner_fees_all_months (finance): ledger against reports for every month from the accounting start to the month before the V19 window, from kpi_recompute_v1 (V19's own definition).
 --                               The non-finance filter hides both new keys with the other finance keys.
 --   run_system_verifier_v1      REPLACED. The hard-coded K16 accept (ledger_duplicates n = 2) is removed; V10:ledger_duplicates carries detail.fp (sorted group identities + group count). The V23 block is removed (V24 owns the meter chain).
@@ -119,16 +119,16 @@ begin
         'd', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('kind', g.kind, 'identity', g.identity, 'source', g.source, 'ref', g.ref, 'date', g.gdate, 'amount', g.amount, 'payee', g.payee, 'type', g.txn_type, 'n', g.cnt, 'ids', g.ids)) order by g.identity)
                          from (select * from grp order by identity limit 20) g), '[]'::jsonb)));
 
-    -- R3: a cleaner fee is dated by the CLEANING DAY (owner 2026-12-17), the Manila day of cleaned_at, as 3-honey-fee-dates.sql dated the five Honey rows. Rows from a cleanfee: ref and their linked session.
+    -- R3: a cleaner fee is dated by the stay's CHECKOUT day (owner 2026-12-17, option 2), the rule the pay writer uses (20261005110000_staff_pay_requests.sql). cleaned_at is only the report filing time and is the last fallback.
     v_checks := v_checks || (with bad as (
-        select s.id session_id, t.id txn_id, (s.cleaned_at at time zone 'Asia/Manila')::date cleaned_day, t.transaction_date ledger_date, t.gross_amount amount
+        select s.id session_id, t.id txn_id, coalesce(s.checkout_date, s.checkin_date, (s.cleaned_at at time zone 'Asia/Manila')::date) expected_day, t.transaction_date ledger_date, t.gross_amount amount
           from public.transactions t join public.cleaning_sessions s on s.fee_txn_id = t.id
          where t.property_id = p_property_id and t.source = 'cleaner_fee' and t.external_ref like 'cleanfee:%' and t.status <> 'void'
-           and s.cleaned_at is not null and t.transaction_date >= v_start
-           and t.transaction_date <> (s.cleaned_at at time zone 'Asia/Manila')::date)
-      select jsonb_build_object('k', 'cleaner_fee_dated_by_clean', 'l', 'Cleaner fees dated by the cleaning day', 's', case when exists (select 1 from bad) then 'warn' else 'pass' end, 'n', (select count(*) from bad)::int,
-        'd', coalesce((select jsonb_agg(jsonb_build_object('session', b.session_id, 'txn', b.txn_id, 'cleaned', b.cleaned_day, 'ledger', b.ledger_date, 'amount', b.amount) order by b.ledger_date, b.session_id)
-                         from (select * from bad order by ledger_date, session_id limit 20) b), '[]'::jsonb)));
+           and t.transaction_date >= v_start
+           and t.transaction_date <> coalesce(s.checkout_date, s.checkin_date, (s.cleaned_at at time zone 'Asia/Manila')::date))
+      select jsonb_build_object('k', 'cleaner_fee_dated_by_checkout', 'l', 'Cleaner fees dated by the stay''s checkout day', 's', case when exists (select 1 from bad) then 'warn' else 'pass' end, 'n', (select count(*) from bad)::int,
+        'd', coalesce((select jsonb_agg(jsonb_build_object('session', b.session_id, 'txn', b.txn_id, 'expected', b.expected_day, 'ledger', b.ledger_date, 'amount', b.amount) order by b.ledger_date desc, b.session_id)
+                         from (select * from bad order by ledger_date desc, session_id limit 20) b), '[]'::jsonb)));
 
     -- R3: cleaner fees, ledger against cleaning reports, for every month from the accounting start up to the month before the V19 window (V19 covers the current month and three before).
     -- The figures come from kpi_recompute_v1, the same definition V19 uses (cleaner_fee_ledger, cleaner_fee_sessions); no second definition here. A month differs when they are more than 0.01 apart.
@@ -183,7 +183,7 @@ begin
     values (p_property_id, v_hc.k, v_hc.l, v_hc.s, v_hc.n, v_hc.d, now(), auth.uid())
     on conflict (property_id, check_key) do update set label = excluded.label, status = excluded.status, count = excluded.count, detail = excluded.detail, ran_at = excluded.ran_at, ran_by = excluded.ran_by;
   end loop;
-  select coalesce(jsonb_agg(to_jsonb(h) order by h.check_key), '[]'::jsonb) into v_out from public.admin_health_check_runs h where h.property_id = p_property_id and (v_fin or h.check_key not in ('cleaner_fees_settled','ledger_duplicates','cleaner_fee_dated_by_clean','cleaner_fees_all_months','ledger_position','journals_balanced','kpi_reconciled'));
+  select coalesce(jsonb_agg(to_jsonb(h) order by h.check_key), '[]'::jsonb) into v_out from public.admin_health_check_runs h where h.property_id = p_property_id and (v_fin or h.check_key not in ('cleaner_fees_settled','ledger_duplicates','cleaner_fee_dated_by_checkout','cleaner_fees_all_months','ledger_position','journals_balanced','kpi_reconciled'));
   return jsonb_build_object('ranAt', now(), 'checks', v_out);
 end;
 $function$;
@@ -757,7 +757,7 @@ AS $function$
     when 'meter_readings_reviewed'     then 'Meter readings to review'
     when 'inventory_ledger_consistent' then 'Inventory count disagrees with its movements'
     when 'ledger_duplicates'           then 'Ledger rows entered twice or alike'
-    when 'cleaner_fee_dated_by_clean'  then 'Cleaner fee not dated by its cleaning day'
+    when 'cleaner_fee_dated_by_checkout'  then 'Cleaner fee not dated by its checkout day'
     when 'cleaner_fees_all_months'     then 'Cleaner fees differ from the reports in an older month'
     when 'ledger_position'             then 'Cash position does not balance'
     when 'journals_balanced'           then 'Journal does not balance'
@@ -786,5 +786,5 @@ begin
      or has_function_privilege('anon', 'public.run_system_verifier_v1(uuid,text,timestamptz)', 'execute') or has_function_privilege('authenticated', 'public.run_system_verifier_v1(uuid,text,timestamptz)', 'execute')
      or not has_function_privilege('service_role', 'public.run_system_verifier_v1(uuid,text,timestamptz)', 'execute') or not has_function_privilege('service_role', 'public.health_checks_core_v1(uuid,boolean)', 'execute')
      or not has_function_privilege('service_role', 'public.health_check_problem_v1(text)', 'execute') then raise exception 'verifier r3: function grants are wrong' using errcode = '55000'; end if;
-  if public.health_check_problem_v1('cleaner_fees_all_months') is null or public.health_check_problem_v1('cleaner_fee_dated_by_clean') is null then raise exception 'verifier r3: the new titles are missing' using errcode = '55000'; end if;
+  if public.health_check_problem_v1('cleaner_fees_all_months') is null or public.health_check_problem_v1('cleaner_fee_dated_by_checkout') is null then raise exception 'verifier r3: the new titles are missing' using errcode = '55000'; end if;
 end $$;
