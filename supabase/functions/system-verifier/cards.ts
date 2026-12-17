@@ -300,6 +300,14 @@ function v24Headline(f: Finding): string {
   const co = dm(d.checkout) || 'recent';
   switch (str(d.kind)) {
     case 'meter_chain_broken': return `Meter chain broken on the ${co} reading: it starts at ${str(d.prev, '?')} but the reading before ended at ${str(d.before, '?')}.`;
+    case 'meter_span_twice': {
+      const n = Array.isArray(d.readings) ? d.readings.length : 0, sp = spanOf(d.spans);
+      return `Meter saved twice: ${n > 1 ? n : 'several'} readings cover the same use${sp ? ` (${sp})` : ''}, so it is counted more than once.`;
+    }
+    case 'meter_gap_by_flag': {
+      const m = str(d.meter), w = m === 'water' ? 'Water' : m === 'both' ? 'Electric and water' : 'Electric';
+      return `Meter gap on the ${co} reading: ${w.toLowerCase()} jumps because a reading in between is flagged ${str(d.flag, 'for review')}.`;
+    }
     case 'meter_photo_date': return `Photo date doesn't match: ${dm(d.checkout) || 'the'} checkout, photo taken ${dm(d.taken) || 'on another day'}.`;
     case 'meter_same_number': {
       const m = str(d.meter), n = d.n === undefined || d.n === null ? '' : ` (${str(d.n, '?')}${m === 'water' ? ' m3' : ''})`;
@@ -312,9 +320,25 @@ function v24Headline(f: Finding): string {
     default: return 'A meter reading needs a look.';
   }
 }
+/** "3522 to 3549": the electric range covered by a list of {from, to} spans. */
+function spanOf(spans: unknown): string {
+  if (!Array.isArray(spans) || !spans.length) return '';
+  const from = Math.min(...spans.map((x: any) => Number(x?.from))), to = Math.max(...spans.map((x: any) => Number(x?.to)));
+  return Number.isFinite(from) && Number.isFinite(to) ? `${from} to ${to}` : '';
+}
 function v24Action(f: Finding): string {
   const d = (f.detail ?? {}) as Record<string, any>;
   if (str(d.kind) === 'meter_check_failed') return 'nothing on the readings; if this is still here tomorrow, ask Claude to check system-verifier.';
+  if (str(d.kind) === 'meter_span_twice') {
+    const sp = Array.isArray(d.spans) ? (d.spans as any[]).find((x) => x?.id === d.suggest_flag) : undefined;
+    return sp ? `open the meter card and flag the long reading (${spanOf([sp])}) as a duplicate; this closes itself once you do.`
+      : 'open the meter card and flag the extra reading as a duplicate; this closes itself once you do.';
+  }
+  if (str(d.kind) === 'meter_gap_by_flag') {
+    const e = d.expected_electric, w = d.expected_water, m = str(d.meter);
+    const fix = [m !== 'water' && e !== undefined && e !== null ? `electric should end at ${str(e)}` : '', m !== 'electric' && w !== undefined && w !== null ? `water should end at ${str(w)}` : ''].filter(Boolean).join(' and ');
+    return `open the meter card and correct the flagged reading${fix ? `: ${fix}` : ''}; this closes itself once you do.`;
+  }
   return str(d.kind) === 'meter_chain_broken' && d.before !== undefined && d.before !== null
     ? `open the meter card and set the start to ${str(d.before)}.`
     : 'open the meter card and fix or flag the reading; this closes itself once you do.';

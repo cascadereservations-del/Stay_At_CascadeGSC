@@ -8,9 +8,9 @@ export type MeterGuardRow = { reading_id?: unknown; kind?: unknown; severity?: u
 /** Raised when the RPC itself failed (N3): constant detail, so "Mark handled" sticks; closes itself on the next good run. */
 const CHECK_FAILED: Finding = { key: 'V24:meter_check_failed', check_id: 'V24', severity: 'yellow', title: 'Meter reading check', detail: { kind: 'meter_check_failed' } };
 
-const KINDS = ['meter_chain_broken', 'meter_photo_date', 'meter_same_number', 'meter_late_entry', 'meter_spike'];
+const KINDS = ['meter_chain_broken', 'meter_span_twice', 'meter_gap_by_flag', 'meter_photo_date', 'meter_same_number', 'meter_late_entry', 'meter_spike'];
 
-/** One finding per RPC row; a row with an unknown kind or no reading id is skipped, never thrown on. */
+/** One finding per RPC row (details, fp included, pass through unchanged: R1 reads detail.fp); a row with an unknown kind or no reading id is skipped, never thrown on. */
 export function meterGuardFindings(rows: unknown): Finding[] {
   if (!Array.isArray(rows)) return [];
   const out: Finding[] = [];
