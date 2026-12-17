@@ -32,24 +32,24 @@ create function pg_temp.mg(p int) returns text language sql as $$
 select pg_temp.mk(1, 301, '2026-11-08', 2, 3522, 3536, 100, 105, '2026-11-09 06:00+00');
 select pg_temp.mk(1, 302, '2026-11-09', 2, 3522, 3549, 100, 110, '2026-11-11 06:00+00');   -- the double save, entered later
 select pg_temp.mk(1, 303, '2026-11-09', 2, 3536, 3549, 105, 110, '2026-11-10 06:00+00');
-select is(pg_temp.mg(1), '302:meter_chain_broken/red,303:meter_chain_broken/red',
-  'Aug shape: the double save raises two red chain findings (the readings after the first, not the first)');   -- R2 changes this
-select is((select (details->>'before')::numeric from public.meter_guard_findings_v1(pg_temp.pid(1), '2026-12-02 00:00+00') where reading_id = pg_temp.rid(302)), 3536::numeric,
-  'Aug shape: the double save starts at 3522 but the reading before it ended at 3536');
-select is((select (details->>'prev')::numeric from public.meter_guard_findings_v1(pg_temp.pid(1), '2026-12-02 00:00+00') where reading_id = pg_temp.rid(303)), 3536::numeric,
-  'Aug shape: the split second half starts at 3536');
-select is((select details->>'meter' from public.meter_guard_findings_v1(pg_temp.pid(1), '2026-12-02 00:00+00') where reading_id = pg_temp.rid(303)), 'both',
-  'Aug shape: both meters are named when electric and water both break');
+select is(pg_temp.mg(1), '301:meter_span_twice/red',
+  'Aug shape: the double save is ONE red meter_span_twice (keyed by the lowest id) and no chain finding');   -- R2 changed this
+select is((select details->>'suggest_flag' from public.meter_guard_findings_v1(pg_temp.pid(1), '2026-12-02 00:00+00') where kind = 'meter_span_twice'), pg_temp.rid(302)::text,
+  'Aug shape: the finding names the long save 3522 to 3549 as the one to flag');   -- R2 changed this
+select is((select jsonb_array_length(details->'readings') from public.meter_guard_findings_v1(pg_temp.pid(1), '2026-12-02 00:00+00') where kind = 'meter_span_twice'), 3,
+  'Aug shape: the finding lists all three readings of the group');   -- R2 changed this
+select is((select count(*) from public.meter_guard_findings_v1(pg_temp.pid(1), '2026-12-02 00:00+00') where kind = 'meter_chain_broken'), 0::bigint,
+  'Aug shape: no member of the group raises chain broken');   -- R2 changed this
 select is((select count(*) from public.meter_chain_v1(pg_temp.pid(1)) where not chain_ok), 2::bigint, 'Aug shape: meter_chain_v1 (V23 and the KPI) leaves out the same two readings');
 
 -- 1b. V24 chain, the Mar shape: a reading flagged misread sits between two counted readings, so the next counted reading shows a gap.
 select pg_temp.mk(2, 401, '2026-11-10', 2, 1760, 1780, 50, 51, '2026-11-10 06:00+00');
 select pg_temp.mk(2, 402, '2026-11-12', 2, 1780, 1793, 51, 53, '2026-11-12 06:00+00', 'misread');
 select pg_temp.mk(2, 403, '2026-11-14', 2, 1793, 1810, 51, 52, '2026-11-14 06:00+00');
-select is(pg_temp.mg(2), '403:meter_chain_broken/red', 'Mar shape: the reading after a misread is red chain broken, the misread itself is silent');   -- R2 changes this
-select is((select trim_scale((details->>'prev')::numeric)::text || '>' || trim_scale((details->>'before')::numeric)::text || '>' || (details->>'meter')
+select is(pg_temp.mg(2), '402:meter_gap_by_flag/yellow', 'Mar shape: the misread is named in a yellow gap_by_flag, no red chain broken');   -- R2 changed this
+select is((select trim_scale((details->>'expected_electric')::numeric)::text || '>' || trim_scale((details->>'before')::numeric)::text || '>' || (details->>'meter')
              from public.meter_guard_findings_v1(pg_temp.pid(2), '2026-12-02 00:00+00')), '1793>1780>electric',
-  'Mar shape: starts at 1793, the last counted reading ended at 1780, electric only');
+  'Mar shape: the flagged reading should end at 1793, the last counted reading ended at 1780, electric only');   -- R2 changed this
 select is((select count(*) from public.meter_chain_v1(pg_temp.pid(2)) where not chain_ok), 1::bigint, 'Mar shape: meter_chain_v1 leaves out that one reading');
 select is((select count(*) from public.meter_chain_v1(pg_temp.pid(2)) where id = pg_temp.rid(402)), 0::bigint, 'Mar shape: the misread is not in the chain');
 
