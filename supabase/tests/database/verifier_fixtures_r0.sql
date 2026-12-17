@@ -96,7 +96,7 @@ select pg_temp.tx(6, 22, '2026-11-05', 300, 'Pair One', 'manual', null);
 select pg_temp.tx(6, 23, '2026-11-07', 410, 'Pair Two', 'manual', null);
 select pg_temp.tx(6, 24, '2026-11-07', 410, 'Pair Two', 'manual', null);
 select pg_temp.hc(6, 'ledger_duplicates');   -- the Edge Function runs the health checks first; the verifier only reads their stored row
-select is(pg_temp.fkey(pg_temp.found(6, 'daily'), 'V10:ledger_duplicates') -> 'detail' ->> 'accepted', 'true', 'V10 K16: exactly two groups is born accepted by the hard-coded count rule');   -- R1 changes this
+select is(pg_temp.fkey(pg_temp.found(6, 'daily'), 'V10:ledger_duplicates') -> 'detail' ->> 'accepted', 'true', 'V10 K16: exactly two groups is born accepted by the hard-coded count rule');   -- a later release (plan: remove the count rule) changes this, not R1
 
 -- 2d. control: the same payee and date with different amounts, and none at all
 select pg_temp.tx(9, 31, '2026-11-05', 300, 'Not Dup', 'manual', null);
@@ -155,13 +155,13 @@ select pg_temp.run(1, jsonb_build_array(pg_temp.f('VX:r0-yellow', 'yellow', 2), 
 select is(pg_temp.st('VX:r0-yellow') || '/' || pg_temp.st('VX:r0-red'), 'acknowledged/acknowledged', 'life cycle: the same detail next run stays acknowledged (red is one day old)');
 
 select pg_temp.run(2, jsonb_build_array(pg_temp.f('VX:r0-yellow', 'yellow', 3), pg_temp.f('VX:r0-red', 'red', 1), pg_temp.f('VX:r0-gone', 'yellow', 1)));
-select is(pg_temp.st('VX:r0-yellow'), 'open', 'life cycle: a changed detail opens it again (Reopen 1)');   -- R1 changes this (the fingerprint decides, not the whole detail)
+select is(pg_temp.st('VX:r0-yellow'), 'open', 'life cycle: a changed detail opens it again (Reopen 1)');   -- R1: the fingerprint decides; with no fp in the detail it is the whole detail, so this is unchanged
 select is(pg_temp.st('VX:r0-red'), 'acknowledged', 'life cycle: the unchanged red finding is still acknowledged on day 2');
 
 select pg_temp.run(4, jsonb_build_array(pg_temp.f('VX:r0-yellow', 'yellow', 3), pg_temp.f('VX:r0-red', 'red', 1), pg_temp.f('VX:r0-gone', 'yellow', 1)));
-select is(pg_temp.st('VX:r0-red'), 'open', 'life cycle: a red finding acknowledged more than 3 days ago and still seen opens again (Reopen 2)');   -- R1 changes this
-select ok((select acknowledged_at is not null and acknowledged_by is not null from public.verifier_findings where key = 'VX:r0-red'),
-  'life cycle: Reopen 2 leaves acknowledged_at and acknowledged_by set (W1 state)');   -- R1 changes this
+select is(pg_temp.st('VX:r0-red'), 'open', 'life cycle: a red finding acknowledged more than 3 days ago and still seen opens again (Reopen 2)');
+select ok((select acknowledged_at is null and acknowledged_by is null and ack_kind is null and reopen_cause = 'snooze_ended' from public.verifier_findings where key = 'VX:r0-red'),
+  'life cycle: Reopen 2 clears acknowledged_at and acknowledged_by and says snooze_ended (W1 fixed in R1)');
 select is(pg_temp.st('VX:r0-gone'), 'acknowledged', 'life cycle: a yellow acknowledged finding is not reopened by age');
 
 select ok(pg_temp.run(5, '[]'::jsonb) -> 'resolved' @> '[{"key": "VX:r0-gone"}]'::jsonb, 'life cycle: a key missing from a later daily run is reported resolved');
