@@ -84,14 +84,14 @@ Deno.test('R2 meter_span_twice: one red card names the long reading to flag as a
   for (const bad of ['undefined', 'null', 'NaN']) assert(!t.includes(bad) && !none.includes(bad), bad);
 });
 
-Deno.test('R2 meter_gap_by_flag: yellow card says which reading to correct and where the electric should end', () => {
-  const d = { checkout: '2026-11-14', flag: 'misread', flagged: 'x', next: 'e', meter: 'electric', expected_electric: 1793, expected_water: 51, fp: 'x,e' };
+Deno.test('R2 meter_gap_by_flag: yellow card says which reading to correct and where it should run', () => {
+  const d = { checkout: '2026-11-14', flag: 'misread', flagged: 'x', next: 'e', meter: 'electric', before: 1780, water_before: 51, expected_electric: 1793, expected_water: 51, fp: 'x,e' };
   const [x] = meterGuardFindings([{ reading_id: 'x', kind: 'meter_gap_by_flag', severity: 'yellow', details: { session_id: 's-1', ...d } }]);
   assertEquals([x.key, x.severity, (x.detail as any).fp], ['V24:meter_gap_by_flag:x', 'yellow', 'x,e']);
   const t = buildCards({ new: [x], remind: [], resolved: [] }, NOW, '2 Dec')[0].text;
   assertStringIncludes(t, 'Meter gap on the 14 Nov reading: electric jumps because a reading in between is flagged misread.');
-  assertStringIncludes(t, 'correct the flagged reading: electric should end at 1793;');
-  assert(!t.includes('water should end'), t);
+  assertStringIncludes(t, 'check the flagged reading: electric runs from 1780 to 1793. If it does, accept it;');
+  assert(!t.includes('water runs'), t);
   const w = buildCards({ new: meterGuardFindings([{ reading_id: 'x', kind: 'meter_gap_by_flag', severity: 'yellow', details: { ...d, meter: 'water' } }]), remind: [], resolved: [] }, NOW, '2 Dec')[0].text;
-  assertStringIncludes(w, 'water should end at 51');
+  assertStringIncludes(w, 'water runs from 51 to 51');
 });

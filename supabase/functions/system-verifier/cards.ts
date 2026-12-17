@@ -335,9 +335,10 @@ function v24Action(f: Finding): string {
       : 'open the meter card and flag the extra reading as a duplicate; this closes itself once you do.';
   }
   if (str(d.kind) === 'meter_gap_by_flag') {
-    const e = d.expected_electric, w = d.expected_water, m = str(d.meter);
-    const fix = [m !== 'water' && e !== undefined && e !== null ? `electric should end at ${str(e)}` : '', m !== 'electric' && w !== undefined && w !== null ? `water should end at ${str(w)}` : ''].filter(Boolean).join(' and ');
-    return `open the meter card and correct the flagged reading${fix ? `: ${fix}` : ''}; this closes itself once you do.`;
+    const m = str(d.meter), has = (v: unknown) => v !== undefined && v !== null;
+    const run = (name: string, from: unknown, to: unknown) => has(to) ? `${name} runs from ${has(from) ? str(from) : '?'} to ${str(to)}` : '';
+    const fix = [m !== 'water' ? run('electric', d.before, d.expected_electric) : '', m !== 'electric' ? run('water', d.water_before, d.expected_water) : ''].filter(Boolean).join(' and ');
+    return `open the meter card and check the flagged reading${fix ? `: ${fix}` : ''}. If it does, accept it; this closes itself once you do.`;
   }
   return str(d.kind) === 'meter_chain_broken' && d.before !== undefined && d.before !== null
     ? `open the meter card and set the start to ${str(d.before)}.`
