@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/verifier-r3-ledger",
-    "commit": "(stamped at merge)"
+    "commit": "967c71ef2cfd964ff5f216b6577dc2a528f0dd7c"
   },
   "migrations": [
     "20270112000000_verifier_r3_ledger.sql"
   ],
   "migration_sha256": {
-    "20270112000000_verifier_r3_ledger.sql": "80998f49049a74552c9ef569194ad84597bddb5efe90afd7bacfc23ca00505fd"
+    "20270112000000_verifier_r3_ledger.sql": "cadef5ca1f147014d2bd6b83f108eb4c1e21ed0db16cb4956a9c6c56e951dbba"
   },
   "backup": {
     "required": true,
