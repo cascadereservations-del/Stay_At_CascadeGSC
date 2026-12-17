@@ -41,7 +41,7 @@ Deno.test('yellow kinds: contract sentences, one card each with the link when al
 });
 
 Deno.test('a finding with empty details still renders a clean card', () => {
-  for (const kind of ['meter_chain_broken', 'meter_photo_date', 'meter_same_number', 'meter_late_entry', 'meter_spike']) {
+  for (const kind of ['meter_chain_broken', 'meter_span_twice', 'meter_gap_by_flag', 'meter_photo_date', 'meter_same_number', 'meter_late_entry', 'meter_spike']) {
     const t = buildCards({ new: meterGuardFindings([{ reading_id: 'r', kind, severity: 'yellow', details: null }]), remind: [], resolved: [] }, NOW, '2 Dec')[0].text;
     for (const bad of ['undefined', 'null', 'NaN', 'Invalid']) assert(!t.includes(bad), `"${bad}" in ${t}`);
   }
@@ -70,4 +70,28 @@ Deno.test('V24: a failed RPC carries the open V24 rows forward unchanged; a miss
   const ok = await v24Findings({ data: [row('meter_spike', 'yellow', {})], error: null }, openRows, missing);
   assertEquals(ok.findings.map((x) => x.key), ['V24:meter_spike:r-1']);
   assertEquals(ok.carried, false);
+});
+
+Deno.test('R2 meter_span_twice: one red card names the long reading to flag as a duplicate', () => {
+  const details = { readings: ['a', 'b', 'c'], spans: [{ id: 'a', from: 3522, to: 3536 }, { id: 'b', from: 3522, to: 3549 }, { id: 'c', from: 3536, to: 3549 }], suggest_flag: 'b', fp: 'a,b,c' };
+  const [x] = meterGuardFindings([{ reading_id: 'a', kind: 'meter_span_twice', severity: 'red', details }]);
+  assertEquals([x.key, x.severity, (x.detail as any).fp], ['V24:meter_span_twice:a', 'red', 'a,b,c']);
+  const t = redCard(x, NOW).text;
+  assertStringIncludes(t, 'Meter saved twice: 3 readings cover the same use (3522 to 3549)');
+  assertStringIncludes(t, 'flag the long reading (3522 to 3549) as a duplicate');
+  const none = redCard(meterGuardFindings([{ reading_id: 'a', kind: 'meter_span_twice', severity: 'red', details: { ...details, suggest_flag: null } }])[0], NOW).text;
+  assertStringIncludes(none, 'flag the extra reading as a duplicate');
+  for (const bad of ['undefined', 'null', 'NaN']) assert(!t.includes(bad) && !none.includes(bad), bad);
+});
+
+Deno.test('R2 meter_gap_by_flag: yellow card says which reading to correct and where it should run', () => {
+  const d = { checkout: '2026-11-14', flag: 'misread', flagged: 'x', next: 'e', meter: 'electric', before: 1780, water_before: 51, expected_electric: 1793, expected_water: 51, fp: 'x,e' };
+  const [x] = meterGuardFindings([{ reading_id: 'x', kind: 'meter_gap_by_flag', severity: 'yellow', details: { session_id: 's-1', ...d } }]);
+  assertEquals([x.key, x.severity, (x.detail as any).fp], ['V24:meter_gap_by_flag:x', 'yellow', 'x,e']);
+  const t = buildCards({ new: [x], remind: [], resolved: [] }, NOW, '2 Dec')[0].text;
+  assertStringIncludes(t, 'Meter gap on the 14 Nov reading: electric jumps because a reading in between is flagged misread.');
+  assertStringIncludes(t, 'check the flagged reading: electric runs from 1780 to 1793. If it does, accept it;');
+  assert(!t.includes('water runs'), t);
+  const w = buildCards({ new: meterGuardFindings([{ reading_id: 'x', kind: 'meter_gap_by_flag', severity: 'yellow', details: { ...d, meter: 'water' } }]), remind: [], resolved: [] }, NOW, '2 Dec')[0].text;
+  assertStringIncludes(w, 'water runs from 51 to 51');
 });
