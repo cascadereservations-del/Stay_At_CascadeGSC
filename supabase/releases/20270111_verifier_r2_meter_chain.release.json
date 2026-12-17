@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261216T150620Z",
-    "verified_at": "2026-12-16T15:16:44.278Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T095305Z",
+    "verified_at": "2026-12-17T10:00:09.976Z",
     "production_rule": "Replaces one function body, meter_guard_findings_v1, by one md5-guarded replace (same signature and columns). No table change, no rows changed. Restamp the restore point at apply (fill-restore-point.mjs).",
     "notes": "Rehearsal contract. Run supabase/tests/database/verifier_r2_meter_chain.sql, verifier_fixtures_r0.sql and meter_guard.sql after the apply."
   },
