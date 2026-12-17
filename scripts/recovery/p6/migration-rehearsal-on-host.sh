@@ -173,7 +173,9 @@ if [[ -f "$R/pre.sql" ]]; then sql -f /work/pre.sql >/dev/null; echo "pre-SQL ap
 
 applied=0; failed=0
 for f in $(ls "$R/migrations" | sort); do
-  if sql -f "/work/migrations/$f" > "$R/$f.log" 2>&1; then
+  # One transaction per migration (psql -1), as apply-release-on-host.sh does in production: transaction-local
+  # set_config flags (s137/s138 first_run) must still hold when a later statement of the same migration reads them.
+  if sql -1 -f "/work/migrations/$f" > "$R/$f.log" 2>&1; then
     applied=$((applied+1)); echo "applied  $f"
   else
     failed=$((failed+1)); echo "FAILED   $f"; tail -5 "$R/$f.log" >&2
