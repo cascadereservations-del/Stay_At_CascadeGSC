@@ -1,4 +1,4 @@
--- Release s137_ready_checklist_20270113 (contract build-dec17 items 1 to 5, Addendum A items 7 and 8): marks, item requests, prep answers, returning-guest memory,
+-- Release s137_ready_checklist_20270114 (contract build-dec17 items 1 to 5, Addendum A items 7 and 8): marks, item requests, prep answers, returning-guest memory,
 -- the 16:00 prep ask, the laundry / cleaner hand-off pushes and "Leave one out".
 -- Synthetic fixtures only (uuids 51370000-..., names "Zz S137 ..."); everything rolls back. Fixtures and table reads run as the owner role; only the RPC calls run as the staff roles.
 --   Houses: b1 (main), b2 (another house). Staff: 01 owner (no property row: reaches every house), 02 admin, 04 cleaner, 05 laundry, 06 cleaner of b2 only, 07 laundry (disabled),

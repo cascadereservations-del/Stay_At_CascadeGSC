@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "release_id": "s137_ready_checklist_20270113",
+  "release_id": "s137_ready_checklist_20270114",
   "phase": "backfill",
   "source": {
     "branch": "claude/s137-ready-checklist",
     "commit": "54386ab4b15fa187ee1734d97be2093d14e23ebf"
   },
   "migrations": [
-    "20270113000000_s137_ready_checklist.sql"
+    "20270114000000_s137_ready_checklist.sql"
   ],
   "migration_sha256": {
-    "20270113000000_s137_ready_checklist.sql": "511eff963c28681ce77765439c368c3ac2d10bf0dedab0fb8b3b05ebe4ae80ef"
+    "20270114000000_s137_ready_checklist.sql": "4410d762e82851f027fd636152f0809f046685e5c1470ee477f9305f65e5687e"
   },
   "backup": {
     "required": true,
@@ -69,11 +69,11 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time, with data loss: supabase/rollbacks/20270113_s137_ready_checklist.sql drops exactly the objects in s137_release_objects (the four tables WITH their rows: Prepare ticks, request answers, room-ready marks, item requests, prep answers, Leave one out lines), deletes the supply_reminders rows of the five s137 kinds, cancels open item_request tasks and puts the s136 supply_arrival_v1 body back (md5 checked). Copy the four tables out first if their rows should be kept. It refuses (55000) when the marker is missing.",
+    "safe_until": "any time, with data loss: supabase/rollbacks/20270114_s137_ready_checklist.sql drops exactly the objects in s137_release_objects (the four tables WITH their rows: Prepare ticks, request answers, room-ready marks, item requests, prep answers, Leave one out lines), deletes the supply_reminders rows of the five s137 kinds, cancels open item_request tasks and puts the s136 supply_arrival_v1 body back (md5 checked). Copy the four tables out first if their rows should be kept. It refuses (55000) when the marker is missing.",
     "steps": [
       {
         "name": "revert_release",
-        "action": "apply supabase/rollbacks/20270113_s137_ready_checklist.sql with run-sql-on-host.sh (the file has its own begin/commit), then delete the ledger row version 20270113000000 only if the migration is to be re-applied later"
+        "action": "apply supabase/rollbacks/20270114_s137_ready_checklist.sql with run-sql-on-host.sh (the file has its own begin/commit), then delete the ledger row version 20270114000000 only if the migration is to be re-applied later"
       },
       {
         "name": "revert_edge_function",

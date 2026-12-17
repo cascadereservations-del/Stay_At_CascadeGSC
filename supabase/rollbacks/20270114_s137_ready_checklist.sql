@@ -1,4 +1,4 @@
--- Rollback of 20270113000000_s137_ready_checklist.sql (s137 ready for the next booking). NOT APPLIED.
+-- Rollback of 20270114000000_s137_ready_checklist.sql (s137 ready for the next booking). NOT APPLIED.
 -- Drops exactly what s137 made, as listed in its marker public.s137_release_objects (the migration refused to run if any of those objects existed before it),
 -- and restores supply_arrival_v1 to the s136 body (md5 of prosrc e4036face20afa2e2a9cc3221e26f82b). Refuses to run when the marker is missing.
 -- Data note: the Prepare ticks, request answers and room-ready marks (staff_stay_marks), every item request, every "Anything else" answer and every "Leave one out" line

@@ -1,8 +1,8 @@
--- Session 137 (SQL, Staff app): release s137_ready_checklist_20270113. Ready for the next booking (Lloyd 2026-12-17 "Build them").
+-- Session 137 (SQL, Staff app): release s137_ready_checklist_20270114. Ready for the next booking (Lloyd 2026-12-17 "Build them").
 -- Contract: Cascade/build-dec17/CONTRACT.md "Database" items 1 to 5 and Addendum A items 7 and 8 (item 6 is the notify-staff-supply edge function, its own PR on
 -- codex/cascade-waves-0-1-sol). Addendum A decisions: the cleaner side is cleaner + inspector; no staff member's name on a lock screen (in-app text may name them).
 -- Spec: the approved mockup boards (Main, Honey, Request, Admin, Flow, Returning, Ask). Flow.dc.html "Who gets told" decides every push below.
--- NOT APPLIED. Rollback: supabase/rollbacks/20270113_s137_ready_checklist.sql. pgTAP: supabase/tests/database/s137_ready_checklist.sql.
+-- NOT APPLIED. Rollback: supabase/rollbacks/20270114_s137_ready_checklist.sql. pgTAP: supabase/tests/database/s137_ready_checklist.sql.
 -- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction.
 --
 -- WHAT IT ADDS
@@ -120,7 +120,7 @@ create table if not exists public.s137_release_objects (
 );
 alter table public.s137_release_objects enable row level security;
 revoke all on public.s137_release_objects from public, anon, authenticated, service_role;
-comment on table public.s137_release_objects is 's137: the objects release s137_ready_checklist_20270113 created (none existed before it: its guard refuses otherwise). The rollback drops exactly these, then this table.';
+comment on table public.s137_release_objects is 's137: the objects release s137_ready_checklist_20270114 created (none existed before it: its guard refuses otherwise). The rollback drops exactly these, then this table.';
 insert into public.s137_release_objects(object)
 select k || ':' || n from (values
   ('table', 'staff_stay_marks'), ('table', 'item_requests'), ('table', 'stay_prep_answers'), ('table', 'guest_prep_memory_hidden'),
