@@ -33,7 +33,7 @@
     },
     {
       "name": "findings_body_is_r2",
-      "query": "select md5(replace(prosrc, chr(13), '')) = '49a355457868d922d49a0591fd9f855e' from pg_proc where oid = 'public.meter_guard_findings_v1(uuid,timestamptz)'::regprocedure",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '6fc345f88e30c72eb753ccb424c492a8' from pg_proc where oid = 'public.meter_guard_findings_v1(uuid,timestamptz)'::regprocedure",
       "expect": true
     },
     {

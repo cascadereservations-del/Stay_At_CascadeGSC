@@ -4,7 +4,7 @@
 --                            overlapping readings (the Aug double save is 1 group of 3). reading_id = lowest id of the group. details: readings (sorted ids), spans [{id, from, to}],
 --                            suggest_flag (the one reading whose span equals the union of the others, else null), fp (sorted ids, comma joined).
 --   meter_gap_by_flag (yellow)  a chain break at reading E where a NOT counted reading X (misread, under_review, duplicate) of the same property lies between E's predecessor P and E
---                            (read time between P and E, or X.electric_prev within 0.5 of P's electric end, or X.water_prev within 0.01 of P's water end). One row per E.
+--                            (read time between P and E AND X ends where E starts, or X.electric_prev within 0.5 of P's electric end, or X.water_prev within 0.01 of P's water end). One row per flagged X (the earliest break it explains).
 --                            reading_id = X. details: flagged, flag, next (E), meter (the meters that really break), expected_electric / expected_water (E's prev values), X's own values, fp = X,E.
 --   meter_chain_broken (red) only a break with no explanation: not in a span_twice group, not explained by a flagged reading. details keep the old fields and gain fp = predecessor,E.
 --   photo date, same number, late entry, spike: unchanged.
@@ -19,7 +19,7 @@ begin
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.proname = 'meter_guard_findings_v1';
   if v_md5 is null then raise exception 'verifier r2: public.meter_guard_findings_v1 is missing' using errcode = '55000'; end if;
-  if v_md5 not in ('59440c0c354e3e19a7ce457bebc05b0a', '49a355457868d922d49a0591fd9f855e') then
+  if v_md5 not in ('59440c0c354e3e19a7ce457bebc05b0a', '6fc345f88e30c72eb753ccb424c492a8') then
     raise exception 'verifier r2: public.meter_guard_findings_v1 is not the body this release was cut from (md5 %)', v_md5 using errcode = '55000'; end if;
 end $$;
 
@@ -71,7 +71,7 @@ late as (
 -- R2: counted readings whose electric spans overlap (both directions), grouped into connected components; comp = the lowest id of the group
 edges as (
   select a.id aid, o.id bid
-    from elig a join elig o on o.property_id = a.property_id and o.id <> a.id and a.electric_prev < o.ec and o.electric_prev < a.ec
+    from elig a join elig o on o.property_id = a.property_id and o.id <> a.id and a.electric_prev < o.ec - 0.5 and o.electric_prev < a.ec - 0.5
    where a.ec > a.electric_prev and o.ec > o.electric_prev
 ),
 reach(root, node) as (
@@ -112,7 +112,9 @@ gapx as (
          x.water_prev xwp, coalesce(x.water_curr, x.water_prev + x.water_delta) xwc
     from brk b
     join base x on x.property_id = b.property_id and not x.counted and x.meter_flag in ('misread', 'under_review', 'duplicate')
-               and ((x.rt > b.prt and x.rt < b.rt) or abs(x.electric_prev - b.pe) <= 0.5 or abs(x.water_prev - b.pw) <= 0.01)
+               and ((x.rt > b.prt and x.rt < b.rt
+                    and (abs(coalesce(x.electric_curr, x.electric_prev + x.electric_delta) - b.electric_prev) <= 0.5 or abs(coalesce(x.water_curr, x.water_prev + x.water_delta) - b.water_prev) <= 0.01))
+                 or abs(x.electric_prev - b.pe) <= 0.5 or abs(x.water_prev - b.pw) <= 0.01)
    order by b.id, (abs(x.electric_prev - b.pe) <= 0.5 or abs(x.water_prev - b.pw) <= 0.01) desc, x.rt desc, x.id
 )
 select e.id as reading_id, 'meter_chain_broken'::text as kind, 'red'::text as severity,
@@ -128,7 +130,7 @@ select t.comp, 'meter_span_twice', 'red',
        jsonb_build_object('readings', to_jsonb(t.ids), 'spans', t.spans, 'suggest_flag', t.suggest, 'fp', array_to_string(t.ids, ','))
   from twice t
 union all
-select x.xid, 'meter_gap_by_flag', 'yellow',
+(select distinct on (x.xid) x.xid, 'meter_gap_by_flag', 'yellow',
        jsonb_build_object('flagged', x.xid, 'flag', x.xflag, 'next', e.id, 'session_id', e.session_id, 'checkout', e.cd,
                           'meter', case when abs(e.electric_prev - e.pe) > 0.5 and abs(e.water_prev - e.pw) > 0.01 then 'both'
                                         when abs(e.electric_prev - e.pe) > 0.5 then 'electric' else 'water' end,
@@ -137,6 +139,7 @@ select x.xid, 'meter_gap_by_flag', 'yellow',
                           'flagged_electric_prev', x.xep, 'flagged_electric', x.xec, 'flagged_water_prev', x.xwp, 'flagged_water', x.xwc,
                           'fp', x.xid::text || ',' || e.id::text)
   from gapx x join brk e on e.id = x.eid
+ order by x.xid, e.rt, e.id)   -- one finding per flagged reading: the earliest break it explains
 union all
 select b.id, 'meter_photo_date', 'yellow',
        jsonb_build_object('session_id', b.session_id, 'checkout', b.checkout_date, 'taken', b.read_day, 'source', b.read_at_source)

@@ -1,11 +1,11 @@
 -- Verifier Release 2 (docs/verifier-fixes-20261217/r2-meter-brief.md): meter_guard_findings_v1 knows double saves and flagged gaps.
 -- Every case is one bad row set on its OWN synthetic property and every call is scoped to it, so the answers are the same on the row-less CI database and on a restored production copy.
 begin;
-select plan(19);
+select plan(23);
 
 insert into auth.users(id) values ('d8200000-0000-4000-8000-000000000001') on conflict(id) do nothing;
 insert into public.properties(id, name, is_active)
-select ('d8100000-0000-4000-8000-00000000000' || n)::uuid, 'Synthetic Verifier R2 ' || n, true from generate_series(1, 7) n;
+select ('d8100000-0000-4000-8000-00000000000' || n)::uuid, 'Synthetic Verifier R2 ' || n, true from generate_series(1, 10) n;
 
 create function pg_temp.pid(p int) returns uuid language sql as $$ select ('d8100000-0000-4000-8000-00000000000' || p)::uuid $$;
 create function pg_temp.mk(p int, n int, co date, nights int, ep numeric, ec numeric, wp numeric, wc numeric, rec timestamptz, flag text default null) returns void
@@ -88,7 +88,26 @@ select is(pg_temp.mg(7), '901:meter_span_twice/red,903:meter_span_twice/red', 't
 -- 8. The fix is a flag: flagging the long reading duplicate in case 1 left the chain in the KPI intact (V23 untouched).
 select is((select count(*) from public.meter_chain_v1(pg_temp.pid(1)) where not chain_ok), 0::bigint, 'after the flag the KPI chain of the Aug shape is whole');
 
--- 9. Grants stay service_role only.
+-- 8. A stale copy of an old reading (500->510, flagged duplicate) entered between P and E explains nothing: the 200 kWh gap stays a red chain_broken.
+select pg_temp.mk(8, 1011, '2026-11-10', 2, 1000, 1100, 100, 110, '2026-11-10 06:00+00');
+select pg_temp.mk(8, 1012, '2026-11-11', 2, 500, 510, 50, 51, '2026-11-11 06:00+00', 'duplicate');
+select pg_temp.mk(8, 1013, '2026-11-12', 2, 1300, 1350, 110, 115, '2026-11-12 06:00+00');
+select is(pg_temp.mg(8), '013:meter_chain_broken/red', 'stale flagged copy: the gap stays red chain_broken, no gap_by_flag');
+
+-- 9. An overlap smaller than the chain tolerance (0.3 kWh) is no break and no span_twice.
+select pg_temp.mk(9, 1021, '2026-11-10', 2, 1000, 1100, 100, 110, '2026-11-10 06:00+00');
+select pg_temp.mk(9, 1022, '2026-11-12', 2, 1099.7, 1150, 110, 115, '2026-11-12 06:00+00');
+select is(pg_temp.mg(9), '', 'overlap of 0.3 kWh is inside the chain tolerance: nothing');
+
+-- 10. One flagged reading that explains two breaks gives ONE finding (the earliest break).
+select pg_temp.mk(10, 1031, '2026-11-10', 2, 1000, 1100, 100, 110, '2026-11-10 06:00+00');
+select pg_temp.mk(10, 1032, '2026-11-11', 2, 1100, 1130, 110, 110, '2026-11-11 06:00+00', 'misread');
+select pg_temp.mk(10, 1033, '2026-11-12', 2, 1150, 1200, 110, 110, '2026-11-12 06:00+00');
+select pg_temp.mk(10, 1034, '2026-11-14', 2, 1250, 1300, 110, 111, '2026-11-14 06:00+00');
+select is(pg_temp.mg(10), '032:meter_gap_by_flag/yellow', 'one flagged reading, two breaks: one yellow finding');
+select is(pg_temp.dt(10, 'meter_gap_by_flag') ->> 'next', pg_temp.rid(1033)::text, 'one flagged reading, two breaks: next is the earliest break');
+
+-- 11. Grants stay service_role only.
 select ok(not has_function_privilege('anon', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute'), 'anon cannot run the findings');
 select ok(not has_function_privilege('authenticated', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute'), 'authenticated cannot run the findings');
 select ok(has_function_privilege('service_role', 'public.meter_guard_findings_v1(uuid,timestamptz)', 'execute'), 'service_role can run the findings');
