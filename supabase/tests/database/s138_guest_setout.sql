@@ -4,7 +4,7 @@
 --   Houses: b1 (main), b2 (another house). Staff: 01 owner (no property row: reaches every house), 02 admin of b1 (display name Rosalind), 04 cleaner, 05 laundry, 08 inspector,
 --   09 admin of b2 only. No case depends on the hour (a push is 'now' or 'deferred' in quiet hours, 21:00 to 07:00 Manila).
 begin;
-select plan(85);
+select plan(92);
 
 -- baseline grants for a --no-acl rehearsal restore (idempotent, rolled back with the suite)
 grant usage on schema public, auth to anon, authenticated, service_role;
@@ -189,7 +189,7 @@ select is((select r.source || '|' || r.channel || '|' || r.requester_role || '|'
 select is((select count(*)::integer from public.inventory_shopping_list l where l.item_id = pg_temp.id('c1') and l.status = 'proposed' and l.reason = 'Guest request (from the staff app)'), 1,
   'one shopping row, marked as a guest request');
 select is((select s.push_title from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'g1')),
-  'Guest request', 'the push title is Guest request');
+  'Extra items requested: guest', 'the push title is "Extra items requested: guest"');
 select is((select s.push_body from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'g1')),
   'Bottled Water x2, plus 1 other item for Zz (' || to_char(public.manila_today() + 1, 'Dy') || ')', 'the push body lists the items and the guest, typed lines only counted');
 select ok((select position('Rosalind' in s.push_title || s.push_body) = 0 from public.supply_reminders s
@@ -199,7 +199,7 @@ select is((select s.audience_roles from public.supply_reminders s where s.kind =
 select is((select s.skip_user from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'g1')),
   pg_temp.id('02'), 'never the admin who added it');
 select is((select t.title from public.follow_up_tasks t where t.source_kind = 'item_request' and t.source_ref = (select v ->> 'request_id' from _t where k = 'g1')),
-  'Guest request: Bottled Water x2, Extra pillow', 'the task title is "Guest request: <items>"');
+  'Extra items requested by guest: Bottled Water x2, Extra pillow', 'the task title is "Extra items requested by guest: <items>"');
 select ok((select t.detail like '%on Messenger%Added by Rosalind in the Staff app.%' from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 'g1')),
   'the in-app task says where the guest asked and who added it');
 select ok((select v ->> 'push' in ('now', 'deferred') from _t where k = 'g2'), 'the same item again at once: a guest request is never skipped by the 6-hour rule');
@@ -221,10 +221,10 @@ select is((select s.skip_user from public.supply_reminders s where s.kind = 'ite
 select is((select r.source || '|' || coalesce(r.channel, 'null') from public.item_requests r where r.id = (select (v ->> 'request_id')::uuid from _t where k = 's5b')), 'staff|null',
   'item_request_create_v1 still stores source staff and no channel');
 select is((select s.push_title from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 's5b')),
-  'Item request: Laundry', 'a staff push keeps the s137 title');
+  'Extra items requested: laundry', 'a staff push names the side that asked, lower case: "Extra items requested: laundry"');
 select is((select v ->> 'push' from _t where k = 's5'), 'skipped', 'a staff request of an item a guest request just pushed: one alert, not two (the s137 rule)');
-select ok((select t.title like 'Item request from %: Bottled Water' from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 's5')),
-  'a staff request keeps the s137 task title');
+select ok((select t.title like 'Extra items requested by %: Bottled Water' from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 's5')),
+  'a staff request''s task reads "Extra items requested by <name>: <items>"');
 
 -- item_requests_v1
 select pg_temp.as_user(pg_temp.id('02'));
@@ -251,6 +251,32 @@ reset role;
 select is((select v from _t where k = 'res'), '{"ok": true}'::jsonb, 'admin marks the guest request done');
 select is((select t.status from public.follow_up_tasks t where t.source_kind = 'item_request' and t.source_ref = (select v ->> 'request_id' from _t where k = 'g1')), 'done',
   'its task closes');
+
+-- 2b. phone-alert wording (checklist phraseology): requests, resolve, laundry hand-off. The lock screen never names a staff member.
+select pg_temp.as_user(pg_temp.id('04'));
+insert into _t values ('s4c', pg_temp.try(format($$select public.item_request_create_v1(%L, null, '[{"item_id": null, "name": "Mop", "qty": 1}]', null)$$, pg_temp.id('b1'))));
+insert into _t values ('h4tell', pg_temp.try($$select public.prep_handoff_v1('51380000-0000-4000-8000-0000000000b1', 'zz138-nextairbnbcom', 'tell_laundry', 'Hand towel x2')$$));
+select pg_temp.as_user(pg_temp.id('05'));
+insert into _t values ('h5ready', pg_temp.try($$select public.prep_handoff_v1('51380000-0000-4000-8000-0000000000b1', 'zz138-nextairbnbcom', 'laundry_ready', '2 bath towels')$$));
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t values ('s2a', pg_temp.try(format($$select public.item_request_create_v1(%L, null, '[{"item_id": null, "name": "Ladder", "qty": 1}]', null)$$, pg_temp.id('b1'))));
+insert into _t values ('res_no', pg_temp.try(format($$select public.item_request_resolve_v1(%L, 'cant_get', 'Out of stock in town')$$, (select v ->> 'request_id' from _t where k = 's5b'))));
+reset role;
+select is((select s.push_title from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 's4c')),
+  'Extra items requested: cleaner', 'a cleaner''s request: "Extra items requested: cleaner"');
+select is((select s.push_title from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 's2a')),
+  'Extra items requested: admin', 'an admin''s own request: "Extra items requested: admin"');
+select is((select s.push_title || '|' || s.push_body from public.supply_reminders s where s.kind = 'item_request_resolved' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'g1')),
+  'Extra items: done|Bottled Water x2, plus 1 other item', 'done: "Extra items: done", the items as the body');
+select is((select s.push_title || '|' || s.push_body from public.supply_reminders s where s.kind = 'item_request_resolved' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 's5b')),
+  'Extra items: can''t get|1 item. Can''t get: see the app.', 'can''t get: "Extra items: can''t get", the reason stays in the app');
+select is((select s.push_title || '|' || s.push_body from public.supply_reminders s where s.kind = 'prep_laundry_ready' and s.ref = 'zz138-nextairbnbcom'),
+  'Laundry ready: standard set packed|For Zz (' || to_char(public.manila_today() + 1, 'Dy') || '). Short: 2 bath towels', 'laundry ready: the whole side, then for whom and what is short');
+select is((select s.push_title || '|' || s.push_body from public.supply_reminders s where s.kind = 'prep_tell_laundry' and s.ref = 'zz138-nextairbnbcom'),
+  'Standard set short|Short: Hand towel x2. For Zz (' || to_char(public.manila_today() + 1, 'Dy') || ').', 'tell laundry: "Standard set short", the body as s137');
+select is((select count(*)::integer from public.supply_reminders s where s.property_id = pg_temp.id('b1')
+            and s.kind in ('item_request_new', 'item_request_resolved', 'prep_laundry_ready', 'prep_tell_laundry')
+            and (s.push_title || ' ' || s.push_body ~* '(rosalind|tester|zz138-u)')), 0, 'no lock-screen text names a staff member');
 
 -- the tables stay closed to the API
 select ok(not has_table_privilege('authenticated', 'public.item_requests', 'select') and not has_table_privilege('anon', 'public.s138_release_objects', 'select'),

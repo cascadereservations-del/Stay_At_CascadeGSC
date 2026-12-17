@@ -176,7 +176,8 @@ select is((select s.audience_roles from public.supply_reminders s where s.kind =
 select is((select s.skip_user from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c1')),
   pg_temp.id('05'), 'never the requester');
 select is((select s.push_title || ' / ' || s.push_body from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c1')),
-  'Item request: Laundry / Zz S137 Towel x2, plus 1 other item for Mira (' || to_char(public.manila_today() + 1, 'Dy') || ')',
+  case when to_regclass('public.s138_release_objects') is null then 'Item request: Laundry' else 'Extra items requested: laundry' end -- s138 renamed the phone-alert titles (checklist phraseology)
+    || ' / Zz S137 Towel x2, plus 1 other item for Mira (' || to_char(public.manila_today() + 1, 'Dy') || ')',
   'the lock-screen words: which side (never the person), the catalogue names, a typed line only counted, for which guest');
 select ok((select t.title like '%Zz S137 Towel x2, Rubber slippers x2%' from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 'c1')),
   'the in-app task keeps the typed line''s words');
@@ -230,7 +231,7 @@ select is((select r.status || '|' || r.resolved_note from public.item_requests r
   'cant_get|Out of stock at the shop', 'cant_get keeps the trimmed reason');
 select is((select cardinality(s.audience_roles)::text || '|' || s.to_user::text || '|' || s.push_body from public.supply_reminders s
             where s.kind = 'item_request_resolved' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c2')),
-  '0|' || pg_temp.id('04')::text || '|Zz S137 Towel. Can''t get it: see the app.', 'cant_get tells the requester only; the reason stays in the app, not on the lock screen');
+  '0|' || pg_temp.id('04')::text || case when to_regclass('public.s138_release_objects') is null then '|Zz S137 Towel. Can''t get it: see the app.' else '|Zz S137 Towel. Can''t get: see the app.' end, 'cant_get tells the requester only; the reason stays in the app, not on the lock screen');
 select is((select x ->> 'resolved_note' from _t, jsonb_array_elements(v -> 'requests') x where k = 'l_recent2' and x ->> 'status' = 'cant_get'), 'Out of stock at the shop',
   'the admin''s reason is read in the app');
 select is((select v ->> 'reason' from _t where k = 'rs_none'), 'not_found', 'an admin is told a missing request is missing');
@@ -337,7 +338,8 @@ reset role;
 select ok((select v ->> 'ok' = 'true' and v ->> 'push' in ('now', 'deferred') from _t where k = 'h1'), 'laundry marks the linens and pack ready: one push (now, or 07:00 in quiet hours)');
 select is((select s.audience_roles::text || '|' || s.skip_user::text || '|' || s.push_title || '|' || s.push_body from public.supply_reminders s
             where s.kind = 'prep_laundry_ready' and s.ref = 'zz137-nextairbnbcom' order by s.created_at limit 1),
-  '{cleaner,inspector}|' || pg_temp.id('05')::text || '|Linens and pack ready|Ready for Mira (' || to_char(public.manila_today() + 1, 'Dy') || '). Short: 2 bath towels, call [hidden]',
+  '{cleaner,inspector}|' || pg_temp.id('05')::text || case when to_regclass('public.s138_release_objects') is null then '|Linens and pack ready|Ready for Mira (' else '|Laundry ready: standard set packed|For Mira (' end
+    || to_char(public.manila_today() + 1, 'Dy') || '). Short: 2 bath towels, call [hidden]',
   'ready: the cleaner side only, never the sender; the body names what is short (redacted)');
 select is((select v from _t where k = 'h1again'), '{"ok": true, "push": "skipped"}'::jsonb, 'the same kind for the same stay within 10 minutes: one push, not two');
 select is((select v ->> 'reason' from _t where k = 'h5tell'), 'not_authorized', 'laundry cannot tell laundry');
@@ -349,11 +351,13 @@ select is((select v ->> 'reason' from _t where k = 'h4empty'), 'short_required',
 select is((select v ->> 'ok' from _t where k = 'h4tell'), 'true', 'a cleaner tells laundry');
 select is((select s.audience_roles::text || '|' || s.skip_user::text || '|' || s.push_title || '|' || s.push_body from public.supply_reminders s
             where s.kind = 'prep_tell_laundry' and s.ref = 'zz137-nextairbnbcom'),
-  '{laundry}|' || pg_temp.id('04')::text || '|Short for the next guest|Short: Hand towel x2. For Mira (' || to_char(public.manila_today() + 1, 'Dy') || ').',
+  '{laundry}|' || pg_temp.id('04')::text || case when to_regclass('public.s138_release_objects') is null then '|Short for the next guest' else '|Standard set short' end
+    || '|Short: Hand towel x2. For Mira (' || to_char(public.manila_today() + 1, 'Dy') || ').',
   'tell laundry: laundry only, never the sender');
 select is((select v ->> 'ok' from _t where k = 'h8tell'), 'true', 'an inspector is the cleaner side too');
 select is((select v ->> 'reason' from _t where k = 'h6'), 'not_authorized', 'staff of another house cannot hand off here');
-select is((select s.push_body from public.supply_reminders s where s.kind = 'prep_laundry_ready' and s.ref = 'zz137-unknownstay'), 'Ready for the next guest.',
+select is((select s.push_body from public.supply_reminders s where s.kind = 'prep_laundry_ready' and s.ref = 'zz137-unknownstay'),
+  case when to_regclass('public.s138_release_objects') is null then 'Ready for the next guest.' else 'For the next guest.' end,
   'an admin may mark ready; a stay the calendar does not know reads "the next guest"');
 select ok((select v ->> 'push' in ('now', 'deferred') from _t where k = 'h1later'), 'ten minutes on, the same hand-off pushes again');
 select is((select count(*)::integer from public.supply_reminders s where s.kind in ('prep_laundry_ready', 'prep_tell_laundry')), 5, 'five hand-off rows: two ready for Mira, one unknown stay, two tell-laundry');

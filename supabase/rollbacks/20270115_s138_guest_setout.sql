@@ -3,7 +3,8 @@
 -- the column inventory_items.guest_setout_qty (with its check), the columns item_requests.source and item_requests.channel (with their checks), and the functions
 -- s138_guest_qty_seed_v1, inventory_item_guest_qty_set_v1, s138_item_request_core_v1 and item_request_guest_v1.
 -- Puts back the s137 bodies of item_request_create_v1 (md5 of prosrc d4054fdfcf68ffd18e7ca0c7cf36cbef) and item_requests_v1 (43d2ec23de28f84fc08f26a22cfb36dd), verbatim,
--- and takes "guestQty" out of get_inventory_catalogue_v1 (pattern patch back to the s136 body, 4b64607bfaf46edc02122f83cbd44e79). Refuses to run when the marker is missing.
+-- and takes "guestQty" out of get_inventory_catalogue_v1 (pattern patch back to the s136 body, 4b64607bfaf46edc02122f83cbd44e79). Puts back the s137 bodies (the old phone-alert
+-- titles) of item_request_resolve_v1 (752defbbf694867eba64edde5641f5b9) and prep_handoff_v1 (8e173dc04635a5d497140a57ab13b41f), verbatim. Refuses to run when the marker is missing.
 -- Data note: every guest set-out amount is DELETED with its column. Guest requests stay as ordinary item requests (their source and channel are deleted with the columns);
 -- their Follow-ups tasks, shopping-list rows and pushes stay as they are.
 -- The app keeps working: it feature-detects guestQty and item_request_guest_v1 (PGRST202: "Available after the next update.").
@@ -154,6 +155,95 @@ begin
              order by q.created_at desc, q.id limit 50) r), '[]'::jsonb));
 end $$;
 
+-- item_request_resolve_v1 and prep_handoff_v1: the s137 bodies, verbatim (the s137 phone-alert titles)
+create or replace function public.item_request_resolve_v1(p_request_id uuid, p_status text, p_note text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_uid uuid := auth.uid(); r public.item_requests%rowtype; v_note text; v_due timestamptz; v_rid uuid; v_what text; v_title text; v_body text;
+begin
+  if v_uid is null then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
+  select * into r from public.item_requests q where q.id = p_request_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', case when coalesce(public.s137_role_v1() in ('owner', 'admin'), false) then 'not_found' else 'not_authorized' end);
+  end if;
+  if not coalesce(public.current_staff_authorized('manage_operations', r.property_id), false) then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
+  if p_status is null or p_status not in ('done', 'cant_get') then return jsonb_build_object('ok', false, 'reason', 'bad_status'); end if;
+  v_note := nullif(btrim(left(btrim(regexp_replace(coalesce(p_note, ''), '[[:cntrl:]]+', ' ', 'g')), 300)), '');
+  update public.item_requests set status = p_status, resolved_by = v_uid, resolved_at = now(), resolved_note = v_note
+   where id = r.id and status = 'open';
+  if not found then return jsonb_build_object('ok', false, 'reason', 'not_open'); end if;
+
+  update public.follow_up_tasks set status = 'done', completed_at = now(), completed_by = v_uid, updated_at = now(), version = version + 1,
+         completion_note = left(case when p_status = 'done' then 'Done in the Staff app.' else 'Could not get it' || coalesce(': ' || public.staff_redact_v1(v_note), '.') end, 500)
+   where idempotency_key = 'system:item_request:' || r.id::text and status in ('open', 'in_progress');
+
+  -- Flow board: Done tells whoever asked and the other side; Can't get it tells whoever asked. Lock screen: catalogue names, free lines counted; the admin's
+  -- reason stays in the app (item_requests_v1 resolved_note), the lock screen only says to look there.
+  v_what := coalesce(public.s137_push_items_text_v1(r.items), 'Your items');
+  if p_status = 'done' then
+    v_title := 'Item request done'; v_body := left(v_what, 200);
+  else
+    v_title := 'Item request: can''t get it'; v_body := left(v_what || '. Can''t get it: see the app.', 200);
+  end if;
+  v_due := public.supply_push_due_v1(now());
+  insert into public.supply_reminders(property_id, kind, ref, sent_by, push_due_at, audience_roles, to_user, skip_user, push_title, push_body, request_id)
+  values (r.property_id, 'item_request_resolved', r.id::text, v_uid, v_due,
+          case when p_status = 'done' then public.s137_other_side_v1(r.requester_role) else '{}'::text[] end,
+          r.requested_by, v_uid, v_title, v_body, r.id)
+  returning id into v_rid;
+  if v_due <= now() then perform public.supply_push_v1(array[v_rid]); end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.prep_handoff_v1(p_property_id uuid, p_stay_key text, p_kind text, p_short text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_uid uuid := auth.uid(); v_role text; v_now timestamptz := now(); v_due timestamptz; v_short text; v_kind text; v_roles text[];
+  v_st record; v_for text; v_title text; v_body text; v_rid uuid; v_push text;
+begin
+  v_role := public.s137_role_v1();
+  if v_uid is null or v_role is null or p_property_id is null or not coalesce(public.current_staff_authorized('read_operations', p_property_id), false) then
+    return jsonb_build_object('ok', false, 'reason', 'not_authorized');
+  end if;
+  if p_kind is null or p_kind not in ('laundry_ready', 'tell_laundry') then return jsonb_build_object('ok', false, 'reason', 'bad_kind'); end if;
+  -- laundry_ready: laundry (or owner, admin). tell_laundry: the cleaner side, cleaner and inspector (or owner, admin).
+  if (p_kind = 'laundry_ready' and v_role not in ('laundry', 'owner', 'admin'))
+     or (p_kind = 'tell_laundry' and v_role not in ('cleaner', 'inspector', 'owner', 'admin')) then
+    return jsonb_build_object('ok', false, 'reason', 'not_authorized');
+  end if;
+  if p_stay_key is null or p_stay_key !~ '^[0-9A-Za-z_-]{1,80}$' then return jsonb_build_object('ok', false, 'reason', 'bad_stay_key'); end if;
+  v_short := btrim(regexp_replace(coalesce(p_short, ''), '[[:space:][:cntrl:]]+', ' ', 'g'));
+  if char_length(v_short) > 300 then return jsonb_build_object('ok', false, 'reason', 'bad_short'); end if;
+  v_short := nullif(v_short, '');
+  if p_kind = 'tell_laundry' and v_short is null then return jsonb_build_object('ok', false, 'reason', 'short_required'); end if;
+  v_kind := 'prep_' || p_kind;
+  v_roles := case when p_kind = 'laundry_ready' then array['cleaner', 'inspector'] else array['laundry'] end;
+
+  perform pg_advisory_xact_lock(hashtextextended('s137_prep_handoff:' || p_property_id::text || ':' || v_kind || ':' || p_stay_key, 0));
+  if exists (select 1 from public.supply_reminders s where s.property_id = p_property_id and s.kind = v_kind and s.ref = p_stay_key
+                and s.created_at > v_now - interval '10 minutes') then
+    return jsonb_build_object('ok', true, 'push', 'skipped');
+  end if;
+
+  select * into v_st from public.s137_stay_v1(p_property_id, p_stay_key);
+  v_for := case when v_st.checkin_date is null then 'the next guest'
+                else coalesce(v_st.first_name, 'the guest') || ' (' || to_char(v_st.checkin_date, 'Dy') || ')' end;
+  v_short := public.staff_redact_v1(v_short);
+  if p_kind = 'laundry_ready' then
+    v_title := 'Linens and pack ready';
+    v_body := 'Ready for ' || v_for || '.' || coalesce(' Short: ' || v_short, '');
+  else
+    v_title := 'Short for the next guest';
+    v_body := 'Short: ' || v_short || '. For ' || v_for || '.';
+  end if;
+  v_body := left(v_body, 200);
+  v_due := public.supply_push_due_v1(v_now);
+  insert into public.supply_reminders(property_id, kind, ref, sent_by, created_at, push_due_at, audience_roles, skip_user, push_title, push_body)
+  values (p_property_id, v_kind, p_stay_key, v_uid, v_now, v_due, v_roles, v_uid, v_title, v_body)
+  returning id into v_rid;
+  if v_due <= v_now then perform public.supply_push_v1(array[v_rid]); v_push := 'now'; else v_push := 'deferred'; end if;
+  return jsonb_build_object('ok', true, 'push', v_push);
+end $$;
+
 -- exactly the marker's objects: functions (every signature of a listed name), the constraints, then the columns
 do $d$
 declare r record;
@@ -186,6 +276,10 @@ revoke all on function public.get_inventory_catalogue_v1(uuid) from public, anon
 grant execute on function public.item_request_create_v1(uuid, text, jsonb, text) to authenticated;
 grant execute on function public.item_requests_v1(uuid, text) to authenticated;
 grant execute on function public.get_inventory_catalogue_v1(uuid) to authenticated;
+revoke all on function public.item_request_resolve_v1(uuid, text, text) from public, anon, service_role;
+revoke all on function public.prep_handoff_v1(uuid, text, text, text) from public, anon, service_role;
+grant execute on function public.item_request_resolve_v1(uuid, text, text) to authenticated;
+grant execute on function public.prep_handoff_v1(uuid, text, text, text) to authenticated;
 comment on function public.item_request_create_v1(uuid, text, jsonb, text) is 's137: read_operations (laundry included). 1 to 10 lines; low or out catalogue items to the shopping list (6 h per item); one Follow-ups task; one push to owners, admins and the other side, never the requester.';
 comment on function public.item_requests_v1(uuid, text) is 's137: read_operations. scope mine | open | recent (14 days). Owner and admin see all; others their own plus the open ones. Free text redacted.';
 
@@ -194,6 +288,9 @@ begin
   if (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.item_request_create_v1(uuid,text,jsonb,text)'::regprocedure) <> 'd4054fdfcf68ffd18e7ca0c7cf36cbef'
      or (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.item_requests_v1(uuid,text)'::regprocedure) <> '43d2ec23de28f84fc08f26a22cfb36dd' then
     raise exception 's138 rollback: item_request_create_v1 or item_requests_v1 is not the s137 body'; end if;
+  if (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.item_request_resolve_v1(uuid,text,text)'::regprocedure) <> '752defbbf694867eba64edde5641f5b9'
+     or (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.prep_handoff_v1(uuid,text,text,text)'::regprocedure) <> '8e173dc04635a5d497140a57ab13b41f' then
+    raise exception 's138 rollback: item_request_resolve_v1 or prep_handoff_v1 is not the s137 body'; end if;
   if exists (select 1 from information_schema.columns where table_schema = 'public' and ((table_name = 'inventory_items' and column_name = 'guest_setout_qty')
                or (table_name = 'item_requests' and column_name in ('source', 'channel'))))
      or to_regprocedure('public.item_request_guest_v1(uuid,text,jsonb,text,text)') is not null
