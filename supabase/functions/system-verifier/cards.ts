@@ -29,7 +29,7 @@ export type Resolved = { key: string; title: string; auto?: boolean };
 export type Applied = { new?: Finding[]; remind?: Finding[]; resolved?: Resolved[] };
 
 /** A card, and the finding key its [Known] button should acknowledge. */
-export type Card = { to: 'finance' | 'ops'; text: string; ackKey?: string };
+export type Card = { to: 'finance' | 'ops'; text: string; ackKey?: string; red?: boolean };
 
 // V6 (a guest arriving without ID) is the day's work, not the money. V7/V7b go to Finance, where the
 // Airbnb new-booking card already lands (SPEC-24).
@@ -564,11 +564,13 @@ export function redCard(f: Finding, now: Date): Card {
   return {
     to: audienceOf(f),
     ackKey: f.key,
+    red: true,
     text: withHeader('alert', alertSubject(f), groups(
       [headline(f, now)],
       facts(f),
       [instruction, link ? link : ''],
       sample,
+      ['To accept it for good, give a reason in the Staff app, System.'],
     )),
   };
 }

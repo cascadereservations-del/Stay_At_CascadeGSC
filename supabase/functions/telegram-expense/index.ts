@@ -1389,7 +1389,7 @@ async function handleCallbackQueryInner(cq:any,db:any){
     return;
   }
 
-  // v105 (SPEC-11 session 2, 2026-09-21): [🙈 Known, stop reminding] on a system-verifier card.
+  // v105 (SPEC-11 session 2, 2026-09-21): [😴 Snooze 3 days] (red) or [🙈 Known, stop reminding] (yellow) on a system-verifier card (R1, 2026-12-17: red = a 3-day snooze).
   // Telegram allows 64 bytes of callback data and a V1 key is two uuids, so the button carries
   // ackHash(key) and the key is found by hashing the findings that are still live. The table is a
   // handful of rows; when it is not, this is the line to revisit.
@@ -1399,9 +1399,9 @@ async function handleCallbackQueryInner(cq:any,db:any){
     // v106: this lookup used to fail SILENTLY - it returned without touching the card, so a broken
     // tap looked exactly like a tap that did nothing. Lloyd tapped on 2026-09-21 and saw no change at
     // all, which is how the silence was found. Every path below now writes on the card.
-    const{data:rows,error:fErr}=await db.from('verifier_findings').select('key').in('status',['open','acknowledged']);
+    const{data:rows,error:fErr}=await db.from('verifier_findings').select('key, severity').in('status',['open','acknowledged']);
     if(fErr){await tgEdit(chatId,msgId,`${cq.message?.text??''}\n\n⚠️ Could not read the findings: ${String(fErr.message??fErr).slice(0,140)}`,cq.message?.reply_markup);return;}
-    let key='';for(const r of (rows??[]) as Array<{key:string}>){if(await ackHash(r.key)===want){key=r.key;break;}}
+    let key='',red=false;for(const r of (rows??[]) as Array<{key:string;severity?:string}>){if(await ackHash(r.key)===want){key=r.key;red=r.severity==='red';break;}}
     // No match means the finding resolved itself between the card being sent and the tap, which is
     // the good outcome. The count is on the line because "no match" and "no rows" are different
     // faults and the card is the only place anybody will look.
@@ -1411,7 +1411,7 @@ async function handleCallbackQueryInner(cq:any,db:any){
     if(error){keep=true;line=/does not exist|not found|could not find/i.test(error.message)?'⚠️ The acknowledge button is not switched on yet.':`⚠️ ${String(error.message).slice(0,150)}`;}
     else if(!r?.ok){const k=String(r?.reason??'');keep=['unmapped_telegram_user','not_authorized'].includes(k);
       line=({unmapped_telegram_user:`⛔ ${who}, your Telegram account is not mapped to a staff profile — ask Lloyd to map it.`,not_authorized:`⛔ ${who} is not allowed to silence a system finding.`,not_open:'ℹ️ Already acknowledged, or it has closed by itself.'} as Record<string,string>)[k]??`⚠️ ${k||'unknown result'}`;}
-    else line=`🙈 Noted by ${who}. This stops reminding until something about it changes.`;
+    else line=red?`😴 Noted by ${who}. Snoozed for 3 days. It comes back if it is still wrong. To accept it for good, give a reason in the Staff app, System.`:`🙈 Noted by ${who}. This stops reminding until something about it changes.`;
     await tgAnswerCB(cq.id);
     await tgEdit(chatId,msgId,`${cq.message?.text??''}\n\n${line}`,keep?cq.message?.reply_markup:undefined);
     return;

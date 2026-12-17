@@ -532,3 +532,20 @@ Deno.test('V23 meter chain: Finance, yellow, says which checkout and both values
   for (const bad of ['  ', ' ,', ' .', 'undefined', 'null']) assert(!e.includes(bad), `"${bad}" in ${e}`);
   assertStringIncludes(e, 'The values it should follow on from are not on record.');
 });
+
+Deno.test('R1: a red card says how to accept it for good and flags itself red; a yellow card does neither', () => {
+  const red = redCard(OVERLAP, NOW);
+  assertEquals(red.red, true);
+  assert(red.text.trimEnd().endsWith('To accept it for good, give a reason in the Staff app, System.'), 'the line is last');
+  const yellow = yellowCard([f({ key: 'V11', check_id: 'V11', severity: 'yellow', title: 'x' })], [], 'ops', NOW, TODAY);
+  assertEquals(yellow?.red, undefined);
+  assert(!yellow?.text.includes('accept it for good'));
+});
+
+Deno.test('R1: the button text and the tap reply follow the severity (red = Snooze 3 days)', async () => {
+  const idx = await Deno.readTextFile(new URL('./index.ts', import.meta.url));
+  assertStringIncludes(idx, "c.red ? '😴 Snooze 3 days' : '🙈 Known, stop reminding'");
+  const tg = await Deno.readTextFile(new URL('../telegram-expense/index.ts', import.meta.url));
+  assertStringIncludes(tg, 'Snoozed for 3 days.');
+  assertStringIncludes(tg, "p_key:key");
+});
