@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T105024Z",
-    "verified_at": "2026-12-17T10:57:42.383Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T121025Z",
+    "verified_at": "2026-12-17T12:17:23.956Z",
     "production_rule": "Replaces one trigger function, verifier_finding_event_v1, by one md5-guarded replace (same signature, no grants). No table change, no rows changed. Restamp the restore point at apply (fill-restore-point.mjs).",
     "notes": "Rehearsal contract. Run supabase/tests/database/verifier_cleanup.sql, verifier_r1_handled.sql and verifier_fixtures_r0.sql after the apply. The R1 and R3 rollback files now carry md5 pre-guards."
   },
