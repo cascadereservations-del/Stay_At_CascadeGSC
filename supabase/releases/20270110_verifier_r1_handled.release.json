@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/PLACEHOLDER-stamped-at-apply",
-    "verified_at": "PLACEHOLDER-stamped-at-apply",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T095305Z",
+    "verified_at": "2026-12-17T10:00:09.976Z",
     "production_rule": "Adds the verifier_finding_events table, four verifier_findings columns (ack_kind, ack_reason, ack_fp, reopen_cause), verifier_fp_v1, the event trigger and accept_verifier_finding_v1; replaces apply_verifier_run_v1, ack_verifier_finding_v1, telegram_ack_verifier_finding_v1 and staff_verifier_findings_v1 (each only when its live body matches the guarded md5). No existing row is changed.",
     "notes": "Rehearsal contract. restore_point and verified_at are placeholders and must be stamped before production; source.commit is the base commit and must be restamped with the lane commit. Run supabase/tests/database/verifier_r1_handled.sql, verifier_fixtures_r0.sql, quirks.sql, meter_guard.sql, system_verifier_phase1.sql, health_checks_core_v10.sql, kpi_reconcile_v1.sql and verifier_ack_dashboard.sql after the apply."
   },
