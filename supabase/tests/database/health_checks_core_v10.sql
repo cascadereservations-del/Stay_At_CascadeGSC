@@ -72,7 +72,7 @@ insert into public.staff_property_access(user_id, property_id) values
 -- cannot happen inside one statement.
 --
 -- Twelve checks, not the spec's ten: 20260916150000 added concierge_handoffs_open
--- after SPEC-11 was written, and s91 added kpi_reconciled. Five of the twelve are financial.
+-- after SPEC-11 was written, and s91 added kpi_reconciled. Seven of the fourteen are financial (R3 added two).
 create temp table hc_expected(fin boolean primary key, checks jsonb);
 insert into hc_expected
 select true, (select jsonb_agg(e - 'ran_at' - 'ran_by' order by e->>'check_key')
@@ -85,13 +85,13 @@ select set_config('request.jwt.claims', '{"sub":"e2000000-0000-4000-8000-0000000
 
 select is(
   (select jsonb_array_length(public.run_health_checks_v1('e1000000-0000-4000-8000-000000000001')->'checks')),
-  12, 'an admin sees all twelve checks, finance included');
+  14, 'an admin sees all fourteen checks, finance included');   -- R3: two finance checks added (cleaner_fee_dated_by_clean, cleaner_fees_all_months)
 
 select is(
   (select jsonb_agg(e - 'ran_at' - 'ran_by' order by e->>'check_key')
      from jsonb_array_elements(public.run_health_checks_v1('e1000000-0000-4000-8000-000000000001')->'checks') e),
   (select checks from hc_expected where fin),
-  'the button and the core with true return the same twelve checks');
+  'the button and the core with true return the same fourteen checks');
 
 reset role;
 
@@ -109,12 +109,12 @@ select set_config('request.jwt.claims', '{"sub":"e2000000-0000-4000-8000-0000000
 
 select is(
   (select jsonb_array_length(public.run_health_checks_v1('e1000000-0000-4000-8000-000000000001')->'checks')),
-  7, 'an inspector sees seven: the five financial checks are withheld');
+  7, 'an inspector sees seven: the financial checks are withheld');
 select is(
   (select count(*) from jsonb_array_elements(
       public.run_health_checks_v1('e1000000-0000-4000-8000-000000000001')->'checks') e
-    where e->>'check_key' in ('cleaner_fees_settled','ledger_duplicates','ledger_position','journals_balanced','kpi_reconciled')),
-  0::bigint, 'and not one of the five is among them');
+    where e->>'check_key' in ('cleaner_fees_settled','ledger_duplicates','cleaner_fee_dated_by_clean','cleaner_fees_all_months','ledger_position','journals_balanced','kpi_reconciled')),
+  0::bigint, 'and not one of the seven is among them');
 select is(
   (select jsonb_agg(e - 'ran_at' - 'ran_by' order by e->>'check_key')
      from jsonb_array_elements(public.run_health_checks_v1('e1000000-0000-4000-8000-000000000001')->'checks') e),
@@ -168,12 +168,12 @@ select isnt(
   'Checkouts (90 days) followed by a cleaning',
   'a finding never carries the passing label as its title (D-211; this line pinned the label until 2026-09-23)');
 
--- K16: ledger_duplicates n=2 is explained, not broken (D-124).
+-- K16 (ledger_duplicates n=2 accepted, D-124) was removed by R3: the check reads identities now, so n=2 is an ordinary finding.
 select is(
   (select e->'detail'->>'accepted' from jsonb_array_elements(
       public.run_system_verifier_v1('e1000000-0000-4000-8000-000000000001', 'daily', '2026-10-10T10:00:00Z')->'found') e
     where e->>'key' = 'V10:ledger_duplicates'),
-  'true', 'the accepted duplicate pair is marked accepted');
+  null, 'n=2 is no longer marked accepted (R3 removed K16)');   -- R3 changed this (was: true)
 
 update public.admin_health_check_runs set count = 3
  where property_id = 'e1000000-0000-4000-8000-000000000001' and check_key = 'ledger_duplicates';
@@ -181,11 +181,11 @@ select is(
   (select e->'detail'->>'accepted' from jsonb_array_elements(
       public.run_system_verifier_v1('e1000000-0000-4000-8000-000000000001', 'daily', '2026-10-10T10:00:00Z')->'found') e
     where e->>'key' = 'V10:ledger_duplicates'),
-  null, 'a third duplicate is not what was accepted, and loses the mark');
+  null, 'and n=3 is not marked either');
 update public.admin_health_check_runs set count = 2
  where property_id = 'e1000000-0000-4000-8000-000000000001' and check_key = 'ledger_duplicates';
 
--- Applying the run: accepted is born acknowledged and is never announced.
+-- Applying the run: with K16 gone the finding is an ordinary open one.
 select lives_ok(
   $$select public.apply_verifier_run_v1('daily',
       public.run_system_verifier_v1('e1000000-0000-4000-8000-000000000001', 'daily', '2026-10-10T10:00:00Z')->'found',
@@ -194,14 +194,14 @@ select lives_ok(
 
 select is(
   (select status from public.verifier_findings where key = 'V10:ledger_duplicates'),
-  'acknowledged', 'K16 is stored acknowledged, so it never wakes anyone at 07:45');
+  'open', 'the duplicates finding is stored open, no longer born acknowledged');   -- R3 changed this (was: acknowledged)
 select is(
   (select status from public.verifier_findings where key = 'V10:payout_rows_linked'),
   'open', 'and a real failure is not');
 select is(
   (select count(*) from public.verifier_findings f
     where f.check_id = 'V10' and f.last_alerted_at is not null and f.key = 'V10:ledger_duplicates'),
-  0::bigint, 'the accepted finding was not announced at all');
+  1::bigint, 'and it is announced like any other open finding');   -- R3 changed this (was: 0)
 
 select is(
   (select count(*) from jsonb_array_elements(

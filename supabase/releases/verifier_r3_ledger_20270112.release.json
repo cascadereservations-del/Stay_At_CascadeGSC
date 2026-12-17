@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "release_id": "verifier_r3_ledger_20270112",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/verifier-r3-ledger",
+    "commit": "(stamped at merge)"
+  },
+  "migrations": [
+    "20270112000000_verifier_r3_ledger.sql"
+  ],
+  "migration_sha256": {
+    "20270112000000_verifier_r3_ledger.sql": "80998f49049a74552c9ef569194ad84597bddb5efe90afd7bacfc23ca00505fd"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261216T150620Z",
+    "verified_at": "2026-12-16T15:06:20Z",
+    "production_rule": "Replaces health_checks_core_v1, run_system_verifier_v1 and health_check_problem_v1 (each only when its live body matches the guarded md5). No table or row is written. Adds two health rows (cleaner_fee_dated_by_clean, cleaner_fees_all_months) on the next health run. The stored finding V10:ledger_duplicates (accepted by K16) resolves on the next daily run once the Honey fee dates are fixed (3-honey-fee-dates.sql).",
+    "notes": "Rehearsal contract. restore_point and verified_at are placeholders and must be restamped before production. Run supabase/tests/database/verifier_r3_ledger.sql (41 assertions), verifier_fixtures_r0.sql, health_checks_core_v10.sql, system_verifier_phase1.sql after the apply."
+  },
+  "forward_verification": [
+    {
+      "name": "health_checks_core_v1_is_r3",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'aef5990e23e5752c1308cc418f1997b3' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'health_checks_core_v1'",
+      "expect": true
+    },
+    {
+      "name": "run_system_verifier_v1_is_r3",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '4035d69ce2b34dda8099f052811e3afd' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'run_system_verifier_v1'",
+      "expect": true
+    },
+    {
+      "name": "health_check_problem_v1_is_r3",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '3946ac2167f1ba3a29787608108f78ad' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'health_check_problem_v1'",
+      "expect": true
+    },
+    {
+      "name": "verifier_body_has_no_v23_or_k16",
+      "query": "select prosrc !~ 'V23:meter_chain' and prosrc !~ 'K16' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'run_system_verifier_v1'",
+      "expect": true
+    },
+    {
+      "name": "new_titles_exist",
+      "query": "select public.health_check_problem_v1('cleaner_fees_all_months') is not null and public.health_check_problem_v1('cleaner_fee_dated_by_clean') is not null",
+      "expect": true
+    },
+    {
+      "name": "grants_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.run_system_verifier_v1(uuid,text,timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.run_system_verifier_v1(uuid,text,timestamptz)', 'execute') and not has_function_privilege('anon', 'public.health_checks_core_v1(uuid,boolean)', 'execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. Apply supabase/rollbacks/20270112_verifier_r3_ledger.sql with run-sql-on-host.sh. Restores the three live bodies and deletes the two new health rows.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270112_verifier_r3_ledger.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_callers_ship_after",
+      "required_state": "SQL only. cards.ts labels for the two new V10 keys ship with the next Edge release; until then the generic V10 card text is used."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Pending rehearsal."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite verifier_r3_ledger has not passed on this commit",
+    "the Opus 5.5 review of this SQL has not passed"
+  ],
+  "risks": [
+    "The guard raises 55000 if a replaced function body changed since 2026-12-17 (R1 and R2 do not replace these three).",
+    "cleaner_fees_all_months calls kpi_recompute_v1 once per older month; time it on the production copy."
+  ]
+}
