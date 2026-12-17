@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/verifier-r2-meter-sql",
-    "commit": "set at commit"
+    "commit": "307d4f9517562d3d5193fbef76803da1c8749c42"
   },
   "migrations": [
     "20270111000000_verifier_r2_meter_chain.sql"
   ],
   "migration_sha256": {
-    "20270111000000_verifier_r2_meter_chain.sql": "1eb53a8cf88d11304db9cd8f3ee64608360169f87c3d0a231f163461ad46bf9e"
+    "20270111000000_verifier_r2_meter_chain.sql": "e616d2f4da750e046c53dc2af5a3e8c87b9c139ccce20b088de5d917a3b101e8"
   },
   "backup": {
     "required": true,
@@ -60,10 +60,10 @@
   ],
   "compatibility": {
     "mode": "additive",
-    "old_reader": true,
+    "old_reader": false,
     "old_writer": true,
     "verified": false,
-    "evidence": "Rehearsed 2026-12-17 on backup 20261216T150620Z: forward 4/4, pgTAP verifier_r2_meter_chain 19/19, verifier_fixtures_r0 47/47, meter_guard 33/33. Production copy: old 3 red (Aug x2, Mar), new 1 red (Aug span_twice) + 1 yellow gap_by_flag (Mar); after fixes 1 and 2: 0 red. Log docs/verifier-fixes-20261217/r2-rehearsal.log."
+    "evidence": "Rehearsed 2026-12-17 on backup 20261216T150620Z: forward 4/4, pgTAP verifier_r2_meter_chain 23/23 (fix round), verifier_fixtures_r0 47/47, meter_guard 33/33. Production copy: old 3 red (Aug x2, Mar), new 1 red (Aug span_twice) + 1 yellow gap_by_flag (Mar); after fixes 1 and 2: 0 red. Logs docs/verifier-fixes-20261217/r2-rehearsal.log, r2-fix-rehearsal.log."
   },
   "approvals": {
     "production_required": true,

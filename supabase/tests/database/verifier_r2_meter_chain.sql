@@ -5,9 +5,9 @@ select plan(23);
 
 insert into auth.users(id) values ('d8200000-0000-4000-8000-000000000001') on conflict(id) do nothing;
 insert into public.properties(id, name, is_active)
-select ('d8100000-0000-4000-8000-00000000000' || n)::uuid, 'Synthetic Verifier R2 ' || n, true from generate_series(1, 10) n;
+select ('d8100000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'Synthetic Verifier R2 ' || n, true from generate_series(1, 10) n;
 
-create function pg_temp.pid(p int) returns uuid language sql as $$ select ('d8100000-0000-4000-8000-00000000000' || p)::uuid $$;
+create function pg_temp.pid(p int) returns uuid language sql as $$ select ('d8100000-0000-4000-8000-' || lpad(p::text, 12, '0'))::uuid $$;
 create function pg_temp.mk(p int, n int, co date, nights int, ep numeric, ec numeric, wp numeric, wc numeric, rec timestamptz, flag text default null) returns void
 language plpgsql as $f$
 declare sid uuid := ('d8300000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid;
