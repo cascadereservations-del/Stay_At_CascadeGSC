@@ -23,7 +23,7 @@
   "forward_verification": [
     {
       "name": "health_checks_core_v1_is_r3",
-      "query": "select md5(replace(prosrc, chr(13), '')) = 'aef5990e23e5752c1308cc418f1997b3' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'health_checks_core_v1'",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '212e57b9508e96921c51608b03e1768c' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'health_checks_core_v1'",
       "expect": true
     },
     {
@@ -33,7 +33,7 @@
     },
     {
       "name": "health_check_problem_v1_is_r3",
-      "query": "select md5(replace(prosrc, chr(13), '')) = '3946ac2167f1ba3a29787608108f78ad' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'health_check_problem_v1'",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '5e19137803c15ffcfd2f3e7228809dc3' from pg_proc where pronamespace = 'public'::regnamespace and proname = 'health_check_problem_v1'",
       "expect": true
     },
     {

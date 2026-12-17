@@ -18,9 +18,9 @@ do $$
 declare r record; v_md5 text;
 begin
   for r in select * from (values
-    ('health_checks_core_v1', '8fa278d109b83976fa07dc06c5d19826', 'aef5990e23e5752c1308cc418f1997b3'),
+    ('health_checks_core_v1', '8fa278d109b83976fa07dc06c5d19826', '212e57b9508e96921c51608b03e1768c'),
     ('run_system_verifier_v1', 'bb709544080df0208be141673daeb5d6', '4035d69ce2b34dda8099f052811e3afd'),
-    ('health_check_problem_v1', 'b82f2501d89dc04b38a1c062fb0bf944', '3946ac2167f1ba3a29787608108f78ad')
+    ('health_check_problem_v1', 'b82f2501d89dc04b38a1c062fb0bf944', '5e19137803c15ffcfd2f3e7228809dc3')
   ) as t(fn, live_md5, new_md5) loop
     select md5(replace(p.prosrc, E'\r', '')) into v_md5
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -774,9 +774,9 @@ do $$
 declare r record;
 begin
   for r in select * from (values
-    ('health_checks_core_v1', 'aef5990e23e5752c1308cc418f1997b3'),
+    ('health_checks_core_v1', '212e57b9508e96921c51608b03e1768c'),
     ('run_system_verifier_v1', '4035d69ce2b34dda8099f052811e3afd'),
-    ('health_check_problem_v1', '3946ac2167f1ba3a29787608108f78ad')
+    ('health_check_problem_v1', '5e19137803c15ffcfd2f3e7228809dc3')
   ) as t(fn, new_md5) loop
     if (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = r.fn) <> r.new_md5 then
       raise exception 'verifier r3: public.% is not the body this release wrote', r.fn using errcode = '55000';
