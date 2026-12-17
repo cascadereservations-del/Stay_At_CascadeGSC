@@ -24,16 +24,19 @@
 --             each through one supply_reminders kind 'staff' row (push_status 'in_request': the request push tells, not a second one) under the same 6-hour per-item rule.
 --             One Follow-ups task per request (system_task_open_v1 kind item_request; Admin board: "Each request also sits in Tasks until closed").
 --             One push (supply_reminders kind item_request_new): owners and admins plus the other side (laundry asks: cleaner side; cleaner side asks: laundry;
---             anyone else asks: both), never the requester. Skipped (push 'skipped') when every line is a catalogue item already asked for within 6 hours (Flow board).
+--             anyone else asks: both), never the requester. Skipped (push 'skipped') when every line is a catalogue item already in an earlier request of the last 6 hours
+--             whose push was asked for (now or deferred) (Flow board). Lock screen: catalogue names; free-text lines only counted ("plus 2 other items").
 --             item_requests_v1(p_property_id uuid, p_scope text 'mine'|'open'|'recent')   read_operations. Owner and admin see every request; others their own plus the open ones.
 --             {ok:true, requests:[{id, stay_key, requester_name, requester_role, items, note, status, created_at, resolved_at, resolved_note, is_mine}]}, newest first, 50 at most.
 --             item_request_resolve_v1(p_request_id uuid, p_status text 'done'|'cant_get', p_note text)   manage_operations (owner, admin). {ok:true} or {ok:false, reason}.
---             Closes the request's Follow-ups task. Push (kind item_request_resolved): done = the requester and the other side (Flow board); cant_get = the requester only.
+--             Closes the request's Follow-ups task. Push (kind item_request_resolved): done = the requester and the other side (Flow board); cant_get = the requester only,
+--             and the admin's reason stays in the app (lock screen: "Can't get it: see the app.").
 --   3. table  stay_prep_answers                     "Anything else for this guest?". RLS on, no policy, no API grant.
 --      staff  stay_prep_answer_save_v1(p_property_id uuid, p_stay_key text, p_mode text, p_picks text[], p_details text, p_photo_path text)  read_operations. No push.
 --             stay_prep_answers_v1(p_property_id uuid, p_stay_key text)   read_operations. {ok:true, answers:[{id, mode, picks, details, photo_path, answered_by_name, role, created_at, is_mine}]}
 --   4. staff  guest_prep_memory_v1(p_property_id uuid, p_stay_key text)    read_operations.
 --             {ok:true, returning, vip, last_stay:{arrive, depart}|null, items:[{label, qty|null, source}]}, source last_ticks | last_request | last_answer | preference | default.
+--             last_ticks = the catalogue ticks of the last stay only (app keys s:<item uuid> and L:s:<item uuid>, counted once, labelled by the item's name).
 --             Every returning guest gets the default 1 chocolate and 2 extra water (lib.js PERKS std). Labels go through staff_redact_v1; no phone, email or ID field is read out.
 --   5. REPLACED supply_arrival_v1(date, uuid) (pg_cron supply-arrival-1600, 16:00 Manila the day before a check-in; s136 body, guarded by md5): it now also writes ONE
 --             prep_ask row per stay ("What are you preparing for <first name>?"), audience the cleaner side and laundry, which the edge function opens at ?ask=<stay_key>.
@@ -49,7 +52,10 @@
 --             staff_push_role_recipients_v1(p_property_id, p_roles, p_to_user, p_skip_user)  service_role only: the phones of active staff of the property in those roles, plus one person,
 --             never skip_user. A phone counts when it holds the notices topic, or the inbox topic for an owner or admin.
 --   internal  v7_staff_ctx(), s137_role_v1(), s137_stay_key_v1(text), s137_stay_v1(uuid, text), s137_other_side_v1(text), s137_items_text_v1(jsonb),
---             s137_role_label_v1(text), s137_label_norm_v1(text): granted to nobody.
+--             s137_push_items_text_v1(jsonb), s137_role_label_v1(text), s137_label_norm_v1(text): granted to nobody.
+--   marker    table s137_release_objects: every object this release made. On a first run the guard REFUSES if any of them already exists (any signature of a function
+--             name, the tables, the supply_reminders columns, constraint and indexes), so the rollback, which drops exactly the marker's list, never drops something older.
+--   ends with notify pgrst, 'reload schema'.
 -- Lock screen (push_title, push_body): never a staff member's name. A request names the side that asked (s137_role_label_v1), never the person.
 --
 -- Sides: the cleaner side is the roles cleaner and inspector (the cleaner layout); laundry is the role laundry. No person's name is in this file.
@@ -57,7 +63,7 @@
 
 -- 0. guards -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
 do $g$
-declare r record;
+declare r record; v_found text;
 begin
   for r in select * from (values ('public.properties'), ('public.staff_access_profiles'), ('public.staff_property_access'), ('public.inventory_items'), ('public.inventory_shopping_list'),
                                   ('public.follow_up_tasks'), ('public.calendar_events'), ('public.supply_reminders'), ('public.airbnb_reservations'), ('public.booking_inquiries'),
@@ -74,10 +80,29 @@ begin
      or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'inventory_items' and column_name = 'is_optional') then
     raise exception using errcode = '55000', message = 's137: guests.tier or inventory_items.is_optional is missing (s95 and s136 applied?)';
   end if;
-  -- the draft table was never applied; if a copy exists anyway it must have the shape the functions below write
-  if to_regclass('public.staff_stay_marks') is not null and (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'staff_stay_marks'
-       and column_name in ('property_id', 'stay_key', 'kind', 'item_key', 'value', 'updated_by', 'updated_at')) <> 7 then
-    raise exception using errcode = '55000', message = 's137: public.staff_stay_marks exists with another shape: compare it with the draft before applying';
+  -- Rollback safety: the rollback drops only what s137 made (public.s137_release_objects, section 0b). So on a first run NONE of the objects s137 makes may exist yet
+  -- (any signature of its function names, its four tables, its supply_reminders columns, constraint and indexes): the release refuses instead of taking them over.
+  -- A second run (the marker is there) goes through: every statement below is if-not-exists or create-or-replace.
+  if to_regclass('public.s137_release_objects') is null then
+    select string_agg(x, ', ' order by x) into v_found from (
+      select 'table ' || t as x from unnest(array['staff_stay_marks', 'item_requests', 'stay_prep_answers', 'guest_prep_memory_hidden']) t where to_regclass('public.' || t) is not null
+      union all
+      select distinct 'function ' || p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = any (array['v7_staff_ctx', 'staff_stay_marks_v1', 'staff_prep_tick_v1', 'staff_request_answer_v1', 'staff_room_ready_v1',
+             'staff_stay_mark_set_v1', 's137_role_v1', 's137_stay_key_v1', 's137_stay_v1', 's137_other_side_v1', 's137_items_text_v1', 's137_push_items_text_v1', 's137_role_label_v1',
+             's137_label_norm_v1', 'staff_push_role_recipients_v1', 'item_request_create_v1', 'item_requests_v1', 'item_request_resolve_v1', 'stay_prep_answer_save_v1',
+             'stay_prep_answers_v1', 'guest_prep_memory_v1', 'prep_handoff_v1', 'guest_prep_memory_hide_v1', 'guest_prep_memory_unhide_v1'])
+      union all
+      select 'column supply_reminders.' || c.column_name from information_schema.columns c
+       where c.table_schema = 'public' and c.table_name = 'supply_reminders' and c.column_name in ('audience_roles', 'to_user', 'skip_user', 'push_title', 'push_body', 'request_id')
+      union all
+      select 'constraint ' || k.conname from pg_constraint k where k.conrelid = 'public.supply_reminders'::regclass and k.conname = 'supply_reminders_push_text_check'
+      union all
+      select 'index ' || i from unnest(array['supply_reminders_prep_ask_uq', 'supply_reminders_handoff_idx', 'supply_reminders_request_idx']) i where to_regclass('public.' || i) is not null) z;
+    if v_found is not null then
+      raise exception using errcode = '55000', message = 's137: these exist already and were not made by s137 (no s137_release_objects marker): ' || v_found
+        || '. The s137 rollback would drop them, so this release refuses: compare them with s137 and remove or rename them first';
+    end if;
   end if;
   -- supply_arrival_v1 is replaced: it must be the s136 body this was cut from, or this release's own body (a second run)
   if (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.supply_arrival_v1(date,uuid)'::regprocedure)
@@ -85,6 +110,31 @@ begin
     raise exception using errcode = '55000', message = 's137: public.supply_arrival_v1 is not the s136 body this release was cut from: re-cut section 6 from the live body';
   end if;
 end $g$;
+
+-- 0b. the marker: what s137 made, so the rollback drops exactly that ---------------------------------------------------------------------------------------------------------------
+-- The guard above refused to run if any of these existed before s137, so every name listed here is s137's own. supply_arrival_v1 is not listed: it is replaced, not made,
+-- and the rollback puts the s136 body back (md5 checked). RLS on, no policy, no API grant.
+create table if not exists public.s137_release_objects (
+  object     text primary key check (object ~ '^(table|function|column|constraint|index):[a-z0-9_.]{1,80}$'),
+  created_at timestamptz not null default now()
+);
+alter table public.s137_release_objects enable row level security;
+revoke all on public.s137_release_objects from public, anon, authenticated, service_role;
+comment on table public.s137_release_objects is 's137: the objects release s137_ready_checklist_20270113 created (none existed before it: its guard refuses otherwise). The rollback drops exactly these, then this table.';
+insert into public.s137_release_objects(object)
+select k || ':' || n from (values
+  ('table', 'staff_stay_marks'), ('table', 'item_requests'), ('table', 'stay_prep_answers'), ('table', 'guest_prep_memory_hidden'),
+  ('function', 'v7_staff_ctx'), ('function', 'staff_stay_marks_v1'), ('function', 'staff_prep_tick_v1'), ('function', 'staff_request_answer_v1'), ('function', 'staff_room_ready_v1'),
+  ('function', 'staff_stay_mark_set_v1'), ('function', 's137_role_v1'), ('function', 's137_stay_key_v1'), ('function', 's137_stay_v1'), ('function', 's137_other_side_v1'),
+  ('function', 's137_items_text_v1'), ('function', 's137_push_items_text_v1'), ('function', 's137_role_label_v1'), ('function', 's137_label_norm_v1'),
+  ('function', 'staff_push_role_recipients_v1'), ('function', 'item_request_create_v1'), ('function', 'item_requests_v1'), ('function', 'item_request_resolve_v1'),
+  ('function', 'stay_prep_answer_save_v1'), ('function', 'stay_prep_answers_v1'), ('function', 'guest_prep_memory_v1'), ('function', 'prep_handoff_v1'),
+  ('function', 'guest_prep_memory_hide_v1'), ('function', 'guest_prep_memory_unhide_v1'),
+  ('column', 'supply_reminders.audience_roles'), ('column', 'supply_reminders.to_user'), ('column', 'supply_reminders.skip_user'), ('column', 'supply_reminders.push_title'),
+  ('column', 'supply_reminders.push_body'), ('column', 'supply_reminders.request_id'),
+  ('constraint', 'supply_reminders_push_text_check'),
+  ('index', 'supply_reminders_prep_ask_uq'), ('index', 'supply_reminders_handoff_idx'), ('index', 'supply_reminders_request_idx')) t(k, n)
+on conflict (object) do nothing;
 
 -- 1. staff_stay_marks (the draft, fixed) ------------------------------------------------------------------------------------------------------------------------------------------
 create table if not exists public.staff_stay_marks (
@@ -269,6 +319,20 @@ returns text language sql stable set search_path = '' as $$
     from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) with ordinality as t(x, o)
 $$;
 
+-- The lock-screen words for a request's items (review fix): catalogue lines by their catalogue name, free-text lines only counted ("Zz Towel x2, plus 1 other item",
+-- "2 items"), because a free line is typed by staff and may hold anything. The in-app task and list keep the full words (s137_items_text_v1, redacted).
+create or replace function public.s137_push_items_text_v1(p_items jsonb)
+returns text language sql stable set search_path = '' as $$
+  with l as (select x, o from jsonb_array_elements(case when jsonb_typeof(p_items) = 'array' then p_items else '[]'::jsonb end) with ordinality t(x, o)),
+       c as (select public.s137_items_text_v1(jsonb_agg(l.x order by l.o)) cat from l where nullif(l.x ->> 'item_id', '') is not null),
+       f as (select count(*)::integer n from l where nullif(l.x ->> 'item_id', '') is null)
+  select nullif(case when nullif(c.cat, '') is null then case when f.n = 1 then '1 item' when f.n > 1 then f.n || ' items' end
+                     when f.n = 1 then c.cat || ', plus 1 other item'
+                     when f.n > 1 then c.cat || ', plus ' || f.n || ' other items'
+                     else c.cat end, '')
+    from c, f
+$$;
+
 -- The lock-screen word for who asked: a role, never a person (Addendum A: no staff name on the lock screen).
 create or replace function public.s137_role_label_v1(p_role text)
 returns text language sql immutable set search_path = '' as $$
@@ -361,7 +425,7 @@ returns jsonb language plpgsql volatile security definer set search_path = '' as
 declare
   v_uid uuid := auth.uid(); v_role text; v_now timestamptz := now(); v_due timestamptz; v_note text; v_stay text;
   v_items jsonb := '[]'::jsonb; v_line jsonb; v_id uuid; v_name text; v_qty integer; v_seen uuid[] := '{}'; v_free integer := 0; v_cat integer := 0; v_recent integer := 0;
-  v_req uuid; v_rid uuid; v_last timestamptz; v_target numeric; v_listed text[] := '{}'; v_by text; v_what text; v_st record; v_push text; v_title text; v_body text;
+  v_req uuid; v_rid uuid; v_last timestamptz; v_target numeric; v_listed text[] := '{}'; v_by text; v_what text; v_push_what text; v_st record; v_push text; v_title text; v_body text;
   i record;
 begin
   v_role := public.s137_role_v1();
@@ -396,11 +460,14 @@ begin
   v_note := nullif(btrim(left(btrim(coalesce(p_note, '')), 500)), '');
 
   perform pg_advisory_xact_lock(hashtextextended('s136_supply_remind:' || p_property_id::text, 0)); -- the same lock as supply_remind_v1: one 6-hour judgement at a time
-  -- Flow board: the same item asked again within 6 hours is one alert, not two. Counted before this request is written.
+  -- Flow board: the same item asked again within 6 hours is one alert, not two. Counted before this request is written, and only against earlier requests whose
+  -- push was really asked for (push 'now' or 'deferred': they have an item_request_new row). A plain supply_remind_v1 reminder, or an earlier request that was itself
+  -- skipped, does not silence a request.
   select count(*) into v_recent from unnest(v_seen) s(item_id)
-   where exists (select 1 from public.item_requests r where r.property_id = p_property_id and r.created_at > v_now - interval '6 hours'
-                    and r.items @> jsonb_build_array(jsonb_build_object('item_id', s.item_id)))
-      or exists (select 1 from public.supply_reminders x where x.item_id = s.item_id and x.kind = 'staff' and x.created_at > v_now - interval '6 hours');
+   where exists (select 1 from public.item_requests r
+                  where r.property_id = p_property_id and r.created_at > v_now - interval '6 hours'
+                    and r.items @> jsonb_build_array(jsonb_build_object('item_id', s.item_id))
+                    and exists (select 1 from public.supply_reminders x where x.request_id = r.id and x.kind = 'item_request_new'));
 
   insert into public.item_requests(property_id, stay_key, requested_by, requester_role, items, note, created_at)
   values (p_property_id, v_stay, v_uid, v_role, v_items, v_note, v_now) returning id into v_req;
@@ -427,7 +494,8 @@ begin
   end loop;
 
   v_by := coalesce(public.s_inventory_actor_name_v1(v_uid), 'Staff');
-  v_what := coalesce(public.s137_items_text_v1(v_items), 'Items');
+  v_what := coalesce(public.s137_items_text_v1(v_items), 'Items');          -- in-app (the task): every line, redacted
+  v_push_what := coalesce(public.s137_push_items_text_v1(v_items), 'Items'); -- lock screen: catalogue names, free lines counted
   select * into v_st from public.s137_stay_v1(p_property_id, v_stay);
   perform public.system_task_open_v1(p_property_id, 'item_request', v_req::text,
     left(public.staff_redact_v1('Item request from ' || v_by || ': ' || v_what), 200),
@@ -439,7 +507,7 @@ begin
     v_push := 'skipped';
   else
     v_title := left('Item request: ' || public.s137_role_label_v1(v_role), 80); -- the side that asked, never the person (the in-app task above names them)
-    v_body := left(v_what || coalesce(' for ' || v_st.first_name || ' (' || to_char(v_st.checkin_date, 'Dy') || ')', ''), 200);
+    v_body := left(v_push_what || coalesce(' for ' || v_st.first_name || ' (' || to_char(v_st.checkin_date, 'Dy') || ')', ''), 200);
     insert into public.supply_reminders(property_id, kind, ref, sent_by, created_at, push_due_at, audience_roles, skip_user, push_title, push_body, request_id)
     values (p_property_id, 'item_request_new', v_req::text, v_uid, v_now, v_due, array['owner', 'admin'] || public.s137_other_side_v1(v_role), v_uid, v_title, v_body, v_req)
     returning id into v_rid;
@@ -490,16 +558,17 @@ begin
    where id = r.id and status = 'open';
   if not found then return jsonb_build_object('ok', false, 'reason', 'not_open'); end if;
 
-  update public.follow_up_tasks set status = 'done', completed_at = now(), completed_by = v_uid, updated_at = now(),
+  update public.follow_up_tasks set status = 'done', completed_at = now(), completed_by = v_uid, updated_at = now(), version = version + 1,
          completion_note = left(case when p_status = 'done' then 'Done in the Staff app.' else 'Could not get it' || coalesce(': ' || public.staff_redact_v1(v_note), '.') end, 500)
    where idempotency_key = 'system:item_request:' || r.id::text and status in ('open', 'in_progress');
 
-  -- Flow board: Done tells whoever asked and the other side; Can't get it tells whoever asked, with the reason.
-  v_what := coalesce(public.s137_items_text_v1(r.items), 'Your items');
+  -- Flow board: Done tells whoever asked and the other side; Can't get it tells whoever asked. Lock screen: catalogue names, free lines counted; the admin's
+  -- reason stays in the app (item_requests_v1 resolved_note), the lock screen only says to look there.
+  v_what := coalesce(public.s137_push_items_text_v1(r.items), 'Your items');
   if p_status = 'done' then
     v_title := 'Item request done'; v_body := left(v_what, 200);
   else
-    v_title := 'Item request: can''t get it'; v_body := left(v_what || coalesce('. ' || public.staff_redact_v1(v_note), ''), 200);
+    v_title := 'Item request: can''t get it'; v_body := left(v_what || '. Can''t get it: see the app.', 200);
   end if;
   v_due := public.supply_push_due_v1(now());
   insert into public.supply_reminders(property_id, kind, ref, sent_by, push_due_at, audience_roles, to_user, skip_user, push_title, push_body, request_id)
@@ -624,11 +693,17 @@ begin
   end if;
 
   with src as (
-    -- what staff ticked on the last stay (water and power notices and turnover issues are that stay's own, never carried over)
-    select 1 o, m.updated_at::text t, public.staff_redact_v1(case when m.item_key ~ '^[a-z]:' then substr(m.item_key, 3) else m.item_key end) label, null::integer qty, 'last_ticks' source
+    -- what staff ticked on the last stay. The app's tick keys are machine ids (cascade-staff lib.js RC_std / RC_perks / RC_memItems / RC_requests / RC_readyKey):
+    --   s:<item uuid> and L:s:<item uuid> (laundry's copy of the same catalogue item), s:pack, p:<perk>, r:<request uuid>:<n>, m:<slug>, L:ready:<minute>, n:..., i:...
+    -- Only the catalogue ticks carry over: (L:)s:<uuid>, the two copies counted once, labelled by the item's name in this house's inventory. Perks come back from the
+    -- tier defaults, saved preferences from stay_preferences, requests from last_request; notices, issues, the pack and the ready mark belong to that stay.
+    select 1 o, min(m.updated_at)::text || ' ' || lower(it.name) t, public.staff_redact_v1(it.name) label, null::integer qty, 'last_ticks' source
       from public.staff_stay_marks m
+      join public.inventory_items it on it.property_id = p_property_id
+                                    and it.id::text = lower(substring(m.item_key from '^(?:L:)?s:([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$'))
      where m.property_id = p_property_id and m.kind = 'prep_tick' and m.stay_key = any (v_keys)
-       and m.item_key !~ '^[ni]:' and m.item_key not like 'p:No need to ask for ID%'
+       and m.item_key ~ '^(L:)?s:[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
+     group by it.id, it.name
     union all
     select 2, r.created_at::text || lpad(x.o::text, 3, '0'), public.staff_redact_v1(x.x ->> 'name'), (x.x ->> 'qty')::integer, 'last_request'
       from public.item_requests r cross join lateral jsonb_array_elements(r.items) with ordinality x(x, o)
@@ -809,6 +884,7 @@ revoke all on function public.s137_stay_key_v1(text) from public, anon, authenti
 revoke all on function public.s137_stay_v1(uuid, text) from public, anon, authenticated, service_role;
 revoke all on function public.s137_other_side_v1(text) from public, anon, authenticated, service_role;
 revoke all on function public.s137_items_text_v1(jsonb) from public, anon, authenticated, service_role;
+revoke all on function public.s137_push_items_text_v1(jsonb) from public, anon, authenticated, service_role;
 revoke all on function public.s137_role_label_v1(text) from public, anon, authenticated, service_role;
 revoke all on function public.s137_label_norm_v1(text) from public, anon, authenticated, service_role;
 revoke all on function public.supply_arrival_v1(date, uuid) from public, anon, authenticated, service_role;
@@ -864,7 +940,8 @@ comment on function public.supply_arrival_v1(date, uuid) is 's136 + s137: intern
 do $f$
 declare r record;
 begin
-  for r in select * from (values ('public.staff_stay_marks'), ('public.item_requests'), ('public.stay_prep_answers'), ('public.guest_prep_memory_hidden')) t(rel) loop
+  for r in select * from (values ('public.staff_stay_marks'), ('public.item_requests'), ('public.stay_prep_answers'), ('public.guest_prep_memory_hidden'),
+                                  ('public.s137_release_objects')) t(rel) loop
     if not (select relrowsecurity from pg_class where oid = r.rel::regclass) then raise exception 's137: RLS is not on for %', r.rel; end if;
     if has_table_privilege('anon', r.rel, 'select') or has_table_privilege('authenticated', r.rel, 'select') or has_table_privilege('authenticated', r.rel, 'insert') then
       raise exception 's137: an API role can reach %', r.rel; end if;
@@ -883,8 +960,15 @@ begin
      or not has_function_privilege('authenticated', 'public.guest_prep_memory_v1(uuid,text)', 'execute')
      or not has_function_privilege('authenticated', 'public.prep_handoff_v1(uuid,text,text,text)', 'execute')
      or has_function_privilege('anon', 'public.guest_prep_memory_hide_v1(uuid,text,text)', 'execute')
-     or has_function_privilege('authenticated', 'public.s137_role_label_v1(text)', 'execute') then
+     or has_function_privilege('authenticated', 'public.s137_role_label_v1(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.s137_push_items_text_v1(jsonb)', 'execute') then
     raise exception 's137: grants are wrong'; end if;
   if (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.supply_arrival_v1(date,uuid)'::regprocedure) <> '68c72d97e3977dce115a0e95037d84b3' then
     raise exception 's137: supply_arrival_v1 is not this release''s body'; end if;
+  if exists (select 1 from public.s137_release_objects o where o.object like 'function:%'
+               and not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = substr(o.object, 10))) then
+    raise exception 's137: the marker lists a function this release did not make'; end if;
 end $f$;
+
+-- PostgREST: pick up the new functions and columns now, not at the next cache reload (delivered when the apply transaction commits).
+notify pgrst, 'reload schema';

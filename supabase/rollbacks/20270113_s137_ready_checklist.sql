@@ -1,10 +1,19 @@
 -- Rollback of 20270113000000_s137_ready_checklist.sql (s137 ready for the next booking). NOT APPLIED.
--- Restores supply_arrival_v1 to the s136 body (md5 of prosrc e4036face20afa2e2a9cc3221e26f82b) and removes everything s137 added.
+-- Drops exactly what s137 made, as listed in its marker public.s137_release_objects (the migration refused to run if any of those objects existed before it),
+-- and restores supply_arrival_v1 to the s136 body (md5 of prosrc e4036face20afa2e2a9cc3221e26f82b). Refuses to run when the marker is missing.
 -- Data note: the Prepare ticks, request answers and room-ready marks (staff_stay_marks), every item request, every "Anything else" answer and every "Leave one out" line
 -- (guest_prep_memory_hidden) are DELETED with their tables.
--- The app keeps working: it feature-detects every function and falls back to the marks on the device. Copy the three tables out first if they should be kept.
--- Shopping-list rows and Follow-ups tasks the requests made stay (they are ordinary rows); supply_reminders rows of the five s137 kinds are deleted, the in_request staff rows stay.
+-- The app keeps working: it feature-detects every function and falls back to the marks on the device. Copy the tables out first if they should be kept.
+-- Follow-ups: the open item_request tasks are cancelled with a short note first (their requests are gone); closed ones and shopping-list rows stay (ordinary rows).
+-- supply_reminders rows of the five s137 kinds are deleted; the in_request staff rows stay.
 begin;
+
+do $g$
+begin
+  if to_regclass('public.s137_release_objects') is null then
+    raise exception using errcode = '55000', message = 's137 rollback: no public.s137_release_objects marker, so s137 is not applied here (or not as released): nothing was changed';
+  end if;
+end $g$;
 
 create or replace function public.supply_arrival_v1(p_on date default null, p_property_id uuid default null)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
@@ -38,49 +47,48 @@ begin
   return jsonb_build_object('on', v_today, 'stays', v_stays, 'reminders', v_rows);
 end $$;
 
-drop function if exists public.guest_prep_memory_unhide_v1(uuid, text, text);
-drop function if exists public.guest_prep_memory_hide_v1(uuid, text, text);
-drop function if exists public.prep_handoff_v1(uuid, text, text, text);
-drop function if exists public.guest_prep_memory_v1(uuid, text);
-drop function if exists public.stay_prep_answers_v1(uuid, text);
-drop function if exists public.stay_prep_answer_save_v1(uuid, text, text, text[], text, text);
-drop function if exists public.item_request_resolve_v1(uuid, text, text);
-drop function if exists public.item_requests_v1(uuid, text);
-drop function if exists public.item_request_create_v1(uuid, text, jsonb, text);
-drop function if exists public.staff_push_role_recipients_v1(uuid, text[], uuid, uuid);
-drop function if exists public.staff_stay_mark_set_v1(text, text, text, text);
-drop function if exists public.staff_room_ready_v1(date, boolean);
-drop function if exists public.staff_request_answer_v1(text, text, text);
-drop function if exists public.staff_prep_tick_v1(text, text, boolean);
-drop function if exists public.staff_stay_marks_v1(text, date);
-drop function if exists public.v7_staff_ctx();
-drop function if exists public.s137_items_text_v1(jsonb);
-drop function if exists public.s137_other_side_v1(text);
-drop function if exists public.s137_stay_v1(uuid, text);
-drop function if exists public.s137_stay_key_v1(text);
-drop function if exists public.s137_role_v1();
-drop function if exists public.s137_label_norm_v1(text);
-drop function if exists public.s137_role_label_v1(text);
+-- open item_request Follow-ups tasks: cancelled with a note before their requests go (closed ones stay as they are)
+do $t$
+begin
+  if exists (select 1 from public.s137_release_objects where object = 'table:item_requests') and to_regclass('public.item_requests') is not null then
+    update public.follow_up_tasks t
+       set status = 'cancelled', completion_note = left(coalesce(t.completion_note || ' ', '') || 'Closed: item requests were taken out of the Staff app (s137 rollback).', 500),
+           updated_at = now(), version = t.version + 1
+     where t.source_kind = 'item_request' and t.idempotency_key like 'system:item_request:%' and t.status in ('open', 'in_progress');
+  end if;
+end $t$;
 
 delete from public.supply_reminders where kind in ('item_request_new', 'item_request_resolved', 'prep_ask', 'prep_laundry_ready', 'prep_tell_laundry');
-drop index if exists public.supply_reminders_prep_ask_uq;
-drop index if exists public.supply_reminders_handoff_idx;
-drop index if exists public.supply_reminders_request_idx;
-alter table public.supply_reminders drop constraint if exists supply_reminders_push_text_check;
-alter table public.supply_reminders drop column if exists request_id;
-alter table public.supply_reminders drop column if exists push_body;
-alter table public.supply_reminders drop column if exists push_title;
-alter table public.supply_reminders drop column if exists skip_user;
-alter table public.supply_reminders drop column if exists to_user;
-alter table public.supply_reminders drop column if exists audience_roles;
+
+-- exactly the marker's objects: functions (every signature of a listed name), indexes, the constraint, the columns, then the tables
+do $d$
+declare r record;
+begin
+  for r in select p.oid::regprocedure sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'public' and p.proname in (select substr(o.object, 10) from public.s137_release_objects o where o.object like 'function:%')
+            order by p.proname loop
+    execute format('drop function %s', r.sig);
+  end loop;
+  for r in select substr(o.object, 7) n from public.s137_release_objects o where o.object like 'index:%' loop
+    execute format('drop index if exists public.%I', r.n);
+  end loop;
+  if exists (select 1 from public.s137_release_objects o where o.object = 'constraint:supply_reminders_push_text_check') then
+    alter table public.supply_reminders drop constraint if exists supply_reminders_push_text_check;
+  end if;
+  for r in select substr(o.object, 25) n from public.s137_release_objects o where o.object like 'column:supply_reminders.%' order by o.object loop
+    execute format('alter table public.supply_reminders drop column if exists %I', r.n);
+  end loop;
+  for r in select substr(o.object, 7) n from public.s137_release_objects o where o.object like 'table:%'
+            order by array_position(array['guest_prep_memory_hidden', 'stay_prep_answers', 'item_requests', 'staff_stay_marks'], substr(o.object, 7)) loop
+    execute format('drop table if exists public.%I', r.n);
+  end loop;
+end $d$;
+
 alter table public.supply_reminders drop constraint if exists supply_reminders_kind_check;
 alter table public.supply_reminders add constraint supply_reminders_kind_check
   check (kind in ('staff', 'arrival', 'critical_out', 'daily_low', 'sunday_count', 'proposed_stale'));
 
-drop table if exists public.guest_prep_memory_hidden;
-drop table if exists public.stay_prep_answers;
-drop table if exists public.item_requests;
-drop table if exists public.staff_stay_marks;
+drop table public.s137_release_objects;
 
 revoke all on function public.supply_arrival_v1(date, uuid) from public, anon, authenticated, service_role;
 comment on function public.supply_arrival_v1(date, uuid) is 's136: internal, pg_cron supply-arrival-1600. The day before a check-in: the items low now, one set per stay.';
@@ -90,5 +98,7 @@ begin
   if (select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.supply_arrival_v1(date,uuid)'::regprocedure) <> 'e4036face20afa2e2a9cc3221e26f82b' then
     raise exception 's137 rollback: supply_arrival_v1 is not the s136 body'; end if;
 end $f$;
+
+notify pgrst, 'reload schema';
 
 commit;

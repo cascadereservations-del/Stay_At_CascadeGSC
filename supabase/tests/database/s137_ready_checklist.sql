@@ -5,7 +5,7 @@
 --   08 inspector (the cleaner side, no phone).
 --   Guests: g1 returning VIP (one earlier stay 12 to 15 Oct 2026, arrives tomorrow), g2 first stay. No pgTAP case depends on the hour except where it says so (quiet hours 21:00 to 07:00 Manila).
 begin;
-select plan(113);
+select plan(121);
 
 -- baseline grants for a --no-acl rehearsal restore (idempotent, rolled back with the suite)
 grant usage on schema public, auth to anon, authenticated, service_role;
@@ -64,12 +64,25 @@ insert into public.calendar_events(property_id, uid, checkin_date, checkout_date
   (pg_temp.id('b1'), 'zz137-prev@airbnb.com', date '2026-10-12', date '2026-10-15', 'Zz Mira Returning', '+63 917 555 0101', 'confirmed', pg_temp.id('e1')),
   (pg_temp.id('b1'), 'zz137-next@airbnb.com', public.manila_today() + 1, public.manila_today() + 3, 'Zz Mira Returning', '+63 917 555 0101', 'confirmed', pg_temp.id('e2')),
   (pg_temp.id('b1'), 'zz137-first@airbnb.com', public.manila_today() + 10, public.manila_today() + 12, 'Zz Nico First', null, 'confirmed', pg_temp.id('e3'));
--- what happened on the earlier stay (key zz137-prevairbnbcom)
+-- what happened on the earlier stay (key zz137-prevairbnbcom): the app's tick keys are machine ids (cascade-staff lib.js RC_std, RC_perks, RC_memItems, RC_requests,
+-- RC_readyKey). Only s:<item uuid> and L:s:<item uuid> carry over, once per item, by the item's name in this house.
 insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by) values
-  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'p:Flowers on the table', 'done', pg_temp.id('04')),
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 's:' || pg_temp.id('c1'), 'done', pg_temp.id('04')),            -- cleaner: the towel
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'L:s:' || pg_temp.id('c1'), 'done', pg_temp.id('05')),          -- laundry's copy of the same towel
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'L:s:' || upper(pg_temp.id('c2')::text), 'done', pg_temp.id('05')), -- the soap, upper-case uuid
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 's:' || pg_temp.id('c4'), 'done', pg_temp.id('04')),            -- an item of the other house
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 's:51370000-0000-4000-8000-00000000eeee', 'done', pg_temp.id('04')), -- no such item
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 's:pack', 'done', pg_temp.id('04')),
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'p:choc', 'done', pg_temp.id('04')),
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'p:id', 'done', pg_temp.id('04')),
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'L:p:choc', 'done', pg_temp.id('05')),
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'r:51370000-0000-4000-8000-0000000000f1:0', 'done', pg_temp.id('04')),
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'm:extra-pillow', 'done', pg_temp.id('04')),
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'L:m:flowers', 'done', pg_temp.id('05')),
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'L:ready:2026-10-12T10:30', 'done', pg_temp.id('05')),
   (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'n:water|2026-10-12', 'done', pg_temp.id('04')),
   (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'i:2026-10-11|loose tile', 'done', pg_temp.id('04')),
-  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 'p:No need to ask for ID again, one is on file', 'done', pg_temp.id('04'));
+  (pg_temp.id('b1'), 'zz137-prevairbnbcom', 'prep_tick', 's:' || pg_temp.id('c1') || 'x', 'done', pg_temp.id('04'));        -- a broken key
 insert into public.item_requests(property_id, stay_key, requested_by, requester_role, items, status, resolved_by, resolved_at, created_at) values
   (pg_temp.id('b1'), 'zz137-prevairbnbcom', pg_temp.id('04'), 'cleaner', '[{"item_id": null, "name": "Bath mat", "qty": 1}]', 'done', pg_temp.id('02'), timestamptz '2026-10-11 10:00+08', timestamptz '2026-10-11 09:00+08');
 insert into public.stay_prep_answers(property_id, stay_key, guest_key, answered_by, role, mode, picks, details) values
@@ -163,7 +176,10 @@ select is((select s.audience_roles from public.supply_reminders s where s.kind =
 select is((select s.skip_user from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c1')),
   pg_temp.id('05'), 'never the requester');
 select is((select s.push_title || ' / ' || s.push_body from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c1')),
-  'Item request: Laundry / Zz S137 Towel x2, Rubber slippers x2 for Mira (' || to_char(public.manila_today() + 1, 'Dy') || ')', 'the lock-screen words: which side (never the person), what, for which guest');
+  'Item request: Laundry / Zz S137 Towel x2, plus 1 other item for Mira (' || to_char(public.manila_today() + 1, 'Dy') || ')',
+  'the lock-screen words: which side (never the person), the catalogue names, a typed line only counted, for which guest');
+select ok((select t.title like '%Zz S137 Towel x2, Rubber slippers x2%' from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 'c1')),
+  'the in-app task keeps the typed line''s words');
 select is((select count(*)::integer from public.follow_up_tasks t where t.source_kind = 'item_request' and t.status = 'open' and t.source_ref = (select v ->> 'request_id' from _t where k = 'c1')), 1,
   'one Follow-ups task per request');
 select ok((select t.detail like '%Note: Call me at [hidden]%' from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 'c1')), 'the task text hides the phone number');
@@ -214,7 +230,9 @@ select is((select r.status || '|' || r.resolved_note from public.item_requests r
   'cant_get|Out of stock at the shop', 'cant_get keeps the trimmed reason');
 select is((select cardinality(s.audience_roles)::text || '|' || s.to_user::text || '|' || s.push_body from public.supply_reminders s
             where s.kind = 'item_request_resolved' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c2')),
-  '0|' || pg_temp.id('04')::text || '|Zz S137 Towel. Out of stock at the shop', 'cant_get tells the requester only, with the reason');
+  '0|' || pg_temp.id('04')::text || '|Zz S137 Towel. Can''t get it: see the app.', 'cant_get tells the requester only; the reason stays in the app, not on the lock screen');
+select is((select x ->> 'resolved_note' from _t, jsonb_array_elements(v -> 'requests') x where k = 'l_recent2' and x ->> 'status' = 'cant_get'), 'Out of stock at the shop',
+  'the admin''s reason is read in the app');
 select is((select v ->> 'reason' from _t where k = 'rs_none'), 'not_found', 'an admin is told a missing request is missing');
 select is((select jsonb_array_length(v -> 'requests') from _t where k = 'l_recent2'), 2, 'recent: the admin sees every request of the last 14 days (the two new ones; the October one is older and closed)');
 select is((select jsonb_array_length(v -> 'requests') from _t where k = 'l_recent5'), 1, 'recent: laundry sees only its own now that nothing is open');
@@ -263,8 +281,13 @@ reset role;
 select is((select (v ->> 'returning') || '|' || (v ->> 'vip') || '|' || (v -> 'last_stay')::text from _t where k = 'm1'),
   'true|true|{"arrive": "2026-10-12", "depart": "2026-10-15"}', 'returning VIP, last stay 12 to 15 Oct');
 select is((select jsonb_agg(x ->> 'source' || ':' || (x ->> 'label') || ':' || coalesce(x ->> 'qty', '-')) from _t, jsonb_array_elements(v -> 'items') x where k = 'm1'),
-  '["last_ticks:Flowers on the table:-", "last_request:Bath mat:1", "last_answer:Flowers:-", "last_answer:Birthday note:-", "last_answer:sunflowers in the blue vase:-", "preference:Extra pillow:-", "preference:AC at 24C:-", "preference:call [hidden]:-", "default:Chocolate:1", "default:Extra water:2"]'::jsonb,
-  'ticks (no notices, issues or the ID line), requests, answers, preferences (redacted), then the returning default');
+  '["last_ticks:Zz S137 Soap:-", "last_ticks:Zz S137 Towel:-", "last_request:Bath mat:1", "last_answer:Flowers:-", "last_answer:Birthday note:-", "last_answer:sunflowers in the blue vase:-", "preference:Extra pillow:-", "preference:AC at 24C:-", "preference:call [hidden]:-", "default:Chocolate:1", "default:Extra water:2"]'::jsonb,
+  'catalogue ticks by item name, requests, answers, preferences (redacted), then the returning default');
+select is((select count(*)::integer from _t, jsonb_array_elements(v -> 'items') x where k = 'm1' and x ->> 'label' = 'Zz S137 Towel'), 1,
+  's:<uuid> and L:s:<uuid> of the same item count once');
+select is((select count(*)::integer from _t, jsonb_array_elements(v -> 'items') x where k = 'm1' and x ->> 'source' = 'last_ticks'
+            and (x ->> 'label' ~ '^(L:)?[sprmni]:' or x ->> 'label' ~* '^(pack|choc|id|extra-pillow|flowers)$' or x ->> 'label' like '%ready%' or x ->> 'label' like '%Other Towel%')), 0,
+  'no machine key (s:pack, p:choc, p:id, L:p:choc, r:<uuid>:0, m:<slug>, L:ready:<minute>, n:, i:), broken key, unknown or other-house item becomes a line');
 select ok((select position('917' in v::text) = 0 and position('example.com' in v::text) = 0 from _t where k = 'm1'), 'no phone or email anywhere in the memory');
 select is((select v from _t where k = 'm2'), '{"ok": true, "vip": false, "items": [], "last_stay": null, "returning": false}'::jsonb, 'a first stay: nothing to carry over');
 select is((select v ->> 'returning' from _t where k = 'm3'), 'false', 'an unknown stay answers empty, not an error');
@@ -349,7 +372,7 @@ select is((select count(*)::integer from public.supply_reminders s, auth.users u
 -- 7. Leave one out (Addendum A item 8)
 -- =============================================================================================================================================
 select pg_temp.as_user(pg_temp.id('02'));
-insert into _t values ('hd1', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', 'Flowers on the table')$$, pg_temp.id('b1'))));
+insert into _t values ('hd1', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', 'Zz S137 Towel')$$, pg_temp.id('b1'))));
 insert into _t values ('hd2', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', E'  CHOCOLATE \n')$$, pg_temp.id('b1'))));
 insert into _t values ('hd2again', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', 'chocolate')$$, pg_temp.id('b1'))));
 insert into _t values ('hdblank', pg_temp.try(format($$select public.guest_prep_memory_hide_v1(%L, 'zz137-nextairbnbcom', '   ')$$, pg_temp.id('b1'))));
@@ -360,13 +383,13 @@ insert into _t values ('un4', pg_temp.try(format($$select public.guest_prep_memo
 select pg_temp.as_user(pg_temp.id('05'));
 insert into _t values ('mh', pg_temp.try(format($$select public.guest_prep_memory_v1(%L, 'zz137-nextairbnbcom')$$, pg_temp.id('b1'))));
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t values ('un1', pg_temp.try(format($$select public.guest_prep_memory_unhide_v1(%L, 'zz137-nextairbnbcom', 'flowers  ON the table')$$, pg_temp.id('b1'))));
-insert into _t values ('un1again', pg_temp.try(format($$select public.guest_prep_memory_unhide_v1(%L, 'zz137-nextairbnbcom', 'Flowers on the table')$$, pg_temp.id('b1'))));
+insert into _t values ('un1', pg_temp.try(format($$select public.guest_prep_memory_unhide_v1(%L, 'zz137-nextairbnbcom', 'zz s137  TOWEL')$$, pg_temp.id('b1'))));
+insert into _t values ('un1again', pg_temp.try(format($$select public.guest_prep_memory_unhide_v1(%L, 'zz137-nextairbnbcom', 'Zz S137 Towel')$$, pg_temp.id('b1'))));
 select pg_temp.as_user(pg_temp.id('05'));
 insert into _t values ('mu', pg_temp.try(format($$select public.guest_prep_memory_v1(%L, 'zz137-nextairbnbcom')$$, pg_temp.id('b1'))));
 reset role;
 
-select is((select v from _t where k = 'hd1'), '{"ok": true}'::jsonb, 'an admin leaves one line out');
+select is((select v from _t where k = 'hd1'), '{"ok": true}'::jsonb, 'an admin leaves one line out (a last-stay tick)');
 select is((select v from _t where k = 'hd2'), '{"ok": true}'::jsonb, 'the returning default can be left out too');
 select is((select v from _t where k = 'hd2again'), '{"ok": true}'::jsonb, 'leaving the same line out again is fine');
 select is((select v ->> 'reason' from _t where k = 'hdblank'), 'bad_label', 'a blank line is refused');
@@ -376,14 +399,33 @@ select is((select v ->> 'reason' from _t where k = 'un4'), 'not_authorized', 'a 
 select is((select string_agg(h.guest_key || ':' || h.label_norm, ',' order by h.label_norm) from public.guest_prep_memory_hidden h),
   pg_temp.id('d1')::text || ':chocolate', 'stored on the guest, normalised, once (the undone line is gone)');
 select is((select jsonb_agg(x ->> 'label') from _t, jsonb_array_elements(v -> 'items') x where k = 'mh'),
-  '["Bath mat", "Flowers", "Birthday note", "sunflowers in the blue vase", "Extra pillow", "AC at 24C", "call [hidden]", "Extra water"]'::jsonb,
+  '["Zz S137 Soap", "Bath mat", "Flowers", "Birthday note", "sunflowers in the blue vase", "Extra pillow", "AC at 24C", "call [hidden]", "Extra water"]'::jsonb,
   'the memory omits the hidden lines for everyone (laundry reads it)');
 select is((select v from _t where k = 'un1'), '{"ok": true, "removed": true}'::jsonb, 'the owner undoes it (any case or spacing)');
 select is((select v from _t where k = 'un1again'), '{"ok": true, "removed": false}'::jsonb, 'undo twice is harmless');
-select ok((select v -> 'items' @> '[{"label": "Flowers on the table"}]' and not (v -> 'items' @> '[{"label": "Chocolate"}]') from _t where k = 'mu'),
+select ok((select v -> 'items' @> '[{"label": "Zz S137 Towel"}]' and not (v -> 'items' @> '[{"label": "Chocolate"}]') from _t where k = 'mu'),
   'after the undo the line is back; the other hidden line stays out');
 select ok(not has_table_privilege('authenticated', 'public.guest_prep_memory_hidden', 'select') and not has_function_privilege('anon', 'public.guest_prep_memory_hide_v1(uuid,text,text)', 'execute'),
   'the hidden lines are reached only through the functions');
+
+-- =============================================================================================================================================
+-- 8. the 6-hour skip counts only earlier requests whose push was asked for; typed lines are only counted on the lock screen
+-- =============================================================================================================================================
+-- the soap (fine stock) already has a plain supply_remind_v1 row and an earlier request without a push of its own, both within 6 hours: neither silences a request
+insert into public.supply_reminders(property_id, item_id, kind, ref, sent_by, created_at) values (pg_temp.id('b1'), pg_temp.id('c2'), 'staff', 'zz137-plain', pg_temp.id('04'), now() - interval '1 hour');
+insert into public.item_requests(property_id, requested_by, requester_role, items, created_at)
+values (pg_temp.id('b1'), pg_temp.id('08'), 'inspector', jsonb_build_array(jsonb_build_object('item_id', pg_temp.id('c2'), 'name', 'Zz S137 Soap', 'qty', 1)), now() - interval '2 hours');
+select pg_temp.as_user(pg_temp.id('04'));
+insert into _t values ('s1', pg_temp.try(format($$select public.item_request_create_v1(%L, null, %L::jsonb, null)$$, pg_temp.id('b1'), jsonb_build_array(jsonb_build_object('item_id', pg_temp.id('c2'), 'qty', 1)))));
+insert into _t values ('s2', pg_temp.try(format($$select public.item_request_create_v1(%L, null, %L::jsonb, null)$$, pg_temp.id('b1'), jsonb_build_array(jsonb_build_object('item_id', pg_temp.id('c2'), 'qty', 3)))));
+insert into _t values ('s3', pg_temp.try(format($$select public.item_request_create_v1(%L, null, '[{"item_id": null, "name": "Call Ana 0917 123 4567", "qty": 1}, {"item_id": null, "name": "Umbrella", "qty": 2}]', null)$$, pg_temp.id('b1'))));
+reset role;
+select ok((select v ->> 'push' in ('now', 'deferred') from _t where k = 's1'), 'a plain supply reminder and an earlier request with no push of its own do not silence a request');
+select is((select v ->> 'push' from _t where k = 's2'), 'skipped', 'the same item again after a request that did push: skipped');
+select is((select s.push_body from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 's3')), '2 items',
+  'a request of typed lines only: the lock screen says how many, never the words');
+select ok((select position('Umbrella' in t.title) > 0 from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 's3')),
+  'the in-app task keeps the typed words');
 
 select * from finish();
 rollback;
