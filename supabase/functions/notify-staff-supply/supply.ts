@@ -11,13 +11,18 @@
 // The lock-screen text carries item names only (up to 3, then "and N more"), never the note, a staff name or an amount.
 // s137: three event kinds (item_request_new, item_request_resolved, prep_ask) carry their own audience on the row: audience 'roles' (audience_roles, plus to_user,
 // never skip_user; staff_push_role_recipients_v1) and their own words (push_title, push_body), composed and redacted by the database (s137 migration). One push per row.
+// s137 Addendum A: two hand-off kinds, prep_laundry_ready (laundry tells the cleaner side the linens and pack are ready) and prep_tell_laundry (the cleaner side tells
+// laundry what is short), go the same way; ref is the stay key. No staff member's name is ever on the lock screen (the database writes role words only).
 import type { PushResult } from '../_shared/C_webpush.ts';
 
 export type Sub = { id: string; endpoint: string; p256dh: string; auth: string };
 export type SupplyKind = 'staff' | 'critical_out' | 'arrival' | 'daily_low' | 'sunday_count' | 'proposed_stale' | EventKind;
 /** s137: one push per row, to the roles the row names. */
-export type EventKind = 'item_request_new' | 'item_request_resolved' | 'prep_ask';
-export const EVENT_KINDS: readonly EventKind[] = ['item_request_new', 'item_request_resolved', 'prep_ask'];
+export type EventKind = 'item_request_new' | 'item_request_resolved' | 'prep_ask' | HandoffKind;
+/** s137 Addendum A: the hand-off pushes (prep_handoff_v1). */
+export type HandoffKind = 'prep_laundry_ready' | 'prep_tell_laundry';
+export const HANDOFF_KINDS: readonly HandoffKind[] = ['prep_laundry_ready', 'prep_tell_laundry'];
+export const EVENT_KINDS: readonly EventKind[] = ['item_request_new', 'item_request_resolved', 'prep_ask', ...HANDOFF_KINDS];
 export const KINDS: readonly SupplyKind[] = ['staff', 'critical_out', 'arrival', 'daily_low', 'sunday_count', 'proposed_stale', ...EVENT_KINDS];
 export type ReminderRow = {
   id: string; property_id: string; item_id: string | null; kind: SupplyKind; ref: string | null;
@@ -44,6 +49,7 @@ export const AUDIENCE: Record<SupplyKind, Audience> = {
   staff: 'admins', daily_low: 'admins', proposed_stale: 'admins',
   arrival: 'everyone', critical_out: 'everyone', sunday_count: 'everyone',
   item_request_new: 'roles', item_request_resolved: 'roles', prep_ask: 'roles',
+  prep_laundry_ready: 'roles', prep_tell_laundry: 'roles',
 };
 export const isEvent = (k: SupplyKind): k is EventKind => (EVENT_KINDS as readonly string[]).includes(k);
 
@@ -86,6 +92,8 @@ export function bodyFor(kind: SupplyKind, names: string[], n: number): string {
     case 'item_request_new': return 'New item request';
     case 'item_request_resolved': return 'Your item request was answered';
     case 'prep_ask': return 'What are you preparing for the next guest?';
+    case 'prep_laundry_ready': return 'Linens and pack ready for the next guest';
+    case 'prep_tell_laundry': return 'Some items are short for the next guest';
   }
 }
 
@@ -98,8 +106,13 @@ export function eventMessage(r: ReminderRow): Message {
   const kind = r.kind as EventKind;
   const title = cleanTo(String(r.push_title ?? ''), TITLE_MAX) || SUPPLY_TITLE;
   const body = cleanTo(String(r.push_body ?? ''), BODY_MAX) || bodyFor(kind, [], 1);
-  const key = r.ref && (kind === 'prep_ask' ? STAY_KEY.test(r.ref) : UUID.test(r.ref)) ? r.ref : null;
+  const byStay = kind === 'prep_ask' || kind === 'prep_laundry_ready' || kind === 'prep_tell_laundry';
+  const key = r.ref && (byStay ? STAY_KEY.test(r.ref) : UUID.test(r.ref)) ? r.ref : null;
   if (kind === 'prep_ask') return { title, body, url: key ? `./?ask=${encodeURIComponent(key)}#home` : './#home', tag: key ? `prep-ask:${key}` : 'prep-ask' };
+  if (kind === 'prep_laundry_ready' || kind === 'prep_tell_laundry') {
+    const t = kind === 'prep_laundry_ready' ? 'prep-ready' : 'prep-short';
+    return { title, body, url: './#home', tag: key ? `${t}:${key}` : t };
+  }
   return { title, body, url: './#home', tag: key ? `item-request:${key.toLowerCase()}` : 'item-request' };
 }
 

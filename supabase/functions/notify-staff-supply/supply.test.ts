@@ -231,13 +231,13 @@ Deno.test('daily-digest and telegram-expense: optional items never count as low'
 // ---- s137: item requests and the day-before ask (audience 'roles', the database's own words) ---------------------------------------------------------------------------------
 const U = (n: number) => `51370000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const ev = (n: number, kind: ReminderRow['kind'], o: Partial<ReminderRow> = {}): ReminderRow =>
-  row(n, kind, null, { ref: U(900 + n), audience_roles: ['owner', 'admin', 'cleaner', 'inspector'], to_user: null, skip_user: U(5), push_title: 'Item request from Mama', push_body: 'Bath mat, Extra blanket x2 for Mira (Thu)', ...o });
+  row(n, kind, null, { ref: U(900 + n), audience_roles: ['owner', 'admin', 'cleaner', 'inspector'], to_user: null, skip_user: U(5), push_title: 'Item request: Laundry', push_body: 'Bath mat, Extra blanket x2 for Mira (Thu)', ...o });
 
 Deno.test('s137: an item request goes to the roles on the row, never the requester, with the database words, one push per row', async () => {
   const f = fake([ev(1, 'item_request_new')]);
   const out = await runSupply([id(1)], f.deps);
   assertEquals(f.calls, ['reminders', `roles:${P}|admin,cleaner,inspector,owner|null|${U(5)}`, `claim:supply:${id(1)}`, 'touch:s1', 'touch:s2']);
-  assertEquals(f.sent[0].m, { title: 'Item request from Mama', body: 'Bath mat, Extra blanket x2 for Mira (Thu)', url: './#home', tag: `item-request:${U(901)}` });
+  assertEquals(f.sent[0].m, { title: 'Item request: Laundry', body: 'Bath mat, Extra blanket x2 for Mira (Thu)', url: './#home', tag: `item-request:${U(901)}` });
   assertEquals(f.stamps, [{ ids: [id(1)], s: { pushed_at: new Date(NOW).toISOString(), push_status: 'sent' } }]);
   assertEquals(out.groups, [{ kind: 'item_request_new', rows: 1, status: 'sent', sent: 2, gone: 0, failed: 0, subscriptions: 2 }]);
 });
@@ -264,7 +264,7 @@ Deno.test('s137: words are cleaned and capped; empty words fall back; a bad ref 
   assertEquals(m.body.length, 160);
   assert(m.body.endsWith('…'));
   assertEquals(eventMessage(ev(1, 'item_request_new', { push_title: '  ', push_body: null })), { title: 'Cascade', body: 'New item request', url: './#home', tag: `item-request:${U(901)}` });
-  assertEquals(eventMessage(ev(1, 'prep_ask', { ref: '../x?y=1', push_body: null })), { title: 'Item request from Mama', body: 'What are you preparing for the next guest?', url: './#home', tag: 'prep-ask' });
+  assertEquals(eventMessage(ev(1, 'prep_ask', { ref: '../x?y=1', push_body: null })), { title: 'Item request: Laundry', body: 'What are you preparing for the next guest?', url: './#home', tag: 'prep-ask' });
   assertEquals(eventMessage(ev(1, 'item_request_new', { ref: 'not-a-uuid' })).tag, 'item-request');
 });
 
@@ -311,4 +311,48 @@ Deno.test('s137 makeDeps: a database without the s137 columns (42703) is read ag
   const rows = await makeDeps(db, null, () => NOW).reminders([id(1)]);
   assertEquals(rows, [{ id: id(1) }] as unknown as ReminderRow[]);
   assertEquals(sel, [`${BASE_COLS},${S137_COLS}`, BASE_COLS]);
+});
+
+// ---- s137 Addendum A: the hand-off pushes (prep_handoff_v1) -----------------------------------------------------------------------------------------------------------------
+Deno.test('s137 hand-off: Mark ready goes to the cleaner side only, never the sender, with the database words; tagged per stay', async () => {
+  const f = fake([ev(1, 'prep_laundry_ready', { ref: 'zz137-nextairbnbcom', audience_roles: ['cleaner', 'inspector'], skip_user: U(5), push_title: 'Linens and pack ready', push_body: 'Ready for Mira (Fri). Short: 2 bath towels' })]);
+  const out = await runSupply([id(1)], f.deps);
+  assertEquals(f.calls, ['reminders', `roles:${P}|cleaner,inspector|null|${U(5)}`, `claim:supply:${id(1)}`, 'touch:s1', 'touch:s2']);
+  assertEquals(f.sent[0].m, { title: 'Linens and pack ready', body: 'Ready for Mira (Fri). Short: 2 bath towels', url: './#home', tag: 'prep-ready:zz137-nextairbnbcom' });
+  assertEquals(out.groups, [{ kind: 'prep_laundry_ready', rows: 1, status: 'sent', sent: 2, gone: 0, failed: 0, subscriptions: 2 }]);
+});
+
+Deno.test('s137 hand-off: Tell laundry goes to laundry only; no admin or owner audience is added by the edge', async () => {
+  const f = fake([ev(1, 'prep_tell_laundry', { ref: 'zz137-nextairbnbcom', audience_roles: ['laundry'], skip_user: U(4), push_title: 'Short for the next guest', push_body: 'Short: Hand towel x2. For Mira (Fri).' })]);
+  await runSupply([id(1)], f.deps);
+  assertEquals(f.calls.filter((c) => c.startsWith('roles:') || c === 'admins' || c.startsWith('everyone:')), [`roles:${P}|laundry|null|${U(4)}`]);
+  assertEquals(f.sent[0].m, { title: 'Short for the next guest', body: 'Short: Hand towel x2. For Mira (Fri).', url: './#home', tag: 'prep-short:zz137-nextairbnbcom' });
+});
+
+Deno.test('s137 hand-off: empty words fall back to role-free text; a bad stay key never reaches the tag', () => {
+  assertEquals(eventMessage(ev(1, 'prep_laundry_ready', { ref: 'a b', push_title: null, push_body: '' })),
+    { title: 'Cascade', body: 'Linens and pack ready for the next guest', url: './#home', tag: 'prep-ready' });
+  assertEquals(eventMessage(ev(1, 'prep_tell_laundry', { ref: U(1), push_title: '', push_body: null })),
+    { title: 'Cascade', body: 'Some items are short for the next guest', url: './#home', tag: `prep-short:${U(1)}` });
+  assertEquals(bodyFor('prep_laundry_ready', [], 1), 'Linens and pack ready for the next guest');
+});
+
+Deno.test('s137 hand-off: two hand-offs and an item request in one call stay separate pushes with their own audiences', async () => {
+  const f = fake([
+    ev(1, 'prep_laundry_ready', { ref: 'k1', audience_roles: ['cleaner', 'inspector'], skip_user: U(5) }),
+    ev(2, 'prep_tell_laundry', { ref: 'k1', audience_roles: ['laundry'], skip_user: U(4) }),
+    ev(3, 'item_request_new'),
+  ]);
+  const out = await runSupply([id(1), id(2), id(3)], f.deps);
+  assertEquals(out.groups.map((g) => g.kind), ['prep_laundry_ready', 'prep_tell_laundry', 'item_request_new']);
+  assertEquals(f.calls.filter((c) => c.startsWith('roles:')),
+    [`roles:${P}|cleaner,inspector|null|${U(5)}`, `roles:${P}|laundry|null|${U(4)}`, `roles:${P}|admin,cleaner,inspector,owner|null|${U(5)}`]);
+});
+
+Deno.test('s137 hand-off: quiet hours defer a hand-off row for the 07:00 job', async () => {
+  const f = fake([ev(1, 'prep_tell_laundry', { ref: 'k1', audience_roles: ['laundry'], push_due_at: new Date(NOW + 3_600_000).toISOString() })]);
+  const out = await runSupply([id(1)], f.deps);
+  assertEquals(out.skipped, 'not_due');
+  assertEquals(f.stamps, [{ ids: [id(1)], s: { pushed_at: null, push_status: null } }]);
+  assertEquals(f.sent.length, 0);
 });
