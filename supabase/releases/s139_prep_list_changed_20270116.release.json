@@ -1,7 +1,7 @@
 {
  "schema_version": 1,
  "release_id": "s139_prep_list_changed_20270116",
- "phase": "expand",
+ "phase": "backfill",
  "source": {
   "branch": "claude/s139-prep-list-changed",
   "commit": "ac92b08166394c11f70fcf8fdcd03addf685c679"
@@ -18,7 +18,7 @@
   "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T164525Z",
   "verified_at": "2026-12-17T16:52:29.648Z",
   "production_rule": "Staff 3.5.1 (s139, Lloyd 2026-12-18 01:17 Manila \"Build them\" and \"run a fable review and build it\", plan build-dec18/PLAN.md). Adds prep_list_changed_v1(uuid, text, text) for authenticated (owner and admin by manage_operations): one supply_reminders row of the existing kind item_request_new (request_id null, ref the stay key, audience cleaner, inspector and laundry, skip_user the sender, title Prepare list changed, body For <first name> (<Dy>): <summary> through staff_redact_v1, at most 200 characters; the same body within 10 minutes is skipped). Replaces staff_prep_tick_v1 between md5 guards (s137 db84adc42733cda7ead36d2dc874c736 to f0a589b8a16250b8784bee352aaa03f4): the s137 body plus one check, an E: edit mark from any role other than owner or admin returns not_authorized. Adds the marker table s139_release_objects (RLS on, no policy, no API grant). No existing row changes.",
-  "notes": "restore_point and verified_at are placeholders (the s138 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Phase expand: one new function, one replaced function body with the same signature and grants, one marker table; no data is written. The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/s136_pre_grants.sql and the pgTAP suite s139_prep_list_changed (30 assertions) before the apply. No edge function deploy: notify-staff-supply (s137, live) already sends item_request_new rows by audience_roles, push_title and push_body."
+  "notes": "restore_point and verified_at are placeholders (the s138 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Phase backfill, not expand: the replaced staff_prep_tick_v1 body keeps its s137 DELETE (unticking a mark), which the expand scan flags; the release itself writes no row: one new function, one replaced body with the same signature and grants, one marker table. The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/s136_pre_grants.sql and the pgTAP suite s139_prep_list_changed (30 assertions) before the apply. No edge function deploy: notify-staff-supply (s137, live) already sends item_request_new rows by audience_roles, push_title and push_body."
  },
  "forward_verification": [
   {
