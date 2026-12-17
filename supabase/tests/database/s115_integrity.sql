@@ -306,9 +306,9 @@ select ok(not exists (select 1 from jsonb_array_elements((select v -> 'utility' 
 select is((select e ->> 'days' from jsonb_array_elements((select v -> 'utility' -> 'per_stay' from _t where k = 'k11')) e where e ->> 'to' = '2026-11-05'), '2', 'the next reading measures from the checkout of the one before it (11-03 to 11-05)');
 insert into _t select 'v23a', public.run_system_verifier_v1('e1150000-0000-4000-8000-000000000003', 'hourly', timestamptz '2026-11-10 00:00+08');
 -- detail shape = cards.ts v23Facts: reading = this reading's value (c5 ends 1150), prev = the reading before it ended at (c4: 1120), expected_prev = this one says it started from (1102), checkout = its checkout day
-select is(pg_temp.f('v23a', 'V23:%') -> 0 -> 'detail', jsonb_build_object('reading', 1150.00, 'checkout', '2026-11-03', 'prev', 1120.00, 'expected_prev', 1102.00, 'reading_id', 'e1150000-0000-4000-8000-0000000000c5'),
-  'V23 fires on the reading kpi_tab_v1 leaves out (c5, the overlap): detail reading 1150, prev 1120, expected_prev 1102, checkout, reading_id');
-select is(jsonb_array_length(pg_temp.f('v23a', 'V23:%')), 1, 'and only on that one');
+-- R3 changed this: the V23 block is removed (V24, meter_guard_findings_v1, owns the meter chain), so the overlap raises no V23 (was: one V23 finding on c5 with reading, prev, expected_prev, checkout, reading_id)
+select is(pg_temp.f('v23a', 'V23:%'), '[]'::jsonb, 'R3: the overlapping reading c5 raises no V23 (V24 owns the meter chain)');
+select is((select count(*) from jsonb_array_elements((select v -> 'found' from _t where k = 'v23a')) x where x ->> 'check_id' = 'V23'), 0::bigint, 'and no V23 finding of any key is emitted');
 update public.meter_readings set electric_prev = 1120, electric_delta = 30 where id = 'e1150000-0000-4000-8000-0000000000c5';
 insert into _t select 'v23b', public.run_system_verifier_v1('e1150000-0000-4000-8000-000000000003', 'hourly', timestamptz '2026-11-10 00:00+08');
 select is(jsonb_array_length(pg_temp.f('v23b', 'V23:%')), 0, 'a continuous chain raises no V23');

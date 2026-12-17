@@ -90,7 +90,8 @@ select is((select e->>'severity' from jsonb_array_elements(
 select lives_ok($$select public.apply_verifier_run_v1('daily',
     public.run_system_verifier_v1('e1000000-0000-4000-8000-000000000044', 'daily', '2026-10-10T10:00:00Z')->'found',
     '2026-10-10T10:00:00Z')$$, 'night one records the findings');
-update public.verifier_findings set status = 'acknowledged' where key = 'V10:checkouts_cleaned';
+-- R3 changed this: the duplicates finding is no longer born acknowledged (K16 removed), so the test acknowledges it too
+update public.verifier_findings set status = 'acknowledged' where key in ('V10:checkouts_cleaned', 'V10:ledger_duplicates');
 update public.admin_health_check_runs set ran_at = '2026-10-11T09:00:00Z'
  where property_id = 'e1000000-0000-4000-8000-000000000044';
 create temp table night2 as select public.apply_verifier_run_v1('daily',
@@ -99,7 +100,7 @@ create temp table night2 as select public.apply_verifier_run_v1('daily',
 select is((select status from public.verifier_findings where key = 'V10:checkouts_cleaned'), 'acknowledged',
   'night two refreshed the health run and the acknowledgement held');
 select is((select status from public.verifier_findings where key = 'V10:ledger_duplicates'), 'acknowledged',
-  'K16 stays acknowledged across a refresh');
+  'an acknowledged duplicates finding stays acknowledged across a refresh');
 update public.admin_health_check_runs set count = 2, ran_at = '2026-10-12T09:00:00Z'
  where property_id = 'e1000000-0000-4000-8000-000000000044' and check_key = 'checkouts_cleaned';
 create temp table night3 as select public.apply_verifier_run_v1('daily',
