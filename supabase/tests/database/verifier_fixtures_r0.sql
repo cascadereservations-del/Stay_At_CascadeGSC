@@ -86,17 +86,17 @@ select pg_temp.tx(5, 12, '2026-11-06', 650, 'Honey', 'cleaner_fee', 'R0-FEE-2');
 select pg_temp.tx(5, 13, '2026-11-06', 650, 'Honey', 'cleaner_fee', 'R0-FEE-3');
 select pg_temp.tx(5, 14, '2026-11-06', 650, 'Honey', 'cleaner_fee', 'R0-FEE-4');
 select pg_temp.tx(5, 15, '2026-11-06', 650, 'Honey', 'cleaner_fee', 'R0-FEE-5');
-select is(pg_temp.hc(5, 'ledger_duplicates') ->> 'status', 'warn', 'V10 fees: five fee rows with five distinct refs still warn');   -- R3 changes this
-select is(pg_temp.hc(5, 'ledger_duplicates') -> 'detail' -> 0 ->> 'n', '5', 'V10 fees: reported as one group of five');   -- R3 changes this
-select is(pg_temp.fkey(pg_temp.found(5, 'daily'), 'V10:ledger_duplicates') ->> 'severity', 'yellow', 'V10 fees: the daily verifier raises the yellow V10 finding');   -- R3 changes this
+select is(pg_temp.hc(5, 'ledger_duplicates') ->> 'status', 'pass', 'V10 fees: five fee rows with five distinct refs are five cleans, no finding');   -- R3 changed this (was: warn)
+select is(pg_temp.hc(5, 'ledger_duplicates') ->> 'count', '0', 'V10 fees: no group is reported');   -- R3 changed this (was: one group of five)
+select is(pg_temp.fkey(pg_temp.found(5, 'daily'), 'V10:ledger_duplicates'), null, 'V10 fees: the daily verifier raises nothing');   -- R3 changed this (was: a yellow V10 finding)
 
--- 2c. two duplicate groups: the K16 hard-coded rule marks the finding accepted
+-- 2c. two groups (equal rows without refs, so look-alikes): R3 removed the K16 hard-coded rule that marked exactly two groups accepted
 select pg_temp.tx(6, 21, '2026-11-05', 300, 'Pair One', 'manual', null);
 select pg_temp.tx(6, 22, '2026-11-05', 300, 'Pair One', 'manual', null);
 select pg_temp.tx(6, 23, '2026-11-07', 410, 'Pair Two', 'manual', null);
 select pg_temp.tx(6, 24, '2026-11-07', 410, 'Pair Two', 'manual', null);
 select pg_temp.hc(6, 'ledger_duplicates');   -- the Edge Function runs the health checks first; the verifier only reads their stored row
-select is(pg_temp.fkey(pg_temp.found(6, 'daily'), 'V10:ledger_duplicates') -> 'detail' ->> 'accepted', 'true', 'V10 K16: exactly two groups is born accepted by the hard-coded count rule');   -- a later release (plan: remove the count rule) changes this, not R1
+select is(pg_temp.fkey(pg_temp.found(6, 'daily'), 'V10:ledger_duplicates') -> 'detail' ->> 'accepted', null, 'V10 K16: two groups are no longer born accepted (the hard-coded count rule is removed)');   -- R3 changed this (K16 is removed by R3, not R1; was: true)
 
 -- 2d. control: the same payee and date with different amounts, and none at all
 select pg_temp.tx(9, 31, '2026-11-05', 300, 'Not Dup', 'manual', null);
