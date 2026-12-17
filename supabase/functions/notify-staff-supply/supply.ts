@@ -9,14 +9,21 @@
 //   5. Web Push to every phone. One retry for a transient answer; a 404 or 410 deletes that subscription.
 //   6. stamp pushed_at / push_status on the rows.
 // The lock-screen text carries item names only (up to 3, then "and N more"), never the note, a staff name or an amount.
+// s137: three event kinds (item_request_new, item_request_resolved, prep_ask) carry their own audience on the row: audience 'roles' (audience_roles, plus to_user,
+// never skip_user; staff_push_role_recipients_v1) and their own words (push_title, push_body), composed and redacted by the database (s137 migration). One push per row.
 import type { PushResult } from '../_shared/C_webpush.ts';
 
 export type Sub = { id: string; endpoint: string; p256dh: string; auth: string };
-export type SupplyKind = 'staff' | 'critical_out' | 'arrival' | 'daily_low' | 'sunday_count' | 'proposed_stale';
-export const KINDS: readonly SupplyKind[] = ['staff', 'critical_out', 'arrival', 'daily_low', 'sunday_count', 'proposed_stale'];
+export type SupplyKind = 'staff' | 'critical_out' | 'arrival' | 'daily_low' | 'sunday_count' | 'proposed_stale' | EventKind;
+/** s137: one push per row, to the roles the row names. */
+export type EventKind = 'item_request_new' | 'item_request_resolved' | 'prep_ask';
+export const EVENT_KINDS: readonly EventKind[] = ['item_request_new', 'item_request_resolved', 'prep_ask'];
+export const KINDS: readonly SupplyKind[] = ['staff', 'critical_out', 'arrival', 'daily_low', 'sunday_count', 'proposed_stale', ...EVENT_KINDS];
 export type ReminderRow = {
   id: string; property_id: string; item_id: string | null; kind: SupplyKind; ref: string | null;
   created_at: string; push_due_at: string | null; pushed_at: string | null;
+  /** s137 event rows only (absent on a database without the s137 columns). */
+  audience_roles?: string[] | null; to_user?: string | null; skip_user?: string | null; push_title?: string | null; push_body?: string | null;
 };
 export type Message = { title: string; body: string; url: string; tag: string };
 
@@ -27,12 +34,18 @@ export const MAX_IDS = 100;
 /** A row is due when push_due_at is at most this far ahead (clock skew between the database and the edge). */
 export const DUE_SLACK_MS = 60_000;
 const NAME_MAX = 40;
+export const TITLE_MAX = 60;
+export const BODY_MAX = 160;
+export const ROLES: readonly string[] = ['owner', 'admin', 'finance', 'inspector', 'cleaner', 'maintenance', 'laundry'];
 
-/** Owners and admins, or every active staff phone of the property. */
-export const AUDIENCE: Record<SupplyKind, 'admins' | 'everyone'> = {
+/** Owners and admins, every active staff phone of the property, or (s137) the roles the row names. */
+export type Audience = 'admins' | 'everyone' | 'roles';
+export const AUDIENCE: Record<SupplyKind, Audience> = {
   staff: 'admins', daily_low: 'admins', proposed_stale: 'admins',
   arrival: 'everyone', critical_out: 'everyone', sunday_count: 'everyone',
+  item_request_new: 'roles', item_request_resolved: 'roles', prep_ask: 'roles',
 };
+export const isEvent = (k: SupplyKind): k is EventKind => (EVENT_KINDS as readonly string[]).includes(k);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -45,10 +58,11 @@ export function parseBody(raw: unknown): { ok: true; ids: string[] } | { ok: fal
   return { ok: true, ids: [...new Set((ids as string[]).map((x) => x.toLowerCase()))] };
 }
 
-const clean = (s: string): string => {
+const cleanTo = (s: string, max: number): string => {
   const t = s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return t.length > NAME_MAX ? t.slice(0, NAME_MAX - 1).trimEnd() + '…' : t;
+  return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t;
 };
+const clean = (s: string): string => cleanTo(s, NAME_MAX);
 
 /** "A", "A, B", "A, B, C", "A, B, C and 2 more" (the same words as supply_names_v1 in the database). */
 export function namesText(names: string[]): string {
@@ -69,19 +83,40 @@ export function bodyFor(kind: SupplyKind, names: string[], n: number): string {
     case 'daily_low': return `Newly low: ${what}`;
     case 'sunday_count': return `${count(n)} ${n === 1 ? 'needs' : 'need'} a count this week`;
     case 'proposed_stale': return `Still to buy: ${what}`;
+    case 'item_request_new': return 'New item request';
+    case 'item_request_resolved': return 'Your item request was answered';
+    case 'prep_ask': return 'What are you preparing for the next guest?';
   }
 }
 
 export const messageFor = (kind: SupplyKind, names: string[], n: number): Message =>
   ({ title: SUPPLY_TITLE, body: bodyFor(kind, names, n), url: SUPPLY_URL, tag: SUPPLY_TAG });
 
+const STAY_KEY = /^[0-9A-Za-z_-]{1,80}$/;
+/** s137: the words the database composed (cleaned again here), a plain fallback when a field is empty. prep_ask opens the Ask sheet (?ask=<stay key>). */
+export function eventMessage(r: ReminderRow): Message {
+  const kind = r.kind as EventKind;
+  const title = cleanTo(String(r.push_title ?? ''), TITLE_MAX) || SUPPLY_TITLE;
+  const body = cleanTo(String(r.push_body ?? ''), BODY_MAX) || bodyFor(kind, [], 1);
+  const key = r.ref && (kind === 'prep_ask' ? STAY_KEY.test(r.ref) : UUID.test(r.ref)) ? r.ref : null;
+  if (kind === 'prep_ask') return { title, body, url: key ? `./?ask=${encodeURIComponent(key)}#home` : './#home', tag: key ? `prep-ask:${key}` : 'prep-ask' };
+  return { title, body, url: './#home', tag: key ? `item-request:${key.toLowerCase()}` : 'item-request' };
+}
+
+/** s137: the roles a row names (known roles only, sorted, no repeats), its one extra person and its one excluded person. */
+export function eventAudience(r: ReminderRow): { roles: string[]; to: string | null; skip: string | null } {
+  const roles = [...new Set((Array.isArray(r.audience_roles) ? r.audience_roles : []).filter((x) => typeof x === 'string' && ROLES.includes(x)))].sort();
+  const u = (x: unknown) => (typeof x === 'string' && UUID.test(x) ? x.toLowerCase() : null);
+  return { roles, to: u(r.to_user), skip: u(r.skip_user) };
+}
+
 export const claimKey = (id: string): string => `supply:${id}`;
 
-/** One push per property and kind; staff and arrival also split by ref (one reminder call, one stay). Order follows the rows. */
+/** One push per property and kind; staff and arrival also split by ref (one reminder call, one stay); an s137 event row is its own push. Order follows the rows. */
 export function groupRows(rows: ReminderRow[]): ReminderRow[][] {
   const groups = new Map<string, ReminderRow[]>();
   for (const r of rows) {
-    const k = `${r.property_id}|${r.kind}|${r.kind === 'staff' || r.kind === 'arrival' ? r.ref ?? '' : ''}`;
+    const k = isEvent(r.kind) ? `event|${r.id}` : `${r.property_id}|${r.kind}|${r.kind === 'staff' || r.kind === 'arrival' ? r.ref ?? '' : ''}`;
     const g = groups.get(k);
     if (g) g.push(r); else groups.set(k, [r]);
   }
@@ -100,6 +135,8 @@ export type SupplyDeps = {
   shoppingNames: (ids: string[]) => Promise<Record<string, string> | null>;
   recipients: () => Promise<Sub[] | null>;
   noticeRecipients: (propertyId: string) => Promise<Sub[] | null>;
+  /** s137: active staff of the property in these roles, plus toUser, never skipUser. */
+  roleRecipients: (propertyId: string, roles: string[], toUser: string | null, skipUser: string | null) => Promise<Sub[] | null>;
   claim: (key: string) => Promise<boolean | null>;
   stamp: (ids: string[], s: Stamp) => Promise<boolean>;
   deleteSub: (id: string) => Promise<void>;
@@ -145,9 +182,17 @@ export async function runSupply(ids: string[], d: SupplyDeps): Promise<SupplyOut
     const kind = g[0].kind;
     const res: GroupOutcome = { kind, rows: g.length, status: '', sent: 0, gone: 0, failed: 0, subscriptions: 0 };
     out.groups.push(res);
-    const aud = AUDIENCE[kind] === 'admins' ? 'admins' : `everyone:${g[0].property_id}`;
-    if (!subsCache.has(aud)) subsCache.set(aud, AUDIENCE[kind] === 'admins' ? await d.recipients() : await d.noticeRecipients(g[0].property_id));
-    const subs = subsCache.get(aud)!;
+    let subs: Sub[] | null;
+    if (AUDIENCE[kind] === 'roles') {
+      const a = eventAudience(g[0]);
+      const aud = `roles:${g[0].property_id}|${a.roles.join(',')}|${a.to ?? ''}|${a.skip ?? ''}`;
+      if (!subsCache.has(aud)) subsCache.set(aud, a.roles.length || a.to ? await d.roleRecipients(g[0].property_id, a.roles, a.to, a.skip) : []);
+      subs = subsCache.get(aud)!;
+    } else {
+      const aud = AUDIENCE[kind] === 'admins' ? 'admins' : `everyone:${g[0].property_id}`;
+      if (!subsCache.has(aud)) subsCache.set(aud, AUDIENCE[kind] === 'admins' ? await d.recipients() : await d.noticeRecipients(g[0].property_id));
+      subs = subsCache.get(aud)!;
+    }
     if (subs === null) { res.status = 'rpc_failed'; out.ok = false; out.reason = 'rpc_failed'; await d.stamp(g.map((r) => r.id), { pushed_at: null, push_status: 'rpc_failed' }); continue; } // no automatic retry (the 07:00 sweep skips daytime rows): stamp the failure so it shows
     res.subscriptions = subs.length;
     if (!subs.length) { res.status = 'no_recipients'; await d.stamp(g.map((r) => r.id), { pushed_at: null, push_status: 'no_recipients' }); continue; }
@@ -164,7 +209,7 @@ export async function runSupply(ids: string[], d: SupplyDeps): Promise<SupplyOut
     if (!mine.length) { res.status = 'already_sent'; continue; }
 
     const names = [...new Set(mine.map(nameOf).filter((x): x is string => !!x))];
-    const message = messageFor(kind, names, mine.length);
+    const message = isEvent(kind) ? eventMessage(mine[0]) : messageFor(kind, names, mine.length);
     for (const s of subs) {
       try {
         let p = await d.push(s, message);

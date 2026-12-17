@@ -2,8 +2,8 @@
 // s136: the lock-screen words, the grouping, the audience per kind, the order of events, the stamps, the caller check and the exact table/RPC names.
 // Frozen clock: no Date.now() anywhere.
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { bodyFor, claimKey, CORS_H, groupRows, handle, namesText, parseBody, type ReminderRow, runSupply, type Stamp, type Sub, type SupplyDeps } from './supply.ts';
-import { type DbLike, makeDeps } from './deps.ts';
+import { bodyFor, claimKey, CORS_H, eventAudience, eventMessage, groupRows, handle, namesText, parseBody, type ReminderRow, runSupply, type Stamp, type Sub, type SupplyDeps } from './supply.ts';
+import { BASE_COLS, type DbLike, makeDeps, S137_COLS } from './deps.ts';
 import type { PushResult } from '../_shared/C_webpush.ts';
 
 const NOW = Date.UTC(2026, 11, 16, 2, 0, 0); // 10:00 Manila
@@ -29,6 +29,7 @@ function fake(rows: ReminderRow[], o: Partial<SupplyDeps> & { results?: PushResu
     shoppingNames: async () => ({ [id(900)]: 'Dish sponge' }),
     recipients: async () => { calls.push('admins'); return subs; },
     noticeRecipients: async (p) => { calls.push(`everyone:${p}`); return subs; },
+    roleRecipients: async (p, roles, to, skip) => { calls.push(`roles:${p}|${roles.join(',')}|${to}|${skip}`); return subs; },
     claim: async (k) => { calls.push(`claim:${k}`); return true; },
     stamp: async (ids, s) => { stamps.push({ ids, s }); return true; },
     deleteSub: async (i) => { calls.push(`delete:${i}`); },
@@ -205,13 +206,15 @@ Deno.test('makeDeps: exact tables, columns, RPC names and argument keys', async 
   await d.shoppingNames([id(900)]);
   await d.recipients();
   await d.noticeRecipients(P);
+  await d.roleRecipients(P, ['admin', 'laundry'], null, id(5));
   assertEquals(await d.claim('supply:x'), true);
   assertEquals(await d.stamp([id(1)], { pushed_at: null, push_status: 'sent' }), true);
   assertEquals(log, [
-    `supply_reminders.select(["id,property_id,item_id,kind,ref,created_at,push_due_at,pushed_at"])`, `supply_reminders.in(["id",["${id(1)}"]])`,
+    `supply_reminders.select(["id,property_id,item_id,kind,ref,created_at,push_due_at,pushed_at,audience_roles,to_user,skip_user,push_title,push_body"])`, `supply_reminders.in(["id",["${id(1)}"]])`,
     `inventory_items.select(["id,name"])`, `inventory_items.in(["id",["${id(101)}"]])`,
     `inventory_shopping_list.select(["id,item_name"])`, `inventory_shopping_list.in(["id",["${id(900)}"]])`,
-    'rpc:staff_push_inbox_recipients_v1(null)', `rpc:staff_push_notice_recipients_v1({"p_property_id":"${P}"})`, 'rpc:staff_push_claim_v1({"p_key":"supply:x"})',
+    'rpc:staff_push_inbox_recipients_v1(null)', `rpc:staff_push_notice_recipients_v1({"p_property_id":"${P}"})`,
+    `rpc:staff_push_role_recipients_v1({"p_property_id":"${P}","p_roles":["admin","laundry"],"p_to_user":null,"p_skip_user":"${id(5)}"})`, 'rpc:staff_push_claim_v1({"p_key":"supply:x"})',
     `supply_reminders.update([{"pushed_at":null,"push_status":"sent"}])`, `supply_reminders.in(["id",["${id(1)}"]])`,
   ]);
 });
@@ -223,4 +226,89 @@ Deno.test('daily-digest and telegram-expense: optional items never count as low'
   assert(tg.includes("const isLowFn=(r:any)=>!r.is_optional&&Number(r.qty_on_hand)<=Number(r.reorder_below);"));
   assert(tg.includes("select('qty_on_hand,reorder_below').eq('property_id',PROPERTY_ID).eq('is_active',true).eq('is_optional',false)"));
   assert(tg.includes('unit_cost,sort_order,is_optional'));
+});
+
+// ---- s137: item requests and the day-before ask (audience 'roles', the database's own words) ---------------------------------------------------------------------------------
+const U = (n: number) => `51370000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const ev = (n: number, kind: ReminderRow['kind'], o: Partial<ReminderRow> = {}): ReminderRow =>
+  row(n, kind, null, { ref: U(900 + n), audience_roles: ['owner', 'admin', 'cleaner', 'inspector'], to_user: null, skip_user: U(5), push_title: 'Item request from Mama', push_body: 'Bath mat, Extra blanket x2 for Mira (Thu)', ...o });
+
+Deno.test('s137: an item request goes to the roles on the row, never the requester, with the database words, one push per row', async () => {
+  const f = fake([ev(1, 'item_request_new')]);
+  const out = await runSupply([id(1)], f.deps);
+  assertEquals(f.calls, ['reminders', `roles:${P}|admin,cleaner,inspector,owner|null|${U(5)}`, `claim:supply:${id(1)}`, 'touch:s1', 'touch:s2']);
+  assertEquals(f.sent[0].m, { title: 'Item request from Mama', body: 'Bath mat, Extra blanket x2 for Mira (Thu)', url: './#home', tag: `item-request:${U(901)}` });
+  assertEquals(f.stamps, [{ ids: [id(1)], s: { pushed_at: new Date(NOW).toISOString(), push_status: 'sent' } }]);
+  assertEquals(out.groups, [{ kind: 'item_request_new', rows: 1, status: 'sent', sent: 2, gone: 0, failed: 0, subscriptions: 2 }]);
+});
+
+Deno.test('s137: event rows never merge; one recipients read per distinct audience', async () => {
+  const same = { audience_roles: ['laundry'], skip_user: U(4) };
+  const f = fake([ev(1, 'item_request_new', same), ev(2, 'item_request_new', same), ev(3, 'item_request_resolved', { audience_roles: [], to_user: U(4), skip_user: U(2) })]);
+  const out = await runSupply([id(1), id(2), id(3)], f.deps);
+  assertEquals(out.groups.map((g) => [g.kind, g.rows]), [['item_request_new', 1], ['item_request_new', 1], ['item_request_resolved', 1]]);
+  assertEquals(f.calls.filter((c) => c.startsWith('roles:')), [`roles:${P}|laundry|null|${U(4)}`, `roles:${P}||${U(4)}|${U(2)}`]);
+  assertEquals(f.sent.length, 6);
+});
+
+Deno.test('s137: the day-before ask opens the Ask sheet for its stay', async () => {
+  const f = fake([ev(1, 'prep_ask', { ref: 'zz137-nextairbnbcom', audience_roles: ['cleaner', 'inspector', 'laundry'], skip_user: null, push_title: 'VIP arriving tomorrow', push_body: 'What are you preparing for Mira?' })]);
+  await runSupply([id(1)], f.deps);
+  assertEquals(f.calls[1], `roles:${P}|cleaner,inspector,laundry|null|null`);
+  assertEquals(f.sent[0].m, { title: 'VIP arriving tomorrow', body: 'What are you preparing for Mira?', url: './?ask=zz137-nextairbnbcom#home', tag: 'prep-ask:zz137-nextairbnbcom' });
+});
+
+Deno.test('s137: words are cleaned and capped; empty words fall back; a bad ref never reaches the URL', () => {
+  const m = eventMessage(ev(1, 'item_request_resolved', { push_title: 'Done\n\u0007now', push_body: 'x'.repeat(300) }));
+  assertEquals(m.title, 'Done now');
+  assertEquals(m.body.length, 160);
+  assert(m.body.endsWith('…'));
+  assertEquals(eventMessage(ev(1, 'item_request_new', { push_title: '  ', push_body: null })), { title: 'Cascade', body: 'New item request', url: './#home', tag: `item-request:${U(901)}` });
+  assertEquals(eventMessage(ev(1, 'prep_ask', { ref: '../x?y=1', push_body: null })), { title: 'Item request from Mama', body: 'What are you preparing for the next guest?', url: './#home', tag: 'prep-ask' });
+  assertEquals(eventMessage(ev(1, 'item_request_new', { ref: 'not-a-uuid' })).tag, 'item-request');
+});
+
+Deno.test('s137: the audience keeps known roles only (sorted, once) and well-formed user ids', () => {
+  assertEquals(eventAudience(ev(1, 'item_request_new', { audience_roles: ['laundry', 'superuser', 'admin', 'laundry'], to_user: 'x', skip_user: U(5).toUpperCase() })),
+    { roles: ['admin', 'laundry'], to: null, skip: U(5) });
+  assertEquals(eventAudience(ev(1, 'item_request_new', { audience_roles: null, to_user: U(4) })), { roles: [], to: U(4), skip: U(5) });
+});
+
+Deno.test('s137: nobody named (no roles, no person) reads no phones and is stamped no_recipients', async () => {
+  const f = fake([ev(1, 'item_request_resolved', { audience_roles: [], to_user: null })]);
+  await runSupply([id(1)], f.deps);
+  assert(!f.calls.some((c) => c.startsWith('roles:') || c.startsWith('claim')));
+  assertEquals(f.stamps, [{ ids: [id(1)], s: { pushed_at: null, push_status: 'no_recipients' } }]);
+});
+
+Deno.test('s137: a failed role read is stamped rpc_failed; quiet hours still defer an event row', async () => {
+  const f = fake([ev(1, 'item_request_new')], { roleRecipients: async () => null });
+  const out = await runSupply([id(1)], f.deps);
+  assertEquals([out.ok, out.reason], [false, 'rpc_failed']);
+  assertEquals(f.stamps, [{ ids: [id(1)], s: { pushed_at: null, push_status: 'rpc_failed' } }]);
+  const g = fake([ev(1, 'prep_ask', { ref: 'k1', push_due_at: new Date(NOW + 3_600_000).toISOString() })]);
+  assertEquals((await runSupply([id(1)], g.deps)).skipped, 'not_due');
+});
+
+Deno.test('s137: supply rows and event rows in one call keep their own audiences', async () => {
+  const f = fake([row(1, 'staff', 1), ev(2, 'item_request_new')]);
+  await runSupply([id(1), id(2)], f.deps);
+  assertEquals(f.calls.filter((c) => c === 'admins' || c.startsWith('roles:')), ['admins', `roles:${P}|admin,cleaner,inspector,owner|null|${U(5)}`]);
+  assertEquals(f.sent.map((s) => (s.m as { body: string }).body).filter((_, i) => i % 2 === 0), ['Running low: Toilet paper', 'Bath mat, Extra blanket x2 for Mira (Thu)']);
+});
+
+Deno.test('s137 makeDeps: a database without the s137 columns (42703) is read again with the s136 columns', async () => {
+  const sel: string[] = [];
+  const q = () => {
+    let cols = '';
+    const b: Record<string, unknown> = {};
+    b.select = (c: string) => { cols = c; sel.push(c); return b; };
+    b.in = () => b;
+    b.then = (res: (v: unknown) => void) => res(cols.includes('audience_roles') ? { data: null, error: { code: '42703' } } : { data: [{ id: id(1) }], error: null });
+    return b;
+  };
+  const db: DbLike = { rpc: () => Promise.resolve({ data: null, error: null }), from: q };
+  const rows = await makeDeps(db, null, () => NOW).reminders([id(1)]);
+  assertEquals(rows, [{ id: id(1) }] as unknown as ReminderRow[]);
+  assertEquals(sel, [`${BASE_COLS},${S137_COLS}`, BASE_COLS]);
 });

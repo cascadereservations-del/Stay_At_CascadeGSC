@@ -1,9 +1,13 @@
 // s136: the database side of notify-staff-supply, behind a small interface so a test can assert the exact table, RPC names and argument keys.
 // The service role reads supply_reminders (select, update granted by the s136 migration), inventory_items and inventory_shopping_list.
+// s137: staff_push_role_recipients_v1 for the item request and day-before ask rows; the s137 columns are read when the database has them.
 import type { ReminderRow, Sub, SupplyDeps } from './supply.ts';
 
 // deno-lint-ignore no-explicit-any
 export type DbLike = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: any; error: { code?: string } | null }>; from: (t: string) => any };
+
+export const BASE_COLS = 'id,property_id,item_id,kind,ref,created_at,push_due_at,pushed_at';
+export const S137_COLS = 'audience_roles,to_user,skip_user,push_title,push_body';
 
 export function makeDeps(db: DbLike, push: SupplyDeps['push'], nowMs: () => number): SupplyDeps {
   const names = async (table: string, col: string, ids: string[]): Promise<Record<string, string> | null> => {
@@ -16,7 +20,9 @@ export function makeDeps(db: DbLike, push: SupplyDeps['push'], nowMs: () => numb
   return {
     nowMs,
     reminders: async (ids) => {
-      const { data, error } = await db.from('supply_reminders').select('id,property_id,item_id,kind,ref,created_at,push_due_at,pushed_at').in('id', ids);
+      // s137 columns first; a database without them yet (42703 undefined column) is read with the s136 columns, so the release order does not matter
+      let { data, error } = await db.from('supply_reminders').select(`${BASE_COLS},${S137_COLS}`).in('id', ids);
+      if (error && error.code === '42703') ({ data, error } = await db.from('supply_reminders').select(BASE_COLS).in('id', ids));
       if (error) { console.error('supply_reminders read failed:', error.code); return null; }
       return (data ?? []) as ReminderRow[];
     },
@@ -30,6 +36,11 @@ export function makeDeps(db: DbLike, push: SupplyDeps['push'], nowMs: () => numb
     noticeRecipients: async (propertyId) => {
       const { data, error } = await db.rpc('staff_push_notice_recipients_v1', { p_property_id: propertyId });
       if (error) { console.error('staff_push_notice_recipients_v1 failed:', error.code); return null; }
+      return (data ?? []) as Sub[];
+    },
+    roleRecipients: async (propertyId, roles, toUser, skipUser) => {
+      const { data, error } = await db.rpc('staff_push_role_recipients_v1', { p_property_id: propertyId, p_roles: roles, p_to_user: toUser, p_skip_user: skipUser });
+      if (error) { console.error('staff_push_role_recipients_v1 failed:', error.code); return null; }
       return (data ?? []) as Sub[];
     },
     claim: async (key) => {
