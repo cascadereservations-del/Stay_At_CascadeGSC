@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T105024Z",
-    "verified_at": "2026-12-17T10:57:42.383Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T142712Z",
+    "verified_at": "2026-12-17T14:34:06.837Z",
     "production_rule": "Ready for the next booking (s137, Lloyd 2026-12-17 \"Build them\"). Adds three tables (item_requests, stay_prep_answers, guest_prep_memory_hidden) and the marker s137_release_objects, and takes over the v7 draft staff_stay_marks with its rows when it exists in the draft shape (pasted by hand on 2026-12-15, outside the ledger; otherwise it is created), all RLS on with no policy and no API grant; 24 functions, of which v7_staff_ctx and the four staff_* mark functions replace the v7 draft bodies when present (their v7 definition, grants and comment are kept in the marker for the rollback) (14 staff RPCs for authenticated, staff_push_role_recipients_v1 for service_role only, 9 internal helpers for no API role); six nullable columns, two indexes, one unique partial index and one check constraint on supply_reminders, and its kind check re-added wider (the six s136 kinds plus five). Replaces supply_arrival_v1 (pg_cron supply-arrival-1600) only when its live body is the s136 body (md5 e4036face20afa2e2a9cc3221e26f82b), so it also writes one prep_ask row per stay. No existing row is changed. The guard raises 55000 and changes nothing if any object it makes already exists or the s136 body differs. Run /mnt/project-files/cascade/build-dec17/PRECHECKS.sql first: every row must be ok.",
     "notes": "restore_point and verified_at are placeholders (the R3 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Phase backfill, not expand: the expand scan reads the staff tick undo inside the function bodies (delete from staff_stay_marks, guest_prep_memory_hidden) as destructive SQL, as with d479_cleanup. The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/s136_pre_grants.sql and the pgTAP suite s137_ready_checklist (121 assertions) before the apply. Deploy notify-staff-supply from PR #84 BEFORE this apply: the old function stamps the new kinds no_recipients."
   },
@@ -99,8 +99,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "Pending rehearsal on a fresh backup set (the release script runs it: forward 9/9 and pgTAP s137_ready_checklist 121/121 expected). Staff 3.4.97 calls none of the new functions; staff_stay_marks_v1 and staff_prep_tick_v1 are the names 3.4.97 already feature-detects (V7_pull), so 3.4.97 starts using the server marks after the apply."
+    "verified": true,
+    "evidence": "Rehearsed and applied 2026-12-17 on backup cascade-supabase-20261217T142712Z: forward 9/9 and pgTAP s137_ready_checklist 121/121 on the copy; production forward 9/9."
   },
   "approvals": {
     "production_required": true,
