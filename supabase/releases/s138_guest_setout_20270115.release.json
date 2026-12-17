@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "release_id": "s138_guest_setout_20270115",
+  "phase": "backfill",
+  "source": {
+    "branch": "claude/s138-guest-setout",
+    "commit": "ea5d5f7cd89a728a37aeb8baf9838afe5270ac24"
+  },
+  "migrations": [
+    "20270115000000_s138_guest_setout.sql"
+  ],
+  "migration_sha256": {
+    "20270115000000_s138_guest_setout.sql": "9dbcf1bbeacb1eb0eb8e0f4b7b945ee6ce032848e3f75114f4f675568438828c"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T142712Z",
+    "verified_at": "2026-12-17T14:34:06.837Z",
+    "production_rule": "Refinements to Staff 3.4.99 (s138, Lloyd 2026-12-17 22:58 Manila \"Build them\", contract build-dec17b sections 1, 2 and 2b). Adds the column inventory_items.guest_setout_qty (integer null, check 0..20, no API column grant) and seeds it to 2 where it is null on the exact names Bottled Water, Coffee (3-in-1) and Toiletries (toothbrush, toothpaste, soap) (Laundry Detergent stays null); adds item_requests.source (text not null default 'staff', staff | guest) and item_requests.channel (text null, airbnb | messenger | call); the marker table s138_release_objects (RLS on, no policy, no API grant); four functions: inventory_item_guest_qty_set_v1 and item_request_guest_v1 for authenticated (owner and admin by manage_operations), s138_item_request_core_v1 and s138_guest_qty_seed_v1 for no API role. Replaces, each between md5 guards, item_request_create_v1 (s137 d4054fdfcf68ffd18e7ca0c7cf36cbef), item_requests_v1 (s137 43d2ec23de28f84fc08f26a22cfb36dd), item_request_resolve_v1 (s137 752defbbf694867eba64edde5641f5b9), prep_handoff_v1 (s137 8e173dc04635a5d497140a57ab13b41f) and pattern-patches get_inventory_catalogue_v1 (s136 4b64607bfaf46edc02122f83cbd44e79, adds guestQty). No new supply_reminders kind: guest requests push as item_request_new through the deployed notify-staff-supply. Existing item_requests rows read source 'staff'; no other existing row changes. The guard raises 55000 and changes nothing if an s138 object exists or a replaced body differs. Run /mnt/project-files/cascade/build-dec17b/PRECHECKS.sql first: every row must be ok.",
+    "notes": "restore_point and verified_at are placeholders (the s137 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Phase backfill, not expand: the release seeds guest_setout_qty on existing inventory rows (the expand scan itself finds no destructive SQL). The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/s136_pre_grants.sql and the pgTAP suite s138_guest_setout (92 assertions) before the apply. No edge function deploy: notify-staff-supply (s137, live) already sends item_request_new and item_request_resolved rows by their audience_roles, push_title and push_body."
+  },
+  "forward_verification": [
+    {
+      "name": "s138_guest_setout_qty_column_and_check",
+      "query": "select coalesce((select c.data_type = 'integer' and c.is_nullable = 'YES' and c.column_default is null from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'inventory_items' and c.column_name = 'guest_setout_qty'), false) and exists (select 1 from pg_constraint k where k.conrelid = 'public.inventory_items'::regclass and k.conname = 'inventory_items_guest_setout_qty_check' and k.contype = 'c' and pg_get_constraintdef(k.oid) ~ '>= 0' and pg_get_constraintdef(k.oid) ~ '<= 20')",
+      "expect": true
+    },
+    {
+      "name": "s138_guest_setout_qty_not_granted_to_api_roles",
+      "query": "select not (has_column_privilege('anon', 'public.inventory_items', 'guest_setout_qty', 'select') or has_column_privilege('authenticated', 'public.inventory_items', 'guest_setout_qty', 'select')) and coalesce((select a.attacl is null from pg_attribute a where a.attrelid = 'public.inventory_items'::regclass and a.attname = 'guest_setout_qty' and not a.attisdropped), false)",
+      "expect": true
+    },
+    {
+      "name": "s138_item_requests_source_channel_with_checks",
+      "query": "select coalesce((select c.data_type = 'text' and c.is_nullable = 'NO' and c.column_default ~ '''staff''' from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'item_requests' and c.column_name = 'source'), false) and coalesce((select c.data_type = 'text' and c.is_nullable = 'YES' from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'item_requests' and c.column_name = 'channel'), false) and coalesce((select pg_get_constraintdef(k.oid) ~ 'staff' and pg_get_constraintdef(k.oid) ~ 'guest' from pg_constraint k where k.conrelid = 'public.item_requests'::regclass and k.conname = 'item_requests_source_check' and k.contype = 'c'), false) and coalesce((select pg_get_constraintdef(k.oid) ~ 'airbnb' and pg_get_constraintdef(k.oid) ~ 'messenger' and pg_get_constraintdef(k.oid) ~ 'call' from pg_constraint k where k.conrelid = 'public.item_requests'::regclass and k.conname = 'item_requests_channel_check' and k.contype = 'c'), false) and not exists (select 1 from public.item_requests r where r.source is distinct from 'staff' and r.source is distinct from 'guest')",
+      "expect": true
+    },
+    {
+      "name": "s138_item_requests_still_closed_to_api_roles",
+      "query": "select not exists (select 1 from unnest(array['item_requests', 's138_release_objects']) t cross join unnest(array['anon', 'authenticated']) r where has_table_privilege(r, 'public.' || t, 'select') or has_table_privilege(r, 'public.' || t, 'insert') or has_table_privilege(r, 'public.' || t, 'update') or has_table_privilege(r, 'public.' || t, 'delete')) and (select relrowsecurity from pg_class where oid = 'public.s138_release_objects'::regclass)",
+      "expect": true
+    },
+    {
+      "name": "s138_functions_security_definer_empty_search_path",
+      "query": "select count(*) = 9 and bool_and(p.prosecdef and coalesce(p.proconfig @> array['search_path=\"\"'], false)) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = any (array['s138_guest_qty_seed_v1', 'inventory_item_guest_qty_set_v1', 's138_item_request_core_v1', 'item_request_guest_v1', 'item_request_create_v1', 'item_requests_v1', 'get_inventory_catalogue_v1', 'item_request_resolve_v1', 'prep_handoff_v1'])",
+      "expect": true
+    },
+    {
+      "name": "s138_app_rpcs_authenticated_not_anon",
+      "query": "select bool_and(has_function_privilege('authenticated', 'public.' || f, 'execute') and not has_function_privilege('anon', 'public.' || f, 'execute')) from unnest(array['inventory_item_guest_qty_set_v1(uuid,integer)', 'item_request_guest_v1(uuid,text,jsonb,text,text)', 'item_request_create_v1(uuid,text,jsonb,text)', 'item_requests_v1(uuid,text)', 'get_inventory_catalogue_v1(uuid)', 'item_request_resolve_v1(uuid,text,text)', 'prep_handoff_v1(uuid,text,text,text)']) f",
+      "expect": true
+    },
+    {
+      "name": "s138_internal_core_and_seed_granted_to_no_api_role",
+      "query": "select not bool_or(has_function_privilege('anon', 'public.' || f, 'execute') or has_function_privilege('authenticated', 'public.' || f, 'execute') or has_function_privilege('service_role', 'public.' || f, 'execute')) from unnest(array['s138_guest_qty_seed_v1()', 's138_item_request_core_v1(uuid,text,jsonb,text,text,text)']) f",
+      "expect": true
+    },
+    {
+      "name": "s138_replaced_function_bodies_md5",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) = '545afcaa90d481fc7b303760bd2d5c3e' from pg_proc p where p.oid = to_regprocedure('public.item_request_create_v1(uuid,text,jsonb,text)')), false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) = 'd8f6c1e8e8ee2d57e6cc1263f4bd01bc' from pg_proc p where p.oid = to_regprocedure('public.item_requests_v1(uuid,text)')), false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) = 'b9cdf672312c23842dfe86edf7aa9931' from pg_proc p where p.oid = to_regprocedure('public.get_inventory_catalogue_v1(uuid)')), false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) = '703daa4713791ecb4bb6f0418d398097' from pg_proc p where p.oid = to_regprocedure('public.item_request_resolve_v1(uuid,text,text)')), false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) = '270c5c715a82e0ec58946458d0c6927e' from pg_proc p where p.oid = to_regprocedure('public.prep_handoff_v1(uuid,text,text,text)')), false)",
+      "expect": true
+    },
+    {
+      "name": "s138_release_marker_lists_10_objects",
+      "query": "select count(*) = 10 from public.s138_release_objects",
+      "expect": true
+    },
+    {
+      "name": "s138_guest_setout_seed_rows",
+      "query": "select (select count(distinct i.name) from public.inventory_items i where i.name = any (array['Bottled Water', 'Coffee (3-in-1)', 'Toiletries (toothbrush, toothpaste, soap)']) and i.guest_setout_qty = 2) = 3 and not exists (select 1 from public.inventory_items i where i.name = any (array['Bottled Water', 'Coffee (3-in-1)', 'Toiletries (toothbrush, toothpaste, soap)']) and i.guest_setout_qty is distinct from 2) and not exists (select 1 from public.inventory_items i where i.name ilike 'Laundry Detergent%' and i.guest_setout_qty is not null)",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, with data loss: supabase/rollbacks/20270115_s138_guest_setout.sql drops exactly the objects s138_release_objects lists (the column guest_setout_qty WITH every set-out amount, the columns item_requests.source and channel WITH their values, the three checks and the four new functions), puts back the s137 bodies of item_request_create_v1, item_requests_v1, item_request_resolve_v1 and prep_handoff_v1 and the s136 body of get_inventory_catalogue_v1 (md5 checked), then drops the marker. Guest requests stay as ordinary item requests with their tasks, shopping-list rows and pushes. It refuses (55000) when the marker is missing.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270115_s138_guest_setout.sql with run-sql-on-host.sh (the file has its own begin/commit), then delete the ledger row version 20270115000000 only if the migration is to be re-applied later"
+      },
+      {
+        "name": "revert_app",
+        "action": "revert the Cascade-Staff merge commit of PR #32 on main with git revert -m 1, so GitHub Pages serves Staff 3.4.99 (cs-shell-v125) again; 3.5.0 also feature-detects guestQty and item_request_guest_v1 and falls back when they are missing"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_edge_function_change",
+      "required_state": "notify-staff-supply stays as deployed by s137 (PR #84). s138 writes only s137 kinds (item_request_new, item_request_resolved, prep_laundry_ready, prep_tell_laundry, staff) with audience_roles among owner, admin, cleaner, inspector, laundry."
+    },
+    {
+      "name": "no_flag_app_ships_after",
+      "required_state": "Staff 3.5.0 (Cascade-Staff PR #32) merges after this apply. It feature-detects item_request_guest_v1 and inventory_item_guest_qty_set_v1 (PGRST202: \"Available after the next update.\") and reads guestQty as null when absent. Staff 3.4.99 keeps working after the apply: the replaced functions take the same arguments and only add keys."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Pending rehearsal on a fresh backup set (the release script runs it: forward 10/10 and pgTAP s138_guest_setout 92/92 expected). Cascade CI database job green on ea5d5f7 (the migration's own forward check asserts the five after md5 values)."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any row of PRECHECKS.sql is not ok",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000 (an s138 object exists already, or a replaced function is not the s137 / s136 body)",
+    "the rehearsal pgTAP suite s138_guest_setout has not passed 92/92 on this commit",
+    "the Cascade CI database job is red on PR #88"
+  ],
+  "risks": [
+    "After the apply the standard set lists 2 bottled water, 2 coffee and 2 toiletries per booking (the seed); Staff 3.4.99 does not show them until 3.5.0 is live.",
+    "A guest request pushes to laundry, the cleaner side and the other owners and admins at once (never skipped by the 6-hour rule).",
+    "The rollback deletes every guest set-out amount and the source and channel of every item request."
+  ]
+}
