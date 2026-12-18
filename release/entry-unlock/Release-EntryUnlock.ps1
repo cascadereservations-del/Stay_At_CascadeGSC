@@ -10,7 +10,7 @@
 # Optional: -SiteRepoPath "C:\path\to\Stay_At_CascadeGSC"  -StaffRepoPath "C:\path\to\cascade-staff"  -AllowNoBrowser
 #
 # What ships (heads pinned below):
-#   Stay_At_CascadeGSC #95  claude/entry-unlock      -> main                          migration 20270119000000_entry_unlock.sql, pgTAP (43),
+#   Stay_At_CascadeGSC #95  claude/entry-unlock      -> main                          migration 20270119000000_entry_unlock.sql, pgTAP (54),
 #                                                                                       rollback, release contract
 #   Stay_At_CascadeGSC #96  claude/entry-unlock-sol  -> codex/cascade-waves-0-1-sol    the entry-unlock edge function (verify_jwt on)
 #   cascade-staff      #36  claude/staff-3.6.0-unlock -> main                         Staff 3.6.0 (cs-shell-v130): Front door screen, Door settings
@@ -64,17 +64,17 @@ $env:SUPABASE_YES = 'true'
 $SiteSlug    = 'cascadereservations-del/Stay_At_CascadeGSC'
 $StaffSlug   = 'cascadereservations-del/cascade-staff'
 $SolBranch   = 'codex/cascade-waves-0-1-sol'
-$Pr95 = 95; $Pr95Branch = 'claude/entry-unlock';       $Pr95Head = 'acbafb60ddb2573c15d8175eed104a5079316758'
-$Pr96 = 96; $Pr96Branch = 'claude/entry-unlock-sol';   $Pr96Head = '09167c7017bac858085f40b384d3b58a6fe33215'
-$Pr36 = 36; $Pr36Branch = 'claude/staff-3.6.0-unlock'; $Pr36Head = '9e8f82cbeb575982a120487ea42467fa61ccf310'
+$Pr95 = 95; $Pr95Branch = 'claude/entry-unlock';       $Pr95Head = '69df4e4719e91fc645459b18c71c10df81861353'
+$Pr96 = 96; $Pr96Branch = 'claude/entry-unlock-sol';   $Pr96Head = 'c793c6b6db3c567197e5af72b36be89f85e55e79'
+$Pr36 = 36; $Pr36Branch = 'claude/staff-3.6.0-unlock'; $Pr36Head = '6f5a2c2de9755d47b1dda32aab15c345a5e5b0d2'
 $Migration    = '20270119000000_entry_unlock.sql'
 $MigVersion   = '20270119000000'
 $PrevVersion  = '20270117000000'
-$MigSha256    = 'ea3e9b6e2b4590b2513d30ffb1103a32d1f880f1c4b5d71a5f2c0f171b914fd8'
+$MigSha256    = 'e461fb8001d50a0ce62e449428f328b06470f5916f550ce926703a1fafbc96e8'
 $ContractRel  = 'supabase/releases/entry_unlock_20270119.release.json'
 $TestRel      = 'supabase/tests/database/entry_unlock.sql'
-$TestPlan     = 43
-$RehearsalSuites = @(, @('entry_unlock', 43))
+$TestPlan     = 54
+$RehearsalSuites = @(, @('entry_unlock', 54))
 $ForwardCount = 8
 $RollbackRel  = 'supabase/rollbacks/20270119_entry_unlock.sql'
 $PreSqlRel    = 'supabase/releases/support/s136_pre_grants.sql'
@@ -86,10 +86,11 @@ $AclShapes = @(
   ('^do \$g\$ begin grant [^;]+ to (' + $AclRoles + ')( with grant option)?; exception when undefined_function or undefined_table or undefined_column or undefined_object or invalid_schema_name then raise warning ''acl replay skipped \(not on the copy\): %'', sqlerrm; end \$g\$;$'),
   ('^alter default privileges( in schema public)? grant [A-Z, ]+ on (tables|sequences|functions|types|schemas) to (' + $AclRoles + ')( with grant option)?;$'),
   ('^alter default privileges revoke all on (tables|sequences|functions|types|schemas) from public, anon, authenticated, service_role;$'))
-$PrecheckRows = 10
+$PrecheckRows = 8
 $Fn = 'entry-unlock'
 # Secret NAMES the function needs (values are never read). The two link secrets are door keys.
-$SecretNames = @('TTLOCK_UNLOCK_LLOYD', 'TTLOCK_UNLOCK_HONEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_LLOYD_CHAT_ID')
+$SecretNames = @('TELEGRAM_BOT_TOKEN', 'TELEGRAM_OWNER_CHAT_ID')   # plus at least one door key secret named TTLOCK_UNLOCK_<KEY> (any key name; no key is named here)
+$KeySecretPattern = '^TTLOCK_UNLOCK_[A-Z][A-Z0-9_]{0,30}$'
 $AppLive = '3.5.3'; $ShellLive = 'cs-shell-v129'; $AppTo = '3.6.0'; $ShellTo = 'cs-shell-v130'
 $RecSubj = 'Record: entry unlock release applied'
 
@@ -494,14 +495,16 @@ if ($live0.ContainsKey($Fn)) {
 # The function's secrets: NAMES only. The two link secrets are door keys; their values are never read, printed or saved here.
 $have = Get-SecretNames
 $missing = @($SecretNames | Where-Object { -not $have.ContainsKey($_) })
+$KeySecretCount = @($have.Keys | Where-Object { ([string]$_) -cmatch $KeySecretPattern }).Count
+if ($KeySecretCount -lt 1) { $missing += 'TTLOCK_UNLOCK_<KEY> (at least one door key)' }
 $have = $null
 if ($missing.Count -gt 0) {
   Warn ('Missing function secrets (names): ' + ($missing -join ', '))
   Warn 'Lloyd adds each one himself in the Supabase dashboard: Project Settings > Edge Functions > Secrets (Add new secret).'
-  Warn 'Never paste a value in a chat, a file or a command. TELEGRAM_LLOYD_CHAT_ID is his own Telegram chat id with the Cascade bot.'
+  Warn 'Never paste a value in a chat, a file or a command. TELEGRAM_OWNER_CHAT_ID is the owner''s own Telegram chat id with the Cascade bot (it replaces the earlier name TELEGRAM_LLOYD_CHAT_ID).'
   Stop-Here 'The function secrets are not all set. Nothing was changed.'
 }
-Ok ('function secrets set (names only, values not read): ' + ($SecretNames -join ', '))
+Ok ('function secrets set (names only, values not read): ' + ($SecretNames -join ', ') + ', and ' + $KeySecretCount + ' door key secret(s) TTLOCK_UNLOCK_*')
 
 $db = Get-DbState
 Info ('database: ledger ' + $MigVersion + ' ' + $db['LEDGER'] + ', stay times ledger ' + $PrevVersion + ' ' + $db['PREV'] + ', entry_unlock_log ' + $db['MARKER'] + ', gate functions ' + $db['GATE'] + ', live grants ' + $db['GRANTS'] + ', pgtap installed ' + $db['PGTAP'])
@@ -637,15 +640,15 @@ $applyScript = (To-BashPath (Join-Path $script:WtDb 'scripts\migrations\apply-re
 $rollbackSql = (To-BashPath (Join-Path $script:WtDb ($RollbackRel -replace '/', '\')))
 $runSql = (To-BashPath (Join-Path $script:WtDb 'scripts\migrations\run-sql-on-host.sh'))
 $dbRollback1 = ('Database:      & "' + $GitBash + '" --noprofile --norc "' + $runSql + '" "' + $rollbackSql + '"')
-$dbRollback2 = ('               (set first: $env:CASCADE_SSH_BIN=''' + $SshBin + '''; $env:CASCADE_SUPABASE_URL_FILE=''' + $env:CASCADE_SUPABASE_URL_FILE + '''. Take the Staff app and the function back FIRST. It drops the seven entry functions; the four entry tables and the press log stay.)')
+$dbRollback2 = ('               (set first: $env:CASCADE_SSH_BIN=''' + $SshBin + '''; $env:CASCADE_SUPABASE_URL_FILE=''' + $env:CASCADE_SUPABASE_URL_FILE + '''. Take the Staff app and the function back FIRST. It drops the eight entry functions; the four entry tables and the press log stay.)')
 if (-not $Applied) {
   $null = Invoke-Native -Label 'fill-restore-point.mjs (stamp the fresh backup into the contract)' -Exe 'node' -ArgList @((Join-Path $script:WtDb 'scripts\migrations\fill-restore-point.mjs'), (Fwd $BackupRoot), $contract)
   $null = Invoke-Native -Label 'contract validator after the stamp' -Exe 'node' -ArgList @((Join-Path $script:WtDb 'scripts\migrations\verify-expand-contract.mjs'), '--root', $script:WtDb, '--release', $contract) -Capture
   Info 'Pre-state (verify-only): the checks this release is about to satisfy should show FAIL now; nothing is written.'
   $null = Bash -Label 'apply-release-on-host.sh --verify-only' -BashArgs @($applyScript, (To-BashPath $contract), '--verify-only') -OkCodes @(0, 7)
   Info ('Applies ' + $Migration + ' to production in ONE transaction with its ledger row ' + $MigVersion + ', then runs the ' + $ForwardCount + ' forward checks.')
-  Info 'Expand only: four new tables (entry points, settings, grants, add-only press log) and seven functions callable only by the server.'
-  Info 'It seeds the front door, Lloyd and Marifel on the Lloyd link and Honey on the Honey link. No existing row or function changes.'
+  Info 'Expand only: four new tables (entry points, settings, grants, add-only press log) and eight functions callable only by the server.'
+  Info 'It seeds the front door and the settings row (owner = the one active owner account). No door key is given yet: the owner gives keys on Door settings. No existing row or function changes.'
   Info 'Nothing calls it until the entry-unlock function is deployed (step 4). The Staff app and booking site are unchanged by this.'
   Info ('After the apply it pushes one record commit (restore point and rehearsal evidence in the contract) to ' + $Pr95Branch + '. #95 is not merged here.')
   Confirm-Word 'APPLY' ('production: the Cascade database (front door unlock gate and log), then the ' + $Pr95Branch + ' branch (record commit)')
@@ -795,8 +798,8 @@ if ($Done36) {
   Ok '#36 already merged'
 } else {
   Info ('Merges #36 (head ' + $Pr36Head.Substring(0, 8) + ') into main. GitHub Pages then serves Staff ' + $AppTo + ' / ' + $ShellTo + ' (live now: ' + $AppLive + ' / ' + $ShellLive + ').')
-  Info 'Staff with a grant see the round Front door button (PIN step, then the result). Lloyd sees Door settings: who can unlock,'
-  Info 'Unlocks from this app, Pause all, and the secrets check (Set / Not set and host only). Honey''s button works only while she is signed in.'
+  Info 'Staff with a key see the round Front door button (PIN step, then the result). The owner sees Door settings: the registered staff and their keys,'
+  Info 'Unlocks from this app, Pause all, and the secrets check (Set / Not set and host only). A button works at any hour while its person is signed in.'
   Info 'Until the link page recipe is known, a press shows "Not opened" and Lloyd still gets the alert.'
   Confirm-Word 'GOLIVE' 'the live Staff app on GitHub Pages (cascade-staff main)'
   $p36 = Get-Pr $StaffSlug $Pr36
@@ -837,9 +840,10 @@ $sum = New-Object System.Collections.ArrayList
 [void]$sum.Add('')
 [void]$sum.Add('Check by hand now (Lloyd, on the phone):')
 [void]$sum.Add('  1. Staff app footer reads v' + $AppTo + ' after one reload (close and reopen the app if the old version stays).')
-[void]$sum.Add('  2. Lloyd: More > Front door. Door settings lists Marifel and Honey, and both keys show Set (host only, never the link).')
+[void]$sum.Add('  2. More > Front door > Door settings: the registered staff are listed (no laundry) and each key shows Set (host only, never the link).')
+[void]$sum.Add('     Tap Change on each person who should open the door, pick their key and enter your PIN. Nobody has a key until you do this.')
 [void]$sum.Add('  3. One press of the round button: the result reads "Not opened" (link page recipe pending), and Lloyd gets the push and the Telegram alert.')
-[void]$sum.Add('  4. Honey signs in on her phone and sees her button.')
+[void]$sum.Add('  4. Each person you gave a key signs in on their phone and sees their button.')
 [void]$sum.Add('')
 [void]$sum.Add('Rollback (each part on its own; to undo everything: Staff app, then function, then database):')
 [void]$sum.Add('  Staff app back to ' + $AppLive + ' / ' + $ShellLive + ' (revert the #36 merge on main):')
@@ -851,7 +855,7 @@ $sum = New-Object System.Collections.ArrayList
 [void]$sum.Add('  Database (SQL rollback file ' + $RollbackRel + ', only after the function is gone):')
 [void]$sum.Add('             first set $env:CASCADE_SSH_BIN=''' + $SshBin + ''' and $env:CASCADE_SUPABASE_URL_FILE=''' + $env:CASCADE_SUPABASE_URL_FILE + '''')
 [void]$sum.Add('             & "' + $GitBash + '" --noprofile --norc "' + $runSql + '" "' + $rollbackSql + '"')
-[void]$sum.Add('             It drops the seven entry functions. The four entry tables and the press log stay (the file says how to remove them).')
+[void]$sum.Add('             It drops the eight entry functions. The four entry tables and the press log stay (the file says how to remove them).')
 [void]$sum.Add('             Delete the ledger row ' + $MigVersion + ' only if the migration is to be applied again later.')
 [void]$sum.Add('')
 [void]$sum.Add('Worktrees used by this run (remove later with git worktree remove and the folder path): ' + $WtDir)
