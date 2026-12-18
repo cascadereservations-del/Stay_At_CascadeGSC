@@ -1,11 +1,12 @@
-// submit-booking v12
+// submit-booking v19 (stay_times_fees_20270117): optional arrive_time / leave_time ("HH:00") for early check-in / late check-out,
+// checked against the window (stay_time_quote_v1) and stored on the request; the fee is added to the amount due to confirm.
+// total_amount stays the stay alone: the confirm hook writes the fee lines, which bring the total up to stay + fee.
+// v18 (s78: hourly cap per hashed caller; calendar hold written first, 23P01 answered as dates_unavailable)
+// v17 (SPEC-34: the stored rate card is authoritative for the stored total and deposit)
 // Creates the booking request and returns a short-lived, booking-scoped token
 // for the optional private receipt upload. The browser never supplies a
 // Storage path or URL and cannot write to booking-receipts directly.
-// v11.7 (2026-07-02): FIX last-minute deposit. The site charges 100% when check-in is
-//   within 48h (else 50%). The old sanity check only accepted ~50% and clamped the full
-//   payment back to 50%, so last-minute bookings were recorded + emailed as 50%. Now accept
-//   the client deposit if it matches EITHER the 50% reservation fee OR the full total.
+// v11.7 history: the 50% fee and last-minute branches are gone (s138): the stored deposit_amount is the full total.
 // v12.1: remove service-signed decision URLs; Module C requires named AAL2 Finance review.
 // v11.5: email relay -> GAS action='ackEmail'. v11.4: approve/decline buttons.
 // v11.2: calendar hold on submit. v11.1: plain-text finance summary. v11: receipt to Finance.
@@ -13,6 +14,17 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { issueReceiptUploadToken } from '../_shared/receipt-security.ts';
 import { normalizeEmail, normalizePhilippinePhone } from '../_shared/guest-identity.ts';
+import { mintStatusToken } from '../_shared/guest-access-token.ts';
+// v13 (session 26, 2026-09-16, Telegram plan §1/§5): Finance card opens with the shared header
+// and carries guest_context_v1 lines for a returning direct guest (empty for a first-timer).
+import { cardMarkup, financeCard, opsCard, siteNotes, viaOf, type InquiryView } from '../_shared/cascade-core/inquiry.ts'; // SPEC-38: the request card with its decision buttons
+import { guestContext, guestContextLines } from '../_shared/cascade-core/tools.ts';
+// v17 (session 55, SPEC-34, D-262): the stored rate card is authoritative. The client's total is ignored; the server
+// stores and returns its own total and deposit. v19 (s138, D-428..D-430): every stay is paid in full to confirm, so
+// deposit_amount = total_amount always; a client pay_full is accepted and harmless; 28+ nights is refused (host arranges).
+import { isLongStay, loadCard, nightsRefusal, serverAmounts } from '../_shared/cascade-core/pricing.ts';
+import { checkGuestPick, loadStayWindow, stayTimeFee, type StayTimeFee } from '../_shared/cascade-core/stay-times.ts';
+import { callerHash, clientIp } from './caller.ts'; // v18 (s78, TASKS #21): the hourly cap per caller
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -21,28 +33,11 @@ const CORS = {
 };
 
 const PROPERTY_ID = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
-
-const TIERS = [
-  { min: 1,  max: 1,   rate: 1780 },
-  { min: 2,  max: 4,   rate: 1691 },
-  { min: 5,  max: 6,   rate: 1602 },
-  { min: 7,  max: 13,  rate: 1513 },
-  { min: 14, max: 27,  rate: 1424 },
-  { min: 28, max: 999, rate: 1335 },
-];
-function calcExpected(nights: number): { total: number; deposit: number } {
-  const tier = TIERS.find(t => nights >= t.min && nights <= t.max) ?? TIERS[0];
-  const total   = tier.rate * nights;
-  const deposit = Math.ceil(total * 0.5);
-  return { total, deposit };
-}
-function near(a: number, b: number): boolean { return b > 0 && Math.abs(a - b) / b <= 0.10; }
+// SPEC-42 s6: the status link keeps its token in the fragment, which a browser never sends to a server or a referrer.
+const STATUS_PAGE = 'https://cascadereservations-del.github.io/Stay_At_CascadeGSC/stay.html#t=';
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: CORS });
-}
-function manilaDatetime(): string {
-  return new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila', hour12: false });
 }
 async function hmacHex(key: string, msg: string): Promise<string> {
   const enc = new TextEncoder();
@@ -105,29 +100,59 @@ Deno.serve(async (req) => {
   if (checkin >= checkout)
     return json({ error: 'checkin_must_be_before_checkout' }, 400);
 
+  // v19: early check-in / late check-out picks are optional whole hours. The window is checked after availability (below).
+  const WHOLE_HOUR = /^([01]\d|2[0-3]):00$/;
+  const given = (v: unknown) => v !== undefined && v !== null && v !== '';
+  if (given(body.arrive_time) && !WHOLE_HOUR.test(String(body.arrive_time))) return json({ error: 'invalid_arrive_time' }, 400);
+  if (given(body.leave_time) && !WHOLE_HOUR.test(String(body.leave_time))) return json({ error: 'invalid_leave_time' }, 400);
+
   const nights = Math.round((checkout.getTime() - checkin.getTime()) / 86_400_000);
 
   const { data: settings } = await db
     .from('app_settings').select('key, value')
-    .in('key', ['min_nights', 'max_nights', 'deposit_percent']);
+    .in('key', ['min_nights', 'max_nights']);
   const setting = (k: string, fb: number) =>
     Number((settings ?? []).find(s => s.key === k)?.value ?? fb);
   const minNights  = setting('min_nights',  1);
   const maxNights  = setting('max_nights', 30);
-  const depositPct = setting('deposit_percent', 50);
 
-  if (nights < minNights)
-    return json({ error: 'below_minimum_nights', min_nights: minNights }, 400);
-  if (nights > maxNights)
-    return json({ error: 'above_maximum_nights', max_nights: maxNights }, 400);
+  // s138 (F1, R2-3): a stay of 28 nights or more is NEVER refused here, however long. The live site can take payment before it calls
+  // submit, so a refusal would leave a paid guest with no booking row. It is stored as asked (total = the whole stay, amount due = the
+  // first 28 nights) and the Finance card opens with a long-stay line (financeCard / longStayLine in inquiry.ts). The site stops these before payment.
+  const refusal = nightsRefusal(nights, minNights, maxNights);
+  if (refusal) return json(refusal, 400);
 
-  const expected      = calcExpected(nights);
-  const totalAmount   = (clientTotal > 0 && near(clientTotal, expected.total))
-    ? clientTotal : expected.total;
-  // Accept the frontend deposit if it is EITHER the 50% reservation fee OR the full total
-  // (site rule: check-in within 48h => 100% full payment; otherwise 50%). Else fall back to 50%.
-  const depositAmount = (clientDeposit > 0 && (near(clientDeposit, expected.deposit) || near(clientDeposit, totalAmount)))
-    ? clientDeposit : Math.ceil(totalAmount * (depositPct / 100));
+  // v18 (s78, TASKS #21): at most 10 requests an hour from one caller, counted before anything is written. Only an HMAC
+  // of the address is stored (booking_submit_attempts). Messenger requests all come from the Concierge's Edge Function,
+  // so they share one address; at Cascade's volume 10 an hour is far above a real day. A failed count lets the request
+  // through: the cap is against floods and must never cost a guest their booking.
+  const callerIp = clientIp(req.headers);
+  if (!callerIp) console.warn(JSON.stringify({ event: 'submit_cap_no_ip' }));
+  else {
+    const { data: allowed, error: capErr } = await db.rpc('booking_submit_allowed_v1', { p_ip_hash: await callerHash(SERVICE_KEY, callerIp) });
+    if (capErr) console.warn('[submit-booking] booking_submit_allowed_v1 failed (request allowed):', capErr.message);
+    else if (allowed === false) {
+      console.log(JSON.stringify({ event: 'submit_capped' }));
+      return json({ error: 'too_many_requests' }, 429);
+    }
+  }
+
+  const card = await loadCard(db);
+  const depositPct = 100; // s138: the amount due to confirm is the whole stay; the stored card's deposit_pct is no longer read
+  const amounts = serverAmounts(card, checkinStr, checkoutStr, { payFull: body.pay_full, total: clientTotal, deposit: clientDeposit });
+  const { q } = amounts;
+  const totalAmount   = amounts.total;
+  const depositAmount = amounts.deposit;
+  if (amounts.mismatch) console.log(JSON.stringify({ event: 'client_total_mismatch', client_total: clientTotal, client_deposit: clientDeposit, total: totalAmount, deposit: depositAmount }));
+
+  // SPEC-30 (D-233, D-239): a guest who changed dates releases their OWN earlier unpaid request first (same phone
+  // and e-mail, no receipt, last 24 h) - and only when the new dates are then free, so moving onto somebody else's
+  // dates changes nothing and the 409 below answers as before. A failure here only means today's behaviour.
+  const { data: sup, error: supErr } = await db.rpc('supersede_pending_direct_requests_v1', {
+    p_property_id: PROPERTY_ID, p_email: guestEmail, p_phone: guestPhone, p_checkin: checkinStr, p_checkout: checkoutStr,
+  });
+  if (supErr) console.warn('[submit-booking] supersede_pending_direct_requests_v1 failed (non-fatal):', supErr.message);
+  else if ((sup?.superseded ?? []).length) console.log(JSON.stringify({ event: 'hold_superseded', ids: sup.superseded }));
 
   const { data: avail, error: availErr } = await db
     .rpc('check_availability', { p_checkin: checkinStr, p_checkout: checkoutStr, p_property_id: PROPERTY_ID });
@@ -135,7 +160,45 @@ Deno.serve(async (req) => {
   if (!avail.available)
     return json({ error: 'dates_unavailable', conflicts: avail.conflicts }, 409);
 
+  // v19: the picks against the window, before anything is written. A pick that no longer fits (another stay now leaves on the
+  // arrival day or arrives on the leaving day, or past the cap) is answered like dates_unavailable, so the site can offer the house time.
+  let arriveTime: string | null = null, leaveTime: string | null = null;
+  let stayFee: StayTimeFee = { early_hours: 0, late_hours: 0, early_fee: 0, late_fee: 0, total: 0 };
+  if (given(body.arrive_time) || given(body.leave_time)) {
+    const w = await loadStayWindow(db, checkinStr, checkoutStr);
+    if (!w) return json({ error: 'stay_times_check_failed' }, 500);
+    const pick = checkGuestPick(body.arrive_time, body.leave_time, w);
+    if (!pick.ok) return json({ error: 'stay_time_unavailable', field: pick.field, reason: pick.reason }, 409);
+    arriveTime = pick.arrive; leaveTime = pick.leave;
+    stayFee = stayTimeFee(arriveTime, leaveTime, w);
+  }
+  const dueAmount  = depositAmount + stayFee.total; // what the guest pays to confirm
+  const grandTotal = totalAmount + stayFee.total;   // the stay with its early / late fee
+
+  // ── Calendar hold FIRST (blocks dates immediately; pending until approved) ──
+  // v18 (s78, TASKS #20b): calendar_events_direct_no_overlap refuses a second live direct row on any night (23P01). Two
+  // requests racing past check_availability both used to get a hold; now the loser is told the dates are gone before its
+  // request exists, so no Finance card, e-mail or income row is made for it. The id is chosen here so the uid can
+  // name the request before the request row is written.
+  const bookingId = crypto.randomUUID();
+  const { error: ce } = await db.from('calendar_events').insert({
+    property_id:   PROPERTY_ID,
+    uid:           'direct:' + bookingId,
+    source:        'direct',
+    status:        'blocked',
+    recon_status:  'manual_entry',
+    checkin_date:  checkinStr,
+    checkout_date: checkoutStr,
+    guest_name:    guestName,
+    guest_phone:   guestPhone,
+    raw_summary:   'Direct booking (pending review) - ' + guestName,
+  });
+  if (ce?.code === '23P01') return json({ error: 'dates_unavailable', conflicts: [] }, 409);
+  if (ce && ce.code !== '23505')
+    console.error('[submit-booking] calendar hold failed:', ce.message);
+
   const { data: inquiry, error: ie } = await db.from('booking_inquiries').insert({
+    id:                 bookingId,
     property_id:        PROPERTY_ID,
     guest_id:           null,
     guest_name:         guestName,
@@ -145,15 +208,21 @@ Deno.serve(async (req) => {
     checkout_date:      checkoutStr,
     pax,
     total_amount:       totalAmount,
-    deposit_amount:     depositAmount,
+    deposit_amount:     dueAmount,
+    requested_checkin_time:  arriveTime,
+    requested_checkout_time: leaveTime,
     status:             'pending',
     source:             'direct',
     notes,
     receipt_image_path: null,
   }).select('id').single();
-  if (ie || !inquiry) return json({ error: 'booking_failed', detail: ie?.message }, 500);
+  if (ie || !inquiry) {
+    // The hold above has no request behind it: release the nights rather than leave a ghost block (V3).
+    if (!ce) await db.from('calendar_events').update({ status: 'cancelled' }).eq('property_id', PROPERTY_ID).eq('uid', 'direct:' + bookingId);
+    return json({ error: 'booking_failed', detail: ie?.message }, 500);
+  }
 
-  const { error: identityError } = await db.rpc('upsert_guest_for_booking', {
+  const { data: identity, error: identityError } = await db.rpc('upsert_guest_for_booking', {
     p_property_id: PROPERTY_ID,
     p_booking_id: inquiry.id,
     p_guest_name: guestName,
@@ -162,32 +231,41 @@ Deno.serve(async (req) => {
     p_source: 'direct',
   });
   if (identityError) console.error('[submit-booking] guest identity resolution failed:', identityError.code);
+  const resolvedGuestId: string | null = (Array.isArray(identity) ? identity[0]?.guest_id : (identity as any)?.guest_id) ?? null;
+
+  // SPEC-42 s6: the capability link for the booking status page. Only its hash is stored; a failure only means no link.
+  const statusToken = await mintStatusToken(db.from('guest_access_tokens'), { propertyId: PROPERTY_ID, bookingId: inquiry.id, checkoutDate: checkoutStr }).catch(() => null);
 
   const inquiryId = inquiry.id;
   const ref = inquiry.id.slice(0, 8).toUpperCase();
   const receiptUploadSecret = Deno.env.get('BOOKING_RECEIPT_UPLOAD_SECRET');
-  const receiptUploadExpiresAt = Date.now() + 15 * 60 * 1000;
+  // v14 (session 26, hold-before-pay, D-160 #1): an advance booking is a 24 h HOLD created before
+  // the guest pays, so the receipt token lives as long as the hold. A request without a hold keeps 15 min.
+  // D-162: a hold is offered only 5+ days out (the free-cancellation line) and only when the site asked
+  // for one (s138: a full payment no longer excludes a hold, every stay is one). The hold itself is a booking_holds row (open_booking_hold_v1,
+  // service_role cannot write the table) that the lifecycle guard and the hourly releaser read.
+  const HOLD_HOURS = 24;
+  const HOLD_MIN_DAYS_OUT = 5; // unchanged D-162 line (the free-cancellation edge), no longer shared with a pay rule
+  const daysOut = Math.round((checkin.getTime() - today.getTime()) / 86_400_000);
+  const isHold = body.hold === true && daysOut >= HOLD_MIN_DAYS_OUT;
+  let holdExpiresAt: string | null = null;
+  if (isHold) {
+    const { data: hold, error: holdErr } = await db.rpc('open_booking_hold_v1', { p_booking_id: inquiry.id, p_hours: HOLD_HOURS });
+    if (holdErr) console.warn('[submit-booking] open_booking_hold_v1 failed (non-fatal):', holdErr.message);
+    else holdExpiresAt = (hold as { expires_at?: string } | null)?.expires_at ?? null;
+  }
+  // v16 (session 27): a Messenger guest pays inside the chat, so a pay-first request gets 2 h, not 15 min.
+  // D-255 (2026-09-26): 24 h, the same window a hold gets - a guest paying in full 40 days out got 2 h and had to start over.
+  const receiptUploadExpiresAt = Date.now() + (isHold ? HOLD_HOURS * 60 : body.channel === 'messenger' ? 24 * 60 : 15) * 60 * 1000;
   const receiptUploadToken = receiptUploadSecret
     ? await issueReceiptUploadToken({ bookingId: inquiry.id, nonce: crypto.randomUUID(), expiresAt: receiptUploadExpiresAt }, receiptUploadSecret)
     : null;
 
-  // ── Calendar hold (blocks dates immediately; pending until approved) ──
-  {
-    const { error: ce } = await db.from('calendar_events').insert({
-      property_id:   PROPERTY_ID,
-      uid:           'direct:' + inquiry.id,
-      source:        'direct',
-      status:        'blocked',
-      recon_status:  'manual_entry',
-      checkin_date:  checkinStr,
-      checkout_date: checkoutStr,
-      guest_name:    guestName,
-      guest_phone:   guestPhone,
-      raw_summary:   'Direct booking (pending review) - ' + guestName,
-    });
-    if (ce && ce.code !== '23505')
-      console.error('[submit-booking] calendar hold failed:', ce.message);
-  }
+  // v19: one line for the early / late fee, on the income row and the Finance card.
+  const stayFeeNote = stayFee.total > 0 ? [
+    arriveTime && stayFee.early_hours > 0 && `Early check-in from ${arriveTime} (${stayFee.early_hours} h, ₱${stayFee.early_fee.toLocaleString()})`,
+    leaveTime && stayFee.late_hours > 0 && `Late check-out until ${leaveTime} (${stayFee.late_hours} h, ₱${stayFee.late_fee.toLocaleString()})`,
+  ].filter(Boolean).join(', ') : '';
 
   // ── Write pending_review income transaction (non-blocking) ──
   db.from('transactions').insert({
@@ -197,12 +275,12 @@ Deno.serve(async (req) => {
     source:           'direct_booking',
     status:           'pending_review',
     transaction_date: checkinStr,
-    gross_amount:     totalAmount,
+    gross_amount:     grandTotal,
     currency:         'PHP',
     payee_name:       guestName,
     booking_id:       inquiry.id,
     external_ref:     inquiry.id,
-    notes:            `Direct booking — ${nights}n, ${pax} pax. Deposit ₱${depositAmount.toLocaleString()}.`,
+    notes:            `Direct booking — ${nights}n, ${pax} pax. ${isLongStay(nights) ? `Long stay: first 28 nights ₱${dueAmount.toLocaleString()} due to confirm, host arranges the monthly payments.` : `Due to confirm ₱${dueAmount.toLocaleString()} (full stay).`}${stayFeeNote ? ' ' + stayFeeNote + '.' : ''}`,
     tax_treatment:    'vat_exempt',
     logged_by:        'submit-booking',
   }).then(({ error: te }) => {
@@ -213,46 +291,50 @@ Deno.serve(async (req) => {
   // ── Background notifications (Telegram + email relay) ──
   const tgToken     = Deno.env.get('TELEGRAM_BOT_TOKEN');
   const tgFinanceId = Deno.env.get('TELEGRAM_FINANCE_CHAT_ID');
+  const tgOpsId     = Deno.env.get('TELEGRAM_CHAT_ID');
   const relayUrl    = Deno.env.get('EMAIL_RELAY_URL');
   const relayToken  = Deno.env.get('EMAIL_RELAY_TOKEN');
 
   async function notifyTelegram(receiptSignedUrl: string | null): Promise<void> {
     if (!tgToken || !tgFinanceId) return;
-    const depLabel = near(depositAmount, totalAmount) ? 'Full payment' : `Deposit (${depositPct}%)`;
-    const msg = [
-      `📬 New Direct Booking Inquiry`,
-      `📍 Cascade Hideaway`,
-      ``,
-      `👤 ${guestName}`,
-      `📞 ${guestPhone}`,
-      ...(guestEmail  ? [`📧 ${guestEmail}`]  : []),
-      ...(contactType === 'whatsapp' ? [`💬 WhatsApp preferred`] : []),
-      ``,
-      `📅 Check-in:  ${checkinStr}`,
-      `📤 Check-out: ${checkoutStr}`,
-      `🌙 Nights:    ${nights}`,
-      `👥 Guests:    ${pax}`,
-      ``,
-      `💰 Total:    ₱${totalAmount.toLocaleString()}`,
-      `💳 ${depLabel}:  ₱${depositAmount.toLocaleString()}`,
-      `📎 Receipt upload: pending or not provided`,
-      ...(notes      ? [``, `📝 ${notes}`] : []),
-      ``,
-      `🗓️ Dates held (pending your review)`,
-      `📒 Ledger: pending review (confirms on approval)`,
-      `⏰ ${manilaDatetime()}`,
-      `🔖 Ref: ${ref}`,
-    ].join('\n');
+    const ctxLines = guestContextLines(await guestContext(db, { guestId: resolvedGuestId, name: guestName }));
+    // SPEC-38 (session 70): the request card now carries the decision buttons. The view is built here from the values already in
+    // scope (no extra RPC on the submit path); telegram_inquiry_view_v1 gives the same shape to /requests and to a later tap.
+    const view: InquiryView = {
+      id: inquiryId, ref, guest_name: guestName, guest_email: guestEmail, guest_phone: guestPhone, checkin_date: checkinStr, checkout_date: checkoutStr,
+      nights, pax, total_amount: grandTotal, deposit_amount: dueAmount, notes, submitted_at: new Date().toISOString(), status: 'pending', has_receipt: false,
+      hold_expires_at: holdExpiresAt, held_by: null, held_at: null, conflict: false,
+    };
+    const extra = {
+      lastMessage: siteNotes(notes), via: viaOf(notes), context: ctxLines,
+      moneyNotes: [q.promo_nights > 0 && `🏷️ ${q.promo_name}: ${q.promo_nights} night${q.promo_nights === 1 ? '' : 's'} at ₱${Number(q.promo_rate).toLocaleString()}`,
+        stayFeeNote && `🕑 ${stayFeeNote}`,
+        isHold && !holdExpiresAt && '⚠️ The 24 h hold could not be opened (hold row missing?). Nothing releases these dates until you hold or decline.'],
+      contactNotes: [contactType === 'whatsapp' && '💬 WhatsApp preferred'],
+    };
+    const msg = financeCard(view, extra);
+    const markup = cardMarkup(view, 'finance', msg);
 
     await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: tgFinanceId, text: msg }),
+      body: JSON.stringify({ chat_id: tgFinanceId, text: msg, disable_web_page_preview: true, reply_markup: markup }),
       signal: AbortSignal.timeout(15_000),
     }).catch(() => {});
 
+    // OPS sees the same request with no money, phone or e-mail, and may answer the guest's message with a Cassy reply (D-297.2).
+    if (tgOpsId) {
+      const opsText = opsCard(view, extra);
+      await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: tgOpsId, text: opsText, disable_web_page_preview: true, reply_markup: cardMarkup(view, 'ops', opsText) }),
+        signal: AbortSignal.timeout(15_000),
+      }).catch(() => {});
+    }
+
     if (receiptSignedUrl) {
-      await tgSendFile(tgToken, tgFinanceId, receiptSignedUrl, `📎 Deposit receipt — ${guestName} · Ref ${ref}`);
+      await tgSendFile(tgToken, tgFinanceId, receiptSignedUrl, `📎 Payment receipt: ${guestName} · Ref ${ref}`);
     }
   }
 
@@ -272,9 +354,10 @@ Deno.serve(async (req) => {
         checkout:     checkoutStr,
         nights,
         pax,
-        total:        totalAmount,
-        deposit:      depositAmount,
+        total:        grandTotal,
+        deposit:      dueAmount,
         deposit_pct:  depositPct,
+        long_stay:    isLongStay(nights),
         // Bucket is private now — pass a short-lived signed URL (same one
         // used for Telegram) so GAS can still fetch/embed the image; a bare
         // object path would 404 for it.
@@ -303,11 +386,20 @@ Deno.serve(async (req) => {
     inquiry_id:     inquiry.id,
     ref,
     nights,
-    total_amount:   totalAmount,
-    deposit_amount: depositAmount,
+    total_amount:   grandTotal,
+    deposit_amount: dueAmount,
+    stay_times:     { arrive_time: arriveTime, leave_time: leaveTime, fee: stayFee },
+    pay_full:       true, // s138: always paid in full; kept for the live site's reader
+    promo_nights:   q.promo_nights,
     currency:       'PHP',
     receipt_upload_token: receiptUploadToken,
     receipt_upload_expires_at: receiptUploadToken ? new Date(receiptUploadExpiresAt).toISOString() : null,
-    message:        'Booking request received. We will confirm via Messenger or phone within 2 hours.',
+    hold: isHold,
+    hold_expires_at: holdExpiresAt,
+    status_url:     statusToken ? STATUS_PAGE + statusToken : null,
+    long_stay:      isLongStay(nights),
+    message:        isLongStay(nights)
+      ? 'Booking request received. This is a stay of 28 nights or more, so our host will message you to arrange the payment.'
+      : 'Booking request received. We will confirm via Messenger or phone within 2 hours.',
   });
 });

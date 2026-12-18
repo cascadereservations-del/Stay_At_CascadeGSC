@@ -185,6 +185,17 @@ test('guide name release passes the release contract and both safety scans', asy
   assert.deepEqual(api().findTransactionControl(sql), []);
 });
 
+test('stay times fees release passes the release contract and both safety scans', async () => {
+  const path = new URL('../../supabase/releases/stay_times_fees_20270117.release.json', import.meta.url);
+  const contract = JSON.parse(readFileSync(path, 'utf8'));
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  assert.deepEqual(api().validateReleaseContract(contract), []);
+  assert.deepEqual(api().validateMigrationFiles(contract, root), []);
+  const sql = readFileSync(new URL('../../supabase/migrations/20270117000000_stay_times_fees.sql', import.meta.url), 'utf8');
+  assert.deepEqual(api().findUnsafeExpandSql(sql), []);
+  assert.deepEqual(api().findTransactionControl(sql), []);
+});
+
 test('preflight source commit must exist in current branch ancestry', async () => {
   assert.equal(typeof api().validateSourceState, 'function', 'validateSourceState must exist');
   const contract = structuredClone(goodContract);

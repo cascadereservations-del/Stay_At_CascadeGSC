@@ -8,10 +8,15 @@
 // DIRECT booking's checkout finally raises an alert, and it looks back a window
 // instead of only at yesterday -- a gap is chased until a report arrives.
 // verify_jwt: false — internal cron-triggered function, no user auth needed.
+// v3 (stay_times_fees_20270117): the check-out line carries the time: the stay's own (marked late check-out), else the house time.
 
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
+import { buildMissedCleaningText, manilaDateDaysAgo, missedCleaningStep } from './cadence.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
+import { heartbeat } from '../_shared/heartbeat.ts';
+import { withHeader } from '../_shared/cascade-core/format.ts'; // v3 (session 26): 🔴 ALERT first line
+import { loadCheckoutText } from '../_shared/cascade-core/stay-times.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -25,7 +30,7 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
-async function tgSend(token: string, chatId: string, text: string): Promise<void> {
+async function tgSend(token: string, chatId: string, text: string): Promise<boolean> {
   const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method:  'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -36,6 +41,7 @@ async function tgSend(token: string, chatId: string, text: string): Promise<void
     const t = await resp.text().catch(() => '');
     console.warn(`tgSend failed ${resp.status}:`, t);
   }
+  return resp.ok;
 }
 
 function fmtDate(dateStr: string): string {
@@ -54,6 +60,8 @@ Deno.serve(withObservability({ functionName: 'missed-cleaning-alert', route: 'op
       { auth: { persistSession: false } }
     );
 
+    const hb = heartbeat(supabase, 'missed-cleaning-alert');
+    await hb('started');
     const TG_TOKEN   = Deno.env.get('TELEGRAM_BOT_TOKEN');
     const TG_CHAT_ID = Deno.env.get('TELEGRAM_CHAT_ID'); // OPS group ONLY
 
@@ -94,6 +102,19 @@ Deno.serve(withObservability({ functionName: 'missed-cleaning-alert', route: 'op
 
     console.log(`[missed-cleaning] ${rows.length} checkout(s) still without a report`);
 
+    // D-218: a task whose checkout is still inside the lookback and no longer reported had its report filed.
+    const { error: closeErr } = await supabase.rpc('system_task_close_missing_v1', {
+      p_source_kind: 'missed_cleaning',
+      p_still_open:  rows.map((r) => r.checkout_date),
+      p_since:       manilaDateDaysAgo(13),
+      p_note:        'Closed automatically: the cleaning report for this checkout is now on file.',
+    });
+    if (closeErr) throw new Error('system_task_close_missing_v1: ' + closeErr.message);
+
+    if (rows.length === 0) {
+      await hb('succeeded');
+      return json({ ok: true, missed: 0 });
+    }
 
     // One Telegram message per missing report (OPS group, no financial data)
     for (const r of rows) {
@@ -102,76 +123,36 @@ Deno.serve(withObservability({ functionName: 'missed-cleaning-alert', route: 'op
       const checkout = fmtDate(r.checkout_date);
       const days     = Number(r.days_overdue ?? 0);
 
-      // The same gap is reported every morning until it is filled, so the
-      // wording has to move -- an unchanging line stops being read.
-      const urgency = days <= 1
-        ? '\u26A0\uFE0F *Missed Cleaning Alert*'
-        : days <= 3
-          ? `\u26A0\uFE0F *Cleaning report still missing \u2014 ${days} days*`
-          : `\uD83D\uDD34 *Cleaning report ${days} days overdue*`;
+      // D-218: day 1 alerts, day 3 reminds once, from day 4 it is one Follow-ups task - never a daily message.
+      const step = missedCleaningStep(days);
+      if (step === 'silent') continue;
+      if (step === 'task') {
+        const { error: taskErr } = await supabase.rpc('system_task_open_v1', {
+          p_property_id: propertyId,
+          p_source_kind: 'missed_cleaning',
+          p_source_ref:  r.checkout_date,
+          p_title:       `Cleaning report missing: ${guest}, checkout ${checkout}`,
+          p_detail:      `No cleaning report was filed for this checkout (check-in ${checkin}). OPS was told on day 1 and day 3. ` +
+                         `File it in the checklist with the stay picker, and this task closes itself.`,
+          p_priority:    'normal',
+        });
+        if (taskErr) throw new Error('system_task_open_v1: ' + taskErr.message);
+        continue;
+      }
 
-      const text = [
-        urgency,
-        `\uD83C\uDFE0 Cascade Hideaway`,
-        ``,
-        days <= 1
-          ? `No cleaning report has been filed for this checkout.`
-          : `No cleaning report has been filed for this checkout, ${days} days on.`,
-        ``,
-        `\uD83D\uDC64 Guest: ${guest}`,
-        `\uD83D\uDCE5 Check-in:  ${checkin}`,
-        `\uD83D\uDCE4 Check-out: ${checkout}`,
-        ``,
-        `_Please confirm the cleaning was done or log the session in the checklist app._`,
-      ].join('\n');
+      const checkoutAt = await loadCheckoutText(supabase, propertyId, r.checkout_date);
+      const text = buildMissedCleaningText(step as 'alert' | 'remind', days, guest, checkin, `${checkout}, ${checkoutAt}`);
 
-      await tgSend(TG_TOKEN, TG_CHAT_ID, text);
+      // SPEC-17 (D-212): an alert Telegram refused is a failed run, so job-heartbeat-monitor says so.
+      if (!(await tgSend(TG_TOKEN, TG_CHAT_ID, withHeader('alert', `missed cleaning ${days}d`, text)))) throw new Error('TELEGRAM_SEND_FAILED');
     }
 
-    // ── Meter photos needing a look (2026-09-13) ────────────────────────
-    // Same morning message, same OPS group. A report that arrived but whose
-    // meter photo was skipped, or which the vision check disagreed with, is
-    // an unverifiable turnover exactly like a missing report — so it is
-    // chased here rather than in a second alert nobody would subscribe to.
-    //
-    // Deliberately quiet about blame: 'unreadable' is usually a dark photo or
-    // a dial caught mid-roll, not a dishonest one.
-    const { data: followups, error: fErr } = await supabase
-      .rpc('get_meter_photo_followups', { p_property_id: propertyId, p_lookback: 14 });
-
-    if (fErr) {
-      // A missing function means the 2026-09-13 migration is not applied.
-      // Whatever went out above still went out; note it and carry on.
-      console.warn('[missed-cleaning] meter follow-up RPC unavailable:', fErr.message);
-    } else if ((followups ?? []).length > 0) {
-      const lines = (followups as Array<Record<string, unknown>>).slice(0, 5).map((f) => {
-        const when = fmtDate(String(f.cleaned_at ?? '').slice(0, 10));
-        const who  = (f.cleaner_name as string) || 'unknown cleaner';
-        const why  = (f.reason as string) || 'needs another look';
-        const seen = f.vision_verdict === 'mismatch' && f.vision_electric != null
-          ? ` \u2014 photo reads ${f.vision_electric}, report says ${f.typed_electric ?? '\u2014'}`
-          : '';
-        return `\u2022 ${when} \u00B7 ${who}: ${why}${seen}`;
-      });
-
-      await tgSend(TG_TOKEN, TG_CHAT_ID, [
-        `\uD83D\uDC40 *Meter photos needing a look*`,
-        `\uD83C\uDFE0 Cascade Hideaway`,
-        ``,
-        ...lines,
-        ``,
-        `_The cleaner is asked to re-upload at her next sign-in. Worth checking before the cleaning fee is paid._`,
-      ].join('\n'));
-    }
-
-    return json({
-      ok: true,
-      missed: rows.length,
-      meter_followups: (followups ?? []).length,
-    });
+    await hb('succeeded');
+    return json({ ok: true, missed: rows.length });
 
   } catch (err) {
     console.error('[missed-cleaning] fatal:', err);
+    try { await heartbeat(createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } }), 'missed-cleaning-alert')('failed', String(err).slice(0, 80)); } catch { /* best-effort */ }
     return json({ ok: false, error: String(err) }, 500);
   }
 }));

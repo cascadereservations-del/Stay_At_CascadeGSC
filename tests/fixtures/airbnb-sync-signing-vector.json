@@ -1,0 +1,7 @@
+{
+  "note": "Fixed vector for the airbnb-email-sync request signature (HMAC-SHA256 over \"<timestamp>.<body>\"). Invented secret and guest; read by the Deno verifier tests and the Apps Script signing test.",
+  "secret": "test-only-vector-secret-not-real",
+  "timestamp": "1790000000",
+  "body": "{\"events\":[{\"gmail_message_id\":\"vec-1\",\"email_type\":\"booking\",\"guest_name\":\"Juana Peña Example\",\"subject\":\"Reservation confirmed - Juana Peña Example arrives Jun 12 ₱1,234.00 🌿\"}]}",
+  "signature": "546fd44c26e9f41f6af918d06d76775a722e682be08e7e571a67d2f4b1c98029"
+}
