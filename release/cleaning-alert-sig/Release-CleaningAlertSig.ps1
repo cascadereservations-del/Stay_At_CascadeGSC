@@ -1,6 +1,6 @@
 # Release-CleaningAlertSig.ps1
 # Production release of the missed-cleaning-alert cron-signature fix (cleaning_alert_cron_sig_20270118). Windows PowerShell 5.1.
-# missed-cleaning-alert was open to any POST (each call can send OPS Telegram alerts and open Follow-ups tasks). v4 requires the
+# missed-cleaning-alert was open to any POST (each call can send OPS Telegram alerts and open Follow-ups tasks). v5 requires the
 # x-cascade-cron-secret header (CASCADE_CRON_SHARED_SECRET, fails closed), and its pg_cron job learns to send it from Vault.
 #
 # Run (by the laptop Claude Code session, from its own checkout of the GitHub branch release/cleaning-alert-sig):
@@ -13,7 +13,8 @@
 # What ships (both PRs reviewed before this script was written, heads pinned below):
 #   Stay_At_CascadeGSC #94  claude/cleaning-alert-cron-sig-sql -> main                         migration 20270118000000 (re-points
 #                                                                                                the pg_cron job), rollback, pgTAP (8), contract
-#   Stay_At_CascadeGSC #93  claude/cleaning-alert-cron-sig     -> codex/cascade-waves-0-1-sol   missed-cleaning-alert v4 (the live source)
+#   Stay_At_CascadeGSC #93  claude/cleaning-alert-cron-sig     -> codex/cascade-waves-0-1-sol   missed-cleaning-alert v5 (the live source):
+#                                                                                                the cron gate plus a no-op {"probe":true} answer
 # Both stack on the stay-times-fees release (#91 into main, #92 into sol), which must be finished first: step 0 checks it.
 #
 # Steps (stops at the first failure):
@@ -24,22 +25,27 @@
 #      no pg_cron, so the migration skips there; the forward checks on production are the proof (as for cron_secret_three_jobs).
 #   2. Apply the migration in one transaction with its ledger row and 4 forward checks; the job now sends the header (the live
 #      function ignores it). Push the record commit to #94. Optional pgTAP in production.                  [types APPLY, TEST or SKIP]
-#   3. Deploy missed-cleaning-alert v4 from #93 (drift-checked), merge #93 into the sol branch.            [types DEPLOY, then MERGE]
-#   4. Live check: ONE plain POST with no header and no body must get 401 unauthorized. Nothing else is sent.
-#   5. Merge #94 into main (the migration line matches the ledger).                                          [types MERGE]
-#   6. Drift check of missed-cleaning-alert, then of every live function (reported, not fixed).
+#   3. Deploy missed-cleaning-alert v5 from #93 (drift-checked).                                             [types DEPLOY]
+#   4. Live checks: ONE plain POST with no header and no body must get 401 unauthorized; then ONE signed probe sent the way the
+#      job sends its call (net.http_post from the database, header read from Vault inside SQL, body {"probe":true}) must get
+#      200 {"ok":true,"probe":true}. If the probe gets anything else (401 = the Edge and Vault secrets differ, or no answer), the
+#      script redeploys the #92 build of the function by itself and stops. Runs again on a re-run, also when already merged.
+#   5. Merge #93 into the sol branch, then drift check against the merged sol head.                       [types MERGE]
+#   6. Merge #94 into main (the migration line matches the ledger).                                          [types MERGE]
+#   7. Drift check of every live function (reported, not fixed).
 # Ends with a summary and the exact rollback commands for each part (also saved in the run folder).
 #
 # Order: the job must send the header BEFORE the function demands it. Sending it to the old function is harmless; the new function
 # without it is a 401 and no alert. So the database goes first and a rollback undoes the function first.
-# The script never calls missed-cleaning-alert with the secret (a real run would send OPS alerts); the first signed run is the
-# 00:00 UTC (08:00 Manila) job after the release: the summary gives the read-only SQL to check it.
+# The only signed call the script makes is the probe (v5 answers it before any database, heartbeat, RPC or Telegram call); it is
+# sent only after the drift check proved the live function is #93. The secret never leaves the database and is never printed.
+# The first real signed run is the 00:00 UTC (08:00 Manila) job after the release: the summary gives the read-only SQL to check it.
 #
 # Every step that changes production or GitHub says what it will do and waits for a typed word.
 # Re-running after a stop is safe: an applied migration (ledger row), a pushed record commit, a function already in sync with #93
 # and merged PRs are detected and skipped.
 # No secret is ever printed: the database URL and backup passphrase stay in their owner-only files and only the repo's own bash
-# runners read them; the Vault secret is never selected; the Supabase CLI uses the stored login.
+# runners read them; the Vault secret is read only inside the probe's SQL and never returned; the Supabase CLI uses the stored login.
 
 param(
   # Your clone of github.com/cascadereservations-del/Stay_At_CascadeGSC. Empty: the checkout this script runs from, else found
@@ -70,7 +76,7 @@ $SiteSlug    = 'cascadereservations-del/Stay_At_CascadeGSC'
 $SolBranch   = 'codex/cascade-waves-0-1-sol'
 $Pr91 = 91; $Pr91Branch = 'claude/stay-times-fees'
 $Pr92 = 92; $Pr92Branch = 'claude/stay-times-fees-sol';         $Pr92Head = '4ad2339b058298d5acc330fd58399bc59082faf9'
-$Pr93 = 93; $Pr93Branch = 'claude/cleaning-alert-cron-sig';     $Pr93Head = 'a7550fdc812e9d5b49a63ee15dd937246616aac9'
+$Pr93 = 93; $Pr93Branch = 'claude/cleaning-alert-cron-sig';     $Pr93Head = '64435d194dbb643104d8375c55febeaa0f4ad5b3'
 $Pr94 = 94; $Pr94Branch = 'claude/cleaning-alert-cron-sig-sql'; $Pr94Head = 'b8752318a9fdeaa5370c893c6a8cf43ecd247b2e'
 $Migration    = '20270118000000_cleaning_alert_cron_sig.sql'
 $MigVersion   = '20270118000000'
@@ -89,6 +95,7 @@ $Pr93Files = @(
   'supabase/functions/missed-cleaning-alert/auth.test.ts', 'supabase/functions/missed-cleaning-alert/index.ts',
   'tests/security/endpoint-boundaries.test.mjs')
 $GateText = "cronAuthFailure(req, Deno.env.get('CASCADE_CRON_SHARED_SECRET'))"
+$ProbeText = 'await probeKind(req)'
 $RecSubj = 'Record: cleaning alert cron sig release applied'
 
 # ---- output and stopping --------------------------------------------------------------------------------------------------
@@ -345,7 +352,7 @@ function Test-InSync([string]$wt, [string]$fn, [string]$tag) {
   return (@($d.Out | Where-Object { ([string]$_) -match ('^\s*' + [regex]::Escape($fn) + '\s+in sync') }).Count -eq 1)
 }
 # ONE plain POST to the function: no Authorization, no apikey, no cron header, no body. Returns the HTTP status (0 = no answer).
-# Call it ONLY when the live function is proven to be v4 (it refuses before doing anything); the old function would run.
+# Call it ONLY when the live function is proven to be #93 (v5) (it refuses before doing anything); the old function would run.
 function Invoke-UnsignedPost([string]$url) {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $res = @{ Status = 0; Body = '' }
@@ -360,6 +367,65 @@ function Invoke-UnsignedPost([string]$url) {
     } else { $res.Body = [string]$_.Exception.Message }
   } catch {
     $res.Body = [string]$_.Exception.Message
+  }
+  return $res
+}
+
+# ONE signed probe, sent the way the pg_cron job sends its call: net.http_post from inside the database, url and Authorization
+# taken from the job's own command (as the migration reads them), x-cascade-cron-secret read from Vault inside the SQL, body
+# {"probe":true}. The secret and the Authorization never leave the database and are never printed; only the status code and
+# whether the answer is the probe answer come back. Not read-only: pg_net queues the request and sends it after the commit
+# (psql autocommit), then the script waits up to 75 s for net._http_response. Call it ONLY when the live function is proven #93.
+function Invoke-SignedProbe([string]$url) {
+  $sql = @'
+\pset format unaligned
+\pset tuples_only on
+\pset footer off
+set statement_timeout = '120s';
+select net.http_post(
+    url     := j.url,
+    headers := jsonb_strip_nulls(jsonb_build_object(
+                 'Content-Type', 'application/json',
+                 'Authorization', j.auth,
+                 'x-cascade-cron-secret', s.secret)),
+    body    := '{"probe":true}'::jsonb,
+    timeout_milliseconds := 60000
+  ) as probe_id
+from (
+  select coalesce(substring(command from $re$url\s*:=\s*'(https://[^']*/functions/v1/missed-cleaning-alert[^']*)'$re$), '__FN_URL__') as url,
+         coalesce(substring(command from $re$'Authorization'\s*,\s*'([^']+)'$re$),
+                  substring(command from $re$"Authorization"\s*:\s*"([^"]+)"$re$)) as auth
+  from cron.job where command like '%/functions/v1/missed-cleaning-alert%'
+) j
+cross join (select decrypted_secret as secret from vault.decrypted_secrets
+            where name = 'cascade_cron_shared_secret' and length(decrypted_secret) > 0) s
+where (select count(*) from cron.job where command like '%/functions/v1/missed-cleaning-alert%') = 1
+  and (select count(*) from vault.decrypted_secrets where name = 'cascade_cron_shared_secret') = 1
+  and j.url like '__FN_URL__%'
+\gset
+select 'PROBE_SENT=' || (set_config('cascade.probe_id', :'probe_id', false) <> '')::text;
+do $$
+declare
+  v_id bigint := current_setting('cascade.probe_id')::bigint;
+  i    int    := 0;
+begin
+  while i < 75 and not exists (select 1 from net._http_response where id = v_id) loop
+    perform pg_sleep(1);
+    i := i + 1;
+  end loop;
+end $$;
+select 'PROBE_STATUS=' || coalesce((select status_code::text from net._http_response where id = current_setting('cascade.probe_id')::bigint), 'none');
+select 'PROBE_ANSWER=' || coalesce((select (coalesce(content, '') like '%"probe":true%')::text from net._http_response where id = current_setting('cascade.probe_id')::bigint), 'false');
+select 'PROBE_TIMED_OUT=' || coalesce((select coalesce(timed_out, false)::text from net._http_response where id = current_setting('cascade.probe_id')::bigint), 'no-response');
+'@
+  $r = Invoke-ProdSql 'signed-probe' ($sql.Replace('__FN_URL__', $url)) @(0..255)
+  $res = @{ Sent = $false; Status = 'none'; Answer = $false; TimedOut = 'no-response'; Code = $r.Code }
+  foreach ($l in @($r.Out)) {
+    $t = ([string]$l).Trim()
+    if ($t -eq 'PROBE_SENT=true') { $res.Sent = $true }
+    if ($t -match '^PROBE_STATUS=(\d{3}|none)$') { $res.Status = $Matches[1] }
+    if ($t -eq 'PROBE_ANSWER=true') { $res.Answer = $true }
+    if ($t -match '^PROBE_TIMED_OUT=(true|false|no-response)$') { $res.TimedOut = $Matches[1] }
   }
   return $res
 }
@@ -448,8 +514,11 @@ if (-not $Done94) {
 # #93 must change exactly its six files on top of #92, and the function must not have moved on sol since #92.
 $d93 = @((Git -Repo $SiteRepo -GitArgs @('diff', '--name-only', $Pr92Head, $Pr93Head) -Capture).Out | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim() } | Sort-Object)
 if ((($d93) -join ',') -ne ((@($Pr93Files | Sort-Object)) -join ',')) { Stop-Here ('#93 changes other files than the reviewed six on top of #92: ' + ($d93 -join ', ')) }
-$null = Git -Repo $SiteRepo -GitArgs @('diff', '--quiet', $Pr92Head, $SolBefore, '--', 'supabase/functions/_shared', ('supabase/functions/' + $Fn)) -Label ($Fn + ' or _shared changed on ' + $SolBranch + ' after #92: rebase #93 first')
-Ok ('#93 changes only its six files on top of #92, and ' + $Fn + ' / _shared are unchanged on ' + $SolBranch + ' since #92')
+# Once #93 is merged (a re-run), sol must hold #93's function, not #92's.
+$solBase = $Pr92Head; $solBaseName = '#92'
+if ($Done93) { $solBase = $Pr93Head; $solBaseName = '#93' }
+$null = Git -Repo $SiteRepo -GitArgs @('diff', '--quiet', $solBase, $SolBefore, '--', 'supabase/functions/_shared', ('supabase/functions/' + $Fn)) -Label ($Fn + ' or _shared changed on ' + $SolBranch + ' after ' + $solBaseName + ': rebase #93 first')
+Ok ('#93 changes only its six files on top of #92, and ' + $Fn + ' / _shared on ' + $SolBranch + ' are as in ' + $solBaseName)
 
 # Private worktrees (LF checkout, so the bash runners and hashed SQL keep their bytes). Your own checkouts are not touched.
 $WtDir = Join-Path $RunDir 'wt'
@@ -461,7 +530,8 @@ $null = Git -Repo $SiteRepo -GitArgs @('worktree', 'add', '--detach', '--quiet',
 Ok ('worktrees in ' + $WtDir)
 $fnSrc = [IO.File]::ReadAllText((Join-Path $script:WtFn ('supabase\functions\' + $Fn + '\index.ts')))
 if (-not $fnSrc.Contains($GateText)) { Stop-Here ('#93 ' + $Fn + '/index.ts does not carry the cron gate.') }
-Ok ('#93 ' + $Fn + ' carries the cron gate (cronAuthFailure with CASCADE_CRON_SHARED_SECRET)')
+if ($fnSrc.IndexOf($ProbeText) -lt $fnSrc.IndexOf($GateText)) { Stop-Here ('#93 ' + $Fn + '/index.ts has no probe after the cron gate; the signed probe in step 4 would run the real job.') }
+Ok ('#93 ' + $Fn + ' carries the cron gate (cronAuthFailure with CASCADE_CRON_SHARED_SECRET) and the no-op probe after it')
 
 $contract = Join-Path $script:WtDb ($ContractRel -replace '/', '\')
 Push-Location $script:WtDb
@@ -479,7 +549,7 @@ if (-not $live0.ContainsKey($Fn)) { Stop-Here ($Fn + ' is not deployed in ' + $P
 $VersionBefore = [string]$live0[$Fn].version
 if ([bool]$live0[$Fn].verify_jwt) { Stop-Here ($Fn + ' is live with verify_jwt on; this release deploys it with verify_jwt off (the baseline). Check first.') }
 Ok ($Fn + ' is live, v' + $VersionBefore + ', verify_jwt off (CLI signed in)')
-if (-not (Test-EdgeSecretSet 'CASCADE_CRON_SHARED_SECRET')) { Stop-Here 'The Edge project does not list the secret CASCADE_CRON_SHARED_SECRET: v4 would refuse every call. It is the owner''s to set; nothing was changed.' }
+if (-not (Test-EdgeSecretSet 'CASCADE_CRON_SHARED_SECRET')) { Stop-Here 'The Edge project does not list the secret CASCADE_CRON_SHARED_SECRET: v5 would refuse every call. It is the owner''s to set; nothing was changed.' }
 Ok 'the Edge project has the secret CASCADE_CRON_SHARED_SECRET (name only; release-expired-holds and others already read it)'
 
 $FnLiveIs93 = Test-InSync $script:WtFn $Fn 'pre93'
@@ -490,19 +560,25 @@ if ($db['PREV'] -ne 'true') { Stop-Here ('The stay-times-fees ledger row ' + $Pr
 if ($db['CRON'] -ne 'true') { Stop-Here 'pg_cron, pg_net or vault is missing in production. Check by hand.' }
 if ($db['VAULT'] -ne 'true') { Stop-Here 'The Vault secret cascade_cron_shared_secret is missing or empty. It is the owner''s to set; nothing was changed.' }
 if ($db['JOBS'] -ne '1') { Stop-Here ('Expected exactly one pg_cron job calling ' + $Fn + ', found ' + $db['JOBS'] + '. Read cron.job first.') }
-if ($FnLiveIs93 -and $db['SIGNED'] -ne 'true') { Stop-Here ($Fn + ' v4 is live but its job sends no secret: every run is a 401 and no alert. Roll the function back (or apply the migration) now; check by hand.') }
+if ($FnLiveIs93 -and $db['SIGNED'] -ne 'true') { Stop-Here ($Fn + ' v5 is live but its job sends no secret: every run is a 401 and no alert. Roll the function back (or apply the migration) now; check by hand.') }
 $Applied = ($db['LEDGER'] -eq 'true')
 if ($Applied) {
   if ($db['SIGNED'] -ne 'true') { Stop-Here ('The ledger has ' + $MigVersion + ' but the job sends no secret: rolled back earlier? Check by hand.') }
   Ok 'the migration is already applied (steps 1 and 2 skip the apply and only re-run the forward checks)'
 } else {
-  if ($Done93) { Stop-Here '#93 is merged (v4) but the migration is not in the ledger: the order was not followed. Check by hand.' }
-  if ($FnLiveIs93) { Stop-Here ($Fn + ' v4 is live but the migration is not applied: the order was not followed. Check by hand.') }
+  if ($Done93) { Stop-Here '#93 is merged (v5) but the migration is not in the ledger: the order was not followed. Check by hand.' }
+  if ($FnLiveIs93) { Stop-Here ($Fn + ' v5 is live but the migration is not applied: the order was not followed. Check by hand.') }
   Info 'PRECHECKS.sql (read-only):'
   Invoke-Prechecks 'step0'
 }
 if ($FnLiveIs93) {
   Ok ($Fn + ' already matches #93 (an earlier run deployed it)')
+} elseif ($Done93) {
+  # A re-run after #93 merged and a later probe failed put the #92 build back: accept exactly that state, so step 3 redeploys v5.
+  $WtFn92 = Join-Path $WtDir 'site-fn-92'
+  $null = Git -Repo $SiteRepo -GitArgs @('worktree', 'add', '--detach', '--quiet', $WtFn92, $Pr92Head)
+  if (-not (Test-InSync $WtFn92 $Fn 'fn-92')) { Stop-Here ($Fn + ' live is neither #93 nor the #92 build while #93 is merged (see logs\drift-fn-92-' + $Fn + '.log). Check first.') }
+  Ok ($Fn + ' live (v' + $VersionBefore + ') is the #92 build (put back after an earlier probe failed); #93 is merged, so step 3 deploys v5 again')
 } else {
   if (-not (Test-InSync $WtSol0 $Fn 'sol-before')) { Stop-Here ($Fn + ' live is not the ' + $SolBranch + ' head ' + $SolBefore.Substring(0, 8) + ' (see logs\drift-sol-before-' + $Fn + '.log): the stay-times-fees deploy is not finished, or something else changed it. Check first.') }
   Ok ($Fn + ' live (v' + $VersionBefore + ') matches ' + $SolBranch + ' ' + $SolBefore.Substring(0, 8) + ' (the stay-times-fees build, the rollback target)')
@@ -535,7 +611,7 @@ if ($Applied) {
 }
 
 # ===========================================================================================================================
-Say '2. Apply the migration (ledger row and forward checks), record the stamp on #94 (merged in step 5)'
+Say '2. Apply the migration (ledger row and forward checks), record the stamp on #94 (merged in step 6)'
 # ===========================================================================================================================
 $applyScript = (To-BashPath (Join-Path $script:WtDb 'scripts\migrations\apply-release-on-host.sh'))
 $rollbackSql = (To-BashPath (Join-Path $script:WtDb ($RollbackRel -replace '/', '\')))
@@ -552,7 +628,7 @@ if (-not $Applied) {
   Info 'read from Vault cascade_cron_shared_secret when the job runs. Same jobid, schedule and active flag; no table, column or function.'
   Info ('The live ' + $Fn + ' ignores the extra header, so tomorrow''s alert works the same even if the script stops after this step.')
   Info 'It refuses (55000) and changes nothing if the Vault secret is missing or not exactly one job calls the function.'
-  Info ('After the apply it pushes one record commit (restore point in the contract) to ' + $Pr94Branch + '. #94 is merged in step 5.')
+  Info ('After the apply it pushes one record commit (restore point in the contract) to ' + $Pr94Branch + '. #94 is merged in step 6.')
   Confirm-Word 'APPLY' ('production: the pg_cron job of ' + $Fn + ' (sends the cron secret), then the ' + $Pr94Branch + ' branch (record commit)')
   Add-Rollback $dbRollback1; Add-Rollback $dbRollback2
   $ap = Bash -Label 'apply-release-on-host.sh (production apply)' -BashArgs @($applyScript, (To-BashPath $contract)) -Capture -OkCodes @(0..255) -LogFile (Join-Path $script:LogDir 'apply.log')
@@ -620,15 +696,17 @@ if ($db3['PGTAP'] -eq 'true') {
 } else { Info 'pgTAP is not installed in production; the forward checks above cover the same facts.' }
 
 # ===========================================================================================================================
-Say ('3. Deploy ' + $Fn + ' v4 from #93, then merge #93 into the sol branch')
+Say ('3. Deploy ' + $Fn + ' v5 from #93 (cron gate and no-op probe)')
 # ===========================================================================================================================
+# The rollback target is the pinned #92 head (the stay-times-fees build, v3): step 0 proved the function and _shared there are
+# the bytes sol held before #93, and it stays right on a re-run after #93 merged (when the sol head already holds #93).
 $fnRollbackWt = Join-Path $WtDir 'fn-rollback'
-$fnRollback1 = ('Function:      git -C "' + $SiteRepo + '" worktree add --detach "' + $fnRollbackWt + '" ' + $SolBefore + '   (the stay-times-fees build, v3)')
+$fnRollback1 = ('Function:      git -C "' + $SiteRepo + '" worktree add --detach "' + $fnRollbackWt + '" ' + $Pr92Head + '   (#92 head: the stay-times-fees build, v3)')
 $fnRollback2 = ('               cd "' + $fnRollbackWt + '"; npx.cmd --yes ' + $SupabaseCli + ' functions deploy ' + $Fn + ' --project-ref ' + $ProjectRef + ' --no-verify-jwt --use-api   (was v' + $VersionBefore + '; the job keeps sending the header, v3 ignores it)')
-if (-not $Applied) { Stop-Here 'The migration is not applied; v4 needs the job to send the header first. (Unreachable: step 2 stops first.)' }
+if (-not $Applied) { Stop-Here 'The migration is not applied; v5 needs the job to send the header first. (Unreachable: step 2 stops first.)' }
 if ($FnLiveIs93) {
   Add-Rollback $fnRollback1 'fn'; Add-Rollback $fnRollback2 'fn'
-  Ok ($Fn + ' already matches #93; not deployed again')
+  Ok ($Fn + ' already matches #93; not deployed again (step 4 still checks it)')
 } else {
   if ($HaveDeno) {
     Push-Location $script:WtFn
@@ -636,16 +714,17 @@ if ($FnLiveIs93) {
     finally { Pop-Location }
     Ok ('deno check passes for ' + $Fn + ' at ' + $Pr93Head.Substring(0, 8))
   } else { Ok ('deno check and deno test passed in #93 CI at ' + $Pr93Head.Substring(0, 8) + ' (checked green in step 0)') }
-  Info ('Deploys ' + $Fn + ' v4 from #93 ' + $Pr93Head.Substring(0, 8) + ' to ' + $ProjectRef + ', with verify_jwt off (as today).')
+  Info ('Deploys ' + $Fn + ' v5 from #93 ' + $Pr93Head.Substring(0, 8) + ' to ' + $ProjectRef + ', with verify_jwt off (as today).')
   Info 'From then on every call without the right x-cascade-cron-secret is refused (401) before it reads anything or sends anything.'
-  Info ('Its job (' + $db3['JOB'] + ') already sends the secret from Vault, so the 08:00 Manila alert keeps running.')
+  Info ('Its job (' + $db3['JOB'] + ') already sends the secret from Vault. Step 4 proves that secret is the one the function expects,')
+  Info 'and puts the old function back by itself if it is not.'
   Confirm-Word 'DEPLOY' ('production: the live edge function ' + $Fn)
   Add-Rollback $fnRollback1 'fn'; Add-Rollback $fnRollback2 'fn'
   Push-Location $script:WtFn
   try {
     $null = Invoke-Native -Label ('supabase functions deploy ' + $Fn) -Exe 'npx.cmd' -ArgList @('--yes', $SupabaseCli, 'functions', 'deploy', $Fn, '--project-ref', $ProjectRef, '--no-verify-jwt', '--use-api')
   } finally { Pop-Location }
-  Add-Changed ($Fn + ' deployed from #93 ' + $Pr93Head.Substring(0, 8) + ' (was v' + $VersionBefore + ' from sol ' + $SolBefore.Substring(0, 8) + ')')
+  Add-Changed ($Fn + ' deployed from #93 ' + $Pr93Head.Substring(0, 8) + ' (was v' + $VersionBefore + ', the #92 build)')
   if (-not (Test-InSync $script:WtFn $Fn 'post')) { Stop-Here ($Fn + ' is not in sync with #93 after its deploy (see logs\drift-post-' + $Fn + '.log).') }
   Ok ($Fn + ' live matches #93 byte for byte')
 }
@@ -653,6 +732,67 @@ $live1 = Get-LiveFunctions
 if ([bool]$live1[$Fn].verify_jwt) { Stop-Here ($Fn + ' is live with verify_jwt on after the deploy. Redeploy it with --no-verify-jwt.') }
 Ok ($Fn + ' live with verify_jwt off')
 
+# ===========================================================================================================================
+Say '4. Live checks: an unsigned call is refused, a call signed like the job is accepted (probe, no alert)'
+# ===========================================================================================================================
+# Only when the live function is proven #93 (step 0 or the drift check above): v5 refuses an unsigned call, and answers the
+# probe, before any database, heartbeat, RPC or Telegram call. The old v3 would run the real job on either call, so never then.
+if (-not (Test-InSync $script:WtFn $Fn 'pre-live-checks')) { Stop-Here ($Fn + ' live is not #93 (see logs\drift-pre-live-checks-' + $Fn + '.log); the live checks were not sent.') }
+$fnUrl = 'https://' + $ProjectRef + '.supabase.co/functions/v1/' + $Fn
+Info ('Sends ONE plain POST to ' + $fnUrl + ' with no header and no body. Expected: 401 unauthorized.')
+$lc = Invoke-UnsignedPost $fnUrl
+if ($lc.Status -ne 401 -or -not ([string]$lc.Body).Contains('unauthorized')) {
+  $bodyShort = ([string]$lc.Body) -replace '\s+', ' '
+  if ($bodyShort.Length -gt 160) { $bodyShort = $bodyShort.Substring(0, 160) }
+  Stop-Here ('The unsigned POST got ' + $lc.Status + ' "' + $bodyShort + '" (expected 401 {"ok":false,"error":"unauthorized"} from the function). If it is not the function''s own refusal, the function may still be open: check it by hand now, or roll the function back with the lines below.')
+}
+Ok 'an unsigned POST is refused: 401 {"ok":false,"error":"unauthorized"}'
+
+Info 'Sends ONE probe from the database the way the job sends its call: net.http_post, the job''s url and Authorization, the header'
+Info 'x-cascade-cron-secret read from Vault cascade_cron_shared_secret inside the SQL, body {"probe":true}. Expected: 200 probe.'
+Info 'v5 answers it without any database, heartbeat, RPC or Telegram call, so no alert is sent. The secret is not printed.'
+$pr = Invoke-SignedProbe $fnUrl
+Info ('probe: sent ' + $pr.Sent + ', HTTP status ' + $pr.Status)
+if ($pr.Sent -and $pr.Status -eq '200' -and $pr.Answer) {
+  Ok 'the signed probe got 200 {"ok":true,"probe":true}: the Edge secret and the Vault secret match, the 08:00 Manila job will be accepted'
+} else {
+  $why = 'the probe could not be sent from the database (see logs\signed-probe.log for the psql error; nothing secret is in it)'
+  if ($pr.Sent) {
+    if ($pr.Status -eq '401') { $why = 'the probe signed with the Vault secret got 401: Vault cascade_cron_shared_secret and the Edge secret CASCADE_CRON_SHARED_SECRET hold different values' }
+    elseif ($pr.Status -eq 'none') { $why = ('the probe got no answer within 75 s (pg_net timed out: ' + $pr.TimedOut + ')') }
+    else { $why = ('the probe got HTTP ' + $pr.Status + ' instead of 200 with the probe answer') }
+  }
+  Write-Host ''
+  Write-Host ('   PROBE FAILED: ' + $why + '.') -ForegroundColor Red
+  Write-Host ('   With v5 live, the 08:00 Manila job would be refused and no missed-cleaning alert would be sent. Putting the #92 build back now.') -ForegroundColor Red
+  if (-not (Test-Path -LiteralPath $fnRollbackWt)) { $null = Git -Repo $SiteRepo -GitArgs @('worktree', 'add', '--detach', '--quiet', $fnRollbackWt, $Pr92Head) }
+  Push-Location $fnRollbackWt
+  try {
+    $null = Invoke-Native -Label ('rollback deploy of ' + $Fn + ' from #92 ' + $Pr92Head.Substring(0, 8) + ' (run the Function rollback lines below by hand)') -Exe 'npx.cmd' -ArgList @('--yes', $SupabaseCli, 'functions', 'deploy', $Fn, '--project-ref', $ProjectRef, '--no-verify-jwt', '--use-api')
+  } finally { Pop-Location }
+  Add-Changed ($Fn + ' rolled back by this script: redeployed from #92 ' + $Pr92Head.Substring(0, 8) + ' (v3, open to any POST as before this release) after the probe failed')
+  $backOk = Test-InSync $fnRollbackWt $Fn 'rollback'
+  # No unsigned call is sent to show it: v3 would run the real job (OPS alerts, Follow-ups tasks). The drift check is the proof.
+  if ($backOk) { Ok ($Fn + ' live matches #92 ' + $Pr92Head.Substring(0, 8) + ' again (drift check; no call sent, v3 would run the real job)') }
+  else { Warn ($Fn + ' is NOT in sync with #92 after the rollback deploy (see logs\drift-rollback-' + $Fn + '.log). Run the Function rollback lines by hand.') }
+  $script:RollbackFn.Clear()
+  if ($Done93) {
+    Add-Rollback ('Sol branch:    #93 is merged, so the drift check now flags ' + $Fn + ': revert the #93 merge on ' + $SolBranch + ' (git revert -m 1 ' + [string]$p93.mergeCommit.oid + ').') 'fn'
+  } else {
+    Add-Rollback ('Function:      done by the script (live = #92 ' + $Pr92Head.Substring(0, 8) + '). #93 was NOT merged.') 'fn'
+  }
+  $script:RollbackDb.Clear()
+  Add-Rollback ('Database (OPTIONAL, safe to leave): the job keeps sending the header and v3 ignores it, so alerts run as before.') 'db'
+  Add-Rollback $dbRollback1 'db'; Add-Rollback $dbRollback2 'db'
+  Stop-Here ('The Edge secret CASCADE_CRON_SHARED_SECRET and the Vault secret cascade_cron_shared_secret do not match (' + $why + '). ' +
+    $Fn + ' was put back to the #92 build by the script; nothing else was changed after the deploy. The database change is left in ' +
+    'place on purpose (harmless: v3 ignores the extra header); its rollback below is optional. The secrets are the owner''s: make ' +
+    'the two hold the same value, then run this script again (it redeploys v5 and probes again).')
+}
+
+# ===========================================================================================================================
+Say '5. Merge #93 into the sol branch (the function is proven live and accepted)'
+# ===========================================================================================================================
 if ($Done93) {
   Ok '#93 is already merged'
 } else {
@@ -676,21 +816,7 @@ if (-not (Test-InSync $WtSol $Fn 'sol')) { Stop-Here ($Fn + ' is not in sync wit
 Ok ($Fn + ' live matches ' + $SolBranch + ' ' + $SolAfter.Substring(0, 8))
 
 # ===========================================================================================================================
-Say '4. Live check: an unsigned call is refused'
-# ===========================================================================================================================
-# Only after the drift check proved the live function is v4: v4 refuses before any database, heartbeat or Telegram call.
-$fnUrl = 'https://' + $ProjectRef + '.supabase.co/functions/v1/' + $Fn
-Info ('Sends ONE plain POST to ' + $fnUrl + ' with no header and no body. Expected: 401 unauthorized. Nothing else is sent.')
-$lc = Invoke-UnsignedPost $fnUrl
-if ($lc.Status -ne 401 -or -not ([string]$lc.Body).Contains('unauthorized')) {
-  $bodyShort = ([string]$lc.Body) -replace '\s+', ' '
-  if ($bodyShort.Length -gt 160) { $bodyShort = $bodyShort.Substring(0, 160) }
-  Stop-Here ('The unsigned POST got ' + $lc.Status + ' "' + $bodyShort + '" (expected 401 {"ok":false,"error":"unauthorized"} from the function). If it is not the function''s own refusal, the function may still be open: check it by hand now, or roll the function back with the lines below.')
-}
-Ok 'an unsigned POST is refused: 401 {"ok":false,"error":"unauthorized"}'
-
-# ===========================================================================================================================
-Say '5. Merge #94 into main (the migration line matches the production ledger)'
+Say '6. Merge #94 into main (the migration line matches the production ledger)'
 # ===========================================================================================================================
 if ($Done94) {
   Ok '#94 already merged'
@@ -711,7 +837,7 @@ if ($Done94) {
 $Merge94 = [string]$p94.mergeCommit.oid
 
 # ===========================================================================================================================
-Say '6. Full drift check (reported, not fixed)'
+Say '7. Full drift check (reported, not fixed)'
 # ===========================================================================================================================
 Info 'Full drift check of every live function against the sol head (about 8 minutes). Drift in other functions is not from this release.'
 Push-Location $WtSol
@@ -730,7 +856,7 @@ $sum = New-Object System.Collections.ArrayList
 [void]$sum.Add('missed-cleaning-alert cron signature (cleaning_alert_cron_sig_20270118) - release run ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
 [void]$sum.Add('Database: ' + $Migration + ' applied, ledger ' + $MigVersion + '; job ' + $db3['JOB'] + ' sends x-cascade-cron-secret from Vault')
 [void]$sum.Add('Edge function: ' + $Fn + ' v' + $VersionBefore + ' -> v' + $VersionAfter + ' (from #93 ' + $Pr93Head.Substring(0, 8) + ', sol now ' + $SolAfter.Substring(0, 8) + ', before ' + $SolBefore.Substring(0, 8) + '), in sync')
-[void]$sum.Add('Live check: an unsigned POST got 401 unauthorized.')
+[void]$sum.Add('Live checks: an unsigned POST got 401 unauthorized; the probe signed from the database with the Vault secret got 200 {"ok":true,"probe":true}.')
 [void]$sum.Add('main: #94 merge ' + $Merge94)
 [void]$sum.Add('')
 [void]$sum.Add('Check by hand after the next run (00:00 UTC = 08:00 Manila), read-only SQL with run-sql-on-host.sh:')
@@ -739,8 +865,8 @@ $sum = New-Object System.Collections.ArrayList
 [void]$sum.Add('     runbook heartbeat-stale cause 1). Then roll the FUNCTION back (line below) and tell the owner; the secrets are his.')
 [void]$sum.Add('')
 [void]$sum.Add('Rollback (each part on its own; if undoing everything: the function FIRST, then the database):')
-[void]$sum.Add('  Function back to v3 (the stay-times-fees build, sol ' + $SolBefore + '):')
-[void]$sum.Add('             git -C "' + $SiteRepo + '" worktree add --detach "' + $fnRollbackWt + '" ' + $SolBefore)
+[void]$sum.Add('  Function back to v3 (the stay-times-fees build, #92 head ' + $Pr92Head + '):')
+[void]$sum.Add('             git -C "' + $SiteRepo + '" worktree add --detach "' + $fnRollbackWt + '" ' + $Pr92Head)
 [void]$sum.Add('             cd "' + $fnRollbackWt + '"; npx.cmd --yes ' + $SupabaseCli + ' functions deploy ' + $Fn + ' --project-ref ' + $ProjectRef + ' --no-verify-jwt --use-api')
 [void]$sum.Add('             then revert the #93 merge on the sol branch (git revert -m 1 ' + [string]$p93.mergeCommit.oid + ') so the drift check stays clean.')
 [void]$sum.Add('             (v3 is open to any POST again, as before this release.)')
