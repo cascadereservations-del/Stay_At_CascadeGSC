@@ -4,6 +4,7 @@ import type { HeaderKind, Report } from '../_shared/cascade-core/format.ts';
 import { problemSentence } from '../_shared/cascade-core/health-labels.ts';
 import { maskTitle } from '../_shared/ops-money.ts'; // D-306: every report here is posted in OPS; Finance can type money into a notice or work-order title
 import { staffLink } from '../_shared/cascade-core/staff-links.ts';
+import { effectiveTime, timeLabel, type HouseTimes } from '../_shared/cascade-core/stay-times.ts';
 
 export type CalRow = { guest_name?: string | null; raw_summary?: string | null; checkin_time?: string | null; checkout_time?: string | null; nights?: number | null };
 export type ResRow = { guest_name: string | null; checkin_date: string | null; checkout_date: string | null };
@@ -24,6 +25,9 @@ export type OpsInput = {
   idMissing?: Array<{ guest: string; checkin: string }>;
   /** D-290: a same-guest chain joined today or tomorrow - one stay, so not an arrival, a departure or a turnover. */
   stayOn?: Array<{ guest: string; junction: string; day: 'today' | 'tomorrow' }>;
+  /** stay_times_fees_20270117: the house times. When given, every arrival and departure shows a time: the stay's own
+   *  (marked early / late when it differs from the house time that way), else the house time. Without it, only own times show. */
+  house?: HouseTimes;
 };
 export type OpsReport = Report & { kind: HeaderKind };
 export type Pending = { transaction_date: string | null; payee_name: string | null; category: string | null; gross_amount: number | string | null; source: string | null };
@@ -61,13 +65,15 @@ function findGuestFuzzy(resRows: ResRow[], targetDate: string, field: 'checkin_d
   }
   return best?.name;
 }
-function names(rows: CalRow[], resRows: ResRow[], date: string, kind: 'arrival' | 'departure'): string {
+function names(rows: CalRow[], resRows: ResRow[], date: string, kind: 'arrival' | 'departure', house?: HouseTimes): string {
   return rows.map((r) => {
     const g = guestName(r, findGuestFuzzy(resRows, date, kind === 'arrival' ? 'checkin_date' : 'checkout_date'));
     const bits: string[] = [];
     if (kind === 'arrival' && r.nights) bits.push(plural(Number(r.nights), 'night'));
-    const t = kind === 'arrival' ? r.checkin_time : r.checkout_time;
-    if (t) bits.push(`${kind === 'arrival' ? 'from' : 'by'} ${formatTime12(t)}`);
+    const own = kind === 'arrival' ? r.checkin_time : r.checkout_time;
+    const t = house ? effectiveTime(own, kind === 'arrival' ? house.check_in : house.check_out) : own;
+    const label = house ? timeLabel(own, house, kind) : null;
+    if (t) bits.push(`${label === 'early' ? 'early check-in' : label === 'late' ? 'late check-out' : kind === 'arrival' ? 'from' : 'by'} ${formatTime12(t)}`);
     return bits.length ? `${g} (${bits.join(', ')})` : g;
   }).join(', ');
 }
@@ -121,8 +127,8 @@ export function opsReport(i: OpsInput): OpsReport | null {
   const lines: string[] = [];
   const brk = () => { if (lines.length && lines[lines.length - 1] !== '') lines.push(''); }; // group break (session 28)
   if (todayNotices.length) lines.push(todayNotices.map(noticeText).join('; '));
-  if (a) lines.push(`📥 Arriving: ${names(i.arrivals, i.resRows, i.today, 'arrival')}`);
-  if (d) lines.push(`📤 Departing: ${names(i.departures, i.resRows, i.today, 'departure')}`);
+  if (a) lines.push(`📥 Arriving: ${names(i.arrivals, i.resRows, i.today, 'arrival', i.house)}`);
+  if (d) lines.push(`📤 Departing: ${names(i.departures, i.resRows, i.today, 'departure', i.house)}`);
   for (const s of stayOn.filter((x) => x.day === 'today')) lines.push(`🔁 ${stayOnText(s)}`);
   for (const m of midStay) lines.push(`🛎 Mid-stay: ${m.guest}, night ${m.night} of ${m.nights} — towels and water topped up? everything okay? Open House: ${staffLink('calendar/house')}`);
   if (outOfStock.length) { brk(); lines.push(`📦 Out of stock: ${outOfStock.map((s) => s.name).join(', ')}`); }
@@ -131,16 +137,16 @@ export function opsReport(i: OpsInput): OpsReport | null {
   const w = (a || d) ? weatherLine(i.weather) : '';
   if (w) { brk(); lines.push(`🌤 ${w}`); }
   const tmr: string[] = [];
-  if (i.tmrArrivals.length) tmr.push(`arriving ${names(i.tmrArrivals, i.resRows, i.tomorrow, 'arrival')}`);
-  if (i.tmrDepartures.length) tmr.push(`departing ${names(i.tmrDepartures, i.resRows, i.tomorrow, 'departure')}`);
+  if (i.tmrArrivals.length) tmr.push(`arriving ${names(i.tmrArrivals, i.resRows, i.tomorrow, 'arrival', i.house)}`);
+  if (i.tmrDepartures.length) tmr.push(`departing ${names(i.tmrDepartures, i.resRows, i.tomorrow, 'departure', i.house)}`);
   tmr.push(...stayOn.filter((x) => x.day === 'tomorrow').map(stayOnText));
   tmr.push(...tmrNotices.map(noticeText));
   const tw = (a || d || i.tmrArrivals.length || i.tmrDepartures.length) ? i.weather?.tomorrow : undefined;
   if (tw) tmr.push(`${tw.description} ${tw.low}–${tw.high}°C${tw.rainProb >= 40 ? `, ${tw.rainProb}% rain` : ''}${tw.thunderProb >= 40 ? ', thunder' : ''}`);
   if (tmr.length) { brk(); lines.push(`📆 Tomorrow: ${tmr.join('; ')}`); }
 
-  const arr = a ? names(i.arrivals, i.resRows, i.today, 'arrival') : '';
-  const dep = d ? names(i.departures, i.resRows, i.today, 'departure') : '';
+  const arr = a ? names(i.arrivals, i.resRows, i.today, 'arrival', i.house) : '';
+  const dep = d ? names(i.departures, i.resRows, i.today, 'departure', i.house) : '';
   const action = brownout ? `Prepare for the ${noticeText(brownout).slice(2)}.`
     : outOfStock.length ? `Restock ${outOfStock.map((s) => s.name).join(', ')} today — out of stock.`
     : a && d ? `Coordinate the cleaning window between ${dep} and ${arr}.`
@@ -148,7 +154,7 @@ export function opsReport(i: OpsInput): OpsReport | null {
     : d ? `Inspect the unit after ${dep} checks out.`
     : idMissing.length ? `Ask ${idMissing[0].guest} for the guests' IDs, so the door-code card can go out.`
     : midStay.length ? `send ${midStay[0].guest} this (Show as text to long-press it, or Revise with Cassy):\n📨 Hi ${midStay[0].guest}, quick check from Cascade Hideaway - is everything okay with the unit? If you need fresh towels, drinking water or anything else, just say the word. 🌿`
-    : i.tmrArrivals.length ? `Prepare the unit for ${names(i.tmrArrivals, i.resRows, i.tomorrow, 'arrival')} tomorrow.`
+    : i.tmrArrivals.length ? `Prepare the unit for ${names(i.tmrArrivals, i.resRows, i.tomorrow, 'arrival', i.house)} tomorrow.`
     : todayNotices.length ? `Note ${maskTitle(todayNotices[0].title)}.`
     : '';
   const kind: HeaderKind = brownout || outOfStock.length ? 'attention' : 'daily';

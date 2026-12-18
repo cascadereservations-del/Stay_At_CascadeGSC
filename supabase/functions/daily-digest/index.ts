@@ -17,6 +17,7 @@ import { heartbeat } from '../_shared/heartbeat.ts';
 import { cronAuthFailure } from '../_shared/cron-auth.ts';
 import { renderReport, withHeader, autoKeyboard, BTN } from '../_shared/cascade-core/format.ts';
 import { friendlyDate, lastUnitNames, opsReport, weeklyFinanceReport, weeklyOpsReport, type CassyWeek, type MidStay, type Weather } from './report.ts';
+import { houseTimes } from '../_shared/cascade-core/stay-times.ts';
 import { overdue } from '../finance-watch/watch.ts';
 import { fetchChains, type Chain } from '../_shared/cascade-core/chains.ts';
 import { chainCard, detailsCard, midStayFor, midStayOfferCard, midStayPlan, openMidStayCleanTasks, stayOnFor, type Card, type DetailsStay } from './cards.ts';
@@ -195,8 +196,13 @@ async function buildOpsMessage(db: any, today: string, tomorrow: string, chains:
   if (noIdErr) console.error('arrivals_without_id_v1 failed', String(noIdErr.message));
   const idMissing = ((noIdErr ? [] : noId ?? []) as any[]).map((b) => ({ guest: String(b.guest_name ?? '').trim().split(/\s+/)[0] || 'a guest', checkin: String(b.checkin_date) }));
 
+  // stay_times_fees_20270117: the house times, for stays with no time of their own. A failed read falls back to 14:00 / 12:00.
+  const { data: houseRow, error: houseErr } = await db.from('app_settings').select('value').eq('key', 'house_times').maybeSingle();
+  if (houseErr) console.warn('house_times read failed', String(houseErr.message));
+  const house = houseTimes(houseRow?.value);
+
   const report = opsReport({
-    today, tomorrow,
+    today, tomorrow, house,
     arrivals: dropJunction(arrivalsData, chains, today, 'next_uid'), departures: dropJunction(departuresData, chains, today, 'first_uid'),
     tmrArrivals: dropJunction(tmrArrivalsData, chains, tomorrow, 'next_uid'), tmrDepartures: dropJunction(tmrDeparturesData, chains, tomorrow, 'first_uid'),
     notices: noticesData ?? [], stock, weather, resRows: resData ?? [], midStay, idMissing,

@@ -1,4 +1,7 @@
-// submit-booking v18 (s78: hourly cap per hashed caller; calendar hold written first, 23P01 answered as dates_unavailable)
+// submit-booking v19 (stay_times_fees_20270117): optional arrive_time / leave_time ("HH:00") for early check-in / late check-out,
+// checked against the window (stay_time_quote_v1) and stored on the request; the fee is added to the amount due to confirm.
+// total_amount stays the stay alone: the confirm hook writes the fee lines, which bring the total up to stay + fee.
+// v18 (s78: hourly cap per hashed caller; calendar hold written first, 23P01 answered as dates_unavailable)
 // v17 (SPEC-34: the stored rate card is authoritative for the stored total and deposit)
 // Creates the booking request and returns a short-lived, booking-scoped token
 // for the optional private receipt upload. The browser never supplies a
@@ -20,6 +23,7 @@ import { guestContext, guestContextLines } from '../_shared/cascade-core/tools.t
 // stores and returns its own total and deposit. v19 (s138, D-428..D-430): every stay is paid in full to confirm, so
 // deposit_amount = total_amount always; a client pay_full is accepted and harmless; 28+ nights is refused (host arranges).
 import { isLongStay, loadCard, nightsRefusal, serverAmounts } from '../_shared/cascade-core/pricing.ts';
+import { checkGuestPick, loadStayWindow, stayTimeFee, type StayTimeFee } from '../_shared/cascade-core/stay-times.ts';
 import { callerHash, clientIp } from './caller.ts'; // v18 (s78, TASKS #21): the hourly cap per caller
 
 const CORS = {
@@ -96,6 +100,12 @@ Deno.serve(async (req) => {
   if (checkin >= checkout)
     return json({ error: 'checkin_must_be_before_checkout' }, 400);
 
+  // v19: early check-in / late check-out picks are optional whole hours. The window is checked after availability (below).
+  const WHOLE_HOUR = /^([01]\d|2[0-3]):00$/;
+  const given = (v: unknown) => v !== undefined && v !== null && v !== '';
+  if (given(body.arrive_time) && !WHOLE_HOUR.test(String(body.arrive_time))) return json({ error: 'invalid_arrive_time' }, 400);
+  if (given(body.leave_time) && !WHOLE_HOUR.test(String(body.leave_time))) return json({ error: 'invalid_leave_time' }, 400);
+
   const nights = Math.round((checkout.getTime() - checkin.getTime()) / 86_400_000);
 
   const { data: settings } = await db
@@ -150,6 +160,21 @@ Deno.serve(async (req) => {
   if (!avail.available)
     return json({ error: 'dates_unavailable', conflicts: avail.conflicts }, 409);
 
+  // v19: the picks against the window, before anything is written. A pick that no longer fits (another stay now leaves on the
+  // arrival day or arrives on the leaving day, or past the cap) is answered like dates_unavailable, so the site can offer the house time.
+  let arriveTime: string | null = null, leaveTime: string | null = null;
+  let stayFee: StayTimeFee = { early_hours: 0, late_hours: 0, early_fee: 0, late_fee: 0, total: 0 };
+  if (given(body.arrive_time) || given(body.leave_time)) {
+    const w = await loadStayWindow(db, checkinStr, checkoutStr);
+    if (!w) return json({ error: 'stay_times_check_failed' }, 500);
+    const pick = checkGuestPick(body.arrive_time, body.leave_time, w);
+    if (!pick.ok) return json({ error: 'stay_time_unavailable', field: pick.field, reason: pick.reason }, 409);
+    arriveTime = pick.arrive; leaveTime = pick.leave;
+    stayFee = stayTimeFee(arriveTime, leaveTime, w);
+  }
+  const dueAmount  = depositAmount + stayFee.total; // what the guest pays to confirm
+  const grandTotal = totalAmount + stayFee.total;   // the stay with its early / late fee
+
   // ── Calendar hold FIRST (blocks dates immediately; pending until approved) ──
   // v18 (s78, TASKS #20b): calendar_events_direct_no_overlap refuses a second live direct row on any night (23P01). Two
   // requests racing past check_availability both used to get a hold; now the loser is told the dates are gone before its
@@ -183,7 +208,9 @@ Deno.serve(async (req) => {
     checkout_date:      checkoutStr,
     pax,
     total_amount:       totalAmount,
-    deposit_amount:     depositAmount,
+    deposit_amount:     dueAmount,
+    requested_checkin_time:  arriveTime,
+    requested_checkout_time: leaveTime,
     status:             'pending',
     source:             'direct',
     notes,
@@ -234,6 +261,12 @@ Deno.serve(async (req) => {
     ? await issueReceiptUploadToken({ bookingId: inquiry.id, nonce: crypto.randomUUID(), expiresAt: receiptUploadExpiresAt }, receiptUploadSecret)
     : null;
 
+  // v19: one line for the early / late fee, on the income row and the Finance card.
+  const stayFeeNote = stayFee.total > 0 ? [
+    arriveTime && stayFee.early_hours > 0 && `Early check-in from ${arriveTime} (${stayFee.early_hours} h, ₱${stayFee.early_fee.toLocaleString()})`,
+    leaveTime && stayFee.late_hours > 0 && `Late check-out until ${leaveTime} (${stayFee.late_hours} h, ₱${stayFee.late_fee.toLocaleString()})`,
+  ].filter(Boolean).join(', ') : '';
+
   // ── Write pending_review income transaction (non-blocking) ──
   db.from('transactions').insert({
     property_id:      PROPERTY_ID,
@@ -242,12 +275,12 @@ Deno.serve(async (req) => {
     source:           'direct_booking',
     status:           'pending_review',
     transaction_date: checkinStr,
-    gross_amount:     totalAmount,
+    gross_amount:     grandTotal,
     currency:         'PHP',
     payee_name:       guestName,
     booking_id:       inquiry.id,
     external_ref:     inquiry.id,
-    notes:            `Direct booking — ${nights}n, ${pax} pax. ${isLongStay(nights) ? `Long stay: first 28 nights ₱${depositAmount.toLocaleString()} due to confirm, host arranges the monthly payments.` : `Due to confirm ₱${depositAmount.toLocaleString()} (full stay).`}`,
+    notes:            `Direct booking — ${nights}n, ${pax} pax. ${isLongStay(nights) ? `Long stay: first 28 nights ₱${dueAmount.toLocaleString()} due to confirm, host arranges the monthly payments.` : `Due to confirm ₱${dueAmount.toLocaleString()} (full stay).`}${stayFeeNote ? ' ' + stayFeeNote + '.' : ''}`,
     tax_treatment:    'vat_exempt',
     logged_by:        'submit-booking',
   }).then(({ error: te }) => {
@@ -269,12 +302,13 @@ Deno.serve(async (req) => {
     // scope (no extra RPC on the submit path); telegram_inquiry_view_v1 gives the same shape to /requests and to a later tap.
     const view: InquiryView = {
       id: inquiryId, ref, guest_name: guestName, guest_email: guestEmail, guest_phone: guestPhone, checkin_date: checkinStr, checkout_date: checkoutStr,
-      nights, pax, total_amount: totalAmount, deposit_amount: depositAmount, notes, submitted_at: new Date().toISOString(), status: 'pending', has_receipt: false,
+      nights, pax, total_amount: grandTotal, deposit_amount: dueAmount, notes, submitted_at: new Date().toISOString(), status: 'pending', has_receipt: false,
       hold_expires_at: holdExpiresAt, held_by: null, held_at: null, conflict: false,
     };
     const extra = {
       lastMessage: siteNotes(notes), via: viaOf(notes), context: ctxLines,
       moneyNotes: [q.promo_nights > 0 && `🏷️ ${q.promo_name}: ${q.promo_nights} night${q.promo_nights === 1 ? '' : 's'} at ₱${Number(q.promo_rate).toLocaleString()}`,
+        stayFeeNote && `🕑 ${stayFeeNote}`,
         isHold && !holdExpiresAt && '⚠️ The 24 h hold could not be opened (hold row missing?). Nothing releases these dates until you hold or decline.'],
       contactNotes: [contactType === 'whatsapp' && '💬 WhatsApp preferred'],
     };
@@ -320,8 +354,8 @@ Deno.serve(async (req) => {
         checkout:     checkoutStr,
         nights,
         pax,
-        total:        totalAmount,
-        deposit:      depositAmount,
+        total:        grandTotal,
+        deposit:      dueAmount,
         deposit_pct:  depositPct,
         long_stay:    isLongStay(nights),
         // Bucket is private now — pass a short-lived signed URL (same one
@@ -352,8 +386,9 @@ Deno.serve(async (req) => {
     inquiry_id:     inquiry.id,
     ref,
     nights,
-    total_amount:   totalAmount,
-    deposit_amount: depositAmount,
+    total_amount:   grandTotal,
+    deposit_amount: dueAmount,
+    stay_times:     { arrive_time: arriveTime, leave_time: leaveTime, fee: stayFee },
     pay_full:       true, // s138: always paid in full; kept for the live site's reader
     promo_nights:   q.promo_nights,
     currency:       'PHP',

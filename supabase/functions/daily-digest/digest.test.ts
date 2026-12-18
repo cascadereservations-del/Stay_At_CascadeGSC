@@ -303,3 +303,18 @@ Deno.test('Cassy quality 5: all parts share one line, after the older Cassy line
   assertEquals(r.action, before.action);
   assert(renderReport(r).includes('2 lessons waiting.'), 'inside the five-line group cap');
 });
+
+// stay_times_fees_20270117: with the house times, every stay shows a time; an early check-in or late check-out says so.
+Deno.test('ops: own times marked early / late, house times for the rest', () => {
+  const house = { check_in: '14:00', check_out: '12:00' };
+  const r = opsReport({ ...base, house,
+    arrivals: [{ guest_name: 'Ana Example', nights: 2, checkin_time: '12:00:00' }],
+    departures: [{ guest_name: 'Ben Example', checkout_time: null }],
+    tmrArrivals: [{ guest_name: 'Cy Example' }],
+    tmrDepartures: [{ guest_name: 'Di Example', checkout_time: '14:00:00' }],
+  })!;
+  assertEquals(r.lines[0], '📥 Arriving: Ana Example (2 nights, early check-in 12:00 PM)');
+  assertEquals(r.lines[1], '📤 Departing: Ben Example (by 12:00 PM)');
+  assert(r.lines.some((l) => l.startsWith('📆 Tomorrow: arriving Cy Example (from 2:00 PM); departing Di Example (late check-out 2:00 PM)')), r.lines.join(' | '));
+  assertEquals(r.action, 'Coordinate the cleaning window between Ben Example (by 12:00 PM) and Ana Example (2 nights, early check-in 12:00 PM).');
+});

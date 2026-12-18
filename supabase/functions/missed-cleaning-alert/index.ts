@@ -8,6 +8,7 @@
 // DIRECT booking's checkout finally raises an alert, and it looks back a window
 // instead of only at yesterday -- a gap is chased until a report arrives.
 // verify_jwt: false — internal cron-triggered function, no user auth needed.
+// v3 (stay_times_fees_20270117): the check-out line carries the time: the stay's own (marked late check-out), else the house time.
 
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { buildMissedCleaningText, manilaDateDaysAgo, missedCleaningStep } from './cadence.ts';
@@ -15,6 +16,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
 import { withHeader } from '../_shared/cascade-core/format.ts'; // v3 (session 26): 🔴 ALERT first line
+import { loadCheckoutText } from '../_shared/cascade-core/stay-times.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -138,7 +140,8 @@ Deno.serve(withObservability({ functionName: 'missed-cleaning-alert', route: 'op
         continue;
       }
 
-      const text = buildMissedCleaningText(step as 'alert' | 'remind', days, guest, checkin, checkout);
+      const checkoutAt = await loadCheckoutText(supabase, propertyId, r.checkout_date);
+      const text = buildMissedCleaningText(step as 'alert' | 'remind', days, guest, checkin, `${checkout}, ${checkoutAt}`);
 
       // SPEC-17 (D-212): an alert Telegram refused is a failed run, so job-heartbeat-monitor says so.
       if (!(await tgSend(TG_TOKEN, TG_CHAT_ID, withHeader('alert', `missed cleaning ${days}d`, text)))) throw new Error('TELEGRAM_SEND_FAILED');
