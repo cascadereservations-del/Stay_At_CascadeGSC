@@ -6,6 +6,7 @@
     { "slug": "upload-photo", "mode": "migration_blocked", "controls": ["JWT and private-path release candidate complete", "coordinated bucket/PWA deployment required before activation"], "owner": "operations" },
     { "slug": "submit-cleaning", "mode": "migration_blocked", "controls": ["JWT and property-scope release candidate complete", "coordinated staff/RLS/PWA deployment required before activation"], "owner": "operations" },
     { "slug": "calendar-sync", "mode": "migration_blocked", "controls": ["must require cron signature before next deployment"], "owner": "booking" },
+    { "slug": "rate-card", "mode": "public", "controls": ["GET only", "read-only price projection", "no guest data", "no-store cache header"], "owner": "booking" },
     { "slug": "submit-booking", "mode": "public", "controls": ["strict field validation", "server-side price and availability validation", "rate limiting required at edge"], "owner": "booking" },
     { "slug": "ocr-receipt", "mode": "jwt", "controls": ["platform JWT verification enabled"], "owner": "finance" },
     { "slug": "telegram-expense", "mode": "signed", "controls": ["Telegram secret-token header", "allowed chat and user IDs"], "owner": "finance" },
