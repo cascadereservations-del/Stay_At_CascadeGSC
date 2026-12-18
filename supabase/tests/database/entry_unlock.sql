@@ -1,10 +1,11 @@
--- entry_unlock_20270118 check: runs in one transaction that always rolls back. Synthetic, invented accounts only (public repo); it never reads the
--- real grants or log. Used locally, in CI-less review, and by release/entry-unlock on the rehearsal copy. Any failed check raises and stops.
--- Prints one line: 'entry_unlock check: N of N passed'.
+-- Release entry_unlock_20270118: door unlock gate, add-only log and owner controls. pgTAP suite (43 assertions), one transaction that always rolls back.
+-- Synthetic, invented accounts only (public repo); it never reads the real grants or log. Run by release/entry-unlock on the rehearsal copy.
+-- Each check is recorded by pg_temp.ck (a failed check raises at once, so the suite stops there) and reported as TAP at the end.
 begin;
 create temp table _c(n serial, name text, ok boolean);
 create function pg_temp.ck(p_name text, p_ok boolean) returns void language plpgsql as $$
 begin insert into _c(name, ok) values (p_name, coalesce(p_ok, false)); if not coalesce(p_ok, false) then raise exception 'entry_unlock check failed: %', p_name; end if; end $$;
+select plan(43);
 
 -- fixtures: o owner (settings owner), a admin with the lloyd key, c cleaner with the honey key, l laundry with a grant (must still be refused), d disabled, n no grant
 insert into auth.users (id, email, raw_app_meta_data) values
@@ -96,5 +97,6 @@ select pg_temp.ck('owner overview lists grants', (public.entry_owner_overview_v1
 select pg_temp.ck('overview log lists the refused presses too', (public.entry_owner_overview_v1('e0000000-0000-4000-8000-00000000000a') -> 'log')::text ~ 'refused');
 select pg_temp.ck('overview has no link', not ((public.entry_owner_overview_v1('e0000000-0000-4000-8000-00000000000a'))::text ~* 'https?://'));
 
-do $$ declare n int; begin select count(*) into n from _c; raise notice 'entry_unlock check: % of % passed', n, n; end $$;
+select ok(ok, name) from _c order by n;
+select * from finish();
 rollback;

@@ -10,8 +10,7 @@
 -- No hours limit (Lloyd, Dec 18): a button works at any hour while its person is signed in (the function checks the session on every press).
 -- Seeds: the front door, the settings row, and grants for Lloyd, Marifel and Honey, each matched by name to exactly one active staff account
 -- (else that grant is skipped with a notice; the release prechecks print the match counts first).
-
-begin;
+-- No begin/commit here: the apply runner wraps the file in one transaction with its ledger row.
 
 create table public.entry_points (
   entry_key text primary key check (entry_key ~ '^[a-z_]{3,40}$'),
@@ -55,10 +54,10 @@ create table public.entry_unlock_log (
 create index entry_unlock_log_user_time on public.entry_unlock_log (user_id, started_at desc);
 create index entry_unlock_log_time on public.entry_unlock_log (started_at desc);
 
--- Add-only: no delete or truncate, and the only update is a pending line being finished once (who, which door, which key and when it started stay).
+-- Add-only: no delete (no role but the table owner holds TRUNCATE), and the only update is a pending line being finished once (who, which door, which key and when it started stay).
 create function public.entry_unlock_log_guard() returns trigger language plpgsql set search_path = '' as $$
 begin
-  if tg_op = 'DELETE' or tg_op = 'TRUNCATE' then raise exception 'entry_unlock_log is add-only' using errcode = '42501'; end if;
+  if tg_op = 'DELETE' then raise exception 'entry_unlock_log is add-only' using errcode = '42501'; end if;
   if old.result <> 'pending' or new.result = 'pending'
      or new.id <> old.id or new.request_id <> old.request_id or new.user_id <> old.user_id or new.entry_key <> old.entry_key
      or new.key_name is distinct from old.key_name or new.started_at <> old.started_at then
@@ -67,7 +66,6 @@ begin
   return new;
 end $$;
 create trigger entry_unlock_log_no_edit before update or delete on public.entry_unlock_log for each row execute function public.entry_unlock_log_guard();
-create trigger entry_unlock_log_no_truncate before truncate on public.entry_unlock_log for each statement execute function public.entry_unlock_log_guard();
 
 alter table public.entry_points enable row level security;
 alter table public.entry_settings enable row level security;
@@ -207,5 +205,3 @@ begin
 end $$;
 
 comment on table public.entry_unlock_log is 'entry_unlock_20270118: one line per Staff app unlock press. Add-only (trigger). No key, PIN or link is ever stored.';
-
-commit;
