@@ -1,114 +1,114 @@
 {
- "schema_version": 1,
- "release_id": "stay_times_fees_20270117",
- "phase": "expand",
- "source": {
-  "branch": "claude/stay-times-fees",
-  "commit": "5a8f9325c67ea553f0feaeac6d9c2649e8b270df"
- },
- "migrations": [
-  "20270117000000_stay_times_fees.sql"
- ],
- "migration_sha256": {
-  "20270117000000_stay_times_fees.sql": "eb57ec7ff67141775ebc7afbe3bfb3b9deceada42495f114a873d2f848afa771"
- },
- "backup": {
-  "required": true,
-  "scope": "production",
-  "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T164525Z",
-  "verified_at": "2026-12-17T16:52:29.648Z",
-  "production_rule": "Early check-in / late check-out with fees (plan written 2026-12-18 on Lloyd's \"Plan it\"). Expand only: adds booking_payments.adjustment_id (with adjustment_linked_by, adjustment_link_reason, index and the guard trigger booking_payment_adjustment_guard), booking_inquiries.requested_checkin_time and requested_checkout_time (whole hours), the log table stay_time_changes (RLS on, read by manage_booking), the internal helpers _stay_house_time_v1, _stay_time_window_v1, _stay_extra_hours_v1 and _stay_time_fees_add_v1, the service_role functions stay_time_quote_v1 and airbnb_stay_times_set_v1, the staff RPCs booking_times_set_v1 and booking_payment_link_v1 (authenticated only), the confirm trigger booking_add_stay_time_fees on booking_inquiries and the trigger calendar_direct_stay_times on calendar_events. Replaces three booking_folio bodies between md5 guards: _booking_policy_v1 (8781e112 to c74106f7, adds early_max_hours 2 and late_max_hours 2), booking_policy_set_v1 (cc0b592a to 73836b24, accepts the two caps, whole hours 0 to 12) and staff_booking_folio_v1 (f51ea7b6 to 26365ab4, adds paid, paid_by_payment_ids, the payment's adjustment_id and the caps). No existing row changes.",
-  "notes": "restore_point and verified_at are placeholders (the s139 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suites stay_times_fees (87), booking_folio (167), booking_payments (95), staff_guest_ledger (38), booking_lifecycle (43) and record_offline_booking (61) before the apply. Edge functions ship after the apply, from this branch: rate-card, submit-booking, airbnb-email-sync, daily-digest, missed-cleaning-alert, turnover-verifier (each first copied from codex/cascade-waves-0-1-sol, the live source)."
- },
- "forward_verification": [
-  {
-   "name": "stay_times_columns_exist",
-   "query": "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'booking_payments' and column_name = 'adjustment_id') and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'booking_inquiries' and column_name = 'requested_checkin_time') and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'booking_inquiries' and column_name = 'requested_checkout_time')",
-   "expect": true
+  "schema_version": 1,
+  "release_id": "stay_times_fees_20270117",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/stay-times-fees",
+    "commit": "5a8f9325c67ea553f0feaeac6d9c2649e8b270df"
   },
-  {
-   "name": "stay_time_changes_closed",
-   "query": "select (select relrowsecurity from pg_class where oid = 'public.stay_time_changes'::regclass) and not has_table_privilege('anon', 'public.stay_time_changes', 'select') and not has_table_privilege('authenticated', 'public.stay_time_changes', 'insert')",
-   "expect": true
+  "migrations": [
+    "20270117000000_stay_times_fees.sql"
+  ],
+  "migration_sha256": {
+    "20270117000000_stay_times_fees.sql": "eb57ec7ff67141775ebc7afbe3bfb3b9deceada42495f114a873d2f848afa771"
   },
-  {
-   "name": "stay_times_staff_rpcs_authenticated_not_anon",
-   "query": "select has_function_privilege('authenticated', 'public.booking_times_set_v1(uuid,text,time,time,text,text)', 'execute') and not has_function_privilege('anon', 'public.booking_times_set_v1(uuid,text,time,time,text,text)', 'execute') and has_function_privilege('authenticated', 'public.booking_payment_link_v1(uuid,uuid,text)', 'execute') and not has_function_privilege('anon', 'public.booking_payment_link_v1(uuid,uuid,text)', 'execute')",
-   "expect": true
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261218T065703Z",
+    "verified_at": "2026-12-18T07:06:50.368Z",
+    "production_rule": "Early check-in / late check-out with fees (plan written 2026-12-18 on Lloyd's \"Plan it\"). Expand only: adds booking_payments.adjustment_id (with adjustment_linked_by, adjustment_link_reason, index and the guard trigger booking_payment_adjustment_guard), booking_inquiries.requested_checkin_time and requested_checkout_time (whole hours), the log table stay_time_changes (RLS on, read by manage_booking), the internal helpers _stay_house_time_v1, _stay_time_window_v1, _stay_extra_hours_v1 and _stay_time_fees_add_v1, the service_role functions stay_time_quote_v1 and airbnb_stay_times_set_v1, the staff RPCs booking_times_set_v1 and booking_payment_link_v1 (authenticated only), the confirm trigger booking_add_stay_time_fees on booking_inquiries and the trigger calendar_direct_stay_times on calendar_events. Replaces three booking_folio bodies between md5 guards: _booking_policy_v1 (8781e112 to c74106f7, adds early_max_hours 2 and late_max_hours 2), booking_policy_set_v1 (cc0b592a to 73836b24, accepts the two caps, whole hours 0 to 12) and staff_booking_folio_v1 (f51ea7b6 to 26365ab4, adds paid, paid_by_payment_ids, the payment's adjustment_id and the caps). No existing row changes.",
+    "notes": "restore_point and verified_at are placeholders (the s139 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suites stay_times_fees (87), booking_folio (167), booking_payments (95), staff_guest_ledger (38), booking_lifecycle (43) and record_offline_booking (61) before the apply. Edge functions ship after the apply, from this branch: rate-card, submit-booking, airbnb-email-sync, daily-digest, missed-cleaning-alert, turnover-verifier (each first copied from codex/cascade-waves-0-1-sol, the live source)."
   },
-  {
-   "name": "stay_times_service_functions_service_role_only",
-   "query": "select has_function_privilege('service_role', 'public.stay_time_quote_v1(date,date,uuid)', 'execute') and not has_function_privilege('authenticated', 'public.stay_time_quote_v1(date,date,uuid)', 'execute') and has_function_privilege('service_role', 'public.airbnb_stay_times_set_v1(uuid,date,date,time,time)', 'execute') and not has_function_privilege('authenticated', 'public.airbnb_stay_times_set_v1(uuid,date,date,time,time)', 'execute') and not has_function_privilege('anon', 'public.airbnb_stay_times_set_v1(uuid,date,date,time,time)', 'execute')",
-   "expect": true
+  "forward_verification": [
+    {
+      "name": "stay_times_columns_exist",
+      "query": "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'booking_payments' and column_name = 'adjustment_id') and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'booking_inquiries' and column_name = 'requested_checkin_time') and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'booking_inquiries' and column_name = 'requested_checkout_time')",
+      "expect": true
+    },
+    {
+      "name": "stay_time_changes_closed",
+      "query": "select (select relrowsecurity from pg_class where oid = 'public.stay_time_changes'::regclass) and not has_table_privilege('anon', 'public.stay_time_changes', 'select') and not has_table_privilege('authenticated', 'public.stay_time_changes', 'insert')",
+      "expect": true
+    },
+    {
+      "name": "stay_times_staff_rpcs_authenticated_not_anon",
+      "query": "select has_function_privilege('authenticated', 'public.booking_times_set_v1(uuid,text,time,time,text,text)', 'execute') and not has_function_privilege('anon', 'public.booking_times_set_v1(uuid,text,time,time,text,text)', 'execute') and has_function_privilege('authenticated', 'public.booking_payment_link_v1(uuid,uuid,text)', 'execute') and not has_function_privilege('anon', 'public.booking_payment_link_v1(uuid,uuid,text)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "stay_times_service_functions_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.stay_time_quote_v1(date,date,uuid)', 'execute') and not has_function_privilege('authenticated', 'public.stay_time_quote_v1(date,date,uuid)', 'execute') and has_function_privilege('service_role', 'public.airbnb_stay_times_set_v1(uuid,date,date,time,time)', 'execute') and not has_function_privilege('authenticated', 'public.airbnb_stay_times_set_v1(uuid,date,date,time,time)', 'execute') and not has_function_privilege('anon', 'public.airbnb_stay_times_set_v1(uuid,date,date,time,time)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "stay_times_replaced_bodies_md5",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public._booking_policy_v1()')) = 'c74106f730df12a1c576366d70b1eb38', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.booking_policy_set_v1(text,jsonb,text)')) = '73836b24f6bfd226128e848d6eb0b1a7', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_booking_folio_v1(uuid,uuid,text)')) = '26365ab47ff583a8d93e86b6ee6bdcd1', false)",
+      "expect": true
+    },
+    {
+      "name": "stay_times_triggers_installed",
+      "query": "select count(*) = 3 from pg_trigger where not tgisinternal and tgname in ('booking_add_stay_time_fees', 'calendar_direct_stay_times', 'booking_payment_adjustment_guard')",
+      "expect": true
+    },
+    {
+      "name": "stay_times_fee_trigger_runs_before_payment_first",
+      "query": "select 'booking_add_stay_time_fees' < 'booking_confirmed_payment_first' and exists (select 1 from pg_trigger where tgname = 'booking_confirmed_payment_first' and tgrelid = 'public.booking_inquiries'::regclass)",
+      "expect": true
+    },
+    {
+      "name": "stay_times_policy_caps",
+      "query": "select (public._booking_policy_v1() ->> 'early_max_hours') is not null and (public._booking_policy_v1() ->> 'late_max_hours') is not null",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, without data loss: supabase/rollbacks/20270117_stay_times_fees.sql drops the three triggers and every function the release added, and puts the booking_folio bodies of _booking_policy_v1, booking_policy_set_v1 and staff_booking_folio_v1 back (md5 checked before and after). The new columns, the stay_time_changes log, saved times and every fee line already written stay (fee lines are real money lines: reverse one with booking_charge_reverse_v1). It refuses (55000) when the release is not applied or a body was changed since.",
+    "steps": [
+      {
+        "name": "revert_edge_functions",
+        "action": "redeploy rate-card, submit-booking, airbnb-email-sync, daily-digest, missed-cleaning-alert and turnover-verifier from codex/cascade-waves-0-1-sol first, so nothing calls the dropped functions"
+      },
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270117_stay_times_fees.sql with run-sql-on-host.sh (the file has its own begin/commit), then delete the ledger row version 20270117000000 only if the migration is to be re-applied later"
+      }
+    ]
   },
-  {
-   "name": "stay_times_replaced_bodies_md5",
-   "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public._booking_policy_v1()')) = 'c74106f730df12a1c576366d70b1eb38', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.booking_policy_set_v1(text,jsonb,text)')) = '73836b24f6bfd226128e848d6eb0b1a7', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_booking_folio_v1(uuid,uuid,text)')) = '26365ab47ff583a8d93e86b6ee6bdcd1', false)",
-   "expect": true
+  "feature_flags": [
+    {
+      "name": "edge_functions_ship_after_apply",
+      "required_state": "The six edge functions deploy only after this apply. Deployed earlier, rate-card answers stay_times null, submit-booking refuses a time pick with stay_times_check_failed (bookings without a pick are unchanged) and airbnb-email-sync logs stay_times_failed without failing the booking."
+    },
+    {
+      "name": "site_sends_times_later",
+      "required_state": "The booking site sends arrive_time / leave_time only once its own release ships; until then submit-booking behaves exactly as before for every request."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed and applied 2026-12-18 on backup cascade-supabase-20261218T065703Z: forward 8/8 and pgTAP stay_times_fees 87/87, booking_folio 167/167, booking_payments 95/95, staff_guest_ledger 38/38, booking_lifecycle 43/43, record_offline_booking 61/61 on the copy; production forward 8/8."
   },
-  {
-   "name": "stay_times_triggers_installed",
-   "query": "select count(*) = 3 from pg_trigger where not tgisinternal and tgname in ('booking_add_stay_time_fees', 'calendar_direct_stay_times', 'booking_payment_adjustment_guard')",
-   "expect": true
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
   },
-  {
-   "name": "stay_times_fee_trigger_runs_before_payment_first",
-   "query": "select 'booking_add_stay_time_fees' < 'booking_confirmed_payment_first' and exists (select 1 from pg_trigger where tgname = 'booking_confirmed_payment_first' and tgrelid = 'public.booking_inquiries'::regclass)",
-   "expect": true
-  },
-  {
-   "name": "stay_times_policy_caps",
-   "query": "select (public._booking_policy_v1() ->> 'early_max_hours') is not null and (public._booking_policy_v1() ->> 'late_max_hours') is not null",
-   "expect": true
-  }
- ],
- "rollback": {
-  "strategy": "compensating",
-  "safe_until": "any time, without data loss: supabase/rollbacks/20270117_stay_times_fees.sql drops the three triggers and every function the release added, and puts the booking_folio bodies of _booking_policy_v1, booking_policy_set_v1 and staff_booking_folio_v1 back (md5 checked before and after). The new columns, the stay_time_changes log, saved times and every fee line already written stay (fee lines are real money lines: reverse one with booking_charge_reverse_v1). It refuses (55000) when the release is not applied or a body was changed since.",
-  "steps": [
-   {
-    "name": "revert_edge_functions",
-    "action": "redeploy rate-card, submit-booking, airbnb-email-sync, daily-digest, missed-cleaning-alert and turnover-verifier from codex/cascade-waves-0-1-sol first, so nothing calls the dropped functions"
-   },
-   {
-    "name": "revert_release",
-    "action": "apply supabase/rollbacks/20270117_stay_times_fees.sql with run-sql-on-host.sh (the file has its own begin/commit), then delete the ledger row version 20270117000000 only if the migration is to be re-applied later"
-   }
+  "stop_conditions": [
+    "the live md5 of _booking_policy_v1, booking_policy_set_v1 or staff_booking_folio_v1 is not the booking_folio body (8781e112, cc0b592a, f51ea7b6)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000",
+    "the rehearsal pgTAP suite stay_times_fees has not passed 87/87 on this commit",
+    "the Cascade CI database job is red on this PR"
+  ],
+  "risks": [
+    "A direct booking confirmed with requested times gets its fee lines at confirm; a staff path that confirms in another way than setting booking_inquiries.status to confirmed would skip them (every path found sets the status).",
+    "deposit_amount is now stay + fee for a request with picks, so before confirm it is larger than total_amount; screens that print both show the fee as the difference until the lines are written.",
+    "The fee trigger is ordered by name before booking_confirmed_payment_first; a later trigger renamed below it would let payment row 1 be capped at the stay alone again (forward check stay_times_fee_trigger_runs_before_payment_first)."
   ]
- },
- "feature_flags": [
-  {
-   "name": "edge_functions_ship_after_apply",
-   "required_state": "The six edge functions deploy only after this apply. Deployed earlier, rate-card answers stay_times null, submit-booking refuses a time pick with stay_times_check_failed (bookings without a pick are unchanged) and airbnb-email-sync logs stay_times_failed without failing the booking."
-  },
-  {
-   "name": "site_sends_times_later",
-   "required_state": "The booking site sends arrive_time / leave_time only once its own release ships; until then submit-booking behaves exactly as before for every request."
-  }
- ],
- "compatibility": {
-  "mode": "additive",
-  "old_reader": true,
-  "old_writer": true,
-  "verified": false,
-  "evidence": "Scratch rehearsal on a local Postgres 16 with the full migration chain: applied twice (idempotent), pgTAP stay_times_fees 87/87, booking_folio 167/167, booking_payments 95/95, staff_guest_ledger 38/38, booking_lifecycle 43/43, record_offline_booking 61/61; rollback applied, the folio suites still pass after it, a second rollback refuses, re-apply passes 87/87. md5 guards 260 checked, 0 failing. Pending rehearsal on a fresh backup set."
- },
- "approvals": {
-  "production_required": true,
-  "owner_mfa_required": false,
-  "automatic_deployment_authorized": false
- },
- "stop_conditions": [
-  "the live md5 of _booking_policy_v1, booking_policy_set_v1 or staff_booking_folio_v1 is not the booking_folio body (8781e112, cc0b592a, f51ea7b6)",
-  "any forward verification query returns anything other than its expected value",
-  "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
-  "the migration guard raises 55000",
-  "the rehearsal pgTAP suite stay_times_fees has not passed 87/87 on this commit",
-  "the Cascade CI database job is red on this PR"
- ],
- "risks": [
-  "A direct booking confirmed with requested times gets its fee lines at confirm; a staff path that confirms in another way than setting booking_inquiries.status to confirmed would skip them (every path found sets the status).",
-  "deposit_amount is now stay + fee for a request with picks, so before confirm it is larger than total_amount; screens that print both show the fee as the difference until the lines are written.",
-  "The fee trigger is ordered by name before booking_confirmed_payment_first; a later trigger renamed below it would let payment row 1 be capped at the stay alone again (forward check stay_times_fee_trigger_runs_before_payment_first)."
- ]
 }
