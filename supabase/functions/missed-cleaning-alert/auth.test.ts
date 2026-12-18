@@ -18,7 +18,8 @@ const ENV: Record<string, string> = {
 const calls: string[] = [];
 const blocked = ((i: Request | URL | string) => { calls.push(String(i instanceof Request ? i.url : i)); return Promise.reject(new Error('network blocked in test')); }) as typeof fetch;
 
-const call = async (headers: Record<string, string> = {}, secret: string | null = SECRET) => {
+const URL0 = 'https://x.test/functions/v1/missed-cleaning-alert';
+const call = async (headers: Record<string, string> = {}, secret: string | null = SECRET, body: string | null = '{}', url = URL0) => {
   const vals: Record<string, string | null> = { ...ENV, CASCADE_CRON_SHARED_SECRET: secret };
   const saved = Object.fromEntries(Object.keys(vals).map((k) => [k, Deno.env.get(k)]));
   const realFetch = globalThis.fetch;
@@ -26,7 +27,7 @@ const call = async (headers: Record<string, string> = {}, secret: string | null 
   globalThis.fetch = blocked;
   calls.length = 0;
   try {
-    return await handler(new Request('https://x.test/functions/v1/missed-cleaning-alert', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{}' }));
+    return await handler(new Request(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body }));
   } finally {
     globalThis.fetch = realFetch;
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v); }
@@ -59,4 +60,41 @@ Deno.test('missed-cleaning-alert: the right secret passes the gate (the run then
   equal(r.status, 500, 'the run went on and failed on the unreachable database');
   equal(calls.length > 0, true, 'the run reached the database');
   equal(calls.some((u) => u.includes('api.telegram.org')), false, 'no Telegram call');
+});
+
+// v5: the no-op probe the release sends through pg_net with the Vault secret ({"probe":true}, as jsonb::text writes it).
+const PROBE = '{"probe": true}';
+Deno.test('missed-cleaning-alert probe: signed {"probe":true} is 200 {"ok":true,"probe":true} and calls nothing', async () => {
+  for (const b of [PROBE, '{"probe":true}']) {
+    const r = await call({ 'x-cascade-cron-secret': SECRET }, SECRET, b);
+    equal(r.status, 200, `status for ${b}`);
+    equal(await r.text(), '{"ok":true,"probe":true}', 'probe body');
+    equal(calls.length, 0, 'no fetch: no database, heartbeat, RPC or Telegram call');
+  }
+});
+Deno.test('missed-cleaning-alert probe: unsigned, wrong secret or unset secret is still 401 and calls nothing', async () => {
+  equal((await call({}, SECRET, PROBE)).status, 401, 'unsigned probe'); equal(calls.length, 0, 'no outbound call');
+  equal((await call({ Authorization: 'Bearer sb_publishable_public' }, SECRET, PROBE)).status, 401, 'bearer-only probe'); equal(calls.length, 0, 'no outbound call');
+  for (const h of ['nope', SECRET.slice(0, -1), '']) {
+    equal((await call({ 'x-cascade-cron-secret': h }, SECRET, PROBE)).status, 401, `wrong secret "${h}"`); equal(calls.length, 0, 'no outbound call');
+  }
+  equal((await call({ 'x-cascade-cron-secret': SECRET }, null, PROBE)).status, 401, 'secret unset'); equal(calls.length, 0, 'no outbound call');
+});
+Deno.test('missed-cleaning-alert probe: any near-miss is a 400 and runs nothing (never the real job)', async () => {
+  const bad: Array<[string, string]> = [
+    ['{"probe":"true"}', URL0], ['{"probe":1}', URL0], ['{"probe":false}', URL0], ['{"probe":true,"x":1}', URL0],
+    ['{"probe":null}', URL0], ['{}', URL0 + '?probe=1'], [PROBE, URL0 + '?probe=1'],
+  ];
+  for (const [b, u] of bad) {
+    const r = await call({ 'x-cascade-cron-secret': SECRET }, SECRET, b, u);
+    equal(r.status, 400, `near-miss ${b} ${u}`); equal((await r.json()).error, 'bad_probe', 'error'); equal(calls.length, 0, 'no outbound call');
+  }
+});
+Deno.test('missed-cleaning-alert probe: a signed call without probe still runs the normal path', async () => {
+  for (const b of [null, 'not json', '{"probe_x":true}']) {
+    const r = await call({ 'x-cascade-cron-secret': SECRET }, SECRET, b);
+    equal(r.status, 500, `normal path for ${JSON.stringify(b)} (fails on the blocked network)`);
+    equal(calls.length > 0, true, 'the run reached the database');
+    equal(calls.some((u) => u.includes('api.telegram.org')), false, 'no Telegram call');
+  }
 });

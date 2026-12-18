@@ -30,6 +30,10 @@ test('missed-cleaning-alert is signed (cron secret), not blocked', () => {
   const gate = src.indexOf("cronAuthFailure(req, Deno.env.get('CASCADE_CRON_SHARED_SECRET'))");
   assert.ok(gate > 0, 'the handler calls cronAuthFailure with CASCADE_CRON_SHARED_SECRET');
   assert.ok(gate < src.indexOf('createClient('), 'the gate runs before any database client is made');
+  // v5: the release's no-op probe is read only after the gate, and answers before any client is made.
+  const probe = src.indexOf('await probeKind(req)');
+  assert.ok(probe > gate, 'the probe is read after the cron gate (an unsigned probe is a 401)');
+  assert.ok(probe < src.indexOf('createClient('), 'the probe answers before any database client is made');
 });
 
 test('airbnb-email-sync is signed (Gmail workflow HMAC), not blocked', () => {
