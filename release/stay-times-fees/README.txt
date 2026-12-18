@@ -7,6 +7,8 @@ What it runs
     Stay_At_CascadeGSC #92  claude/stay-times-fees-sol -> codex/cascade-waves-0-1-sol   the six edge functions (live source branch)
     cascade-staff      #35  claude/staff-3.5.3         -> main                         Staff 3.5.3 (cs-shell-v129)
   PRECHECKS.sql (read-only, 13 rows, every one must say ok) runs in step 0 and again in step 1.
+  ACL-REPLAY.sql (read-only) runs in step 2: it reads production's grants so the rehearsal copy carries them (see step 2).
+  Both files belong next to the script.
 
 Exact command (the laptop Claude Code session runs it in its own terminal)
   powershell -NoProfile -ExecutionPolicy Bypass -File "...\release\stay-times-fees\Release-StayTimesFees.ps1"
@@ -20,6 +22,12 @@ Order of the steps
      (version before, verify_jwt off), database state, PRECHECKS, Staff pins and full Staff test run.
   1  PRECHECKS again (read-only).
   2  Encrypted backup, restore proof, rehearsal on a copy (migration, 8 forward checks, six pgTAP suites).
+     The backup is taken without grants (--no-acl), so before the rehearsal the script reads production's real grants
+     (ACL-REPLAY.sql, read-only: schema public, every function, table, view, sequence and column grant for PUBLIC, anon,
+     authenticated and service_role, plus the default privileges of the login that applies migrations). It checks every
+     statement is a plain grant to those roles, writes them after s136_pre_grants.sql into rehearsal-pre.sql in the run
+     folder, and the rehearsal runs that file on the copy before the migration. It prints only the counts. The six suites
+     and their plans (87, 167, 95, 38, 43, 61) are unchanged.
   3  APPLY, then optional TEST or SKIP.
   4  DEPLOY, then MERGE.
   5  GOLIVE (booking site), then GOLIVE (Staff app).
@@ -27,7 +35,8 @@ Order of the steps
 
 Confirm words, in order, and what each one changes
   1. APPLY    Production database: applies the migration in one transaction with its ledger row and forward checks,
-              then pushes the record commit "Record: stay times and fees release applied ..." to #91. #91 is NOT merged.
+              then pushes the record commit "Record: stay times and fees release applied ..." to #91 (no co-author line).
+              #91 is NOT merged.
   2. TEST or SKIP  (asked only if pgTAP is installed in production)
               TEST runs the 87-assertion pgTAP suite in production inside one transaction that rolls back.
               SKIP, or any other answer here, skips it and goes on (it already passed on the rehearsal copy).

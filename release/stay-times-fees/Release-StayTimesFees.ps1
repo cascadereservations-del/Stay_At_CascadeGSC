@@ -5,7 +5,7 @@
 # Run (by the laptop Claude Code session, from its own checkout of the GitHub branch release/stay-times-fees):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File "...\release\stay-times-fees\Release-StayTimesFees.ps1"
 #   where "..." is the full path of that checkout on the laptop (the session puts its own clone path there).
-#   PRECHECKS.sql is in the same folder as this script. The Stay_At_CascadeGSC clone is found from this script's own checkout.
+#   PRECHECKS.sql and ACL-REPLAY.sql are in the same folder as this script. The Stay_At_CascadeGSC clone is found from this script's own checkout.
 # Optional: -SiteRepoPath "C:\path\to\Stay_At_CascadeGSC"  -StaffRepoPath "C:\path\to\cascade-staff"  -AllowNoBrowser
 #
 # What ships (all three PRs reviewed before this script was written, heads pinned below):
@@ -20,6 +20,8 @@
 #      PRECHECKS.sql, Staff 3.5.3 pins, Staff main still 3.5.2, and the full Staff test run in a private worktree.
 #   1. PRECHECKS.sql again (read-only): every row must be ok.
 #   2. Encrypted backup, restore proof, rehearsal of the migration and six pgTAP suites on a copy (production is only read).
+#      The copy gets production's real grants first: ACL-REPLAY.sql reads them from production (read-only) and the rehearsal
+#      runs them as its pre-SQL, because the backup is taken without grants.
 #   3. Apply the migration in one transaction with its ledger row and forward checks, push the record commit
 #      (restore point and rehearsal evidence) to #91, optional pgTAP in production. #91 is NOT merged here.   [types APPLY, TEST or SKIP]
 #   4. Deploy the six edge functions from #92 (each checked against #92 by the drift check), then merge #92 into the sol branch
@@ -87,6 +89,15 @@ $RehearsalSuites = @(
 $ForwardCount = 8
 $RollbackRel  = 'supabase/rollbacks/20270117_stay_times_fees.sql'
 $PreSqlRel    = 'supabase/releases/support/s136_pre_grants.sql'
+# Statement shapes ACL-REPLAY.sql may emit (anything else stops step 2 before the rehearsal). Grants only, client roles only.
+$AclRoles = 'public|anon|authenticated|service_role'
+$AclShapes = @(
+  ('^do \$acl\$ declare r text; begin foreach r in array array\[''anon'', ''authenticated'', ''service_role''\] loop if not exists \(select 1 from pg_roles where rolname = r\) then execute format\(''create role %I nologin noinherit'', r\); end if; end loop; end \$acl\$;$'),
+  ('^revoke all on (schema public|all (routines|tables|sequences) in schema public) from public, anon, authenticated, service_role;$'),
+  ('^grant [^;]+ to (' + $AclRoles + ')( with grant option)?;$'),
+  ('^do \$g\$ begin grant [^;]+ to (' + $AclRoles + ')( with grant option)?; exception when undefined_function or undefined_table or undefined_column or undefined_object or invalid_schema_name then raise warning ''acl replay skipped \(not on the copy\): %'', sqlerrm; end \$g\$;$'),
+  ('^alter default privileges( in schema public)? grant [A-Z, ]+ on (tables|sequences|functions|types|schemas) to (' + $AclRoles + ')( with grant option)?;$'),
+  ('^alter default privileges revoke all on (tables|sequences|functions|types|schemas) from public, anon, authenticated, service_role;$'))
 $PrecheckRows = 13
 # md5 of prosrc (carriage returns removed) of the three functions the migration replaces, in this order:
 # _booking_policy_v1(), booking_policy_set_v1(text,jsonb,text), staff_booking_folio_v1(uuid,uuid,text)
@@ -378,6 +389,7 @@ Say '0. Read-only checks (nothing is changed in this step)'
 # ===========================================================================================================================
 if ($PSVersionTable.PSVersion.Major -ne 5) { Warn ('This script was written for Windows PowerShell 5.1; this is ' + $PSVersionTable.PSVersion.ToString() + '.') }
 if ($PrecheckFile -eq '') { $PrecheckFile = Join-Path $PSScriptRoot 'PRECHECKS.sql' }
+$script:AclReplayPath = Join-Path $PSScriptRoot 'ACL-REPLAY.sql'
 if ($WorkRoot -eq '') { $WorkRoot = Join-Path $env:TEMP 'cascade-release-stay-times' }
 $RunDir = Join-Path $WorkRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
 $script:SqlDir = Join-Path $RunDir 'sql'; $script:LogDir = Join-Path $RunDir 'logs'
@@ -409,6 +421,7 @@ if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) { Stop-Here (
 if (-not (Test-Path -LiteralPath $PrecheckFile -PathType Leaf)) { Stop-Here ('PRECHECKS.sql was not found at ' + $PrecheckFile + '. It belongs next to this script (release/stay-times-fees); or pass -PrecheckFile.') }
 $script:PrecheckPath = (Resolve-Path -LiteralPath $PrecheckFile).Path
 Info ('Prechecks file: ' + $script:PrecheckPath)
+if (-not (Test-Path -LiteralPath $script:AclReplayPath -PathType Leaf)) { Stop-Here ('ACL-REPLAY.sql was not found at ' + $script:AclReplayPath + '. It belongs next to this script (release/stay-times-fees).') }
 $null = Invoke-Native -Label 'gh auth status (gh is not signed in: run gh auth login)' -Exe 'gh' -ArgList @('auth', 'status') -Capture
 $env:CASCADE_SSH_BIN = $SshBin
 $env:CASCADE_SSH_HOST = $SshHost
@@ -416,7 +429,7 @@ $env:CASCADE_BACKUP_DIR = (To-BashPath $BackupRoot)
 $env:CASCADE_SUPABASE_URL_FILE = (To-BashPath (Join-Path $SecretRoot 'supabase-production-db-url.txt'))
 $env:CASCADE_SUPABASE_PASSPHRASE_FILE = (To-BashPath (Join-Path $SecretRoot 'supabase-backup-passphrase.txt'))
 $null = Invoke-Native -Label ('ssh to ' + $SshHost) -Exe $sshWin -ArgList @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', $SshHost, 'hostname') -Capture
-Ok 'tools, Git Bash, OpenSSH, Alfred, owner-only files (not read), backup folder, PRECHECKS.sql, gh login'
+Ok 'tools, Git Bash, OpenSSH, Alfred, owner-only files (not read), backup folder, PRECHECKS.sql, ACL-REPLAY.sql, gh login'
 
 if ($SiteRepoPath -eq '') { $SiteRepoPath = Get-OwnSiteRepo }
 $SiteRepo = Pick-Clone $SiteRepoPath 'Stay_At_CascadeGSC' 'SiteRepoPath'
@@ -572,7 +585,37 @@ if ($Applied) {
   Ok ('backup set ' + $set.Name)
   $null = Bash -Label 'restore proof (supabase-restore-check-on-alfred.sh)' -BashArgs @((To-BashPath (Join-Path $script:WtDb 'scripts\recovery\p5\supabase-restore-check-on-alfred.sh')), $setPath)
   Ok 'restore proof passed'
-  $env:CASCADE_REHEARSAL_PRE_SQL = (To-BashPath (Join-Path $script:WtDb ($PreSqlRel -replace '/', '\')))
+  # The backup is pg_dump --no-acl and the copy is restored --no-owner, so it has no grants of its own (every function open to
+  # PUBLIC). The suites assert production's exact grants, so the copy gets them first: ACL-REPLAY.sql reads production's
+  # grants (read-only, grants only, client roles only) and its statements run on the copy after s136_pre_grants.sql.
+  $aclSql = "\pset format unaligned`n\pset tuples_only on`n\pset footer off`nbegin transaction read only;`n" + [IO.File]::ReadAllText($script:AclReplayPath) + "`nrollback;`n"
+  $ar = Invoke-ProdSql 'acl-replay-gen' $aclSql
+  $aclStmts = New-Object System.Collections.ArrayList
+  $aclCounts = @{}; $aclEnd = -1
+  foreach ($l in @($ar.Out)) {
+    $t = [string]$l
+    if ($t.StartsWith('ACLSQL|')) { [void]$aclStmts.Add($t.Substring(7)) }
+    elseif ($t -match '^ACLN\|([a-z_]+)\|(\d+)$') { $aclCounts[$Matches[1]] = [int]$Matches[2] }
+    elseif ($t -match '^ACLEND\|(\d+)$') { $aclEnd = [int]$Matches[1] }
+  }
+  if ($aclEnd -lt 0 -or $aclStmts.Count -ne $aclEnd) { Stop-Here ('The grants read from production are incomplete (' + $aclStmts.Count + ' statements, end mark ' + $aclEnd + '). Production was only read. See logs\acl-replay-gen.log.') }
+  foreach ($k in @('roles', 'schema', 'routines', 'relations')) {
+    if (-not $aclCounts.ContainsKey($k) -or $aclCounts[$k] -lt 1) { Stop-Here ('The grants read from production have no ' + $k + ' rows. Production was only read. See logs\acl-replay-gen.log.') }
+  }
+  $aclBad = 0
+  foreach ($t in $aclStmts) {
+    $fits = $false
+    foreach ($re in $AclShapes) { if ($t -cmatch $re) { $fits = $true; break } }
+    if (-not $fits -or $t -match '[^\x20-\x7E]') { $aclBad++; if ($aclBad -le 5) { Write-Host ('   | ' + $t) } }
+  }
+  if ($aclBad -gt 0) { Stop-Here ($aclBad.ToString() + ' statements from ACL-REPLAY.sql are not plain client-role grants (first ones above). Production was only read.') }
+  $preFile = Join-Path $RunDir 'rehearsal-pre.sql'
+  $preBase = [IO.File]::ReadAllText((Join-Path $script:WtDb ($PreSqlRel -replace '/', '\')))
+  Write-Utf8 $preFile ($preBase.TrimEnd() + "`n`n-- Production's grants for schema public (ACL-REPLAY.sql, read-only, " + (Get-Date -Format 'yyyy-MM-dd HH:mm') + "). Grants only.`n" + ($aclStmts -join "`n") + "`n")
+  $aclShow = @()
+  foreach ($k in @('roles', 'schema', 'routines', 'relations', 'columns', 'default_privileges')) { $n = 0; if ($aclCounts.ContainsKey($k)) { $n = $aclCounts[$k] }; $aclShow += ($k + ' ' + $n) }
+  Ok ('production grants for the copy: ' + $aclStmts.Count + ' statements (' + ($aclShow -join ', ') + '), in rehearsal-pre.sql in the run folder')
+  $env:CASCADE_REHEARSAL_PRE_SQL = (To-BashPath $preFile)
   $env:REHEARSAL_TAP_LINES = 'all'
   $suiteArgs = @()
   foreach ($s in $RehearsalSuites) { $suiteArgs += (To-BashPath (Join-Path $script:WtDb ('supabase\tests\database\' + $s[0] + '.sql'))) }
@@ -644,7 +687,7 @@ if ($Done91) {
     Write-Utf8 $js 'const fs=require("fs");const f=process.argv[2];const raw=fs.readFileSync(f,"utf8");const c=JSON.parse(raw);c.compatibility.verified=true;c.compatibility.evidence="Rehearsed and applied "+new Date().toISOString().slice(0,10)+" on backup "+process.argv[3]+": forward 8/8 and pgTAP stay_times_fees 87/87, booking_folio 167/167, booking_payments 95/95, staff_guest_ledger 38/38, booking_lifecycle 43/43, record_offline_booking 61/61 on the copy; production forward 8/8.";fs.writeFileSync(f,JSON.stringify(c,null,2)+(raw.endsWith("\n")?"\n":""));'
     $null = Invoke-Native -Label 'record the rehearsal evidence in the contract' -Exe 'node' -ArgList @($js, $contract, $setName)
     $msg = Join-Path $RunDir 'record-commit-message.txt'
-    Write-Utf8 $msg ($RecSubj + ' ' + (Get-Date -Format 'yyyy-MM-dd') + ', restore point ' + $setName + "`n`nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`n")
+    Write-Utf8 $msg ($RecSubj + ' ' + (Get-Date -Format 'yyyy-MM-dd') + ', restore point ' + $setName + "`n")
     $null = Git -Repo $script:WtDb -GitArgs @('add', '--', $ContractRel)
     $null = Git -Repo $script:WtDb -GitArgs @('commit', '--quiet', '-F', $msg) -Label 'git commit of the release record (is your git user.name and user.email set?)'
     $head91 = Git-Line $script:WtDb @('rev-parse', 'HEAD')
