@@ -860,7 +860,9 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
           elecCached: f.elecCached, waterCached: f.waterCached, rateRows: f.rateRows, billingCfg: f.billingCfg, costDay: stayDate,
         }))
         .catch((e) => { console.warn('report facts skipped:', String(e).slice(0, 120)); return null; });
-      const gasWork = factsWork.then((verified) => fetch(GAS_URL, {
+      // A slow read never holds up the report: after 3 s the e-mail goes without the facts.
+      const factsOrNull = Promise.race([factsWork, new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
+      const gasWork = factsOrNull.then((verified) => fetch(GAS_URL, {
         method:  'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body:    JSON.stringify({ ...operationalPayload, verified }),

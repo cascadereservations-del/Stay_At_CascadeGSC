@@ -45,10 +45,17 @@ export function meterPhotoUrls(sectionMeter: unknown, meta: unknown): Record<Whi
   const out: Record<Which, string | null> = { electric: null, water: null };
   const photos = Array.isArray(sectionMeter) ? sectionMeter as Record<string, unknown>[] : [];
   const metas = Array.isArray(meta) ? meta as Record<string, unknown>[] : [];
-  photos.forEach((p, i) => {
+  // Two passes, like the e-mail: photos named by meterPhotoMeta first, then the rest fill the empty slots in order.
+  const left: Record<string, unknown>[] = [];
+  photos.forEach((p) => {
     const m = metas.find((x) => x && p && x.fileId && x.fileId === p.fileId);
-    const which = (m?.meter === 'electric' || m?.meter === 'water') ? m.meter as Which : (i === 0 ? 'electric' : i === 1 ? 'water' : null);
+    const which = (m?.meter === 'electric' || m?.meter === 'water') ? m.meter as Which : null;
     if (which && !out[which] && typeof p?.url === 'string') out[which] = p.url;
+    else if (p) left.push(p);
+  });
+  left.forEach((p) => {
+    const which: Which | null = !out.electric ? 'electric' : !out.water ? 'water' : null;
+    if (which && typeof p.url === 'string') out[which] = p.url;
   });
   return out;
 }

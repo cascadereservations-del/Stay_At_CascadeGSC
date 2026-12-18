@@ -80,3 +80,8 @@ Deno.test('buildReportFacts: a meter that went backwards gets no costs; mid-stay
   assertEquals(mid.stay.nights, 0);
   assertEquals(mid.costs, null);
 });
+
+Deno.test('meterPhotoUrls: a photo named by meta wins even when it comes second', () => {
+  const u = meterPhotoUrls([{ fileId: 'w', url: 'W' }, { fileId: 'e', url: 'E' }], [{ fileId: 'e', meter: 'electric' }]);
+  assertEquals(u, { electric: 'E', water: 'W' });
+});
