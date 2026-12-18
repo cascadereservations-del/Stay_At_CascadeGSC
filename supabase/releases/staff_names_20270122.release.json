@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/staff-names-v1",
-    "commit": "FILLED_AT_COMMIT"
+    "commit": "f1f216dc8e0f00beab3cf872d999bac90272c62a"
   },
   "migrations": [
     "20270122000000_staff_names.sql"
