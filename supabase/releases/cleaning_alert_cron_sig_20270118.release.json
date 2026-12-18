@@ -15,8 +15,8 @@
  "backup": {
   "required": true,
   "scope": "production",
-  "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T164525Z",
-  "verified_at": "2026-12-17T16:52:29.648Z",
+  "restore_point": "C:/Cascade-Backups/cascade-supabase-20261218T134908Z",
+  "verified_at": "2026-12-18T13:56:21.450Z",
   "production_rule": "Security fix (edge-auth-manifest listed missed-cleaning-alert as migration_blocked: must require the cron signature before its next deployment). No table, column or function change: the migration only re-points the one pg_cron job that calls missed-cleaning-alert (found by the function it calls; runbook heartbeat-stale names it jobid 7, 00:00 UTC) with cron.alter_job, so its call also sends x-cascade-cron-secret read from Vault cascade_cron_shared_secret at run time. jobid, jobname, schedule and active stay; the live url, Authorization and body are carried over; the call becomes net.http_post with timeout_milliseconds 60000. No new secret: the Vault secret and CASCADE_CRON_SHARED_SECRET already serve release-expired-holds-hourly, finance-watch-daily, verify-meter-photo-daily, rain-alert-2h and power-watch-hourly.",
   "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. It refuses (55000) when the Vault secret is missing or empty, or when not exactly one pg_cron job calls missed-cleaning-alert. Read cron.job first (release/cleaning-alert-sig/PRECHECKS.sql). missed-cleaning-alert v4 ships after the apply, from codex/cascade-waves-0-1-sol PR stacked on #92."
  },
@@ -66,8 +66,8 @@
   "mode": "additive",
   "old_reader": true,
   "old_writer": true,
-  "verified": false,
-  "evidence": "Callers grepped across Stay_At_CascadeGSC main, claude/stay-times-fees, codex/cascade-waves-0-1-sol and claude/stay-times-fees-sol (functions, migrations, supabase/sql, automation/n8n, infrastructure/cascade-n8n, scripts) on 2026-12-18: no edge function, n8n workflow, script or browser page calls missed-cleaning-alert; its only caller is its own pg_cron job (docs/runbooks/heartbeat-stale.md: jobid 7; the function header: daily 00:00 UTC). Production not read by this lane. Scratch rehearsal on a local Postgres 16 with the full migration chain plus 20270117000000_stay_times_fees: without pg_cron the block skips (pgTAP 8 skipped, stay_times_fees 87/87 after it); with stub cron/net/vault schemas the job is re-pointed (pgTAP 8/8, the command executes and sends the secret), a second apply is a no-op, the rollback strips the header (pgTAP test 5 then fails as expected), a second rollback is a no-op, re-apply 8/8; no job, two jobs or a missing Vault secret refuse with 55000."
+  "verified": true,
+  "evidence": "Applied 2026-12-18 after backup cascade-supabase-20261218T134908Z and its restore proof: production forward 4/4 (Vault secret present; one active job calls missed-cleaning-alert; it sends the header read from Vault; no literal secret). Scratch rehearsal with stub cron/net/vault: pgTAP 8/8, rollback and re-apply."
  },
  "approvals": {
   "production_required": true,
