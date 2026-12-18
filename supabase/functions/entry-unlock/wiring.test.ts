@@ -5,7 +5,7 @@ import { assert, assertEquals } from 'jsr:@std/assert@1';
 const URL_ = 'https://wiring.test', U = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', RID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const FAKE_LINK = 'https://e.example.test/ekey/web/FAKEFAKEFAKE1234';
 const ENV: Record<string, string> = { SUPABASE_URL: URL_, SUPABASE_ANON_KEY: 'anon-key', SUPABASE_SERVICE_ROLE_KEY: 'service-key',
-  TTLOCK_UNLOCK_KEY_B: FAKE_LINK, TELEGRAM_BOT_TOKEN: 'tg-fake', TELEGRAM_OWNER_CHAT_ID: '1' };
+  TTLOCK_UNLOCK_KEY_B: FAKE_LINK, TELEGRAM_BOT_TOKEN: 'tg-fake', TELEGRAM_FINANCE_CHAT_ID: '1' };
 function setEnv(): () => void {
   const before = Object.keys(ENV).map((k) => [k, Deno.env.get(k)] as const);
   for (const [k, v] of Object.entries(ENV)) Deno.env.set(k, v);

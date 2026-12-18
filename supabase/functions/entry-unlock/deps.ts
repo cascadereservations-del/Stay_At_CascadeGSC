@@ -61,7 +61,7 @@ export function makeDeps(w: Wiring): Deps {
           }
         } catch { log(JSON.stringify({ fn: 'entry_unlock_push_failed' })); }
       }
-      const tg = w.env('TELEGRAM_BOT_TOKEN'), chat = w.env('TELEGRAM_OWNER_CHAT_ID');
+      const tg = w.env('TELEGRAM_BOT_TOKEN'), chat = w.env('TELEGRAM_FINANCE_CHAT_ID'); // owner alerts: app push first (above), then Telegram Finance = the owner's chat (Lloyd 2026-12-18)
       if (!tg || !chat) { log(JSON.stringify({ fn: 'entry_unlock_telegram_not_set' })); return; }
       try {
         const r = await w.fetch(`https://api.telegram.org/bot${tg}/sendMessage`, {
