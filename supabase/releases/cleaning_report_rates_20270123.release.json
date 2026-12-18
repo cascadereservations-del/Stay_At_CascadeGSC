@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/report-email-rates",
-    "commit": "83e4037d06b64abec96bfe32cd8d8ac16d7b988a"
+    "commit": "8ddf9eac2eb6544a18db675e8d1bf10dd779a3fc"
   },
   "migrations": [
     "20270123000000_cleaning_report_rates.sql"
