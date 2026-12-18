@@ -1,4 +1,5 @@
 // turnover-verifier v2
+// stay_times_fees_20270117: the Checkout line carries the time (the stay's own, marked late check-out, else the house time).
 // Runs daily via pg_cron at 00:00 UTC (08:00 Manila).
 // Pass 1 — yesterday's checkout: calls verify_turnover, creates/updates
 //   turnover_verification row, fires Finance alert if issues found.
@@ -33,6 +34,7 @@ import { cronSecretMatches } from '../_shared/cron-auth.ts';
 import { withObservability } from '../_shared/observability.ts';
 // v3 (session 26, 2026-09-16, Telegram plan §5): Finance T+24h card is 🟡 ATTENTION, OPS escalation 🔴 ALERT.
 import { withHeader } from '../_shared/cascade-core/format.ts';
+import { loadCheckoutText } from '../_shared/cascade-core/stay-times.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -211,7 +213,7 @@ Deno.serve(withObservability({ functionName: 'turnover-verifier', route: 'ops' }
 
         const lines = [
           `\uD83D\uDD0D *Turnover Check \u2014 T+24h*`,
-          `\uD83D\uDCCD Cascade Bria  \u00b7  Checkout: ${d1}`,
+          `\uD83D\uDCCD Cascade Bria  \u00b7  Checkout: ${d1}, ${await loadCheckoutText(supabase, propertyId, d1)}`,
           ``,
           sessionLine,
         ];
@@ -317,7 +319,7 @@ Deno.serve(withObservability({ functionName: 'turnover-verifier', route: 'ops' }
         const issueText = fmtIssues(tvRow.issues ?? []);
         const lines = [
           `\uD83D\uDEA8 *Turnover Unresolved \u2014 ESCALATION*`,
-          `\uD83D\uDCCD Cascade Bria  \u00b7  Checkout: ${d}`,
+          `\uD83D\uDCCD Cascade Bria  \u00b7  Checkout: ${d}, ${await loadCheckoutText(supabase, propertyId, d)}`,
           ``,
           `\u26A0\uFE0F Finance was notified 24h ago. Issues still open:`,
           issueText,
