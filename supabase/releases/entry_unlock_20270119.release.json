@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "release_id": "entry_unlock_20270119",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/entry-unlock",
+    "commit": "411c0e74136f3e5075a6d5a783be32841efc51f7"
+  },
+  "migrations": [
+    "20270119000000_entry_unlock.sql"
+  ],
+  "migration_sha256": {
+    "20270119000000_entry_unlock.sql": "e461fb8001d50a0ce62e449428f328b06470f5916f550ce926703a1fafbc96e8"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261218T144113Z",
+    "verified_at": "2026-12-18T14:50:45.140Z",
+    "production_rule": "Remote door unlock from the Staff app (Lloyd's ask, Dec 18: build on the unlock links first; a button works at any hour while its person is signed in; roles and the registered staff list, never hard-coded names). Expand only: adds the tables entry_points, entry_settings (one row), entry_grants and the add-only entry_unlock_log (RLS on, no grant to anon or authenticated, select only to service_role; update and delete refused by the trigger entry_unlock_log_guard except finishing a pending line once; no role but the table owner holds TRUNCATE), the helpers entry_person_name and entry_role_ok (no execute grant), and the service_role functions entry_my_buttons_v1, entry_unlock_gate_v1, entry_unlock_finish_v1, entry_owner_overview_v1, entry_set_paused_v1 and entry_set_grant_v1. Seeds the front door and the settings row, whose owner is the one active owner account. No grant, unlock key, link or PIN is stored; the owner gives keys on the Door settings page. No existing object or row changes.",
+    "notes": "restore_point and verified_at are placeholders (the stay_times_fees set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suite entry_unlock (54). The edge function entry-unlock (Stay_At_CascadeGSC #96, verify_jwt on) ships after the apply, then Staff 3.6.0 (cascade-staff #36). Each unlock link lives only as a Supabase secret named TTLOCK_UNLOCK_<KEY>."
+  },
+  "forward_verification": [
+    {
+      "name": "entry_tables_rls_on",
+      "query": "select count(*) = 4 from pg_class where oid in (to_regclass('public.entry_points'), to_regclass('public.entry_settings'), to_regclass('public.entry_grants'), to_regclass('public.entry_unlock_log')) and relrowsecurity",
+      "expect": true
+    },
+    {
+      "name": "entry_tables_closed_to_the_phone",
+      "query": "select not has_table_privilege('anon', 'public.entry_unlock_log', 'select') and not has_table_privilege('authenticated', 'public.entry_unlock_log', 'select') and not has_table_privilege('authenticated', 'public.entry_grants', 'select') and not has_table_privilege('authenticated', 'public.entry_settings', 'update') and not has_table_privilege('service_role', 'public.entry_unlock_log', 'insert') and has_table_privilege('service_role', 'public.entry_unlock_log', 'select')",
+      "expect": true
+    },
+    {
+      "name": "entry_functions_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.entry_unlock_gate_v1(uuid,text,uuid)', 'execute') and not has_function_privilege('authenticated', 'public.entry_unlock_gate_v1(uuid,text,uuid)', 'execute') and not has_function_privilege('anon', 'public.entry_unlock_gate_v1(uuid,text,uuid)', 'execute') and not has_function_privilege('authenticated', 'public.entry_unlock_finish_v1(uuid,text,text)', 'execute') and not has_function_privilege('authenticated', 'public.entry_set_paused_v1(uuid,boolean)', 'execute') and not has_function_privilege('authenticated', 'public.entry_owner_overview_v1(uuid)', 'execute') and not has_function_privilege('authenticated', 'public.entry_my_buttons_v1(uuid)', 'execute') and has_function_privilege('service_role', 'public.entry_my_buttons_v1(uuid)', 'execute') and has_function_privilege('service_role', 'public.entry_set_grant_v1(uuid,uuid,text,text)', 'execute') and not has_function_privilege('authenticated', 'public.entry_set_grant_v1(uuid,uuid,text,text)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "entry_log_add_only_trigger",
+      "query": "select count(*) = 1 from pg_trigger where not tgisinternal and tgrelid = 'public.entry_unlock_log'::regclass and tgname = 'entry_unlock_log_no_edit'",
+      "expect": true
+    },
+    {
+      "name": "entry_settings_one_row_link_not_paused",
+      "query": "select count(*) = 1 and bool_and(not paused) and bool_and(adapter = 'link') from public.entry_settings",
+      "expect": true
+    },
+    {
+      "name": "entry_front_door_and_owner",
+      "query": "select exists (select 1 from public.entry_points where entry_key = 'front_door' and active) and exists (select 1 from public.entry_settings s join public.staff_access_profiles p on p.user_id = s.owner_user_id where p.role = 'owner' and p.disabled_at is null)",
+      "expect": true
+    },
+    {
+      "name": "entry_no_grants_seeded",
+      "query": "select count(*) = 0 from public.entry_grants",
+      "expect": true
+    },
+    {
+      "name": "entry_log_empty_at_release",
+      "query": "select count(*) = 0 from public.entry_unlock_log",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, without data loss: supabase/rollbacks/20270119_entry_unlock.sql drops the seven release functions, so the database can no longer approve an unlock; the four tables and the press log stay. It refuses (55000) when the release is not applied.",
+    "steps": [
+      {
+        "name": "revert_staff_app",
+        "action": "revert the cascade-staff #36 merge on main (Staff 3.5.3 again), so nobody sees the door button"
+      },
+      {
+        "name": "remove_edge_function",
+        "action": "delete the entry-unlock edge function (supabase functions delete entry-unlock) or leave it: without the release functions it refuses every press"
+      },
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270119_entry_unlock.sql with run-sql-on-host.sh (the file has its own begin/commit); delete the ledger row version 20270119000000 only if the migration is to be re-applied later (and drop the four tables first, as the file's last comment says)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "edge_function_ships_after_apply",
+      "required_state": "entry-unlock deploys only after this apply. Deployed earlier, every call fails closed (the RPCs are missing) and no door opens."
+    },
+    {
+      "name": "staff_button_after_function",
+      "required_state": "Staff 3.6.0 shows the Front door row only when entry-unlock answers 'mine' with a button, so it ships last; before that it shows nothing."
+    },
+    {
+      "name": "link_adapter_fails_closed",
+      "required_state": "The link adapter answers not_opened (link_recipe_pending) until the page recipe of the unlock link is known; the owner-only 'Check the link page' reads the page shape without opening the door. settings.adapter stays 'link' until the TTLock Open API secrets exist."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed and applied 2026-12-18 on backup cascade-supabase-20261218T144113Z: forward 8/8 and pgTAP entry_unlock 43/43 on the copy; production forward 8/8."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "PRECHECKS.sql does not show exactly one active owner account",
+    "any of the four entry_ tables already exists while the ledger has no 20270119000000 row",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suite entry_unlock has not passed 54/54 on this commit"
+  ],
+  "risks": [
+    "The settings owner is the one active owner account; with none or two, the seed leaves it empty and PRECHECKS stops the release first (forward check entry_front_door_and_owner catches it after).",
+    "No door button exists until the owner gives keys on the Door settings page; the release's phone check covers that step.",
+    "The link adapter cannot open the door until the unlock link's page recipe is known; until then each press is logged as not_opened and the owner is told."
+  ]
+}
