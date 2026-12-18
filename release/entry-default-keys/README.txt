@@ -21,7 +21,9 @@ What changes for people
   - Staff door access switch (owner and admin, on the door screen): on by default. Off works at once; staff then see no door card and the
     server refuses their unlock. On again needs the PIN.
   - Unchanged: the PIN on every press and the alert to the owner on every unlock (Staff push and Telegram), Pause all, the rate limit.
-  - Until the link page recipe is added, a press still shows "Not opened" and opens nothing; the owner still gets the alert.
+  - The door button: after the PIN, the phone opens that key's saved door page (TTLock link from Supabase secrets); the person taps Unlock there.
+    The server hands the link only to that signed-in key holder for that one press. It is never logged, stored in the app or put in an alert.
+    The owner still gets "Front door page opened" each time. The staff switch off stops staff presses before any link is handed over.
 
 THE UNLOCK LINKS ARE DOOR KEYS
   The script never reads, prints, saves or calls them, and it never presses the door button. It only checks secret NAMES
@@ -61,7 +63,7 @@ Phone checks for Lloyd after the run
   1. Staff app footer reads v3.8.1 (close and reopen the app if it still shows 3.8.0).
   2. Your Today shows the navy Front door card; on the door screen the Staff door access switch reads On.
   3. The cleaner account, signed in, sees the Front door card with no setup step. Laundry sees none.
-  4. One press: PIN, then "Not opened", and the push and the Telegram alert arrive.
+  4. One press: PIN, then the door page opens; tap Unlock there. The push and the Telegram alert "Front door page opened" arrive.
   5. Switch staff door access Off, then On again (PIN asked). While Off, the cleaner sees no door card.
 
 Rollback order: Staff app first (revert the #41 merge), then the function (redeploy entry-unlock from the sol head before #99; the script

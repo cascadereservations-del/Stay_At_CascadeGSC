@@ -66,8 +66,8 @@ $SiteSlug    = 'cascadereservations-del/Stay_At_CascadeGSC'
 $StaffSlug   = 'cascadereservations-del/cascade-staff'
 $SolBranch   = 'codex/cascade-waves-0-1-sol'
 $Pr98 = 98; $Pr98Branch = 'claude/entry-default-keys';     $Pr98Head = '0fa721ce13f1ea89239762156230163ce45d7fa6'
-$Pr99 = 99; $Pr99Branch = 'claude/entry-default-keys-sol'; $Pr99Head = 'c9cbc55e2e9da0e9d79bcfbf8576ba691f12508a'
-$Pr41 = 41; $Pr41Branch = 'claude/staff-door-today';       $Pr41Head = '4f3bbda51a278214c8e5dec7d14088b0e389d653'
+$Pr99 = 99; $Pr99Branch = 'claude/entry-default-keys-sol'; $Pr99Head = 'f29bf838c5e5192da0521e29b8cbe1a4566b6d25'
+$Pr41 = 41; $Pr41Branch = 'claude/staff-door-today';       $Pr41Head = '8ea327979e2bd895f77ec410b8034b2edb26403b'
 $Migration    = '20270121000000_entry_default_keys.sql'
 $MigVersion   = '20270121000000'
 $PrevVersion  = '20270120000000'
@@ -552,7 +552,7 @@ if (-not $Done41) {
     Stop-Here ('#41 does not carry ' + $AppTo + ' / ' + $ShellTo + ' in package.json, app.js (version, PC_SHELL) and sw.js.')
   }
   $unl = [IO.File]::ReadAllText((Join-Path $WtApp 'unlock\U_unlock.js'), $enc)
-  if (-not $unl.Contains('staff_off') -or -not $appJs.Contains('function U_todayCard')) { Stop-Here '#41 does not carry the staff switch (unlock/U_unlock.js) or the Front door card on Today (app.js U_todayCard).' }
+  if (-not $unl.Contains('staff_off') -or -not $unl.Contains('link_page') -or -not $appJs.Contains('function U_todayCard')) { Stop-Here '#41 does not carry the staff switch and the door page button (unlock/U_unlock.js) or the Front door card on Today (app.js U_todayCard).' }
   Ok ('#41 carries Staff ' + $AppTo + ' / ' + $ShellTo + ', the Front door card on Today and the staff switch')
   $mainRef = $StaffRemote + '/main'
   if (-not (Test-RefHas $StaffRepo $mainRef 'app.js' ("version: '" + $AppLive + "'")) -or -not (Test-RefHas $StaffRepo $mainRef 'sw.js' ("CACHE_NAME = '" + $ShellLive + "'"))) {
@@ -665,7 +665,7 @@ if (-not $Applied) {
   Info '  cleaner -> honey key, owner and admin -> lloyd key (key names, not people; laundry never has a key), four server-only functions,'
   Info '  and the four door functions replaced with the same signatures and grants, so a key comes from the owner''s choice, else the role default.'
   Info 'From this moment the live Staff 3.8.0 already shows the door button to every active cleaner, owner and admin account (no setup step).'
-  Info 'Every press still needs the PIN and still alerts the owner. A press still shows "Not opened" until the link page recipe is added.'
+  Info 'Every press still needs the PIN and still alerts the owner. After the PIN the phone opens that key''s saved door page; the person taps Unlock there.'
   Info ('After the apply it pushes one record commit (restore point and rehearsal evidence in the contract) to ' + $Pr98Branch + '. #98 is not merged here.')
   Confirm-Word 'APPLY' ('production: the Cascade database (door keys by role and the staff switch), then the ' + $Pr98Branch + ' branch (record commit)')
   Add-Rollback $dbRollback1; Add-Rollback $dbRollback2
@@ -751,7 +751,7 @@ if (-not $Done99) {
     Info ('Updates ' + $Fn + ' (live v' + $FnVersionBefore + ') on ' + $ProjectRef + ' from #99 ' + $Pr99Head.Substring(0, 8) + ' with verify_jwt ON (config.toml).')
     Info 'Adds the staff switch action (owner and admin only: off at once, on again only with the PIN) and tells the app whether staff access is on.'
     Info 'Unchanged: the PIN on every press, the rate limit, Pause all, the press log and the owner alert on every unlock (push and Telegram).'
-    Info 'The link adapter still refuses to open ("Not opened") until the link page recipe is added, so no press can open the door yet.'
+    Info 'After this deploy, a press with the right PIN opens that key''s saved door page on the phone. The link is never logged or alerted.'
     Info 'This script never calls the function and never presses the door.'
     Confirm-Word 'DEPLOY' ('production: the edge function ' + $Fn + ' (update)')
     Add-Rollback $fnRollback1
@@ -817,7 +817,7 @@ if ($Done41) {
   Info ('Merges #41 (head ' + $Pr41Head.Substring(0, 8) + ') into main. GitHub Pages then serves Staff ' + $AppTo + ' / ' + $ShellTo + ' (live now: ' + $AppLive + ' / ' + $ShellLive + ').')
   Info 'Today shows the navy Front door card to every account with a door button (cleaner, owner, admin; never laundry). Owner and admin also get'
   Info 'the Staff door access switch on the door screen. The PIN step and the owner alert are unchanged. A button works at any hour while signed in.'
-  Info 'Until the link page recipe is added, a press shows "Not opened" and the owner still gets the alert.'
+  Info 'A press with the right PIN opens the saved door page on that phone; the owner gets the alert "Front door page opened".'
   Confirm-Word 'GOLIVE' 'the live Staff app on GitHub Pages (cascade-staff main)'
   $p41 = Get-Pr $StaffSlug $Pr41
   if ($p41.headRefOid -ne $Pr41Head) { Stop-Here ('#41 head moved to ' + $p41.headRefOid + ' (reviewed: ' + $Pr41Head + '). Nothing was merged.') }
@@ -830,7 +830,7 @@ if ($Done41) {
 $Merge41 = [string]$p41.mergeCommit.oid
 Add-Rollback ('Staff app:     git -C "' + $StaffRepo + '" worktree add --detach "' + (Join-Path $WtDir 'app-rollback') + '" ' + $Merge41)
 Add-Rollback ('               cd "' + (Join-Path $WtDir 'app-rollback') + '"; git revert -m 1 --no-edit ' + $Merge41 + '; git push ' + $StaffRemote + ' HEAD:refs/heads/main   (Staff ' + $AppLive + ' / ' + $ShellLive + ' again; do this FIRST)')
-$staffServed = Wait-Served $LiveAppUrl @(("app.js|version: '" + $AppTo + "'"), ("sw.js|CACHE_NAME = '" + $ShellTo + "'"), 'unlock/U_unlock.js|staff_off') ('Staff ' + $AppTo)
+$staffServed = Wait-Served $LiveAppUrl @(("app.js|version: '" + $AppTo + "'"), ("sw.js|CACHE_NAME = '" + $ShellTo + "'"), 'unlock/U_unlock.js|link_page') ('Staff ' + $AppTo)
 if ($staffServed) { Ok ('live: ' + $LiveAppUrl + ' serves Staff ' + $AppTo + ' with ' + $ShellTo + ' and the door screen') } else { Warn ('GitHub Pages did not serve ' + $AppTo + ' within 15 minutes. Check the Pages build for cascade-staff, then open ' + $LiveAppUrl + 'app.js.') }
 
 # ===========================================================================================================================
@@ -859,7 +859,7 @@ $sum = New-Object System.Collections.ArrayList
 [void]$sum.Add('  1. Staff app footer reads v' + $AppTo + ' after one reload (close and reopen the app if the old version stays).')
 [void]$sum.Add('  2. Your Today shows the navy Front door card. Open it: the Staff door access switch reads On.')
 [void]$sum.Add('  3. The cleaner account, signed in, sees the Front door card on Today with no setup step. Laundry sees none.')
-[void]$sum.Add('  4. One press: PIN step, then "Not opened" (link page recipe pending), and you get the push and the Telegram alert.')
+[void]$sum.Add('  4. One press: PIN step, then the door page opens; tap Unlock there. You get the push and the Telegram alert "Front door page opened".')
 [void]$sum.Add('  5. Switch staff door access Off, then On again (the PIN is asked). While Off, the cleaner sees no door card.')
 [void]$sum.Add('')
 [void]$sum.Add('Rollback (each part on its own; to undo everything: Staff app, then function, then database):')
