@@ -1,4 +1,8 @@
-// airbnb-email-sync v12
+// airbnb-email-sync v14
+//
+// v14: every request must be signed (auth.ts) before any database or Telegram work; no CORS (server-to-server only). A booking or payout write that
+// fails releases the e-mail's log row so the next run retries it. Every 200 carries `signed: true`: the Apps Script moves to 5-minute runs, and
+// remembers what it has sent, only on that answer (the old function's 200 does not have it).
 //
 // v12 (Step 9 of income-model-v2 / Option B — completes the income_stage model):
 //   - Booking insert now sets income_stage='estimated' (Tier 1 estimate).
@@ -35,36 +39,68 @@
 //     (tier badge, name, stay # — NO peso amounts, NO financial fields).
 //     OPS financial isolation rule remains fully intact.
 
+// v7 (session 26, 2026-09-16, Telegram plan §1/§5): every card opens with a withHeader() line;
+//   the new-booking card carries guest_context_v1 lines (stay #, last stay, last [URGENT] note,
+//   preferences, note, tags, birthday, open follow-ups) and only the lines that have data. The
+//   two separate returning-guest cards are folded into it (one card per chat per booking);
+//   returning_guest_alerts is still written and stamped sent.
+
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
+import { withHeader, groups, doSend, autoKeyboard, BTN } from '../_shared/cascade-core/format.ts';
+import { guestContext, guestContextLines } from '../_shared/cascade-core/tools.ts';
+import { welcomeBack } from '../messenger-concierge/persona.ts';
+import { dmRange } from '../messenger-concierge/booking.ts';
+import { maskMoney } from '../_shared/ops-money.ts'; // D-306: OPS never shows booking money, guest-history free text included
+import { MAX_BODY_BYTES, readCapped, verifySignature } from './auth.ts';
+import { payoutByStay } from './payout-split.ts';
+import { handleMessage, logRow, type MessageEvent } from './message.ts'; // session 72: guest-message e-mails -> one /guest review card in OPS
+import { tierBadge } from './tier.ts'; // SPEC-46: vip | regular | returning
+
+const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 type LegacyDatabaseClient = {
   from: (relation: string) => any;
   rpc: (functionName: string, args?: Record<string, unknown>) => PromiseLike<any>;
 };
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
 const PROPERTY_ID              = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
 const TELEGRAM_FINANCE_CHAT_ID = Deno.env.get('TELEGRAM_FINANCE_CHAT_ID');
 const TELEGRAM_OPS_CHAT_ID     = Deno.env.get('TELEGRAM_CHAT_ID');
 const TELEGRAM_BOT_TOKEN       = Deno.env.get('TELEGRAM_BOT_TOKEN');
 
-async function sendTelegram(chatId: string|undefined, text: string): Promise<void> {
+async function sendTelegram(chatId: string|undefined, text: string, reply_markup?: unknown): Promise<void> {
   if (!chatId || !TELEGRAM_BOT_TOKEN) return;
   try {
     await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup }),
     });
   } catch (_) {}
 }
 
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
 Deno.serve(withObservability({ functionName: 'airbnb-email-sync', route: 'ops' }, async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
+
+  // verify_jwt=false: this is the only gate. Nothing below it runs for an unsigned request, whatever the event type.
+  const raw = await readCapped(req, MAX_BODY_BYTES);
+  if (!raw) return reply({ error: 'Payload too large' }, 413);
+  const refusal = await verifySignature(raw, req.headers, Deno.env.get('AIRBNB_SYNC_SECRET'), Math.floor(Date.now() / 1000));
+  if (refusal) {
+    console.warn(`airbnb-email-sync unauthorized code=${refusal}`); // a code only
+    return reply({ error: 'Unauthorized' }, 401);
+  }
+
+  let body: { events: EmailEvent[] };
+  try { body = JSON.parse(new TextDecoder().decode(raw)); }
+  catch { return reply({ error: 'Invalid JSON' }, 400); }
+
+  const events: EmailEvent[] = body?.events ?? [];
+  if (!Array.isArray(events) || events.length === 0)
+    return reply({ signed: true, inserted: 0, skipped: 0, errors: [] });
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL') ?? '',
@@ -72,31 +108,18 @@ Deno.serve(withObservability({ functionName: 'airbnb-email-sync', route: 'ops' }
     { auth: { persistSession: false } }
   ) as unknown as LegacyDatabaseClient;
 
-  let body: { events: EmailEvent[] };
-  try { body = await req.json(); }
-  catch {
-    return new Response(JSON.stringify({ error: 'Invalid JSON' }),
-      { status: 400, headers: { ...CORS, 'Content-Type': 'application/json' } });
-  }
-
-  const events: EmailEvent[] = body?.events ?? [];
-  if (!Array.isArray(events) || events.length === 0)
-    return new Response(JSON.stringify({ inserted: 0, skipped: 0, errors: [] }),
-      { headers: { ...CORS, 'Content-Type': 'application/json' } });
-
-  const results = { inserted: 0, skipped: 0, errors: [] as string[] };
+  const results = { signed: true, inserted: 0, skipped: 0, errors: [] as string[] };
   for (const event of events) {
     try { await processEvent(supabase, event, results); }
     catch (err) { results.errors.push(`${event.gmail_message_id}: ${String(err)}`); }
   }
-  return new Response(JSON.stringify(results),
-    { headers: { ...CORS, 'Content-Type': 'application/json' } });
+  return reply(results);
 }));
 
 // ── Types ──────────────────────────────────────────────────────────────────
 interface EmailEvent {
   gmail_message_id:  string;
-  email_type:        'booking'|'payout'|'cancellation';
+  email_type:        'booking'|'payout'|'cancellation'|'message';
   email_date:        string;
   subject:           string;
   guest_name?:       string;
@@ -115,6 +138,7 @@ interface EmailEvent {
   cancelled_dates?:  string;
   guest_first_name?: string;
   refund_type?:      string;
+  text?:             string; // message events only: the guest's words. Stored only as a masked copy (message.ts maskedBody -> airbnb_guest_message_store_v1); the raw text is never stored or logged.
 }
 interface PayoutDetail {
   guest_name:        string;
@@ -134,11 +158,6 @@ interface GuestRecord {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
-function tierBadge(tier: string|null, stays: number): string {
-  if (tier === 'vip')       return `⭐ VIP Guest (${stays} stays)`;
-  if (tier === 'returning') return `🔄 Returning Guest (${stays} stays)`;
-  return '🆕 New Guest';
-}
 
 async function reconcile(supabase: LegacyDatabaseClient, code: string): Promise<void> {
   try {
@@ -156,30 +175,68 @@ async function refreshGuestStats(supabase: LegacyDatabaseClient, guestId: string
   }
 }
 
+// A write that failed before any card or alert went out, and that is safe to run again (the reservation is upserted on confirmation_code; income rows
+// are unique on external_ref + source). processEvent releases the e-mail's log row for these only, so the next run retries it.
+// Any other failure keeps the row: re-running after a Telegram send could post a card twice.
+class RetryableError extends Error {}
+
 // ── Event router ───────────────────────────────────────────────────────────
 async function processEvent(
   supabase: LegacyDatabaseClient,
   event: EmailEvent,
   results: { inserted: number; skipped: number; errors: string[] }
 ): Promise<void> {
-  const { error: logErr } = await supabase.from('airbnb_email_events').insert({
+  // Session 72: a message event logs only who it names (first name, code); the counts are added after it is read. The raw text is never stored (a masked copy goes to airbnb_guest_messages).
+  const row = event.email_type === 'message' ? logRow(event as MessageEvent, PROPERTY_ID) : {
     property_id:      PROPERTY_ID,
     gmail_message_id: event.gmail_message_id,
     email_type:       event.email_type,
     email_date:       event.email_date,
     subject:          event.subject,
     raw_payload:      event,
-  });
+  };
+  if (!row) { results.skipped++; return; }
+  const { error: logErr } = await supabase.from('airbnb_email_events').insert(row);
   if (logErr) {
     if (logErr.code === '23505') { results.skipped++; return; }
     throw new Error(`log insert: ${logErr.message}`);
   }
-  switch (event.email_type) {
-    case 'booking':      await handleBooking(supabase, event);      break;
-    case 'payout':       await handlePayout(supabase, event);       break;
-    case 'cancellation': await handleCancellation(supabase, event); break;
+  try {
+    switch (event.email_type) {
+      case 'booking':      await handleBooking(supabase, event);      break;
+      case 'payout':       await handlePayout(supabase, event);       break;
+      case 'cancellation': await handleCancellation(supabase, event); break;
+      case 'message':      await processMessage(supabase, event);     break;
+    }
+  } catch (err) {
+    if (err instanceof RetryableError) {
+      const { error } = await supabase.from('airbnb_email_events').delete().eq('gmail_message_id', event.gmail_message_id);
+      if (error) console.error(`airbnb-email-sync claim_release_failed code=${error.code ?? 'unknown'}`);
+    }
+    throw err;
   }
   results.inserted++;
+}
+
+// ── Message handler (session 72, SPEC-42 section 2) ────────────────────────
+async function processMessage(supabase: LegacyDatabaseClient, event: EmailEvent): Promise<void> {
+  const opsChat = Number(TELEGRAM_OPS_CHAT_ID);
+  const log = await handleMessage({
+    db: supabase, propertyId: PROPERTY_ID, opsChatId: TELEGRAM_OPS_CHAT_ID && Number.isFinite(opsChat) ? opsChat : null, esc,
+    today: new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10), // Manila date
+    post: async (chatId, text, reply_markup) => {
+      if (!TELEGRAM_BOT_TOKEN) return false;
+      try {
+        const r = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup }),
+        });
+        return r.ok;
+      } catch (_) { return false; }
+    },
+  }, event as MessageEvent);
+  await supabase.from('airbnb_email_events').update({ raw_payload: log }).eq('gmail_message_id', event.gmail_message_id);
+  console.log(`airbnb-email-sync message matched=${log.matched} phone=${log.has_phone} names=${log.names_count} carded=${log.carded}`); // counts only: no name, number or text
 }
 
 // ── Booking handler ────────────────────────────────────────────────────────
@@ -188,6 +245,13 @@ async function handleBooking(
   event: EmailEvent
 ): Promise<void> {
   if (!event.confirmation_code || !event.guest_name) return;
+
+  // ── 0. Never bring a cancelled stay back ─────────────────────────────────
+  // A retried booking (or a batch, which is newest first) can arrive after its cancellation was handled; the upsert below would set it to confirmed again.
+  const { data: cancelled, error: cancelErr } = await supabase.from('airbnb_email_events').select('gmail_message_id')
+    .eq('email_type', 'cancellation').eq('raw_payload->>cancelled_code', event.confirmation_code).limit(1);
+  if (cancelErr) throw new RetryableError(`cancellation check: ${cancelErr.message}`);
+  if (cancelled?.length) { console.warn('airbnb-email-sync booking_after_cancellation skipped=1'); return; }
 
   // ── 1. Guest upsert ──────────────────────────────────────────────────────
   let guestId: string|null = null;
@@ -227,7 +291,7 @@ async function handleBooking(
     host_payout:              event.host_payout ?? null,
     booking_email_message_id: event.gmail_message_id,
   }, { onConflict: 'confirmation_code', ignoreDuplicates: false }).select('id').single();
-  if (resErr) throw new Error(`reservation upsert: ${resErr.message}`);
+  if (resErr) throw new RetryableError(`reservation upsert: ${resErr.message}`);
 
   // ── 3. Income transaction (pending — will be reconciled on payout) ───────
   if (event.host_payout && event.checkin_date) {
@@ -244,7 +308,7 @@ async function handleBooking(
       external_ref:     event.confirmation_code,
       notes:            `Booking ${event.confirmation_code} — awaiting payout`,
     });
-    if (txnErr && txnErr.code !== '23505') throw new Error(`transaction insert: ${txnErr.message}`);
+    if (txnErr && txnErr.code !== '23505') throw new RetryableError(`transaction insert: ${txnErr.message}`);
   }
 
   // ── 4. Phase E: reconcile financials for this code ───────────────────────
@@ -298,58 +362,33 @@ async function handleBooking(
   const earn = event.host_payout
     ? `₱${event.host_payout.toLocaleString('en-PH', { minimumFractionDigits: 2 })}` : '—';
   const badge = tierBadge(guest?.tier ?? null, guest?.total_stays ?? 1);
-  const guestLine = `👤 ${event.guest_name} (${event.guest_count ?? '?'} guest${(event.guest_count??1)>1?'s':''})`;
+  const guestLine = `👤 ${esc(event.guest_name)} (${event.guest_count ?? '?'} guest${(event.guest_count??1)>1?'s':''})`;
   const dateLine  = `📅 ${event.checkin_date??'TBD'} → ${event.checkout_date??'TBD'} (${nights}n)`;
+  // v7: guest history lines (empty for a first-timer with nothing on file). No money in them.
+  const ctxLines = guestContextLines(await guestContext(supabase, { guestId, name: event.guest_name })).map(esc);
+  // Session 28: a returning guest gets the welcome-back message ready to send (Copy / Revise buttons).
+  const first = String(event.guest_name ?? '').split(' ')[0] || 'there';
+  const welcome = welcomeBack(first, event.checkin_date && event.checkout_date ? dmRange(event.checkin_date, event.checkout_date) : ''); // session 58: persona gate
+  const doLines = isReturning
+    ? [...doSend(first, esc(welcome)), ...(ctxLines.some((l) => l.startsWith('🧹')) ? ['Then confirm the last issue is closed.'] : [])]
+    : [`Do: prepare for check-in${event.checkin_date ? ` on ${event.checkin_date}` : ''}.`];
 
   // OPS: operational data only — no financial figures (cleaners present)
-  await sendTelegram(TELEGRAM_OPS_CHAT_ID,
-    `🏠 <b>New Booking — ${event.confirmation_code}</b>\n` +
-    `${badge}\n` +
-    `${guestLine}\n` +
-    `${dateLine}\n` +
-    `⏳ Prepare for check-in`);
+  const opsCard = withHeader('booking', `Airbnb ${event.confirmation_code}`, groups([badge, guestLine, dateLine], ctxLines.map(maskMoney), doLines)); // D-306: a note or VIP reason can carry an amount
+  await sendTelegram(TELEGRAM_OPS_CHAT_ID, opsCard, autoKeyboard(opsCard));
 
-  // Finance: full details including tier, payout, VIP note
-  const vipNote = guest?.tier === 'vip'
-    ? `\n⭐ <b>VIP — ${guest.total_stays} stays, ${guest.total_nights_stayed} nights total</b>` : '';
-  const returningNote = guest?.tier === 'returning'
-    ? `\n🔄 Returning — ${guest.total_stays} stays total` : '';
-  await sendTelegram(TELEGRAM_FINANCE_CHAT_ID,
-    `🏠 <b>New Booking — ${event.confirmation_code}</b>\n` +
-    `${guestLine}\n` +
-    `${dateLine}\n` +
-    `💰 Host earns: ${earn}` +
-    vipNote + returningNote);
+  // Finance: same card plus the payout line
+  const finCard = withHeader('booking', `Airbnb ${event.confirmation_code}`, groups([badge, guestLine, dateLine], [`💰 Host earns: ${earn}`], ctxLines, doLines));
+  await sendTelegram(TELEGRAM_FINANCE_CHAT_ID, finCard, autoKeyboard(finCard));
 
-  // ── 8. Send returning-guest alert to Finance (separate card) ─────────────
+  // ── 8. The returning-guest alert row is stamped sent: the card above carried it (v7) ────
   if (isReturning && guest) {
-    const tier = guest.tier === 'vip' ? '⭐ VIP' : '🔄 Returning';
-    await sendTelegram(TELEGRAM_FINANCE_CHAT_ID,
-      `${tier} <b>Guest Alert — ${event.guest_name}</b>\n` +
-      `This is their <b>stay #${guest.total_stays}</b> at Cascade Hideaway.\n` +
-      `📊 ${guest.total_stays - 1} prior stay${(guest.total_stays-1)!==1?'s':''} · ` +
-      `${guest.total_nights_stayed} nights total\n` +
-      `📅 First stay: ${guest.first_stay_date ?? 'unknown'}\n` +
-      `_Consider a welcome-back message or small gesture._`);
-
-    // Mark alert as sent
     await supabase.from('returning_guest_alerts')
       .update({ telegram_sent: true, telegram_sent_at: new Date().toISOString() })
       .eq('property_id', PROPERTY_ID)
       .eq('guest_name', event.guest_name)
       .eq('current_checkin', event.checkin_date ?? '')
       .is('telegram_sent', false);
-
-    // ── 9. v6: OPS returning-guest operational card (NO financial data) ─────
-    // Operational awareness only: tier, name, stay number, dates.
-    // OPS financial isolation rule: no peso amounts, no payout figures.
-    const nightsStr = typeof nights === 'number'
-      ? `${nights} night${nights !== 1 ? 's' : ''}` : 'unknown nights';
-    await sendTelegram(TELEGRAM_OPS_CHAT_ID,
-      `${tier} <b>Guest — ${event.guest_name}</b>\n` +
-      `Stay #${guest.total_stays} at Cascade · ${nightsStr}\n` +
-      `📅 ${event.checkin_date ?? 'TBD'} → ${event.checkout_date ?? 'TBD'}\n` +
-      `💡 Prepare a welcome-back touch.`);
   }
 }
 
@@ -375,26 +414,31 @@ async function handlePayout(
     external_ref:     event.gmail_message_id,
     notes:            `Payout email: ${event.subject}`,
   });
-  if (txnErr && txnErr.code !== '23505') throw new Error(`payout transaction: ${txnErr.message}`);
+  if (txnErr && txnErr.code !== '23505') throw new RetryableError(`payout transaction: ${txnErr.message}`);
 
   const details: PayoutDetail[] = event.detail_lines ?? [];
-  const homeCodes = details
-    .filter(d => d.line_type === 'Home' && d.confirmation_code)
-    .map(d => d.confirmation_code!);
+  const shares = payoutByStay(event.payout_amount, details);
 
-  for (const code of homeCodes) {
-    // Mark reservation completed and update payout fields from email
+  for (const [code, share] of shares) {
+    // Record payout fields from email; mark completed unless the stay was cancelled.
+    // A cancelled booking still pays out its non-refunded share (HMWAX9DAHZ, 2026-08-12) and
+    // that payout must not resurrect the stay — August 2026 read 119 % occupancy because it did.
     await supabase.from('airbnb_reservations').update({
-      payout_amount:           event.payout_amount / (homeCodes.length || 1),
+      ...(share === null ? {} : { payout_amount: share }),
       payout_date:             payoutDate,
       payout_email_message_id: event.gmail_message_id,
-      status:                  'completed',
     }).eq('confirmation_code', code);
+    await supabase.from('airbnb_reservations').update({ status: 'completed' })
+      .eq('confirmation_code', code).neq('status', 'cancelled');
 
     // Void the booking-email estimate — superseded by the canonical payout row (Option B)
     await supabase.from('transactions').update({ status: 'void' })
       .eq('external_ref', code).eq('status', 'pending_review')
       .eq('source', 'airbnb_email');
+    // s91 F4: and the confirmed estimates - the payout row is the income, a live estimate double-counts it.
+    await supabase.from('transactions').update({ status: 'void' })
+      .eq('external_ref', code).eq('source', 'airbnb_email')
+      .eq('income_stage', 'estimated').neq('status', 'void');
 
     // Phase E: Now that booking is COMPLETED, run full reconciliation.
     // This is the definitive moment — CSV truth overwrites email estimates
@@ -403,19 +447,27 @@ async function handlePayout(
 
     // Phase D: refresh guest stats for this booking's guest
     const { data: res } = await supabase
-      .from('airbnb_reservations').select('guest_id').eq('confirmation_code', code).maybeSingle();
+      .from('airbnb_reservations').select('id, guest_id').eq('confirmation_code', code).maybeSingle();
     if (res?.guest_id) await refreshGuestStats(supabase, res.guest_id);
+
+    // D-110: the payout row names its stay. An e-mail covering two stays stays
+    // unlinked for the admin to split by hand (booking_id is direct bookings only).
+    if (res?.id && shares.size === 1) {
+      await supabase.from('transactions').update({ reservation_id: res.id })
+        .eq('external_ref', event.gmail_message_id).eq('source', 'airbnb_payout_email').is('reservation_id', null);
+    }
   }
 
   // Finance-only payout notification (unchanged from v4)
   const detailLines = details.filter(d => d.line_type === 'Home')
     .map(d => `  • ${d.guest_name}: ₱${Math.abs(d.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`)
     .join('\n') || '  (no reservation details)';
-  await sendTelegram(TELEGRAM_FINANCE_CHAT_ID,
-    `💸 <b>Airbnb Payout Received</b>\n` +
-    `💰 Total: ₱${event.payout_amount.toLocaleString('en-PH', { minimumFractionDigits: 2 })}\n` +
-    `📅 Sent: ${payoutDate}\n` +
-    `🏦 Bank: Rocloyd Ligason, 4647 (PHP)\n${detailLines}`);
+  await sendTelegram(TELEGRAM_FINANCE_CHAT_ID, withHeader('finance', 'Airbnb payout', groups(
+    [`💸 <b>Airbnb Payout Received</b>`, `💰 Total: ₱${event.payout_amount.toLocaleString('en-PH', { minimumFractionDigits: 2 })}`],
+    [`📅 Sent: ${payoutDate}`, `🏦 Bank: Rocloyd Ligason, 4647 (PHP)`],
+    detailLines.split('\n'),
+    ['Do: nothing - the ledger row is confirmed. Log any expense from this payout with the button below.'],
+  )), autoKeyboard('', BTN.expense)); // session 28
 }
 
 // ── Cancellation handler ───────────────────────────────────────────────────
@@ -434,6 +486,9 @@ async function handleCancellation(
 
   await supabase.from('transactions').update({ status: 'void' })
     .eq('external_ref', event.cancelled_code).eq('status', 'pending_review');
+  await supabase.from('transactions').update({ status: 'void' }) // s91 F4: a cancelled stay keeps no estimate
+    .eq('external_ref', event.cancelled_code).eq('source', 'airbnb_email')
+    .eq('income_stage', 'estimated').neq('status', 'void');
 
   // Phase D: refresh guest stats (cancelled stay doesn't count)
   const { data: res } = await supabase
@@ -441,12 +496,10 @@ async function handleCancellation(
   if (res?.guest_id) await refreshGuestStats(supabase, res.guest_id);
 
   const guestLabel  = event.guest_first_name ? ` by ${event.guest_first_name}` : '';
-  const refundLabel = event.refund_type === 'complete' ? 'Full refund issued' :
-                      event.refund_type === 'partial'  ? 'Partial refund issued' : 'Refund per policy';
-
-  // OPS: no financial data
-  await sendTelegram(TELEGRAM_OPS_CHAT_ID,
-    `❌ <b>Booking Cancelled${guestLabel}</b>\n` +
-    `🔑 Code: ${event.cancelled_code}\n📅 ${event.cancelled_dates??''}\n` +
-    `💸 ${refundLabel}\n📆 Dates now available for rebooking`);
+  // OPS: no financial data (D-306: not the refund either)
+  await sendTelegram(TELEGRAM_OPS_CHAT_ID, withHeader('attention', `cancelled ${event.cancelled_code}`, groups(
+    [`❌ <b>Booking Cancelled${esc(guestLabel)}</b>`, `🔑 Code: ${event.cancelled_code}`],
+    [`📅 ${esc(event.cancelled_dates??'')}`], // D-306: no refund line in OPS
+    ['Do: nothing - the dates are open again for rebooking.'],
+  )));
 }
