@@ -1,0 +1,155 @@
+{
+  "schema_version": 1,
+  "release_id": "s140_admin_marks_age_20270120",
+  "phase": "backfill",
+  "source": {
+    "branch": "claude/admin-3.8.0-marks",
+    "commit": "362bd10a4afbbae671407784adcc84e47e99c880"
+  },
+  "migrations": [
+    "20270120000000_s140_admin_marks_age.sql"
+  ],
+  "migration_sha256": {
+    "20270120000000_s140_admin_marks_age.sql": "ace856821ffc8afb343d296c86069bd9cc0aee0369502b76e507df11c66c9ad2"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261218T155542Z",
+    "verified_at": "2026-12-18T16:05:24.934Z",
+    "production_rule": "Staff 3.8.0 admin revamp (s140, Lloyd 2026-12-18 20:40 Manila \"proceed to build as fast and efficient as possible\"; mockup words \"build, keep KPIs tab\"; plan Cascade/admin-3.8.0/PLAN.md section 1). Widens the staff_stay_marks.kind check with checked_in and checked_out (one row per stay per kind, item_key 'stay'; same constraint name). Adds staff_stay_checked_v1(text, text, boolean) and set_companion_age_v1(uuid, text) for authenticated (owner and admin only inside), the column guest_companions.age_group (null, adult or child; check guest_companions_age_group_check) and the marker table s140_release_objects (RLS on, no policy, no API grant). Replaces two bodies between md5 guards: staff_stay_marks_v1 (s137 61b1ebb5603e723786e42f8ba1425284 to 6972482dddad3eb6e212cce9446a1cba, adds the key checked {in, out}) and staff_guest_companions_v1 (s129 f1dac1d94870fb2575343b796fb94485 to d77dc168c6e295dd4e8ecde27f3350b0, adds age_group per companion for owner and admin sessions only). staff_home_v1 is not touched. No existing row changes.",
+    "notes": "restore_point and verified_at are placeholders (the stay_times_fees set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Phase backfill, not expand: staff_stay_checked_v1 deletes its own mark on undo, which the expand scan flags; the release itself writes no row. The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Apply only after cleaning_alert_cron_sig_20270118 (20270118000000_cleaning_alert_cron_sig.sql, PR #94, release/cleaning-alert-sig) and entry_unlock_20270119 (20270119000000_entry_unlock.sql, PR #95, release/entry-unlock); neither touches an s140 object. Applied by the laptop session only. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suites s140_admin_marks_age (64), s137_ready_checklist, s139_prep_list_changed, s129_staying_companions (26) and s79_staff_home_companions (20; both updated for the owner/admin age_group key) before the apply. No edge function deploy. Staff 3.8.0 (Cascade-Staff) ships after this apply."
+  },
+  "prechecks": [
+    {
+      "name": "cleaning_alert_cron_sig_applied",
+      "query": "select exists (select 1 from supabase_migrations.schema_migrations where version = '20270118000000')",
+      "expect": true,
+      "why": "20270118000000_cleaning_alert_cron_sig.sql (the signature release) goes first"
+    },
+    {
+      "name": "entry_unlock_applied",
+      "query": "select exists (select 1 from supabase_migrations.schema_migrations where version = '20270119000000')",
+      "expect": true,
+      "why": "20270119000000_entry_unlock.sql (the door release) goes first"
+    },
+    {
+      "name": "s140_not_applied",
+      "query": "select not exists (select 1 from supabase_migrations.schema_migrations where version = '20270120000000') and to_regclass('public.s140_release_objects') is null",
+      "expect": true,
+      "why": "20270120000000 is free"
+    },
+    {
+      "name": "staff_stay_marks_v1_is_s137_body",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_stay_marks_v1(text,date)')) = '61b1ebb5603e723786e42f8ba1425284', false)",
+      "expect": true,
+      "why": "the body this release was cut from (main cc657b97)"
+    },
+    {
+      "name": "staff_guest_companions_v1_is_s129_body",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_guest_companions_v1(uuid)')) = 'f1dac1d94870fb2575343b796fb94485', false)",
+      "expect": true,
+      "why": "the body this release was cut from (main cc657b97)"
+    },
+    {
+      "name": "staff_stay_marks_kind_check_is_s137",
+      "query": "select count(*) = 1 and bool_and(pg_get_constraintdef(k.oid) = 'CHECK ((kind = ANY (ARRAY[''prep_tick''::text, ''answer''::text, ''room_ready''::text])))') from pg_constraint k where k.conrelid = 'public.staff_stay_marks'::regclass and k.contype = 'c' and pg_get_constraintdef(k.oid) like '%kind%'",
+      "expect": true,
+      "why": "exactly one kind check, the s137 one (the adopted v7 draft table must match too)"
+    },
+    {
+      "name": "s140_objects_absent",
+      "query": "select to_regprocedure('public.staff_stay_checked_v1(text,text,boolean)') is null and to_regprocedure('public.set_companion_age_v1(uuid,text)') is null and not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'guest_companions' and column_name = 'age_group')",
+      "expect": true,
+      "why": "the migration guard refuses otherwise"
+    }
+  ],
+  "forward_verification": [
+    {
+      "name": "s140_marker_closed_and_lists_its_objects",
+      "query": "select (select relrowsecurity from pg_class where oid = 'public.s140_release_objects'::regclass) and not exists (select 1 from unnest(array['anon', 'authenticated']) r where has_table_privilege(r, 'public.s140_release_objects', 'select') or has_table_privilege(r, 'public.s140_release_objects', 'insert')) and (select array_agg(object order by object) from public.s140_release_objects) = array['column:guest_companions.age_group', 'constraint:staff_stay_marks.kind_check_widened', 'function:set_companion_age_v1', 'function:staff_stay_checked_v1']",
+      "expect": true
+    },
+    {
+      "name": "s140_rpcs_secdef_empty_search_path",
+      "query": "select coalesce((select bool_and(p.prosecdef and coalesce(p.proconfig @> array['search_path=\"\"'], false)) from pg_proc p where p.oid in (to_regprocedure('public.staff_stay_checked_v1(text,text,boolean)'), to_regprocedure('public.set_companion_age_v1(uuid,text)'))), false) and to_regprocedure('public.staff_stay_checked_v1(text,text,boolean)') is not null and to_regprocedure('public.set_companion_age_v1(uuid,text)') is not null",
+      "expect": true
+    },
+    {
+      "name": "s140_rpcs_authenticated_not_anon",
+      "query": "select has_function_privilege('authenticated', 'public.staff_stay_checked_v1(text,text,boolean)', 'execute') and not has_function_privilege('anon', 'public.staff_stay_checked_v1(text,text,boolean)', 'execute') and has_function_privilege('authenticated', 'public.set_companion_age_v1(uuid,text)', 'execute') and not has_function_privilege('anon', 'public.set_companion_age_v1(uuid,text)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "s140_replaced_bodies_md5",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_stay_marks_v1(text,date)')) = '6972482dddad3eb6e212cce9446a1cba', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_guest_companions_v1(uuid)')) = 'd77dc168c6e295dd4e8ecde27f3350b0', false)",
+      "expect": true
+    },
+    {
+      "name": "s140_companions_helper_still_internal",
+      "query": "select not has_function_privilege('authenticated', 'public.staff_guest_companions_v1(uuid)', 'execute') and not has_function_privilege('anon', 'public.staff_guest_companions_v1(uuid)', 'execute') and has_function_privilege('authenticated', 'public.staff_stay_marks_v1(text,date)', 'execute') and not has_function_privilege('anon', 'public.staff_stay_marks_v1(text,date)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "s140_kind_check_widened",
+      "query": "select coalesce((select bool_and(pg_get_constraintdef(k.oid) = 'CHECK ((kind = ANY (ARRAY[''prep_tick''::text, ''answer''::text, ''room_ready''::text, ''checked_in''::text, ''checked_out''::text])))') and count(*) = 1 from pg_constraint k where k.conrelid = 'public.staff_stay_marks'::regclass and k.contype = 'c' and pg_get_constraintdef(k.oid) like '%kind%'), false)",
+      "expect": true
+    },
+    {
+      "name": "s140_age_group_column",
+      "query": "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'guest_companions' and column_name = 'age_group' and is_nullable = 'YES') and exists (select 1 from pg_constraint k where k.conrelid = 'public.guest_companions'::regclass and k.conname = 'guest_companions_age_group_check')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270120_s140_admin_marks_age.sql drops staff_stay_checked_v1 and set_companion_age_v1, deletes every staff_stay_marks row of kind checked_in / checked_out (the hand-set Guest in / Check-out marks are lost), puts the s137 kind check back under the same name, puts back the s137 body of staff_stay_marks_v1 and the s129 body of staff_guest_companions_v1 (md5 checked before and after) and drops guest_companions.age_group (saved ages are lost; guest_companion_history keeps them in before_state / after_state). It refuses (55000) when the marker is missing or a body was changed since.",
+    "steps": [
+      {
+        "name": "revert_app",
+        "action": "revert the Cascade-Staff merge commit of the Staff 3.8.0 PR on main with git revert -m 1 first, so nothing calls the dropped functions"
+      },
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270120_s140_admin_marks_age.sql with run-sql-on-host.sh (the file has its own begin/commit), then delete the ledger row version 20270120000000 only if the migration is to be re-applied later"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_edge_function_change",
+      "required_state": "No edge function reads or writes an s140 object."
+    },
+    {
+      "name": "app_ships_after",
+      "required_state": "Staff 3.8.0 merges after this apply. Staff 3.7.0 keeps working after the apply: it never calls the two new RPCs, ignores the checked key and the age_group key. 3.8.0 without s140: its unit card probes the new RPCs through its own flag, so ticks and room ready keep working and the hand-set Guest in / Check-out and the age picker stay hidden."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed and applied 2026-12-18 on backup cascade-supabase-20261218T155542Z: forward 7/7 and pgTAP s140_admin_marks_age 64/64, s137_ready_checklist 121/121, s139_prep_list_changed 30/30, s129_staying_companions 26/26, s79_staff_home_companions 20/20 on the copy; production forward 7/7."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the ledger does not hold 20270118000000 (cleaning_alert_cron_sig) and 20270119000000 (entry_unlock)",
+    "the live staff_stay_marks_v1 md5 is not 61b1ebb5603e723786e42f8ba1425284 or the live staff_guest_companions_v1 md5 is not f1dac1d94870fb2575343b796fb94485",
+    "the staff_stay_marks.kind check is not exactly the s137 one",
+    "any precheck or forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000",
+    "the rehearsal pgTAP suite s140_admin_marks_age has not passed 64/64 on this commit",
+    "the Cascade CI database job is red on this PR"
+  ],
+  "risks": [
+    "by in checked.in / checked.out and in the RPC result is the auth user id of whoever set it; the app turns it into a name from the registered accounts (S7_who). An account that was removed since shows no name.",
+    "Today's companions carry no id, so the 3.8.0 age picker needs the companion id from list_guest_companions_v1 (owner and admin, already returns the table row with age_group).",
+    "Every role that reads the marks (cleaner, laundry and the rest) also gets checked with the user id of the owner or admin who set it; no name or contact detail."
+  ]
+}
