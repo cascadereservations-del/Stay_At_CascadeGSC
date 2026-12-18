@@ -1,0 +1,158 @@
+// entry-unlock v1 (2026-12-18): the Staff app's front door button. POST { action, ... } with the caller's own session (verify_jwt = true).
+//   mine      -> { ok, buttons: [{ entry_key, label }], owner }            any signed-in staff member; laundry and disabled accounts get no button
+//   unlock    { entry_key, request_id, pin } -> { ok, opened, code }      the button; PIN (or password) checked again on every press
+//   overview  -> { ok, paused, adapter, grants, log, keys }               the settings owner only; keys = Set / Not set + host, never a link
+//   pause / resume { pin on resume }                                      the settings owner only
+//   inspect   { key, pin } -> { ok, page }                                the settings owner only; the page's shape, never its link (adapters.ts)
+// Order for unlock: session + role (requireStaffAccess, read_operations) -> gate (entry_unlock_gate_v1: grant, pause, limits; writes 'pending')
+// -> PIN -> key set? -> adapter -> finish the log line -> alert the owner (push + Telegram). There are no hours: a button works at any time,
+// and only while that person is signed in (the session is checked on every press). An expected refusal is 200 { ok: false, error }.
+// Logs carry codes only, never a PIN, a link, a token or a name.
+import { staffAuthResponse } from '../_shared/staff-auth.ts';
+import type { Adapter, AdapterKind, KeyName, PageShape } from './adapters.ts';
+
+export const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+export const STAFF_DOMAIN = 'staff.cascade.invalid';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ENTRY = /^[a-z_]{2,40}$/;
+
+export type Rpc = (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+export type Alert = { title: string; body: string };
+export interface Deps {
+  /** Session + active staff role; throws StaffAuthError otherwise. */
+  authorize(req: Request): Promise<{ userId: string }>;
+  /** The caller's sign-in email (service role). null when it can't be read. */
+  emailOf(userId: string): Promise<string | null>;
+  /** Signs in once with these credentials in a separate client and signs that one session out again. */
+  checkSecret(email: string, secret: string): Promise<'ok' | 'wrong' | 'error'>;
+  rpc: Rpc;
+  adapter(kind: AdapterKind): Adapter;
+  secrets(): unknown;
+  inspect(key: KeyName): Promise<PageShape | { error: string }>;
+  /** Push to every phone of that user, then Telegram to Lloyd. Never throws. */
+  alert(ownerUserId: string | null, a: Alert): Promise<void>;
+  now(): Date;
+  log(line: string): void;
+}
+
+export function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+}
+const no = (error: string, extra: Record<string, unknown> = {}) => json({ ok: false, error, ...extra });
+
+/** The password a PIN account signs in with is the app's fixed prefix + 4 digits (staff-users signinKindFor); others type their password. */
+export function secretFor(email: string, pin: unknown): string | null {
+  if (typeof pin !== 'string') return null;
+  if (email.toLowerCase().endsWith(`@${STAFF_DOMAIN}`)) return /^[0-9]{4}$/.test(pin) ? `8888${pin}` : null;
+  return pin.length >= 1 && pin.length <= 200 ? pin : null;
+}
+
+export function manilaTime(d: Date): string {
+  return d.toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+type Gate = { ok: boolean; reason?: string; key_name?: KeyName; adapter?: AdapterKind; owner_user_id?: string | null; name?: string };
+
+async function rpcObj<T>(deps: Deps, fn: string, args: Record<string, unknown>): Promise<T | null> {
+  const { data, error } = await deps.rpc(fn, args);
+  if (error || !data || typeof data !== 'object') { deps.log(JSON.stringify({ fn: 'entry_unlock_rpc_failed', rpc: fn })); return null; }
+  return data as T;
+}
+
+async function verify(deps: Deps, userId: string, pin: unknown): Promise<'ok' | 'wrong' | 'error'> {
+  const email = await deps.emailOf(userId);
+  if (!email) return 'error';
+  const secret = secretFor(email, pin);
+  if (!secret) return 'wrong';
+  return deps.checkSecret(email, secret);
+}
+
+export async function handle(req: Request, deps: Deps): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  if (req.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405);
+  const body = await req.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'bad_request' }, 400);
+  let userId: string;
+  try { ({ userId } = await deps.authorize(req)); } catch (e) {
+    const r = staffAuthResponse(e, CORS);
+    if (r) return r;
+    deps.log(JSON.stringify({ fn: 'entry_unlock_auth_failed', error: e instanceof Error ? e.name : typeof e }));
+    return json({ ok: false, error: 'staff_access_denied' }, 403);
+  }
+
+  switch (body.action) {
+    case 'mine': {
+      const d = await rpcObj<{ buttons: unknown[]; owner: boolean; paused: boolean }>(deps, 'entry_my_buttons_v1', { p_user_id: userId });
+      return d ? json({ ok: true, buttons: d.buttons ?? [], owner: !!d.owner, paused: !!d.paused }) : no('unavailable');
+    }
+    case 'overview': {
+      const d = await rpcObj<Record<string, unknown>>(deps, 'entry_owner_overview_v1', { p_actor: userId });
+      if (!d) return no('unavailable');
+      if (d.ok !== true) return no(String(d.reason ?? 'not_owner'));
+      return json({ ...d, keys: deps.secrets() });
+    }
+    case 'pause':
+    case 'resume': {
+      if (body.action === 'resume') {
+        const v = await verify(deps, userId, body.pin);
+        if (v !== 'ok') return no(v === 'wrong' ? 'wrong_pin' : 'pin_check_failed');
+      }
+      const d = await rpcObj<{ ok: boolean; reason?: string }>(deps, 'entry_set_paused_v1', { p_actor: userId, p_paused: body.action === 'pause' });
+      if (!d) return no('unavailable');
+      return d.ok ? json({ ok: true, paused: body.action === 'pause' }) : no(d.reason ?? 'not_owner');
+    }
+    case 'inspect': {
+      if (body.key !== 'lloyd' && body.key !== 'honey') return json({ ok: false, error: 'bad_key' }, 400);
+      const own = await rpcObj<{ ok: boolean; reason?: string }>(deps, 'entry_owner_overview_v1', { p_actor: userId });
+      if (!own) return no('unavailable');
+      if (!own.ok) return no(own.reason ?? 'not_owner');
+      const v = await verify(deps, userId, body.pin);
+      if (v !== 'ok') return no(v === 'wrong' ? 'wrong_pin' : 'pin_check_failed');
+      const page = await deps.inspect(body.key);
+      return 'error' in page ? no(page.error) : json({ ok: true, page });
+    }
+    case 'unlock':
+      return unlock(body, userId, deps);
+    default:
+      return json({ ok: false, error: 'bad_action' }, 400);
+  }
+}
+
+async function unlock(body: Record<string, unknown>, userId: string, deps: Deps): Promise<Response> {
+  const entryKey = body.entry_key, requestId = body.request_id;
+  if (typeof entryKey !== 'string' || !ENTRY.test(entryKey) || typeof requestId !== 'string' || !UUID.test(requestId)) return json({ ok: false, error: 'bad_request' }, 400);
+  const rid = requestId.toLowerCase();
+  const g = await rpcObj<Gate>(deps, 'entry_unlock_gate_v1', { p_user_id: userId, p_entry_key: entryKey, p_request_id: rid });
+  if (!g) return no('unavailable');
+  if (!g.ok || !g.key_name) return no(g.reason ?? 'refused');
+  const who = g.name || 'Someone';
+  const finish = (result: string, reason?: string) => rpcObj<{ ok: boolean; wrong_15m?: number }>(deps, 'entry_unlock_finish_v1', { p_request_id: rid, p_result: result, p_reason: reason ?? null });
+
+  const v = await verify(deps, userId, body.pin);
+  if (v === 'wrong') {
+    const f = await finish('wrong_pin');
+    const wrong = f?.wrong_15m ?? 0;
+    if (wrong >= 3) await deps.alert(g.owner_user_id ?? null, { title: 'Front door locked for 15 min', body: `3 wrong PINs on the door button by ${who}, ${manilaTime(deps.now())}.` });
+    return no(wrong >= 3 ? 'locked' : 'wrong_pin', { tries_left: Math.max(0, 3 - wrong) });
+  }
+  if (v === 'error') { await finish('not_opened', 'pin_check_failed'); return no('pin_check_failed'); }
+
+  const adapter = deps.adapter(g.adapter === 'ttlock_api' ? 'ttlock_api' : 'link');
+  if (!adapter.ready(g.key_name)) {
+    await finish('no_key', 'key_not_set');
+    await deps.alert(g.owner_user_id ?? null, { title: 'Front door not opened', body: `${who} pressed the door button, but the door key is not set up. ${manilaTime(deps.now())}.` });
+    return no('no_key');
+  }
+  let r: { opened: boolean; code: string };
+  try { r = await adapter.unlock(g.key_name); } catch { r = { opened: false, code: 'adapter_failed' }; }
+  const code = /^[a-z_0-9]{2,40}$/.test(r.code) ? r.code : 'adapter_failed';
+  await finish(r.opened ? 'opened' : 'not_opened', code);
+  await deps.alert(g.owner_user_id ?? null, r.opened
+    ? { title: 'Front door opened', body: `Opened by ${who} from the Staff app, ${manilaTime(deps.now())}.` }
+    : { title: 'Front door not opened', body: `${who} pressed the door button, but the door did not open. ${manilaTime(deps.now())}.` });
+  return json({ ok: true, opened: r.opened, code });
+}
