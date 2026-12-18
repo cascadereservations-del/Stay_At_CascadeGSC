@@ -4,22 +4,33 @@ let handler: (r: Request) => Response | Promise<Response>;
 const realServe = Deno.serve;
 // deno-lint-ignore no-explicit-any
 (Deno as any).serve = (h: typeof handler) => { handler = h; return { finished: Promise.resolve(), shutdown: () => Promise.resolve() }; };
-Deno.env.set('SUPABASE_URL', 'http://127.0.0.1:9');
-Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'service-role-test');
-Deno.env.set('TELEGRAM_BOT_TOKEN', 'tg-test-token');
-Deno.env.set('TELEGRAM_CHAT_ID', '-100test');
 await import('./index.ts');
 // deno-lint-ignore no-explicit-any
 (Deno as any).serve = realServe;
 
+// The env and the network stub exist only while one call runs, then the old values come back: deno test runs every
+// file in one process, and a leaked SUPABASE_URL or fetch would change what later files (ocr-receipt usage rows) see.
+const ENV: Record<string, string> = {
+  SUPABASE_URL: 'http://127.0.0.1:9', SUPABASE_SERVICE_ROLE_KEY: 'service-role-test',
+  TELEGRAM_BOT_TOKEN: 'tg-test-token', TELEGRAM_CHAT_ID: '-100test',
+};
 // Every outbound fetch (Supabase or Telegram) is recorded and refused, so a 401 test proves nothing was called.
 const calls: string[] = [];
-globalThis.fetch = (i: Request | URL | string) => { calls.push(String(i instanceof Request ? i.url : i)); return Promise.reject(new Error('network blocked in test')); };
+const blocked = ((i: Request | URL | string) => { calls.push(String(i instanceof Request ? i.url : i)); return Promise.reject(new Error('network blocked in test')); }) as typeof fetch;
 
-const call = (headers: Record<string, string> = {}, secret: string | null = SECRET) => {
-  if (secret === null) Deno.env.delete('CASCADE_CRON_SHARED_SECRET'); else Deno.env.set('CASCADE_CRON_SHARED_SECRET', secret);
+const call = async (headers: Record<string, string> = {}, secret: string | null = SECRET) => {
+  const vals: Record<string, string | null> = { ...ENV, CASCADE_CRON_SHARED_SECRET: secret };
+  const saved = Object.fromEntries(Object.keys(vals).map((k) => [k, Deno.env.get(k)]));
+  const realFetch = globalThis.fetch;
+  for (const [k, v] of Object.entries(vals)) { if (v === null) Deno.env.delete(k); else Deno.env.set(k, v); }
+  globalThis.fetch = blocked;
   calls.length = 0;
-  return Promise.resolve(handler(new Request('https://x.test/functions/v1/missed-cleaning-alert', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{}' })));
+  try {
+    return await handler(new Request('https://x.test/functions/v1/missed-cleaning-alert', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{}' }));
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v); }
+  }
 };
 function equal(a: unknown, b: unknown, m: string) { if (a !== b) throw new Error(`${m}: expected ${b}, got ${a}`); }
 
