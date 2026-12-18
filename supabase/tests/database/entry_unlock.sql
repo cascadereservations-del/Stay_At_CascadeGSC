@@ -25,6 +25,8 @@ insert into public.entry_grants (user_id, entry_key, key_name) values
  ('e0000000-0000-4000-8000-00000000000b','zz_test_door','zz_key_a'),('e0000000-0000-4000-8000-00000000000c','zz_test_door','zz_key_b'),
  ('e0000000-0000-4000-8000-00000000000d','zz_test_door','zz_key_b'),('e0000000-0000-4000-8000-00000000000e','zz_test_door','zz_key_b');
 update public.entry_settings set owner_user_id = 'e0000000-0000-4000-8000-00000000000a', paused = false where id;
+-- entry_default_keys_20270121 adds role default keys; this suite checks explicit grants only, so it clears them (rolled back at the end).
+do $d$ begin if to_regclass('public.entry_default_keys') is not null then execute 'delete from public.entry_default_keys'; end if; end $d$;
 
 -- privileges: the phone's roles reach nothing; service_role reads but cannot write the log directly
 select pg_temp.ck('anon cannot read the log', not has_table_privilege('anon', 'public.entry_unlock_log', 'select'));
