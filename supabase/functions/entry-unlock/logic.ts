@@ -1,6 +1,7 @@
 // entry-unlock v1 (2026-12-18): the Staff app's front door button. POST { action, ... } with the caller's own session (verify_jwt = true).
 //   mine      -> { ok, buttons: [{ entry_key, label }], owner }            any signed-in staff member; laundry and disabled accounts get no button
-//   unlock    { entry_key, request_id, pin } -> { ok, opened, code }      the button; PIN (or password) checked again on every press
+//   unlock    { entry_key, request_id, pin } -> { ok, opened, code[, open_url] } the button; PIN (or password) checked again on every press.
+//             With the link adapter the answer is code link_page + open_url (that key's eKey page), handed only to this signed-in key holder.
 //   overview  -> { ok, paused, adapter, grants, log, keys }               the settings owner only; keys = Set / Not set + host, never a link
 //   pause / resume { pin on resume }                                      the settings owner only
 //   staff     { on, pin on switching on } -> { ok, staff_on }             owner or admin (entry_set_staff_v1): staff door access on or off
@@ -182,8 +183,17 @@ async function unlock(body: Record<string, unknown>, userId: string, deps: Deps)
     await deps.alert(g.owner_user_id ?? null, { title: 'Front door not opened', body: `${who} pressed the door button, but the door key is not set up. ${manilaTime(deps.now())}.` });
     return no('no_key');
   }
-  let r: { opened: boolean; code: string };
+  let r: { opened: boolean; code: string; url?: string };
   try { r = await adapter.unlock(g.key_name); } catch { r = { opened: false, code: 'adapter_failed' }; }
+  if (r.code === 'link_page') {
+    // The eKey page link goes to this phone only, in this answer. The log and the alert carry the code, never the link.
+    if (typeof r.url !== 'string' || !/^https:\/\//.test(r.url)) r = { opened: false, code: 'key_not_a_link' };
+    else {
+      await finish('opened', 'link_page');
+      await deps.alert(g.owner_user_id ?? null, { title: 'Front door page opened', body: `${who} opened the door page from the Staff app, ${manilaTime(deps.now())}.` });
+      return json({ ok: true, opened: false, code: 'link_page', open_url: r.url });
+    }
+  }
   const code = /^[a-z_0-9]{2,40}$/.test(r.code) ? r.code : 'adapter_failed';
   await finish(r.opened ? 'opened' : 'not_opened', code);
   await deps.alert(g.owner_user_id ?? null, r.opened

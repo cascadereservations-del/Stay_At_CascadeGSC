@@ -48,9 +48,9 @@ async function run(o: { session?: boolean; pinOk?: boolean } = {}) {
   } finally { globalThis.fetch = real; restore(); }
 }
 
-Deno.test('wiring: session and role first (caller token), then the gate (service role), PIN on its own client, link never sent', async () => {
+Deno.test('wiring: session and role first (caller token), then the gate (service role), PIN on its own client, the link page only to this phone', async () => {
   const { json, calls } = await run();
-  assertEquals(json, { ok: true, opened: false, code: 'link_recipe_pending' });
+  assertEquals(json, { ok: true, opened: false, code: 'link_page', open_url: FAKE_LINK });
   const order = calls.map((c) => c.host === 'api.telegram.org' ? 'telegram' : c.path);
   assertEquals(order.slice(0, 2), ['/auth/v1/user', '/rest/v1/rpc/current_staff_authorized']);
   assert(calls[0].auth.endsWith('phone-token') && calls[1].auth.endsWith('phone-token'));

@@ -20,7 +20,7 @@ Deno.test('key names come from the secret NAMES, never from code or values', () 
   assertEquals(keySecret('key_a'), 'TTLOCK_UNLOCK_KEY_A');
 });
 
-Deno.test('link adapter: makes no network call and answers link_recipe_pending', async () => {
+Deno.test('link adapter: makes no network call and hands over the key page link (link_page)', async () => {
   const real = globalThis.fetch;
   let called = 0;
   globalThis.fetch = (() => { called++; return Promise.reject(new Error('no')); }) as typeof fetch;
@@ -29,7 +29,11 @@ Deno.test('link adapter: makes no network call and answers link_recipe_pending',
     assertEquals(a.ready('key_b'), true);
     assertEquals(a.ready('key_a'), false);
     assertEquals(a.ready('KEY_B'), false);
-    assertEquals(await a.unlock('key_b'), { opened: false, code: 'link_recipe_pending' });
+    assertEquals(await a.unlock('key_b'), { opened: false, code: 'link_page', url: FAKE_LINK });
+    assertEquals(await a.unlock('key_a'), { opened: false, code: 'key_not_a_link' });
+    assertEquals(await linkAdapter(env({ TTLOCK_UNLOCK_KEY_B: 'http://e.example.test/x' })).unlock('key_b'), { opened: false, code: 'key_not_a_link' });
+    assertEquals(await linkAdapter(env({ TTLOCK_UNLOCK_KEY_B: 'not a link' })).unlock('key_b'), { opened: false, code: 'key_not_a_link' });
+    assertEquals(await linkAdapter(env({ TTLOCK_UNLOCK_KEY_B: 'javascript:alert(1)' })).unlock('key_b'), { opened: false, code: 'key_not_a_link' });
     assertEquals(called, 0);
   } finally { globalThis.fetch = real; }
 });

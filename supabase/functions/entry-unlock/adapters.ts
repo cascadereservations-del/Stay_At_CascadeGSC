@@ -1,8 +1,9 @@
 // entry-unlock adapters (2026-12-18): the one place that turns "unlock with this key" into a call to the lock. Two kinds, chosen by
 // entry_settings.adapter, so the switch from the eKey links to the TTLock Open API is a settings change, not a rebuild.
-//   link        one eKey link per key, held as the secret TTLOCK_UNLOCK_<KEY> (key names come from the secret names, never from code). Which request the page's round button sends
-//               is not known yet, so this adapter fails closed: it makes NO network call and answers link_recipe_pending ("Not opened").
-//               The owner-only page check (inspectLinkPage) shows the owner the page's shape, never the link, so the recipe can be added later.
+//   link        one eKey link per key, held as the secret TTLOCK_UNLOCK_<KEY> (key names come from the secret names, never from code). Lloyd 2026-12-19:
+//               "embed the link to the app in the form of a button". After the gate and the PIN, the link is handed to that one signed-in key holder's
+//               phone (code link_page), which opens the eKey page at once; the person taps unlock there. This adapter makes NO network call itself.
+//               The link is never logged, stored, or put in an alert; it travels only in that one press's answer. The owner-only page check is kept.
 //   ttlock_api  TTLock Open API: POST {base}/oauth2/token, then POST {base}/v3/lock/unlock. Secrets by name: TTLOCK_CLIENT_ID, TTLOCK_CLIENT_SECRET,
 //               TTLOCK_USERNAME, TTLOCK_PASSWORD, TTLOCK_LOCK_ID; TTLOCK_API_BASE (default https://euapi.ttlock.com). Untested against the real service.
 // Nothing here logs, returns or echoes a link, a token or a password. A result carries a short code only.
@@ -11,7 +12,7 @@ import { encodeHex } from 'jsr:@std/encoding@1/hex';
 
 export type KeyName = string;
 export type AdapterKind = 'link' | 'ttlock_api';
-export type UnlockResult = { opened: boolean; code: string };
+export type UnlockResult = { opened: boolean; code: string; url?: string };
 export type Env = (k: string) => string | undefined;
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -46,11 +47,23 @@ export function secretsStatus(env: Env, keys: KeyName[]) {
 
 export interface Adapter { unlock(key: KeyName): Promise<UnlockResult>; ready(key: KeyName): boolean }
 
-/** The link adapter: the key must be set, and until the page's recipe is known it never calls anything. */
+/** The key's link only when it is a plain https link on a normal host, else null. Never logged. */
+export function linkUrlOf(value: string | undefined): string | null {
+  if (!value || !value.trim()) return null;
+  try {
+    const u = new URL(value.trim());
+    return u.protocol === 'https:' && HOST.test(u.hostname) && !u.username && !u.password ? u.toString() : null;
+  } catch { return null; }
+}
+
+/** The link adapter: the key must be set; a press hands the eKey page link to the phone (code link_page). It never calls the link itself. */
 export function linkAdapter(env: Env): Adapter {
   return {
     ready: (key) => KEY_RE.test(key) && keyStatus(env(keySecret(key))).set,
-    unlock: (_key) => Promise.resolve({ opened: false, code: 'link_recipe_pending' }),
+    unlock: (key) => {
+      const url = KEY_RE.test(key) ? linkUrlOf(env(keySecret(key))) : null;
+      return Promise.resolve(url ? { opened: false, code: 'link_page', url } : { opened: false, code: 'key_not_a_link' });
+    },
   };
 }
 
