@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "release_id": "cleaning_report_rates_20270121",
+  "release_id": "cleaning_report_rates_20270123",
   "phase": "expand",
   "source": {
     "branch": "claude/report-email-rates",
     "commit": "83e4037d06b64abec96bfe32cd8d8ac16d7b988a"
   },
   "migrations": [
-    "20270121000000_cleaning_report_rates.sql"
+    "20270123000000_cleaning_report_rates.sql"
   ],
   "migration_sha256": {
-    "20270121000000_cleaning_report_rates.sql": "8a9698b84f2e3414b7fcec40f2a18bc2ad935a010b97ba187ebfc71da5b7f822"
+    "20270123000000_cleaning_report_rates.sql": "3e16d5fd62c10f2033bee08748af56ff3209a86eb1625ec1f26a57eed8db9ca3"
   },
   "backup": {
     "required": true,
@@ -34,11 +34,11 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time, without data loss: supabase/rollbacks/20270121_cleaning_report_rates.sql drops the one function; the e-mail then leaves the cost lines out. It refuses (55000) when the release is not applied.",
+    "safe_until": "any time, without data loss: supabase/rollbacks/20270123_cleaning_report_rates.sql drops the one function; the e-mail then leaves the cost lines out. It refuses (55000) when the release is not applied.",
     "steps": [
       {
         "name": "revert_release",
-        "action": "apply supabase/rollbacks/20270121_cleaning_report_rates.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+        "action": "apply supabase/rollbacks/20270123_cleaning_report_rates.sql with run-sql-on-host.sh (the file has its own begin/commit)"
       }
     ]
   },

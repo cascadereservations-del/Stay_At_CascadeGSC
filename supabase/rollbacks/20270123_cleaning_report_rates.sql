@@ -1,4 +1,4 @@
--- Rollback for release cleaning_report_rates_20270121 (supabase/migrations/20270121000000_cleaning_report_rates.sql).
+-- Rollback for release cleaning_report_rates_20270123 (supabase/migrations/20270123000000_cleaning_report_rates.sql).
 -- Drops the one read-only function. submit-cleaning then sends no costs and the e-mail leaves the cost lines out; nothing else changes.
 -- One transaction: a refusal changes nothing.
 begin;

@@ -1,4 +1,4 @@
--- cleaning_report_rates_20270121: the cleaning report e-mail prints the stay's utility cost (Lloyd 2026-12-17: "cost of utilites for this booking";
+-- cleaning_report_rates_20270123: the cleaning report e-mail prints the stay's utility cost (Lloyd 2026-12-17: "cost of utilites for this booking";
 -- Dec 18: build it before the next deploy). submit-cleaning reads the electricity rate per month and the water tariff with the service_role key,
 -- but utility_rates, utility_rate_by_month_v1 and utility_billing_cfg_v1 give service_role nothing. This adds ONE read-only function that returns both.
 -- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction.
@@ -20,7 +20,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
 $$;
 
 comment on function public.cleaning_report_rates_v1() is
-  'cleaning_report_rates_20270121: rates per month and the utility billing config for the cleaning report e-mail (submit-cleaning, service_role only).';
+  'cleaning_report_rates_20270123: rates per month and the utility billing config for the cleaning report e-mail (submit-cleaning, service_role only).';
 
 revoke all on function public.cleaning_report_rates_v1() from public, anon, authenticated;
 grant execute on function public.cleaning_report_rates_v1() to service_role;

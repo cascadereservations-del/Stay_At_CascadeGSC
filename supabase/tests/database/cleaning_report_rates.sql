@@ -1,4 +1,4 @@
--- cleaning_report_rates_20270121 (migration 20270121000000): the read-only rates function for the cleaning report e-mail. Inside begin/rollback.
+-- cleaning_report_rates_20270123 (migration 20270123000000): the read-only rates function for the cleaning report e-mail. Inside begin/rollback.
 begin;
 select plan(9);
 
