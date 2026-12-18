@@ -111,7 +111,9 @@ begin
   select g.key_name into v_key from public.entry_grants g join public.entry_points e on e.entry_key = g.entry_key and e.active
    where g.user_id = p_user_id and g.entry_key = p_entry_key and g.revoked_at is null;
   select s.paused, s.adapter, s.owner_user_id into v_paused, v_adapter, v_owner from public.entry_settings s where s.id;
-  select count(*) filter (where l.started_at > now() - interval '20 seconds'), count(*) filter (where l.started_at > now() - interval '10 minutes'),
+  -- A wrong PIN has its own limit (3 in 15 minutes), so a typo can be tried again at once; the 20 s and 10 min limits count presses that got past the PIN.
+  select count(*) filter (where l.result <> 'wrong_pin' and l.started_at > now() - interval '20 seconds'),
+         count(*) filter (where l.result <> 'wrong_pin' and l.started_at > now() - interval '10 minutes'),
          count(*) filter (where l.result = 'wrong_pin' and l.started_at > now() - interval '15 minutes')
     into v_n20, v_n10, v_wrong
     from public.entry_unlock_log l where l.user_id = p_user_id and l.result <> 'refused' and l.started_at > now() - interval '15 minutes';

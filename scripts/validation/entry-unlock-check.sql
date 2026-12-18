@@ -68,8 +68,9 @@ end $$;
 
 -- three wrong PINs lock the button (older presses are written straight in, as the table owner, to step past the 20 s limit)
 insert into public.entry_unlock_log (request_id, user_id, entry_key, key_name, result, started_at, finished_at) values
- (gen_random_uuid(),'e0000000-0000-4000-8000-00000000000c','zz_test_door','honey','wrong_pin', now() - interval '9 minutes', now()),
- (gen_random_uuid(),'e0000000-0000-4000-8000-00000000000c','zz_test_door','honey','wrong_pin', now() - interval '8 minutes', now());
+ (gen_random_uuid(),'e0000000-0000-4000-8000-00000000000c','zz_test_door','honey','wrong_pin', now() - interval '9 minutes', now());
+select pg_temp.ck('a wrong PIN can be tried again at once', (public.entry_unlock_gate_v1('e0000000-0000-4000-8000-00000000000c','zz_test_door','e1000000-0000-4000-8000-000000000003') ->> 'ok')::boolean);
+select pg_temp.ck('that try is a wrong PIN too', (public.entry_unlock_finish_v1('e1000000-0000-4000-8000-000000000003','wrong_pin') ->> 'wrong_15m')::int = 2);
 select pg_temp.ck('cleaner passes after two wrong PINs', (public.entry_unlock_gate_v1('e0000000-0000-4000-8000-00000000000c','zz_test_door','e1000000-0000-4000-8000-000000000002') ->> 'ok')::boolean);
 select pg_temp.ck('third wrong PIN counted', (public.entry_unlock_finish_v1('e1000000-0000-4000-8000-000000000002','wrong_pin') ->> 'wrong_15m')::int = 3);
 select pg_temp.ck('locked after three wrong PINs', public.entry_unlock_gate_v1('e0000000-0000-4000-8000-00000000000c','zz_test_door', gen_random_uuid()) ->> 'reason' = 'locked');
