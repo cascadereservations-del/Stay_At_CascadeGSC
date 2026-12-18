@@ -1,21 +1,21 @@
-# Release-Admin382.ps1
-# Production release of Staff 3.8.2 (cs-shell-v133): the admin More in five closed groups with closed sub groups.
+# Release-Admin383.ps1
+# Production release of Staff 3.8.3 (cs-shell-v136): the admin More in five closed groups with closed sub groups.
 # App only: no database change, no edge function, no secret. Windows PowerShell 5.1.
 #
-# Run (by the laptop Claude Code session, from its own checkout of the GitHub branch release/admin-3.8.2):
-#   powershell -NoProfile -ExecutionPolicy Bypass -File "...\release\admin-3.8.2\Release-Admin382.ps1"
+# Run (by the laptop Claude Code session, from its own checkout of the GitHub branch release/admin-3.8.3):
+#   powershell -NoProfile -ExecutionPolicy Bypass -File "...\release\admin-3.8.3\Release-Admin383.ps1"
 #   where "..." is the full path of that checkout on the laptop (the session puts its own clone path there).
 # Optional: -StaffRepoPath "C:\path\to\cascade-staff"  -AllowNoBrowser
 #
-# Run it AFTER the door fix and the Staff screens fix (Staff 3.8.1 / cs-shell-v132) are live.
-#   Step 0 stops unless cascade-staff main is at 3.8.1 / cs-shell-v132 and #39 holds every commit of main.
+# Run it AFTER the door fix (Staff 3.8.1, PR 41) and the Staff screens fix (Staff 3.8.2 / cs-shell-v134, PR 40) are live.
+#   Step 0 stops unless cascade-staff main is at 3.8.2 / cs-shell-v134 and #39 holds every commit of main.
 #
 # What ships (head pinned below):
-#   cascade-staff #39  claude/staff-3.8.1-admin-groups -> main   Staff 3.8.2 (cs-shell-v133): admin More grouping only.
+#   cascade-staff #39  claude/staff-3.8.1-admin-groups -> main   Staff 3.8.3 (cs-shell-v136): admin More grouping and the Next card dot.
 #
 # Steps (stops at the first failure):
-#   0. Read-only: tools, clone, #39 head, base and merge state, Staff 3.8.2 pins, main at 3.8.1, and the full Staff test run in a private worktree.
-#   1. Go live: merge #39 into main, wait for GitHub Pages to serve 3.8.2.                                     [types GOLIVE]
+#   0. Read-only: tools, clone, #39 head, base and merge state, Staff 3.8.3 pins, main at 3.8.2, and the full Staff test run in a private worktree.
+#   1. Go live: merge #39 into main, wait for GitHub Pages to serve 3.8.3.                                     [types GOLIVE]
 # Ends with a summary and the exact rollback commands (also saved in the run folder).
 
 param(
@@ -30,8 +30,8 @@ Set-StrictMode -Version 2.0
 
 # ---- pinned release facts (2026-12-18) ------------------------------------------------------------------------------------
 $StaffSlug = 'cascadereservations-del/cascade-staff'
-$Pr39 = 39; $Pr39Branch = 'claude/staff-3.8.1-admin-groups'; $Pr39Head = 'd81bf623d8f14ee22c4cb5b80730051ab5957692'
-$AppLiveOk = @('3.8.1'); $ShellLive = 'cs-shell-v132'; $AppTo = '3.8.2'; $ShellTo = 'cs-shell-v133'; $ShellRollback = 'cs-shell-v134'
+$Pr39 = 39; $Pr39Branch = 'claude/staff-3.8.1-admin-groups'; $Pr39Head = '14d1c4574804ee7963ff0bfd680ffb7ed129ed80'
+$AppLiveOk = @('3.8.2'); $ShellLive = 'cs-shell-v134'; $AppTo = '3.8.3'; $ShellTo = 'cs-shell-v136'; $ShellRollback = 'cs-shell-v137'
 
 # ---- output and stopping --------------------------------------------------------------------------------------------------
 $script:Changed = New-Object System.Collections.ArrayList
@@ -223,7 +223,7 @@ function Wait-Served([string]$url, [string[]]$texts, [string]$what) {
 Say '0. Read-only checks (nothing is changed in this step)'
 # ===========================================================================================================================
 if ($PSVersionTable.PSVersion.Major -ne 5) { Warn ('This script was written for Windows PowerShell 5.1; this is ' + $PSVersionTable.PSVersion.ToString() + '.') }
-if ($WorkRoot -eq '') { $WorkRoot = Join-Path $env:TEMP 'cascade-release-admin-3.8.2' }
+if ($WorkRoot -eq '') { $WorkRoot = Join-Path $env:TEMP 'cascade-release-admin-3.8.3' }
 $RunDir = Join-Path $WorkRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
 $script:LogDir = Join-Path $RunDir 'logs'
 New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
@@ -261,7 +261,7 @@ if (-not $Done39) {
   $mainPkg = ((Git -Repo $StaffRepo -GitArgs @('show', ($mainRef + ':package.json')) -Capture).Out -join "`n") | ConvertFrom-Json
   $AppLive = [string]$mainPkg.version
   if ($AppLiveOk -notcontains $AppLive) {
-    Stop-Here ('cascade-staff main is at ' + $AppLive + ', expected ' + ($AppLiveOk -join ' or ') + '. The Staff screens fix (3.8.1) and the door fix go live first; then the admin thread brings #39 up to date and re-pins this script.')
+    Stop-Here ('cascade-staff main is at ' + $AppLive + ', expected ' + ($AppLiveOk -join ' or ') + '. The door fix (3.8.1) and the Staff screens fix (3.8.2) go live first; then the admin thread brings #39 up to date and re-pins this script.')
   }
   if (-not (Test-RefHas $StaffRepo $mainRef 'sw.js' ("CACHE_NAME = '" + $ShellLive + "'"))) { Stop-Here ('cascade-staff main is ' + $AppLive + ' but sw.js is not ' + $ShellLive + '. Check main first.') }
   $StaffMainBefore = Git-Line $StaffRepo @('rev-parse', $mainRef)
@@ -314,7 +314,7 @@ if ($Done39) {
   Add-Changed ('cascade-staff #39 merged into main (merge commit ' + $p39.mergeCommit.oid.Substring(0, 8) + '): Staff ' + $AppTo + ' goes live')
 }
 $Merge39 = [string]$p39.mergeCommit.oid
-$AppBack = $AppLive; if ($AppBack -eq '') { $AppBack = '3.8.1' }
+$AppBack = $AppLive; if ($AppBack -eq '') { $AppBack = '3.8.2' }
 $rb1 = 'git -C "' + $StaffRepo + '" worktree add --detach "' + (Join-Path $WtDir 'app-rollback') + '" ' + $Merge39
 $rb2 = 'cd "' + (Join-Path $WtDir 'app-rollback') + '"; git revert -m 1 --no-edit ' + $Merge39 + '   (Staff ' + $AppBack + ' again)'
 $rb3 = 'then set CACHE_NAME in sw.js and PC_SHELL in app.js to ' + $ShellRollback + ' (and the test pins that name the shell), npm test, commit, git push ' + $StaffRemote + ' HEAD:refs/heads/main'
@@ -327,7 +327,7 @@ Say 'Summary'
 # ===========================================================================================================================
 Show-State
 $sum = New-Object System.Collections.ArrayList
-[void]$sum.Add('Staff 3.8.2 admin More grouping - release run ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
+[void]$sum.Add('Staff 3.8.3 admin More grouping - release run ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
 [void]$sum.Add('Merge: #39 ' + $Merge39 + ', Staff live ' + $AppTo + ' / ' + $ShellTo + ': ' + [string]$staffServed)
 [void]$sum.Add('')
 [void]$sum.Add('Check by hand now (Lloyd, on the phone):')
@@ -335,7 +335,7 @@ $sum = New-Object System.Collections.ArrayList
 [void]$sum.Add('  2. Admin More shows five closed groups; opening one closes the other; each sub group opens on a tap.')
 [void]$sum.Add('  3. A staff or laundry account sees its More as before.')
 [void]$sum.Add('')
-[void]$sum.Add('Rollback (Staff app back to ' + $AppBack + '; a revert of the #39 merge on main, then a cache bump so phones drop 3.8.2):')
+[void]$sum.Add('Rollback (Staff app back to ' + $AppBack + '; a revert of the #39 merge on main, then a cache bump so phones drop 3.8.3):')
 [void]$sum.Add('  ' + $rb1); [void]$sum.Add('  ' + $rb2); [void]$sum.Add('  ' + $rb3)
 [void]$sum.Add('')
 [void]$sum.Add('Worktrees used by this run (remove later with git worktree remove and the folder path): ' + $WtDir)
