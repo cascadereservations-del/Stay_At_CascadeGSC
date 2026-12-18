@@ -36,7 +36,7 @@ const WAVES = join(import.meta.dirname, '..');
 const REPO_FOR = {};
 // Local-only on purpose (a decision says so); any other local-only folder is reported plain.
 const PARKED = { 'payment-review-queue': 'D-194' };
-// B41 + the 2026-09-18 baseline: every function verifies no JWT except these three.
+// B41 + the 2026-09-18 baseline: every function verifies no JWT except the ones listed here.
 const JWT_EXPECTED = new Set(['entry-unlock', 'guest-reply-draft', 'host-reply', 'inventory-categorise', 'inventory-report', 'ocr-receipt', 'reply-coach', 'staff-guest-details', 'staff-payment-proof', 'staff-inbox-recent', 'staff-reply-context', 'submit-cleaning', 'verify-meter-photo']); // host-reply: dashboard calls it with the owner's JWT (s72 L6); guest-reply-draft: same, owner/admin only (s76); staff-guest-details: staff app, owner/admin only (s77); staff-reply-context: staff app reply panel, owner/admin only (record-booking B5); staff-inbox-recent: Honey limited inbox, staff JWT (D-449); entry-unlock: Staff app front door button, staff JWT; reply-coach: staff function, verify_jwt = true on purpose (config.toml, 6c133341)
 
 const args = process.argv.slice(2);
