@@ -30,7 +30,8 @@ select jobid, jobname, schedule, active, left(command, 120) from cron.job order 
 |---|---|---|---|
 | `turnover-verifier-daily` | id 8, `0 0 * * *` | `turnover-verifier` | cron secret is **conditional** (D-036) — enforced only when `CASCADE_CRON_SHARED_SECRET` is set |
 | `job-heartbeat-monitor-every-15m` | *(to be created)* | `job-heartbeat-monitor` | cron secret **required** — 401 until the secret exists |
-| `calendar-sync-6h`, `daily-digest-ops-0700`, `weekly-finance-monday-0700`, `rain-alert-2h`, `missed-cleaning-alert` | ids 1,3,4,5,7 | same-named functions | as deployed |
+| `calendar-sync-6h`, `daily-digest-ops-0700`, `weekly-finance-monday-0700`, `rain-alert-2h` | ids 1,3,4,5 | same-named functions | as deployed |
+| `missed-cleaning-alert` | id 7, `0 0 * * *` | `missed-cleaning-alert` | cron secret **required** (v4) — the job reads Vault `cascade_cron_shared_secret` at run time (migration 20270118000000); 401 without it |
 | `nightly-finance-reconcile` | id 6 | SQL only | n/a |
 
 ## 3. The usual causes, in order of likelihood
