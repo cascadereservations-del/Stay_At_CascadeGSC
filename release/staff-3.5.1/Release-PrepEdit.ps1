@@ -54,7 +54,7 @@ Set-StrictMode -Version 2.0
 $SiteSlug    = 'cascadereservations-del/Stay_At_CascadeGSC'
 $StaffSlug   = 'cascadereservations-del/cascade-staff'
 $Pr89 = 89; $Pr89Branch = 'claude/s139-prep-list-changed'; $Pr89Head = '06daff37a8f727ceef25c5ead00253194eb545f8'
-$Pr33 = 33; $Pr33Branch = 'claude/prepare-edit-dialog';    $Pr33Head = 'cc0183940d9772a763574b871cca08c0f45b58ec'
+$Pr33 = 33; $Pr33Branch = 'claude/prepare-edit-dialog';    $Pr33Head = '36d8df3211b8e58998ce1183216282f4778c587b'
 $Migration    = '20270116000000_s139_prep_list_changed.sql'
 $MigVersion   = '20270116000000'
 $PrevVersion  = '20270115000000'
