@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/entry-unlock",
-    "commit": "e6e57e34fd525c8c53412da0e312ad298a09e3e6"
+    "commit": "867af872b203132d02bc8e0e1d9c99b2510ad579"
   },
   "migrations": [
     "20270119000000_entry_unlock.sql"
   ],
   "migration_sha256": {
-    "20270119000000_entry_unlock.sql": "e60aec029f9f1908467a5f12c24af5e1244f830d42e7043e35f260a4dc7a9168"
+    "20270119000000_entry_unlock.sql": "ea3e9b6e2b4590b2513d30ffb1103a32d1f880f1c4b5d71a5f2c0f171b914fd8"
   },
   "backup": {
     "required": true,
