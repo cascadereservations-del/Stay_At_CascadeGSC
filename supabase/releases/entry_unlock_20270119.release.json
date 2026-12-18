@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261218T065703Z",
-    "verified_at": "2026-12-18T07:06:50.368Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261218T144113Z",
+    "verified_at": "2026-12-18T14:50:45.140Z",
     "production_rule": "Remote door unlock from the Staff app (Lloyd's ask, Dec 18: build on the unlock links first; a button works at any hour while its person is signed in; roles and the registered staff list, never hard-coded names). Expand only: adds the tables entry_points, entry_settings (one row), entry_grants and the add-only entry_unlock_log (RLS on, no grant to anon or authenticated, select only to service_role; update and delete refused by the trigger entry_unlock_log_guard except finishing a pending line once; no role but the table owner holds TRUNCATE), the helpers entry_person_name and entry_role_ok (no execute grant), and the service_role functions entry_my_buttons_v1, entry_unlock_gate_v1, entry_unlock_finish_v1, entry_owner_overview_v1, entry_set_paused_v1 and entry_set_grant_v1. Seeds the front door and the settings row, whose owner is the one active owner account. No grant, unlock key, link or PIN is stored; the owner gives keys on the Door settings page. No existing object or row changes.",
     "notes": "restore_point and verified_at are placeholders (the stay_times_fees set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suite entry_unlock (54). The edge function entry-unlock (Stay_At_CascadeGSC #96, verify_jwt on) ships after the apply, then Staff 3.6.0 (cascade-staff #36). Each unlock link lives only as a Supabase secret named TTLOCK_UNLOCK_<KEY>."
   },
@@ -98,8 +98,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "Local PostgreSQL 16 with Supabase role stubs: migration applied, pgTAP suite entry_unlock 54/54 (TAP counting as the rehearsal does), rollback applied and refused on a second run. Production rehearsal pending."
+    "verified": true,
+    "evidence": "Rehearsed and applied 2026-12-18 on backup cascade-supabase-20261218T144113Z: forward 8/8 and pgTAP entry_unlock 43/43 on the copy; production forward 8/8."
   },
   "approvals": {
     "production_required": true,
