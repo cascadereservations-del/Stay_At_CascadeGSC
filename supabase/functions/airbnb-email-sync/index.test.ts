@@ -154,3 +154,21 @@ Deno.test('a payout e-mail for two stays writes each stay its own amount; an unr
   const bad = [line('HMTEST0001', 5), { ...line('HMTEST0002', 5), amount: 'x' }];
   assertEquals(await saved(bad), [['eq.HMTEST0001', 5], ['eq.HMTEST0002', undefined]]);
 });
+
+// stay_times_fees_20270117: the mail's times go onto the calendar row by the stay's dates; a failure there never fails the booking.
+Deno.test('a booking with times writes them as HH:MM through airbnb_stay_times_set_v1', async () => {
+  const r = await signed([{ ...BOOKING, gmail_message_id: 'idx-times', checkin_time: '2:00 PM', checkout_time: '11:00 AM' }]);
+  const rpc = r.calls.filter((c) => c.url.includes('/rpc/airbnb_stay_times_set_v1'));
+  assertEquals(rpc.length, 1);
+  const args = JSON.parse(rpc[0].body ?? '{}');
+  assertEquals([args.p_checkin, args.p_checkout, args.p_checkin_time, args.p_checkout_time], ['2026-12-01', '2026-12-03', '14:00', '11:00']);
+  assertEquals(r.body.inserted, 1);
+});
+
+Deno.test('no times in the mail: no stay-times call; a failed stay-times call still keeps the booking', async () => {
+  const none = await signed([BOOKING]);
+  assertEquals(none.calls.filter((c) => c.url.includes('/rpc/airbnb_stay_times_set_v1')).length, 0);
+  const bad = await signed([{ ...BOOKING, gmail_message_id: 'idx-times-bad', checkin_time: '3:00 PM' }],
+    (c) => c.url.includes('/rpc/airbnb_stay_times_set_v1') ? reply({ code: 'XX000', message: 'invented failure' }, 500) : undefined);
+  assertEquals([bad.status, bad.body.inserted, released(bad.calls), telegrams(bad.calls)], [200, 1, 0, 2]);
+});

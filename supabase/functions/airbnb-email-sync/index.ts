@@ -1,4 +1,8 @@
-// airbnb-email-sync v14
+// airbnb-email-sync v15
+//
+// v15 (stay_times_fees_20270117): the check-in / check-out times the confirmation mail states ("2:00 PM") go onto the stay's calendar row
+// (airbnb_stay_times_set_v1, found by its dates; times staff saved are kept). No fee: Airbnb collects any early / late charge. A failed or
+// unmatched write is logged and never fails the booking.
 //
 // v14: every request must be signed (auth.ts) before any database or Telegram work; no CORS (server-to-server only). A booking or payout write that
 // fails releases the e-mail's log row so the next run retries it. Every 200 carries `signed: true`: the Apps Script moves to 5-minute runs, and
@@ -55,6 +59,7 @@ import { maskMoney } from '../_shared/ops-money.ts'; // D-306: OPS never shows b
 import { MAX_BODY_BYTES, readCapped, verifySignature } from './auth.ts';
 import { payoutByStay } from './payout-split.ts';
 import { handleMessage, logRow, type MessageEvent } from './message.ts'; // session 72: guest-message e-mails -> one /guest review card in OPS
+import { parseAirbnbTime } from '../_shared/cascade-core/stay-times.ts';
 import { tierBadge } from './tier.ts'; // SPEC-46: vip | regular | returning
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -292,6 +297,16 @@ async function handleBooking(
     booking_email_message_id: event.gmail_message_id,
   }, { onConflict: 'confirmation_code', ignoreDuplicates: false }).select('id').single();
   if (resErr) throw new RetryableError(`reservation upsert: ${resErr.message}`);
+
+  // ── 2b. v15: the mail's times onto the stay's calendar row (never fails the booking) ──
+  const inTime = parseAirbnbTime(event.checkin_time), outTime = parseAirbnbTime(event.checkout_time);
+  if ((inTime || outTime) && event.checkin_date && event.checkout_date) {
+    const { data: st, error: stErr } = await supabase.rpc('airbnb_stay_times_set_v1', {
+      p_property_id: PROPERTY_ID, p_checkin: event.checkin_date, p_checkout: event.checkout_date, p_checkin_time: inTime, p_checkout_time: outTime,
+    });
+    if (stErr) console.warn(`airbnb-email-sync stay_times_failed=1 ${stErr.message}`);
+    else console.log(`airbnb-email-sync stay_times=${(st as { outcome?: string } | null)?.outcome ?? 'unknown'}`);
+  }
 
   // ── 3. Income transaction (pending — will be reconciled on payout) ───────
   if (event.host_payout && event.checkin_date) {
