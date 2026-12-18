@@ -9,12 +9,20 @@
 // instead of only at yesterday -- a gap is chased until a report arrives.
 // verify_jwt: false — internal cron-triggered function, no user auth needed.
 // v3 (stay_times_fees_20270117): the check-out line carries the time: the stay's own (marked late check-out), else the house time.
+// v4 (cleaning_alert_cron_sig): every POST needs x-cascade-cron-secret (constant-time, cronAuthFailure); it was open to any caller,
+// and each call can send OPS Telegram alerts and open Follow-ups tasks. Fails closed when CASCADE_CRON_SHARED_SECRET is unset.
+// The pg_cron job sends the secret read from Vault cascade_cron_shared_secret at run time (migration 20270118000000).
+// v5 (cleaning_alert_cron_sig): a signed POST whose body is exactly {"probe":true} answers 200 {"ok":true,"probe":true} and does
+// nothing else (no client, heartbeat, RPC or Telegram). The release sends it through pg_net with the Vault secret to prove the
+// Edge secret and the Vault secret match. It is read only AFTER the cron gate, so an unsigned probe is still a 401. Any other
+// use of "probe" (another value, extra keys, a ?probe query) is a 400 and runs nothing, so a near-miss never sends real alerts.
 
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { buildMissedCleaningText, manilaDateDaysAgo, missedCleaningStep } from './cadence.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
+import { cronAuthFailure } from '../_shared/cron-auth.ts';
 import { withHeader } from '../_shared/cascade-core/format.ts'; // v3 (session 26): 🔴 ALERT first line
 import { loadCheckoutText } from '../_shared/cascade-core/stay-times.ts';
 
@@ -44,6 +52,19 @@ async function tgSend(token: string, chatId: string, text: string): Promise<bool
   return resp.ok;
 }
 
+// 'probe' for a body of exactly {"probe":true}; 'bad' for any other use of probe (body key or query); 'none' otherwise.
+async function probeKind(req: Request): Promise<'probe' | 'bad' | 'none'> {
+  if (new URL(req.url).searchParams.has('probe')) return 'bad';
+  let raw = '';
+  try { raw = await req.text(); } catch { return 'none'; }
+  if (!raw.trim()) return 'none';
+  let body: unknown;
+  try { body = JSON.parse(raw); } catch { return 'none'; }
+  if (body === null || typeof body !== 'object' || Array.isArray(body) || !Object.prototype.hasOwnProperty.call(body, 'probe')) return 'none';
+  const keys = Object.keys(body as Record<string, unknown>);
+  return keys.length === 1 && (body as Record<string, unknown>).probe === true ? 'probe' : 'bad';
+}
+
 function fmtDate(dateStr: string): string {
   if (!dateStr) return '\u2014';
   const d = new Date(dateStr + 'T00:00:00');
@@ -52,6 +73,13 @@ function fmtDate(dateStr: string): string {
 
 Deno.serve(withObservability({ functionName: 'missed-cleaning-alert', route: 'ops' }, async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  // v4: checked before any client, heartbeat, RPC or Telegram call.
+  const denied = cronAuthFailure(req, Deno.env.get('CASCADE_CRON_SHARED_SECRET'));
+  if (denied) return denied;
+  // v5: the no-op probe, after the gate and before anything else.
+  const probe = await probeKind(req);
+  if (probe === 'probe') return json({ ok: true, probe: true });
+  if (probe === 'bad') return json({ ok: false, error: 'bad_probe' }, 400);
 
   try {
     const supabase = createClient(
