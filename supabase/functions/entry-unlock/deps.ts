@@ -50,7 +50,18 @@ export function makeDeps(w: Wiring): Deps {
     keyNames: () => keyNamesFrom(w.envNames()),
     secrets: () => secretsStatus(w.env, keyNamesFrom(w.envNames())),
     inspect: (key) => inspectLinkPage(w.env(keySecret(key)), w.fetch),
-    async alert(ownerUserId, a) {
+    alert(ownerUserId, a) {
+      // The reply never waits on the alert: on Supabase Edge it finishes in the background; elsewhere (tests, local) it is awaited so order stays deterministic.
+      const done = sendAlert(ownerUserId, a).catch(() => log(JSON.stringify({ fn: 'entry_unlock_alert_failed' })));
+      // deno-lint-ignore no-explicit-any
+      const bg = (globalThis as any).EdgeRuntime;
+      if (typeof bg?.waitUntil === 'function') { bg.waitUntil(done); return Promise.resolve(); }
+      return done;
+    },
+    now: () => new Date(),
+    log,
+  };
+  async function sendAlert(ownerUserId: string | null, a: { title: string; body: string }): Promise<void> {
       if (ownerUserId && db && w.push) {
         try {
           const { data, error } = await db.from('staff_push_subscriptions').select('id,endpoint,p256dh,auth').eq('user_id', ownerUserId);
@@ -70,8 +81,5 @@ export function makeDeps(w: Wiring): Deps {
         });
         if (!r.ok) log(JSON.stringify({ fn: 'entry_unlock_telegram_failed', status: r.status }));
       } catch { log(JSON.stringify({ fn: 'entry_unlock_telegram_failed' })); }
-    },
-    now: () => new Date(),
-    log,
-  };
+  }
 }

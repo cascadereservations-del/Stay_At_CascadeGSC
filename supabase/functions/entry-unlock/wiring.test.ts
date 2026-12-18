@@ -1,6 +1,7 @@
 // Runs the REAL index.ts (and supabase-js) against a fake network: the session check comes before any service-role call, the PIN check uses its
 // own client and ends only its own session, and the link is never sent anywhere. Invented values only.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
+import { makeDeps, type Wiring } from './deps.ts';
 
 const URL_ = 'https://wiring.test', U = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', RID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const FAKE_LINK = 'https://e.example.test/ekey/web/FAKEFAKEFAKE1234';
@@ -77,4 +78,54 @@ Deno.test('wiring: a wrong PIN is logged and nothing is unlocked or alerted', as
   assertEquals(json, { ok: false, error: 'wrong_pin', tries_left: 2 });
   assertEquals(JSON.parse(calls.find((c) => c.path === '/rest/v1/rpc/entry_unlock_finish_v1')!.body).p_result, 'wrong_pin');
   assert(!calls.some((c) => c.host === 'api.telegram.org' || c.path === '/auth/v1/logout'));
+});
+
+// The alert: app push first, then Telegram Finance; the reply does not wait on it where Edge gives us waitUntil.
+function alertWiring(order: string[], pushGate?: Promise<void>): Wiring {
+  const env: Record<string, string> = { TELEGRAM_BOT_TOKEN: 'tg-fake', TELEGRAM_FINANCE_CHAT_ID: '1' };
+  const q = { eq: () => Promise.resolve({ data: [{ id: 's1', endpoint: 'e', p256dh: 'p', auth: 'a' }], error: null }) };
+  // deno-lint-ignore no-explicit-any
+  const db: any = { from: () => ({ select: () => q, delete: () => q }) };
+  return {
+    db, anonClient: () => { throw new Error('unused'); }, requireStaff: () => Promise.reject(new Error('unused')), env: (k) => env[k], envNames: () => [],
+    fetch: (i) => { order.push(String(i).includes('api.telegram.org') ? 'telegram' : 'other'); return Promise.resolve(new Response('{"ok":true}')); },
+    push: async () => { if (pushGate) await pushGate; order.push('push'); return { ok: true } as never; },
+  };
+}
+const withEdgeRuntime = async (er: unknown, f: () => Promise<void>) => {
+  // deno-lint-ignore no-explicit-any
+  const g = globalThis as any, before = g.EdgeRuntime;
+  g.EdgeRuntime = er;
+  try { await f(); } finally { if (before === undefined) delete g.EdgeRuntime; else g.EdgeRuntime = before; }
+};
+
+Deno.test('wiring: the alert sends the app push BEFORE the Telegram message', async () => {
+  const order: string[] = [];
+  await makeDeps(alertWiring(order)).alert(U, { title: 't', body: 'b' });
+  assertEquals(order, ['push', 'telegram']);
+});
+
+Deno.test('wiring: with waitUntil the reply returns before a slow alert finishes, and the alert still completes in order', async () => {
+  const order: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const held: Promise<unknown>[] = [];
+  await withEdgeRuntime({ waitUntil: (p: Promise<unknown>) => { held.push(p); } }, async () => {
+    await makeDeps(alertWiring(order, gate)).alert(U, { title: 't', body: 'b' }); // resolves while the push is still blocked
+    assertEquals(held.length, 1);
+    assertEquals(order, []);
+    release();
+    await Promise.all(held);
+    assertEquals(order, ['push', 'telegram']);
+  });
+});
+
+Deno.test('wiring: an alert that throws is logged, never an unhandled rejection', async () => {
+  const w = alertWiring([]);
+  w.fetch = () => Promise.reject(new Error('net down'));
+  const held: Promise<unknown>[] = [];
+  await withEdgeRuntime({ waitUntil: (p: Promise<unknown>) => { held.push(p); } }, async () => {
+    await makeDeps(w).alert(U, { title: 't', body: 'b' });
+    await Promise.all(held); // would reject if the alert error escaped
+  });
 });
