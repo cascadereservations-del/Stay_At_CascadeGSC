@@ -1,4 +1,4 @@
--- Release entry_unlock_20270118: remote door unlock from the Cascade Staff app (database side). Design: Claude Doc "Cascade door unlock: Staff app design".
+-- Release entry_unlock_20270119: remote door unlock from the Cascade Staff app (database side). Design: Claude Doc "Cascade door unlock: Staff app design".
 -- The unlock keys are NOT here. They live only as Supabase secrets (TTLOCK_UNLOCK_LLOYD, TTLOCK_UNLOCK_HONEY), read by the entry-unlock function alone.
 -- This migration holds who may unlock, the add-only log, the pause switch and the try limits. Every function is service_role only: the phone never
 -- reads these tables; it calls the entry-unlock edge function, which checks the caller's session and role first.
@@ -204,4 +204,4 @@ begin
   end loop;
 end $$;
 
-comment on table public.entry_unlock_log is 'entry_unlock_20270118: one line per Staff app unlock press. Add-only (trigger). No key, PIN or link is ever stored.';
+comment on table public.entry_unlock_log is 'entry_unlock_20270119: one line per Staff app unlock press. Add-only (trigger). No key, PIN or link is ever stored.';

@@ -1,4 +1,4 @@
--- Release entry_unlock_20270118: door unlock gate, add-only log and owner controls. pgTAP suite (43 assertions), one transaction that always rolls back.
+-- Release entry_unlock_20270119: door unlock gate, add-only log and owner controls. pgTAP suite (43 assertions), one transaction that always rolls back.
 -- Synthetic, invented accounts only (public repo); it never reads the real grants or log. Run by release/entry-unlock on the rehearsal copy.
 -- Each check is recorded by pg_temp.ck (a failed check raises at once, so the suite stops there) and reported as TAP at the end.
 begin;

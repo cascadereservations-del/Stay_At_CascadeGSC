@@ -1,4 +1,4 @@
--- Rollback for release entry_unlock_20270118 (supabase/migrations/20270118000000_entry_unlock.sql).
+-- Rollback for release entry_unlock_20270119 (supabase/migrations/20270119000000_entry_unlock.sql).
 -- Drops the seven functions the release added, so no door can be opened through the database any more (the entry-unlock edge function then answers
 -- every press with a refusal). The four tables stay, the add-only log above all: it is the record of every press. Roll the Staff app (3.6.0) and the
 -- entry-unlock function back first, so nobody sees a button that cannot work. One transaction: a refusal changes nothing.
@@ -28,4 +28,4 @@ end $r$;
 commit;
 -- Full removal (not part of this rollback; it deletes the press log): drop the four tables and the log guard in one transaction:
 --   drop table public.entry_unlock_log, public.entry_grants, public.entry_settings, public.entry_points; drop function public.entry_unlock_log_guard();
--- then delete the ledger row version 20270118000000.
+-- then delete the ledger row version 20270119000000.

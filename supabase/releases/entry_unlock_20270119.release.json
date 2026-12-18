@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "release_id": "entry_unlock_20270118",
+  "release_id": "entry_unlock_20270119",
   "phase": "expand",
   "source": {
     "branch": "claude/entry-unlock",
     "commit": "e6e57e34fd525c8c53412da0e312ad298a09e3e6"
   },
   "migrations": [
-    "20270118000000_entry_unlock.sql"
+    "20270119000000_entry_unlock.sql"
   ],
   "migration_sha256": {
-    "20270118000000_entry_unlock.sql": "e60aec029f9f1908467a5f12c24af5e1244f830d42e7043e35f260a4dc7a9168"
+    "20270119000000_entry_unlock.sql": "e60aec029f9f1908467a5f12c24af5e1244f830d42e7043e35f260a4dc7a9168"
   },
   "backup": {
     "required": true,
@@ -64,7 +64,7 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time, without data loss: supabase/rollbacks/20270118_entry_unlock.sql drops the seven release functions, so the database can no longer approve an unlock; the four tables and the press log stay. It refuses (55000) when the release is not applied.",
+    "safe_until": "any time, without data loss: supabase/rollbacks/20270119_entry_unlock.sql drops the seven release functions, so the database can no longer approve an unlock; the four tables and the press log stay. It refuses (55000) when the release is not applied.",
     "steps": [
       {
         "name": "revert_staff_app",
@@ -76,7 +76,7 @@
       },
       {
         "name": "revert_release",
-        "action": "apply supabase/rollbacks/20270118_entry_unlock.sql with run-sql-on-host.sh (the file has its own begin/commit); delete the ledger row version 20270118000000 only if the migration is to be re-applied later (and drop the four tables first, as the file's last comment says)"
+        "action": "apply supabase/rollbacks/20270119_entry_unlock.sql with run-sql-on-host.sh (the file has its own begin/commit); delete the ledger row version 20270119000000 only if the migration is to be re-applied later (and drop the four tables first, as the file's last comment says)"
       }
     ]
   },
@@ -108,7 +108,7 @@
   },
   "stop_conditions": [
     "PRECHECKS.sql does not show exactly one active matching account each for lloyd (owner), marifel and honey",
-    "any of the four entry_ tables already exists while the ledger has no 20270118000000 row",
+    "any of the four entry_ tables already exists while the ledger has no 20270119000000 row",
     "any forward verification query returns anything other than its expected value",
     "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
     "the rehearsal pgTAP suite entry_unlock has not passed 43/43 on this commit"
