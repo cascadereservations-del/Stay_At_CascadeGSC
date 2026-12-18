@@ -114,3 +114,32 @@ export async function loadStayWindow(db: RpcClient, checkin: string, checkout: s
   if (error || !data || typeof data !== 'object') return null;
   return data as StayWindow;
 }
+
+const clock12 = (t: string) => { const [h, m] = t.split(':').map(Number); return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`; };
+
+/** "1:00 PM (late check-out)" or "12:00 PM": the check-out time as the cleaning messages show it. */
+export function checkoutText(own: unknown, house: HouseTimes): string {
+  const t = effectiveTime(own, house.check_out);
+  return timeLabel(own, house, 'departure') ? `${clock12(t)} (late check-out)` : clock12(t);
+}
+
+// deno-lint-ignore no-explicit-any
+type TableClient = { from: (relation: string) => any };
+
+/**
+ * The check-out time of the stay that left on `date` (its own, else the house time), for the cleaning messages.
+ * Reads house_times and the confirmed Airbnb / direct row leaving that day; a failed read gives the house time (or 12:00).
+ */
+export async function loadCheckoutText(db: TableClient, propertyId: string, date: string): Promise<string> {
+  let houseValue: unknown = null, own: unknown = null;
+  try {
+    const [hs, cal] = await Promise.all([
+      db.from('app_settings').select('value').eq('key', 'house_times').maybeSingle(),
+      db.from('calendar_events').select('checkout_time').eq('property_id', propertyId).eq('status', 'confirmed')
+        .in('source', ['airbnb', 'direct']).eq('checkout_date', date).limit(1),
+    ]);
+    houseValue = hs?.data?.value ?? null;
+    own = Array.isArray(cal?.data) ? cal.data[0]?.checkout_time ?? null : null;
+  } catch { /* the house time (or 12:00) below */ }
+  return checkoutText(own, houseTimes(houseValue));
+}
