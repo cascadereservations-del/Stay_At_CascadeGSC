@@ -1,6 +1,6 @@
 // entry-unlock: the outside world (database, auth, push, Telegram, the lock) behind logic.ts's Deps, so a test can check every call made.
 import type { PushResult } from '../_shared/C_webpush.ts';
-import { type Fetch, inspectLinkPage, KEY_SECRET, pickAdapter, secretsStatus } from './adapters.ts';
+import { type Fetch, inspectLinkPage, keyNamesFrom, keySecret, pickAdapter, secretsStatus } from './adapters.ts';
 import type { Deps } from './logic.ts';
 
 type Sub = { id: string; endpoint: string; p256dh: string; auth: string };
@@ -13,6 +13,8 @@ export type Wiring = {
   anonClient: () => AuthClient;
   requireStaff: (req: Request) => Promise<{ userId: string }>;
   env: (k: string) => string | undefined;
+  /** The names of the set secrets, never their values. */
+  envNames: () => string[];
   fetch: Fetch;
   push: ((s: Sub, m: { title: string; body: string; url: string; tag: string }) => Promise<PushResult>) | null;
 };
@@ -45,8 +47,9 @@ export function makeDeps(w: Wiring): Deps {
       return { data, error };
     },
     adapter: (kind) => pickAdapter(kind, w.env, w.fetch, () => Date.now()),
-    secrets: () => secretsStatus(w.env),
-    inspect: (key) => inspectLinkPage(w.env(KEY_SECRET[key]), w.fetch),
+    keyNames: () => keyNamesFrom(w.envNames()),
+    secrets: () => secretsStatus(w.env, keyNamesFrom(w.envNames())),
+    inspect: (key) => inspectLinkPage(w.env(keySecret(key)), w.fetch),
     async alert(ownerUserId, a) {
       if (ownerUserId && db && w.push) {
         try {
@@ -58,7 +61,7 @@ export function makeDeps(w: Wiring): Deps {
           }
         } catch { log(JSON.stringify({ fn: 'entry_unlock_push_failed' })); }
       }
-      const tg = w.env('TELEGRAM_BOT_TOKEN'), chat = w.env('TELEGRAM_LLOYD_CHAT_ID');
+      const tg = w.env('TELEGRAM_BOT_TOKEN'), chat = w.env('TELEGRAM_OWNER_CHAT_ID');
       if (!tg || !chat) { log(JSON.stringify({ fn: 'entry_unlock_telegram_not_set' })); return; }
       try {
         const r = await w.fetch(`https://api.telegram.org/bot${tg}/sendMessage`, {

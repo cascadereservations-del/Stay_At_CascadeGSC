@@ -1,6 +1,6 @@
 // entry-unlock adapters: invented links and secrets only (example.test). Nothing here reaches a real lock.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { inspectLinkPage, keyStatus, linkAdapter, maskText, md5Hex, secretPartsOf, secretsStatus, ttlockApiAdapter } from './adapters.ts';
+import { inspectLinkPage, keyNamesFrom, keySecret, keyStatus, linkAdapter, maskText, md5Hex, secretPartsOf, secretsStatus, ttlockApiAdapter } from './adapters.ts';
 
 const FAKE_LINK = 'https://e.example.test/ekey/web/Xy7Qw9Lm2Pa8Rt?lockKey=ab12cd&id=7788990011';
 const env = (o: Record<string, string>) => (k: string) => o[k];
@@ -10,7 +10,14 @@ Deno.test('keyStatus: Set and host only, never the path or query', () => {
   assertEquals(keyStatus(undefined), { set: false, host: null });
   assertEquals(keyStatus('   '), { set: false, host: null });
   assertEquals(keyStatus('not a link'), { set: true, host: null });
-  assert(!JSON.stringify(secretsStatus(env({ TTLOCK_UNLOCK_LLOYD: FAKE_LINK }))).includes('Xy7Q'));
+  const s = secretsStatus(env({ TTLOCK_UNLOCK_KEY_A: FAKE_LINK }), ['key_a', 'key_b']);
+  assert(!JSON.stringify(s).includes('Xy7Q'));
+  assertEquals(s.links, [{ key: 'key_a', set: true, host: 'e.example.test' }, { key: 'key_b', set: false, host: null }]);
+});
+
+Deno.test('key names come from the secret NAMES, never from code or values', () => {
+  assertEquals(keyNamesFrom(['TTLOCK_UNLOCK_KEY_B', 'TTLOCK_UNLOCK_KEY_A', 'TTLOCK_CLIENT_ID', 'TTLOCK_UNLOCK_', 'TTLOCK_UNLOCK_bad', 'X_TTLOCK_UNLOCK_C', 'TTLOCK_UNLOCK_KEY_A']), ['key_a', 'key_b']);
+  assertEquals(keySecret('key_a'), 'TTLOCK_UNLOCK_KEY_A');
 });
 
 Deno.test('link adapter: makes no network call and answers link_recipe_pending', async () => {
@@ -18,10 +25,11 @@ Deno.test('link adapter: makes no network call and answers link_recipe_pending',
   let called = 0;
   globalThis.fetch = (() => { called++; return Promise.reject(new Error('no')); }) as typeof fetch;
   try {
-    const a = linkAdapter(env({ TTLOCK_UNLOCK_HONEY: FAKE_LINK }));
-    assertEquals(a.ready('honey'), true);
-    assertEquals(a.ready('lloyd'), false);
-    assertEquals(await a.unlock('honey'), { opened: false, code: 'link_recipe_pending' });
+    const a = linkAdapter(env({ TTLOCK_UNLOCK_KEY_B: FAKE_LINK }));
+    assertEquals(a.ready('key_b'), true);
+    assertEquals(a.ready('key_a'), false);
+    assertEquals(a.ready('KEY_B'), false);
+    assertEquals(await a.unlock('key_b'), { opened: false, code: 'link_recipe_pending' });
     assertEquals(called, 0);
   } finally { globalThis.fetch = real; }
 });
@@ -44,20 +52,20 @@ function apiFetch(unlockBody: unknown, tokenOk = true) {
 Deno.test('TTLock API: token then unlock, the documented fields, errcode 0 opens', async () => {
   const { f, seen } = apiFetch({ errcode: 0 });
   const a = ttlockApiAdapter(env(API), f, () => 1700000000000);
-  assert(a.ready('lloyd'));
-  assertEquals(await a.unlock('lloyd'), { opened: true, code: 'opened' });
+  assert(a.ready('key_a'));
+  assertEquals(await a.unlock('key_a'), { opened: true, code: 'opened' });
   assertEquals(seen.map((s) => s.url), ['https://api.example.test/oauth2/token', 'https://api.example.test/v3/lock/unlock']);
   assertEquals(Object.fromEntries(new URLSearchParams(seen[0].body)), { client_id: 'cid', client_secret: 'csec', username: 'user', password: '900150983cd24fb0d6963f7d28e17f72' });
   assertEquals(Object.fromEntries(new URLSearchParams(seen[1].body)), { clientId: 'cid', accessToken: 'tok', lockId: '42', date: '1700000000000' });
 });
 
 Deno.test('TTLock API: failures are short codes only', async () => {
-  assertEquals(await ttlockApiAdapter(env(API), apiFetch({ errcode: -3003, errmsg: 'gateway is busy' }).f, () => 1).unlock('lloyd'), { opened: false, code: 'api_err_m3003' });
-  assertEquals(await ttlockApiAdapter(env(API), apiFetch({}, false).f, () => 1).unlock('lloyd'), { opened: false, code: 'api_token_failed' });
-  assertEquals(await ttlockApiAdapter(env(API), () => Promise.reject(new Error('down')), () => 1).unlock('lloyd'), { opened: false, code: 'api_unreachable' });
+  assertEquals(await ttlockApiAdapter(env(API), apiFetch({ errcode: -3003, errmsg: 'gateway is busy' }).f, () => 1).unlock('key_a'), { opened: false, code: 'api_err_m3003' });
+  assertEquals(await ttlockApiAdapter(env(API), apiFetch({}, false).f, () => 1).unlock('key_a'), { opened: false, code: 'api_token_failed' });
+  assertEquals(await ttlockApiAdapter(env(API), () => Promise.reject(new Error('down')), () => 1).unlock('key_a'), { opened: false, code: 'api_unreachable' });
   const missing = ttlockApiAdapter(env({ ...API, TTLOCK_LOCK_ID: '' }), apiFetch({ errcode: 0 }).f, () => 1);
-  assertEquals(missing.ready('lloyd'), false);
-  assertEquals(await missing.unlock('lloyd'), { opened: false, code: 'api_not_set' });
+  assertEquals(missing.ready('key_a'), false);
+  assertEquals(await missing.unlock('key_a'), { opened: false, code: 'api_not_set' });
 });
 
 Deno.test('page check: masks every part of the link, long tokens and digit codes; returns no URL', async () => {

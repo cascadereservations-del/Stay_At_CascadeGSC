@@ -9,7 +9,7 @@
 // and only while that person is signed in (the session is checked on every press). An expected refusal is 200 { ok: false, error }.
 // Logs carry codes only, never a PIN, a link, a token or a name.
 import { staffAuthResponse } from '../_shared/staff-auth.ts';
-import type { Adapter, AdapterKind, KeyName, PageShape } from './adapters.ts';
+import { type Adapter, type AdapterKind, KEY_RE, type KeyName, type PageShape } from './adapters.ts';
 
 export const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -31,9 +31,11 @@ export interface Deps {
   checkSecret(email: string, secret: string): Promise<'ok' | 'wrong' | 'error'>;
   rpc: Rpc;
   adapter(kind: AdapterKind): Adapter;
+  /** Key names from the TTLOCK_UNLOCK_* secret names. */
+  keyNames(): KeyName[];
   secrets(): unknown;
   inspect(key: KeyName): Promise<PageShape | { error: string }>;
-  /** Push to every phone of that user, then Telegram to Lloyd. Never throws. */
+  /** Push to every phone of that user, then Telegram to the owner's chat. Never throws. */
   alert(ownerUserId: string | null, a: Alert): Promise<void>;
   now(): Date;
   log(line: string): void;
@@ -86,8 +88,8 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 
   switch (body.action) {
     case 'mine': {
-      const d = await rpcObj<{ buttons: unknown[]; owner: boolean; paused: boolean }>(deps, 'entry_my_buttons_v1', { p_user_id: userId });
-      return d ? json({ ok: true, buttons: d.buttons ?? [], owner: !!d.owner, paused: !!d.paused }) : no('unavailable');
+      const d = await rpcObj<{ buttons: unknown[]; owner: boolean; paused: boolean; owner_name?: string | null }>(deps, 'entry_my_buttons_v1', { p_user_id: userId });
+      return d ? json({ ok: true, buttons: d.buttons ?? [], owner: !!d.owner, paused: !!d.paused, owner_name: typeof d.owner_name === 'string' ? d.owner_name : null }) : no('unavailable');
     }
     case 'overview': {
       const d = await rpcObj<Record<string, unknown>>(deps, 'entry_owner_overview_v1', { p_actor: userId });
@@ -106,7 +108,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       return d.ok ? json({ ok: true, paused: body.action === 'pause' }) : no(d.reason ?? 'not_owner');
     }
     case 'inspect': {
-      if (body.key !== 'lloyd' && body.key !== 'honey') return json({ ok: false, error: 'bad_key' }, 400);
+      if (typeof body.key !== 'string' || !deps.keyNames().includes(body.key)) return json({ ok: false, error: 'bad_key' }, 400);
       const own = await rpcObj<{ ok: boolean; reason?: string }>(deps, 'entry_owner_overview_v1', { p_actor: userId });
       if (!own) return no('unavailable');
       if (!own.ok) return no(own.reason ?? 'not_owner');
@@ -115,11 +117,30 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       const page = await deps.inspect(body.key);
       return 'error' in page ? no(page.error) : json({ ok: true, page });
     }
+    case 'grant':
+      return grant(body, userId, deps);
     case 'unlock':
       return unlock(body, userId, deps);
     default:
       return json({ ok: false, error: 'bad_action' }, 400);
   }
+}
+
+/** Owner gives a registered staff account a key (or takes it away with key null). Owner PIN or password every time. */
+async function grant(body: Record<string, unknown>, userId: string, deps: Deps): Promise<Response> {
+  const target = body.user_id, key = body.key;
+  if (typeof target !== 'string' || !UUID.test(target) || (key !== null && (typeof key !== 'string' || !KEY_RE.test(key)))) return json({ ok: false, error: 'bad_request' }, 400);
+  if (key !== null && !deps.keyNames().includes(key)) return json({ ok: false, error: 'bad_key' }, 400);
+  const own = await rpcObj<{ ok: boolean; reason?: string; door?: { entry_key?: string } | null }>(deps, 'entry_owner_overview_v1', { p_actor: userId });
+  if (!own) return no('unavailable');
+  if (!own.ok) return no(own.reason ?? 'not_owner');
+  const door = own.door?.entry_key;
+  if (typeof door !== 'string' || !ENTRY.test(door)) return no('no_door');
+  const v = await verify(deps, userId, body.pin);
+  if (v !== 'ok') return no(v === 'wrong' ? 'wrong_pin' : 'pin_check_failed');
+  const d = await rpcObj<{ ok: boolean; reason?: string; key_name?: string | null }>(deps, 'entry_set_grant_v1', { p_actor: userId, p_user_id: target.toLowerCase(), p_entry_key: door, p_key_name: key });
+  if (!d) return no('unavailable');
+  return d.ok ? json({ ok: true, user_id: target.toLowerCase(), key: d.key_name ?? null }) : no(d.reason ?? 'refused');
 }
 
 async function unlock(body: Record<string, unknown>, userId: string, deps: Deps): Promise<Response> {

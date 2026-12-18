@@ -1,21 +1,30 @@
 // entry-unlock adapters (2026-12-18): the one place that turns "unlock with this key" into a call to the lock. Two kinds, chosen by
 // entry_settings.adapter, so the switch from the eKey links to the TTLock Open API is a settings change, not a rebuild.
-//   link        the two eKey links held as the secrets TTLOCK_UNLOCK_LLOYD and TTLOCK_UNLOCK_HONEY. Which request the page's round button sends
+//   link        one eKey link per key, held as the secret TTLOCK_UNLOCK_<KEY> (key names come from the secret names, never from code). Which request the page's round button sends
 //               is not known yet, so this adapter fails closed: it makes NO network call and answers link_recipe_pending ("Not opened").
-//               The owner-only page check (inspectLinkPage) shows Lloyd the page's shape, never the link, so the recipe can be added later.
+//               The owner-only page check (inspectLinkPage) shows the owner the page's shape, never the link, so the recipe can be added later.
 //   ttlock_api  TTLock Open API: POST {base}/oauth2/token, then POST {base}/v3/lock/unlock. Secrets by name: TTLOCK_CLIENT_ID, TTLOCK_CLIENT_SECRET,
 //               TTLOCK_USERNAME, TTLOCK_PASSWORD, TTLOCK_LOCK_ID; TTLOCK_API_BASE (default https://euapi.ttlock.com). Untested against the real service.
 // Nothing here logs, returns or echoes a link, a token or a password. A result carries a short code only.
 import { crypto as stdCrypto } from 'jsr:@std/crypto@1';
 import { encodeHex } from 'jsr:@std/encoding@1/hex';
 
-export type KeyName = 'lloyd' | 'honey';
+export type KeyName = string;
 export type AdapterKind = 'link' | 'ttlock_api';
 export type UnlockResult = { opened: boolean; code: string };
 export type Env = (k: string) => string | undefined;
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-export const KEY_SECRET: Record<KeyName, string> = { lloyd: 'TTLOCK_UNLOCK_LLOYD', honey: 'TTLOCK_UNLOCK_HONEY' };
+export const KEY_RE = /^[a-z][a-z0-9_]{0,30}$/;
+const KEY_SECRET_RE = /^TTLOCK_UNLOCK_([A-Z][A-Z0-9_]{0,30})$/;
+/** The secret that holds a key's link: key "front_a" -> TTLOCK_UNLOCK_FRONT_A. */
+export const keySecret = (key: KeyName): string => `TTLOCK_UNLOCK_${key.toUpperCase()}`;
+/** Key names from the NAMES of the set secrets (never their values), sorted, e.g. ["front_a", "front_b"]. */
+export function keyNamesFrom(secretNames: string[]): KeyName[] {
+  const out = new Set<string>();
+  for (const n of secretNames) { const m = KEY_SECRET_RE.exec(n); if (m) out.add(m[1].toLowerCase()); }
+  return [...out].sort();
+}
 export const API_SECRETS = ['TTLOCK_CLIENT_ID', 'TTLOCK_CLIENT_SECRET', 'TTLOCK_USERNAME', 'TTLOCK_PASSWORD', 'TTLOCK_LOCK_ID'] as const;
 const HOST = /^[a-z0-9.-]{1,60}$/;
 
@@ -28,10 +37,9 @@ export function keyStatus(value: string | undefined): { set: boolean; host: stri
   } catch { return { set: true, host: null }; }
 }
 
-export function secretsStatus(env: Env) {
+export function secretsStatus(env: Env, keys: KeyName[]) {
   return {
-    lloyd: keyStatus(env(KEY_SECRET.lloyd)),
-    honey: keyStatus(env(KEY_SECRET.honey)),
+    links: keys.map((key) => ({ key, ...keyStatus(env(keySecret(key))) })),
     api: { set: API_SECRETS.every((k) => !!env(k)?.trim()) },
   };
 }
@@ -41,7 +49,7 @@ export interface Adapter { unlock(key: KeyName): Promise<UnlockResult>; ready(ke
 /** The link adapter: the key must be set, and until the page's recipe is known it never calls anything. */
 export function linkAdapter(env: Env): Adapter {
   return {
-    ready: (key) => keyStatus(env(KEY_SECRET[key])).set,
+    ready: (key) => KEY_RE.test(key) && keyStatus(env(keySecret(key))).set,
     unlock: (_key) => Promise.resolve({ opened: false, code: 'link_recipe_pending' }),
   };
 }

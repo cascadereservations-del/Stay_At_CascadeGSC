@@ -5,7 +5,7 @@ import { assert, assertEquals } from 'jsr:@std/assert@1';
 const URL_ = 'https://wiring.test', U = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', RID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const FAKE_LINK = 'https://e.example.test/ekey/web/FAKEFAKEFAKE1234';
 const ENV: Record<string, string> = { SUPABASE_URL: URL_, SUPABASE_ANON_KEY: 'anon-key', SUPABASE_SERVICE_ROLE_KEY: 'service-key',
-  TTLOCK_UNLOCK_HONEY: FAKE_LINK, TELEGRAM_BOT_TOKEN: 'tg-fake', TELEGRAM_LLOYD_CHAT_ID: '1' };
+  TTLOCK_UNLOCK_KEY_B: FAKE_LINK, TELEGRAM_BOT_TOKEN: 'tg-fake', TELEGRAM_OWNER_CHAT_ID: '1' };
 function setEnv(): () => void {
   const before = Object.keys(ENV).map((k) => [k, Deno.env.get(k)] as const);
   for (const [k, v] of Object.entries(ENV)) Deno.env.set(k, v);
@@ -32,11 +32,11 @@ async function run(o: { session?: boolean; pinOk?: boolean } = {}) {
     if (u.host === 'api.telegram.org') return reply({ ok: true });
     if (u.pathname === '/auth/v1/user') return o.session === false ? reply({ message: 'session not found' }, 403) : reply({ id: U, aud: 'authenticated' });
     if (u.pathname === '/rest/v1/rpc/current_staff_authorized') return reply(true);
-    if (u.pathname === `/auth/v1/admin/users/${U}`) return reply({ id: U, email: 'honey@staff.cascade.invalid' });
+    if (u.pathname === `/auth/v1/admin/users/${U}`) return reply({ id: U, email: 'staff1@staff.cascade.invalid' });
     if (u.pathname === '/auth/v1/token') return o.pinOk === false ? reply({ error: 'invalid_grant', error_description: 'Invalid login credentials' }, 400)
       : reply({ access_token: 'check-session', refresh_token: 'r', token_type: 'bearer', expires_in: 3600, expires_at: 9999999999, user: { id: U, aud: 'authenticated' } });
     if (u.pathname === '/auth/v1/logout') return new Response(null, { status: 204 });
-    if (u.pathname === '/rest/v1/rpc/entry_unlock_gate_v1') return reply({ ok: true, key_name: 'honey', adapter: 'link', owner_user_id: U, name: 'Honey' });
+    if (u.pathname === '/rest/v1/rpc/entry_unlock_gate_v1') return reply({ ok: true, key_name: 'key_b', adapter: 'link', owner_user_id: U, name: 'Staff One' });
     if (u.pathname === '/rest/v1/rpc/entry_unlock_finish_v1') return reply({ ok: true, wrong_15m: o.pinOk === false ? 1 : 0 });
     return reply({ message: 'unexpected' }, 500);
   }) as typeof fetch;
