@@ -18,10 +18,9 @@ not overlap. This release uses ledger version 20270119000000 because the signatu
 THE UNLOCK LINKS ARE DOOR KEYS
   The script never reads, prints, saves or calls them, and it never presses the door button.
   It only checks secret NAMES (supabase secrets list, names only; the output is not shown):
-    TELEGRAM_BOT_TOKEN, TELEGRAM_OWNER_CHAT_ID, and at least one door key named TTLOCK_UNLOCK_<KEY>
+    TELEGRAM_BOT_TOKEN, TELEGRAM_FINANCE_CHAT_ID (the owner's chat; already set), and at least one door key named TTLOCK_UNLOCK_<KEY>
   Any key name works (the two already added, TTLOCK_UNLOCK_LLOYD and TTLOCK_UNLOCK_HONEY, show as "Lloyd key" and
-  "Honey key"); no key or person is named in the code. TELEGRAM_OWNER_CHAT_ID replaces the earlier name
-  TELEGRAM_LLOYD_CHAT_ID: if that one was added already, add the same chat id again under the new name.
+  "Honey key"); no key or person is named in the code. Owner alerts: the Staff app push first, then Telegram Finance.
   If one is missing it stops before any change and says so. Lloyd adds it himself in the Supabase dashboard
   (Project Settings > Edge Functions > Secrets). Never paste a value into a chat, a file or a command.
 

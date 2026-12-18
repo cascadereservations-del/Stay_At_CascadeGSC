@@ -65,7 +65,7 @@ $SiteSlug    = 'cascadereservations-del/Stay_At_CascadeGSC'
 $StaffSlug   = 'cascadereservations-del/cascade-staff'
 $SolBranch   = 'codex/cascade-waves-0-1-sol'
 $Pr95 = 95; $Pr95Branch = 'claude/entry-unlock';       $Pr95Head = '69df4e4719e91fc645459b18c71c10df81861353'
-$Pr96 = 96; $Pr96Branch = 'claude/entry-unlock-sol';   $Pr96Head = 'c793c6b6db3c567197e5af72b36be89f85e55e79'
+$Pr96 = 96; $Pr96Branch = 'claude/entry-unlock-sol';   $Pr96Head = 'c7f2d0573bd1ceb34cdb379ab4a5b623e2c2025a'
 $Pr36 = 36; $Pr36Branch = 'claude/staff-3.6.0-unlock'; $Pr36Head = '6f5a2c2de9755d47b1dda32aab15c345a5e5b0d2'
 $Migration    = '20270119000000_entry_unlock.sql'
 $MigVersion   = '20270119000000'
@@ -89,7 +89,7 @@ $AclShapes = @(
 $PrecheckRows = 8
 $Fn = 'entry-unlock'
 # Secret NAMES the function needs (values are never read). The two link secrets are door keys.
-$SecretNames = @('TELEGRAM_BOT_TOKEN', 'TELEGRAM_OWNER_CHAT_ID')   # plus at least one door key secret named TTLOCK_UNLOCK_<KEY> (any key name; no key is named here)
+$SecretNames = @('TELEGRAM_BOT_TOKEN', 'TELEGRAM_FINANCE_CHAT_ID')   # plus at least one door key secret named TTLOCK_UNLOCK_<KEY> (any key name; no key is named here)
 $KeySecretPattern = '^TTLOCK_UNLOCK_[A-Z][A-Z0-9_]{0,30}$'
 $AppLive = '3.5.3'; $ShellLive = 'cs-shell-v129'; $AppTo = '3.6.0'; $ShellTo = 'cs-shell-v130'
 $RecSubj = 'Record: entry unlock release applied'
@@ -501,7 +501,7 @@ $have = $null
 if ($missing.Count -gt 0) {
   Warn ('Missing function secrets (names): ' + ($missing -join ', '))
   Warn 'Lloyd adds each one himself in the Supabase dashboard: Project Settings > Edge Functions > Secrets (Add new secret).'
-  Warn 'Never paste a value in a chat, a file or a command. TELEGRAM_OWNER_CHAT_ID is the owner''s own Telegram chat id with the Cascade bot (it replaces the earlier name TELEGRAM_LLOYD_CHAT_ID).'
+  Warn 'Never paste a value in a chat, a file or a command. TELEGRAM_FINANCE_CHAT_ID is the owner''s Telegram chat (Telegram Finance); the Staff app push is the main owner alert.'
   Stop-Here 'The function secrets are not all set. Nothing was changed.'
 }
 Ok ('function secrets set (names only, values not read): ' + ($SecretNames -join ', ') + ', and ' + $KeySecretCount + ' door key secret(s) TTLOCK_UNLOCK_*')
