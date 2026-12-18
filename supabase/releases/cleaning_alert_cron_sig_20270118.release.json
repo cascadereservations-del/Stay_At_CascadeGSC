@@ -1,0 +1,89 @@
+{
+ "schema_version": 1,
+ "release_id": "cleaning_alert_cron_sig_20270118",
+ "phase": "expand",
+ "source": {
+  "branch": "claude/cleaning-alert-cron-sig-sql",
+  "commit": "cce9d61bffee2971389c94e19f92d7cfbbc73cd9"
+ },
+ "migrations": [
+  "20270118000000_cleaning_alert_cron_sig.sql"
+ ],
+ "migration_sha256": {
+  "20270118000000_cleaning_alert_cron_sig.sql": "9ba1e189f2744aeb9873e9af757552fa53247934a2f9ac28a307f6e1055bdacc"
+ },
+ "backup": {
+  "required": true,
+  "scope": "production",
+  "restore_point": "C:/Cascade-Backups/cascade-supabase-20261217T164525Z",
+  "verified_at": "2026-12-17T16:52:29.648Z",
+  "production_rule": "Security fix (edge-auth-manifest listed missed-cleaning-alert as migration_blocked: must require the cron signature before its next deployment). No table, column or function change: the migration only re-points the one pg_cron job that calls missed-cleaning-alert (found by the function it calls; runbook heartbeat-stale names it jobid 7, 00:00 UTC) with cron.alter_job, so its call also sends x-cascade-cron-secret read from Vault cascade_cron_shared_secret at run time. jobid, jobname, schedule and active stay; the live url, Authorization and body are carried over; the call becomes net.http_post with timeout_milliseconds 60000. No new secret: the Vault secret and CASCADE_CRON_SHARED_SECRET already serve release-expired-holds-hourly, finance-watch-daily, verify-meter-photo-daily, rain-alert-2h and power-watch-hourly.",
+  "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. It refuses (55000) when the Vault secret is missing or empty, or when not exactly one pg_cron job calls missed-cleaning-alert. Read cron.job first (release/cleaning-alert-sig/PRECHECKS.sql). missed-cleaning-alert v4 ships after the apply, from codex/cascade-waves-0-1-sol PR stacked on #92."
+ },
+ "forward_verification": [
+  {
+   "name": "vault_secret_present",
+   "query": "select count(*) = 1 and bool_and(length(decrypted_secret) > 0) from vault.decrypted_secrets where name = 'cascade_cron_shared_secret'",
+   "expect": true
+  },
+  {
+   "name": "one_active_job_calls_missed_cleaning_alert",
+   "query": "select count(*) = 1 and bool_and(active) from cron.job where command like '%/functions/v1/missed-cleaning-alert%'",
+   "expect": true
+  },
+  {
+   "name": "the_job_sends_the_vault_secret",
+   "query": "select count(*) = 1 and bool_and(command like '%x-cascade-cron-secret%' and command like '%vault.decrypted_secrets%' and command like '%cascade_cron_shared_secret%' and command like '%net.http_post(%') from cron.job where command like '%/functions/v1/missed-cleaning-alert%'",
+   "expect": true
+  },
+  {
+   "name": "the_job_never_embeds_the_secret",
+   "query": "select count(*) = 1 and bool_and(command !~ 'x-cascade-cron-secret''\\s*,\\s*''[^(]') from cron.job where command like '%/functions/v1/missed-cleaning-alert%'",
+   "expect": true
+  }
+ ],
+ "rollback": {
+  "strategy": "compensating",
+  "safe_until": "always: the job keeps working with the old function (it ignores the header) and with the new one.",
+  "steps": [
+   {
+    "name": "redeploy_previous_function",
+    "action": "Normal rollback: redeploy missed-cleaning-alert v3 (the PR #92 build, sol head before the cron-sig merge). An old function ignores the extra header, so the cron wiring can stay."
+   },
+   {
+    "name": "run_compensating_script",
+    "action": "Only if the job itself must revert: redeploy v3 FIRST, then apply supabase/rollbacks/20270118_cleaning_alert_cron_sig.sql with run-sql-on-host.sh (its own begin/commit). It strips the x-cascade-cron-secret entry and keeps jobid, schedule, url, Authorization and body; with v4 still deployed the job would get 401 and no alert. Delete the ledger row 20270118000000 only if the migration is to be re-applied later."
+   }
+  ]
+ },
+ "feature_flags": [
+  {
+   "name": "sql_then_function",
+   "required_state": "Apply this release FIRST, then deploy missed-cleaning-alert v4 (verify_jwt stays off). Deployed earlier, every run until the apply is a 401 and no OPS alert. CASCADE_CRON_SHARED_SECRET must already be set on the Edge project (release-expired-holds fails closed without it). After deploy, read-only: a POST with no header must get 401."
+  }
+ ],
+ "compatibility": {
+  "mode": "additive",
+  "old_reader": true,
+  "old_writer": true,
+  "verified": false,
+  "evidence": "Callers grepped across Stay_At_CascadeGSC main, claude/stay-times-fees, codex/cascade-waves-0-1-sol and claude/stay-times-fees-sol (functions, migrations, supabase/sql, automation/n8n, infrastructure/cascade-n8n, scripts) on 2026-12-18: no edge function, n8n workflow, script or browser page calls missed-cleaning-alert; its only caller is its own pg_cron job (docs/runbooks/heartbeat-stale.md: jobid 7; the function header: daily 00:00 UTC). Production not read by this lane. Scratch rehearsal on a local Postgres 16 with the full migration chain plus 20270117000000_stay_times_fees: without pg_cron the block skips (pgTAP 8 skipped, stay_times_fees 87/87 after it); with stub cron/net/vault schemas the job is re-pointed (pgTAP 8/8, the command executes and sends the secret), a second apply is a no-op, the rollback strips the header (pgTAP test 5 then fails as expected), a second rollback is a no-op, re-apply 8/8; no job, two jobs or a missing Vault secret refuse with 55000."
+ },
+ "approvals": {
+  "production_required": true,
+  "owner_mfa_required": false,
+  "automatic_deployment_authorized": false
+ },
+ "stop_conditions": [
+  "PRECHECKS.sql does not show exactly one active pg_cron job calling missed-cleaning-alert",
+  "the Vault secret cascade_cron_shared_secret is missing or CASCADE_CRON_SHARED_SECRET is not set on the Edge project",
+  "stay_times_fees_20270117 (ledger 20270117000000) is not applied or #92 is not merged into codex/cascade-waves-0-1-sol",
+  "any forward verification query returns anything other than its expected value",
+  "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+  "the migration raises 55000"
+ ],
+ "risks": [
+  "The job was created by hand: its live command is read at apply time. A url, Authorization or body the patterns do not recognise is replaced by the project url, no Authorization (verify_jwt is off) and an empty body (the function reads none of them).",
+  "If CASCADE_CRON_SHARED_SECRET on the Edge project and the Vault secret ever differ, every run is a 401 (runbook heartbeat-stale cause 1); job-heartbeat-monitor raises JOB_HEARTBEAT_STALE within 36 h."
+ ]
+}

@@ -196,6 +196,18 @@ test('stay times fees release passes the release contract and both safety scans'
   assert.deepEqual(api().findTransactionControl(sql), []);
 });
 
+test('cleaning alert cron sig release passes the release contract and both safety scans', async () => {
+  const path = new URL('../../supabase/releases/cleaning_alert_cron_sig_20270118.release.json', import.meta.url);
+  const contract = JSON.parse(readFileSync(path, 'utf8'));
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  assert.deepEqual(api().validateReleaseContract(contract), []);
+  assert.deepEqual(api().validateMigrationFiles(contract, root), []);
+  const sql = readFileSync(new URL('../../supabase/migrations/20270118000000_cleaning_alert_cron_sig.sql', import.meta.url), 'utf8');
+  assert.deepEqual(api().findUnsafeExpandSql(sql), []);
+  assert.deepEqual(api().findTransactionControl(sql), []);
+  assert.ok(!/x-cascade-cron-secret'\s*,\s*'[^(]/.test(sql), 'the secret is read from Vault, never written');
+});
+
 test('preflight source commit must exist in current branch ancestry', async () => {
   assert.equal(typeof api().validateSourceState, 'function', 'validateSourceState must exist');
   const contract = structuredClone(goodContract);
