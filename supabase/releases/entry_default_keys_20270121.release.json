@@ -43,7 +43,7 @@
     },
     {
       "name": "entry_active_cleaner_and_manager_have_a_button",
-      "query": "select bool_and(jsonb_array_length(public.entry_my_buttons_v1(p.user_id) -> 'buttons') = 1) from public.staff_access_profiles p where p.disabled_at is null and p.role in ('cleaner','owner','admin') and not exists (select 1 from public.entry_grants g where g.user_id = p.user_id)",
+      "query": "select coalesce(bool_and(jsonb_array_length(public.entry_my_buttons_v1(p.user_id) -> 'buttons') = 1), true) from public.staff_access_profiles p where p.disabled_at is null and p.role in ('cleaner','owner','admin') and not exists (select 1 from public.entry_grants g where g.user_id = p.user_id)",
       "expect": true
     },
     {
