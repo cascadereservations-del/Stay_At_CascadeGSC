@@ -63,3 +63,25 @@ Deno.test('stayTimeFee matches the fee lines', () => {
   assertEquals(stayTimeFee('12:00', '13:00', W), { early_hours: 2, late_hours: 1, early_fee: 200, late_fee: 200, total: 400 });
   assertEquals(stayTimeFee(null, null, W).total, 0);
 });
+
+Deno.test('checkoutText: own late time is marked, else the house time', async () => {
+  const { checkoutText } = await import('./stay-times.ts');
+  assertEquals(checkoutText('13:00:00', H), '1:00 PM (late check-out)');
+  assertEquals(checkoutText(null, H), '12:00 PM');
+  assertEquals(checkoutText('11:00', H), '11:00 AM');
+});
+
+Deno.test('loadCheckoutText reads the row and falls back on failure', async () => {
+  const { loadCheckoutText } = await import('./stay-times.ts');
+  const q = (data: unknown) => {
+    const chain: Record<string, unknown> = {};
+    for (const k of ['select', 'eq', 'in', 'limit']) chain[k] = () => chain;
+    chain.maybeSingle = () => Promise.resolve({ data });
+    chain.then = (r: (v: unknown) => unknown) => Promise.resolve({ data }).then(r);
+    return chain;
+  };
+  const db = { from: (t: string) => t === 'app_settings' ? q({ value: { check_in: '14:00', check_out: '11:00' } }) : q([{ checkout_time: '13:00:00' }]) };
+  assertEquals(await loadCheckoutText(db, 'p', '2027-01-20'), '1:00 PM (late check-out)');
+  const broken = { from: () => { throw new Error('down'); } };
+  assertEquals(await loadCheckoutText(broken, 'p', '2027-01-20'), '12:00 PM');
+});
