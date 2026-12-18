@@ -105,3 +105,12 @@ export function stayTimeFee(arrive: string | null, leave: string | null, w: Stay
   const late_fee = Math.floor(late_hours * (Number(w.late_fee_per_hour) || 0));
   return { early_hours, late_hours, early_fee, late_fee, total: early_fee + late_fee };
 }
+
+type RpcClient = { rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }> };
+
+/** stay_time_quote_v1 for the dates, or null (no window, or the call failed: callers then offer house times only). */
+export async function loadStayWindow(db: RpcClient, checkin: string, checkout: string): Promise<StayWindow | null> {
+  const { data, error } = await db.rpc('stay_time_quote_v1', { p_checkin: checkin, p_checkout: checkout });
+  if (error || !data || typeof data !== 'object') return null;
+  return data as StayWindow;
+}
