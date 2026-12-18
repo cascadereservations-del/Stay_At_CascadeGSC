@@ -1,15 +1,17 @@
 -- Release entry_unlock_20270119: remote door unlock from the Cascade Staff app (database side). Design: Claude Doc "Cascade door unlock: Staff app design".
--- The unlock keys are NOT here. They live only as Supabase secrets (TTLOCK_UNLOCK_LLOYD, TTLOCK_UNLOCK_HONEY), read by the entry-unlock function alone.
+-- The unlock keys are NOT here. Each lives only as a Supabase secret named TTLOCK_UNLOCK_<KEY>, read by the entry-unlock function alone.
+-- No person is named in this file (Lloyd, Dec 18: use roles and the registered staff list, never hard-coded names). A key name is only the
+-- lower-case <KEY> part of its secret's name; which registered staff account uses which key is data the owner sets on the Door settings page.
 -- This migration holds who may unlock, the add-only log, the pause switch and the try limits. Every function is service_role only: the phone never
 -- reads these tables; it calls the entry-unlock edge function, which checks the caller's session and role first.
 --   entry_points      the doors (one: front_door)
---   entry_grants      who has a button and which key it uses (lloyd | honey). Marifel uses Lloyd's key (Lloyd, Dec 18).
---   entry_settings    one row: paused, the owner who is told about every unlock (Lloyd), and which way the server opens the lock (link | ttlock_api)
+--   entry_grants      who has a button and which key it uses; set by the owner from the registered staff list (laundry never), history kept
+--   entry_settings    one row: paused, the owner who is told about every unlock (the one active owner account), and the lock route (link | ttlock_api)
 --   entry_unlock_log  one line per press. Add-only: a line is written 'pending' (or 'refused') by the gate and finished once; no delete, no other update.
 -- Limits (gate): one try per 20 s, three per 10 min, and three wrong PINs in 15 min lock that person's button for 15 min. Paused or no grant: refused.
 -- No hours limit (Lloyd, Dec 18): a button works at any hour while its person is signed in (the function checks the session on every press).
--- Seeds: the front door, the settings row, and grants for Lloyd, Marifel and Honey, each matched by name to exactly one active staff account
--- (else that grant is skipped with a notice; the release prechecks print the match counts first).
+-- Seeds: the front door and the settings row, whose owner is the one active owner account (by role; none or two leaves it empty with a notice,
+-- and the release prechecks stop first). No grant is seeded: the owner gives each registered staff member a key on the Door settings page.
 -- No begin/commit here: the apply runner wraps the file in one transaction with its ledger row.
 
 create table public.entry_points (
@@ -34,9 +36,11 @@ create table public.entry_grants (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.staff_access_profiles(user_id) on delete cascade,
   entry_key text not null references public.entry_points(entry_key) on delete cascade,
-  key_name text not null check (key_name in ('lloyd', 'honey')),
+  key_name text not null check (key_name ~ '^[a-z][a-z0-9_]{0,30}$'),
   created_at timestamptz not null default now(),
-  revoked_at timestamptz
+  granted_by uuid,
+  revoked_at timestamptz,
+  revoked_by uuid
 );
 create unique index entry_grants_one_live on public.entry_grants (user_id, entry_key) where revoked_at is null;
 
@@ -45,7 +49,7 @@ create table public.entry_unlock_log (
   request_id uuid not null unique,
   user_id uuid not null,
   entry_key text not null,
-  key_name text check (key_name is null or key_name in ('lloyd', 'honey')),
+  key_name text check (key_name is null or key_name ~ '^[a-z][a-z0-9_]{0,30}$'),
   result text not null check (result in ('pending', 'opened', 'not_opened', 'wrong_pin', 'no_key', 'refused')),
   reason text check (reason is null or reason ~ '^[a-z_]{2,40}$'),
   started_at timestamptz not null default now(),
@@ -94,6 +98,7 @@ create function public.entry_my_buttons_v1(p_user_id uuid) returns jsonb languag
                            from public.entry_grants g join public.entry_points e on e.entry_key = g.entry_key and e.active
                           where g.user_id = p_user_id and g.revoked_at is null and public.entry_role_ok(p_user_id)), '[]'::jsonb),
     'paused', coalesce((select s.paused from public.entry_settings s where s.id), true),
+    'owner_name', (select public.entry_person_name(s.owner_user_id) from public.entry_settings s where s.id),
     'owner', coalesce((select s.owner_user_id = p_user_id from public.entry_settings s where s.id), false)
            and exists (select 1 from public.staff_access_profiles p where p.user_id = p_user_id and p.role = 'owner' and p.disabled_at is null))
 $$;
@@ -130,7 +135,7 @@ begin
   return jsonb_build_object('ok', true, 'key_name', v_key, 'adapter', v_adapter, 'owner_user_id', v_owner, 'name', public.entry_person_name(p_user_id));
 end $$;
 
--- Finishing a pending line, once. Returns the wrong-PIN count in the last 15 min, so the function can tell Lloyd when a button locks.
+-- Finishing a pending line, once. Returns the wrong-PIN count in the last 15 min, so the function can tell the owner when a button locks.
 create function public.entry_unlock_finish_v1(p_request_id uuid, p_result text, p_reason text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare v_user uuid; v_wrong int;
@@ -143,7 +148,7 @@ begin
   return jsonb_build_object('ok', true, 'wrong_15m', v_wrong);
 end $$;
 
--- Lloyd's page: who can unlock, the last 30 presses, and the pause state. Only the settings owner (an active owner account) gets an answer.
+-- The owner's Door settings page: the registered staff and their keys, the last 30 presses, and the pause state. Only the settings owner (an active owner account) gets an answer.
 create function public.entry_owner_overview_v1(p_actor uuid) returns jsonb language plpgsql stable security definer set search_path = '' as $$
 begin
   if not exists (select 1 from public.entry_settings s join public.staff_access_profiles p on p.user_id = s.owner_user_id
@@ -157,6 +162,15 @@ begin
     'grants', coalesce((select jsonb_agg(jsonb_build_object('name', public.entry_person_name(g.user_id), 'key_name', g.key_name, 'door', e.label,
                                                             'active', public.entry_role_ok(g.user_id)) order by public.entry_person_name(g.user_id))
                           from public.entry_grants g join public.entry_points e on e.entry_key = g.entry_key where g.revoked_at is null), '[]'::jsonb),
+    'door', (select jsonb_build_object('entry_key', e.entry_key, 'label', e.label) from public.entry_points e where e.active order by e.entry_key limit 1),
+    -- The registered staff (active, not laundry), each with the key their live grant on that door uses (null: no button). Read fresh on every
+    -- open, so a new or renamed account shows at once and nobody is named in code.
+    'staff', coalesce((select jsonb_agg(jsonb_build_object('user_id', p.user_id, 'name', public.entry_person_name(p.user_id), 'role', p.role,
+                                                           'owner', p.user_id = (select s.owner_user_id from public.entry_settings s where s.id),
+                                                           'key_name', (select g.key_name from public.entry_grants g join public.entry_points e on e.entry_key = g.entry_key and e.active
+                                                                         where g.user_id = p.user_id and g.revoked_at is null order by e.entry_key limit 1))
+                                        order by public.entry_person_name(p.user_id))
+                         from public.staff_access_profiles p where p.disabled_at is null and p.role <> 'laundry'), '[]'::jsonb),
     'log', coalesce((select jsonb_agg(x.j order by x.started_at desc) from (
                        select l.started_at, jsonb_build_object('name', public.entry_person_name(l.user_id), 'at', l.started_at, 'result', l.result,
                                                                'reason', l.reason, 'key_name', l.key_name) as j
@@ -175,11 +189,42 @@ begin
   return jsonb_build_object('ok', true, 'paused', p_paused);
 end $$;
 
+-- Give a registered staff member a key for a door, change it, or take it away (p_key_name null). Only the settings owner. Laundry and disabled
+-- accounts are refused. The old grant is revoked (kept, with who and when), never deleted. Which key names exist is the function's check: it only
+-- passes a name that has a TTLOCK_UNLOCK_<KEY> secret.
+create function public.entry_set_grant_v1(p_actor uuid, p_user_id uuid, p_entry_key text, p_key_name text) returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  if p_user_id is null or p_entry_key is null or (p_key_name is not null and p_key_name !~ '^[a-z][a-z0-9_]{0,30}$') then
+    return jsonb_build_object('ok', false, 'reason', 'bad_request');
+  end if;
+  if not exists (select 1 from public.entry_settings s join public.staff_access_profiles p on p.user_id = s.owner_user_id
+                  where s.id and s.owner_user_id = p_actor and p.role = 'owner' and p.disabled_at is null) then
+    return jsonb_build_object('ok', false, 'reason', 'not_owner');
+  end if;
+  if not exists (select 1 from public.entry_points e where e.entry_key = p_entry_key and e.active) then
+    return jsonb_build_object('ok', false, 'reason', 'no_door');
+  end if;
+  if p_key_name is not null and not public.entry_role_ok(p_user_id) then
+    return jsonb_build_object('ok', false, 'reason', 'not_allowed');
+  end if;
+  perform pg_advisory_xact_lock(hashtext('entry_grant:' || p_user_id::text || ':' || p_entry_key));
+  if p_key_name is not null and exists (select 1 from public.entry_grants g where g.user_id = p_user_id and g.entry_key = p_entry_key
+                                         and g.revoked_at is null and g.key_name = p_key_name) then
+    return jsonb_build_object('ok', true, 'key_name', p_key_name);
+  end if;
+  update public.entry_grants g set revoked_at = now(), revoked_by = p_actor
+   where g.user_id = p_user_id and g.entry_key = p_entry_key and g.revoked_at is null;
+  if p_key_name is not null then
+    insert into public.entry_grants (user_id, entry_key, key_name, granted_by) values (p_user_id, p_entry_key, p_key_name, p_actor);
+  end if;
+  return jsonb_build_object('ok', true, 'key_name', p_key_name);
+end $$;
+
 revoke all on function public.entry_person_name(uuid), public.entry_role_ok(uuid), public.entry_my_buttons_v1(uuid),
   public.entry_unlock_gate_v1(uuid, text, uuid), public.entry_unlock_finish_v1(uuid, text, text), public.entry_owner_overview_v1(uuid),
-  public.entry_set_paused_v1(uuid, boolean) from public, anon, authenticated;
+  public.entry_set_paused_v1(uuid, boolean), public.entry_set_grant_v1(uuid, uuid, text, text) from public, anon, authenticated;
 grant execute on function public.entry_my_buttons_v1(uuid), public.entry_unlock_gate_v1(uuid, text, uuid), public.entry_unlock_finish_v1(uuid, text, text),
-  public.entry_owner_overview_v1(uuid), public.entry_set_paused_v1(uuid, boolean) to service_role;
+  public.entry_owner_overview_v1(uuid), public.entry_set_paused_v1(uuid, boolean), public.entry_set_grant_v1(uuid, uuid, text, text) to service_role;
 
 -- Seeds.
 insert into public.entry_points (entry_key, property_id, label)
@@ -188,20 +233,14 @@ on conflict (entry_key) do nothing;
 insert into public.entry_settings (id) values (true) on conflict (id) do nothing;
 
 do $$
-declare r record; v_ids uuid[];
+declare v_ids uuid[];
 begin
-  if not exists (select 1 from public.entry_points where entry_key = 'front_door') then raise notice 'entry_unlock seed: no active property, no grants'; return; end if;
-  for r in select * from (values ('lloyd', 'lloyd', 'owner'), ('marifel', 'lloyd', null), ('honey', 'honey', null)) v(name_prefix, key_name, need_role) loop
-    select array_agg(p.user_id) into v_ids from public.staff_access_profiles p
-     where p.disabled_at is null and p.role <> 'laundry' and (r.need_role is null or p.role = r.need_role)
-       and lower(public.entry_person_name(p.user_id)) like r.name_prefix || '%';
-    if coalesce(array_length(v_ids, 1), 0) <> 1 then
-      raise notice 'entry_unlock seed: % matched % accounts, grant skipped', r.name_prefix, coalesce(array_length(v_ids, 1), 0);
-      continue;
-    end if;
-    insert into public.entry_grants (user_id, entry_key, key_name) values (v_ids[1], 'front_door', r.key_name) on conflict do nothing;
-    if r.name_prefix = 'lloyd' then update public.entry_settings set owner_user_id = v_ids[1], updated_at = now() where id and owner_user_id is null; end if;
-  end loop;
+  select array_agg(p.user_id) into v_ids from public.staff_access_profiles p where p.role = 'owner' and p.disabled_at is null;
+  if coalesce(array_length(v_ids, 1), 0) <> 1 then
+    raise notice 'entry_unlock seed: % active owner accounts, settings owner left empty', coalesce(array_length(v_ids, 1), 0);
+    return;
+  end if;
+  update public.entry_settings set owner_user_id = v_ids[1], updated_at = now() where id and owner_user_id is null;
 end $$;
 
 comment on table public.entry_unlock_log is 'entry_unlock_20270119: one line per Staff app unlock press. Add-only (trigger). No key, PIN or link is ever stored.';
