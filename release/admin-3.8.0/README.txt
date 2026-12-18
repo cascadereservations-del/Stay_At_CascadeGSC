@@ -37,7 +37,8 @@ Order of the steps
      yet), PRECHECKS, Staff 3.8.0 pins, Staff main at 3.6.0 or 3.7.0 with nothing PR 38 lacks, and the full Staff test run.
   1  PRECHECKS again (read-only).
   2  Encrypted backup, restore proof, rehearsal on a copy (migration, 7 forward checks, pgTAP s140_admin_marks_age 64/64,
-     s137_ready_checklist 121/121, s139_prep_list_changed 30/30), with production's grants replayed on the copy first
+     s137_ready_checklist 121/121, s139_prep_list_changed 30/30, s129_staying_companions 26/26,
+     s79_staff_home_companions 20/20), with production's grants replayed on the copy first
      (ACL-REPLAY.sql, read-only, counts only).
   3  APPLY, then optional TEST or SKIP.
   4  MERGE (#97).

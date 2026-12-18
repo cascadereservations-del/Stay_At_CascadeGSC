@@ -62,7 +62,7 @@ $env:SUPABASE_YES = 'true'
 $SiteSlug    = 'cascadereservations-del/Stay_At_CascadeGSC'
 $StaffSlug   = 'cascadereservations-del/cascade-staff'
 $SolBranch   = 'codex/cascade-waves-0-1-sol'
-$Pr97 = 97; $Pr97Branch = 'claude/admin-3.8.0-marks'; $Pr97Head = '2b464f16982ee3414389630464e9ab174ab11b79'
+$Pr97 = 97; $Pr97Branch = 'claude/admin-3.8.0-marks'; $Pr97Head = '9bbff9a17dbec22ad142e7638af816f2c0fbf99d'
 $Pr38 = 38; $Pr38Branch = 'claude/staff-3.8.0-admin'; $Pr38Head = '4cb7172500d01c5606ff4a372ebac0bc88165708'
 $Migration    = '20270120000000_s140_admin_marks_age.sql'
 $MigVersion   = '20270120000000'
@@ -72,8 +72,8 @@ $MigSha256    = 'ace856821ffc8afb343d296c86069bd9cc0aee0369502b76e507df11c66c9ad
 $ContractRel  = 'supabase/releases/s140_admin_marks_age_20270120.release.json'
 $TestRel      = 'supabase/tests/database/s140_admin_marks_age.sql'
 $TestPlan     = 64
-# The contract's rehearsal suites: s140 itself and the two earlier suites that read staff_stay_marks.
-$RehearsalSuites = @(@('s140_admin_marks_age', 64), @('s137_ready_checklist', 121), @('s139_prep_list_changed', 30))
+# The contract's rehearsal suites: s140 itself, the two earlier suites that read staff_stay_marks and the two that read staff_guest_companions_v1.
+$RehearsalSuites = @(@('s140_admin_marks_age', 64), @('s137_ready_checklist', 121), @('s139_prep_list_changed', 30), @('s129_staying_companions', 26), @('s79_staff_home_companions', 20))
 $ForwardCount = 7
 $ContractPrechecks = 7
 $RollbackRel  = 'supabase/rollbacks/20270120_s140_admin_marks_age.sql'
