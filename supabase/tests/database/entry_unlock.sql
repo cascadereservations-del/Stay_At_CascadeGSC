@@ -19,7 +19,8 @@ insert into public.staff_access_profiles (user_id, role, disabled_at) values
  ('e0000000-0000-4000-8000-00000000000a','owner',null),('e0000000-0000-4000-8000-00000000000b','admin',null),
  ('e0000000-0000-4000-8000-00000000000c','cleaner',null),('e0000000-0000-4000-8000-00000000000d','laundry',null),
  ('e0000000-0000-4000-8000-00000000000e','cleaner',now()),('e0000000-0000-4000-8000-00000000000f','cleaner',null);
-insert into public.entry_points (entry_key, property_id, label) select 'zz_test_door', p.id, 'Zz test door' from public.properties p order by p.id limit 1;
+insert into public.properties (id, name, is_active) values ('e0000000-0000-4000-8000-0000000000d1', 'Zz Synthetic Door Property', false);
+insert into public.entry_points (entry_key, property_id, label) values ('zz_test_door', 'e0000000-0000-4000-8000-0000000000d1', 'Zz test door');
 insert into public.entry_grants (user_id, entry_key, key_name) values
  ('e0000000-0000-4000-8000-00000000000b','zz_test_door','lloyd'),('e0000000-0000-4000-8000-00000000000c','zz_test_door','honey'),
  ('e0000000-0000-4000-8000-00000000000d','zz_test_door','honey'),('e0000000-0000-4000-8000-00000000000e','zz_test_door','honey');
