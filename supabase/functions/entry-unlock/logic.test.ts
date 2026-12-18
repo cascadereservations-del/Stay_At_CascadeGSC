@@ -6,11 +6,11 @@ import type { Adapter } from './adapters.ts';
 
 const U = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', OWNER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', RID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 type Opts = { auth?: 'ok' | 'none' | 'denied'; email?: string | null; secret?: 'ok' | 'wrong' | 'error'; gate?: Record<string, unknown>; wrong?: number;
-  ready?: boolean; opened?: boolean; adapterThrows?: boolean; linkPage?: string; overview?: Record<string, unknown>; paused?: Record<string, unknown>; setGrant?: Record<string, unknown>; setStaff?: Record<string, unknown> };
+  ready?: boolean; opened?: boolean; adapterThrows?: boolean; linkPage?: string; frameable?: boolean; overview?: Record<string, unknown>; paused?: Record<string, unknown>; setGrant?: Record<string, unknown>; setStaff?: Record<string, unknown> };
 
 function fake(o: Opts = {}) {
-  const calls: { rpc: [string, Record<string, unknown>][]; alerts: { owner: string | null; title: string; body: string }[]; secrets: string[]; unlocks: string[]; adapterKinds: string[]; inspected: string[]; logs: string[] } =
-    { rpc: [], alerts: [], secrets: [], unlocks: [], adapterKinds: [], inspected: [], logs: [] };
+  const calls: { rpc: [string, Record<string, unknown>][]; alerts: { owner: string | null; title: string; body: string }[]; secrets: string[]; unlocks: string[]; adapterKinds: string[]; inspected: string[]; logs: string[]; framed: string[] } =
+    { rpc: [], alerts: [], secrets: [], unlocks: [], adapterKinds: [], inspected: [], logs: [], framed: [] };
   const adapter: Adapter = {
     ready: () => o.ready ?? true,
     unlock: (k) => { calls.unlocks.push(k); if (o.adapterThrows) throw new Error('x'); if (o.linkPage !== undefined) return Promise.resolve({ opened: false, code: 'link_page', url: o.linkPage }); return Promise.resolve({ opened: o.opened ?? true, code: (o.opened ?? true) ? 'opened' : 'not_opened' }); },
@@ -34,6 +34,7 @@ function fake(o: Opts = {}) {
     keyNames: () => ['key_a', 'key_b'],
     secrets: () => ({ links: [{ key: 'key_a', set: true, host: 'e.example.test' }, { key: 'key_b', set: false, host: null }], api: { set: false } }),
     inspect: (k) => { calls.inspected.push(k); return Promise.resolve({ host: 'e.example.test', status: 200, title: 'eKey', scripts: [], hints: [] }); },
+    frameable: (l) => { calls.framed.push(l); return Promise.resolve(o.frameable ?? false); },
     alert: (owner, a) => { calls.alerts.push({ owner, ...a }); return Promise.resolve(); },
     now: () => new Date('2026-12-18T07:42:00Z'),
     log: (l) => { calls.logs.push(l); },
@@ -228,7 +229,7 @@ const FAKE_PAGE = 'https://e.example.test/ekey/web/FAKEPAGE9876?k=zz';
 Deno.test('link page: after gate and PIN the key page goes to this phone only; log and alert carry no link', async () => {
   const { deps, calls } = fake({ linkPage: FAKE_PAGE });
   const r = await handle(press(), deps);
-  assertEquals(await r.json(), { ok: true, opened: false, code: 'link_page', open_url: FAKE_PAGE });
+  assertEquals(await r.json(), { ok: true, opened: false, code: 'link_page', open_url: FAKE_PAGE, in_app: false });
   assertEquals(calls.secrets, ['88881234']);
   assertEquals(finishes(calls), [{ p_request_id: RID, p_result: 'opened', p_reason: 'link_page' }]);
   assertEquals(calls.alerts, [{ owner: OWNER, title: 'Front door page opened', body: 'Staff One opened the door page from the Staff app, 3:42 PM.' }]);
@@ -250,4 +251,13 @@ Deno.test('link page: no link without the PIN, the gate (staff switch off, no ke
   j = await (await handle(press(), f.deps)).json();
   assertEquals(j, { ok: true, opened: false, code: 'key_not_a_link' });
   assertEquals(finishes(f.calls)[0], { p_request_id: RID, p_result: 'not_opened', p_reason: 'key_not_a_link' });
+});
+
+Deno.test('link page: in_app comes from the host check; a failing check means the browser', async () => {
+  let f = fake({ linkPage: FAKE_PAGE, frameable: true });
+  assertEquals((await (await handle(press(), f.deps)).json()).in_app, true);
+  assertEquals(f.calls.framed, [FAKE_PAGE]);
+  f = fake({ linkPage: FAKE_PAGE });
+  f.deps.frameable = () => Promise.reject(new Error('x'));
+  assertEquals((await (await handle(press(), f.deps)).json()).in_app, false);
 });

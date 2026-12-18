@@ -1,6 +1,6 @@
 // entry-unlock adapters: invented links and secrets only (example.test). Nothing here reaches a real lock.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { inspectLinkPage, keyNamesFrom, keySecret, keyStatus, linkAdapter, maskText, md5Hex, secretPartsOf, secretsStatus, ttlockApiAdapter } from './adapters.ts';
+import { frameAllowed, inspectLinkPage, pageFrameable, keyNamesFrom, keySecret, keyStatus, linkAdapter, maskText, md5Hex, secretPartsOf, secretsStatus, ttlockApiAdapter } from './adapters.ts';
 
 const FAKE_LINK = 'https://e.example.test/ekey/web/Xy7Qw9Lm2Pa8Rt?lockKey=ab12cd&id=7788990011';
 const env = (o: Record<string, string>) => (k: string) => o[k];
@@ -102,4 +102,26 @@ Deno.test('maskText and secretPartsOf', () => {
   const parts = secretPartsOf(new URL(FAKE_LINK));
   assert(parts.includes('Xy7Qw9Lm2Pa8Rt') && parts.includes('ab12cd'));
   assertEquals(maskText('see https://e.example.test/ekey/web/Xy7Qw9Lm2Pa8Rt now', parts), 'see e.example.test/••• now');
+});
+
+Deno.test('frame check: X-Frame-Options or a frame-ancestors without the Staff app means no; none means yes', () => {
+  const H = (o: Record<string, string>) => new Headers(o);
+  assertEquals(frameAllowed(H({})), true);
+  assertEquals(frameAllowed(H({ 'X-Frame-Options': 'SAMEORIGIN' })), false);
+  assertEquals(frameAllowed(H({ 'x-frame-options': 'DENY' })), false);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': "default-src 'self'; frame-ancestors 'self'" })), false);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': "frame-ancestors 'none'" })), false);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': 'frame-ancestors *' })), true);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': "frame-ancestors 'self' https://cascadereservations-del.github.io" })), true);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': "script-src 'self'" })), true);
+});
+
+Deno.test('frame check asks only the host root page with HEAD, never the key link; errors mean no', async () => {
+  const seen: { url: string; method?: string }[] = [];
+  const f = (url: string, init?: RequestInit) => { seen.push({ url, method: init?.method }); return Promise.resolve(new Response(null, { status: 200 })); };
+  assertEquals(await pageFrameable(FAKE_LINK, f), true);
+  assertEquals(seen, [{ url: 'https://e.example.test/', method: 'HEAD' }]);
+  assertEquals(await pageFrameable(FAKE_LINK, () => Promise.resolve(new Response(null, { status: 200, headers: { 'x-frame-options': 'DENY' } }))), false);
+  assertEquals(await pageFrameable(FAKE_LINK, () => Promise.reject(new Error('down'))), false);
+  assertEquals(await pageFrameable('http://e.example.test/x', f), false);
 });

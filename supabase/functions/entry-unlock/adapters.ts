@@ -158,3 +158,27 @@ export async function inspectLinkPage(value: string | undefined, fetchFn: Fetch)
     return { host, status: r.status, ...shapeOf(html, scripts, parts) };
   } catch { return { error: 'page_unreachable' }; }
 }
+
+// ---- may the eKey page be shown inside the Staff app? (Lloyd 2026-12-19: "everything happens in the app") -----------------------------
+// Only the host's ROOT page is asked (a HEAD, no key path, no query), never the key link itself. The answer is read from its framing headers:
+// X-Frame-Options of any kind, or a CSP frame-ancestors that does not let the Staff app's origin in, means "no". Any doubt means "no", and the
+// phone then opens the page in the browser as before.
+export const STAFF_ORIGIN = 'https://cascadereservations-del.github.io';
+
+export function frameAllowed(h: Headers, origin = STAFF_ORIGIN): boolean {
+  if ((h.get('x-frame-options') ?? '').trim()) return false;
+  const csp = h.get('content-security-policy') ?? '';
+  const fa = csp.split(';').map((d) => d.trim()).find((d) => /^frame-ancestors(\s|$)/i.test(d));
+  if (!fa) return true;
+  const srcs = fa.split(/\s+/).slice(1).map((x) => x.toLowerCase());
+  return srcs.some((x) => x === '*' || x === 'https:' || x === origin || x === `${origin}/`);
+}
+
+export async function pageFrameable(link: string, fetchFn: Fetch): Promise<boolean> {
+  let host: string;
+  try { const u = new URL(link); if (u.protocol !== 'https:' || !HOST.test(u.hostname)) return false; host = u.hostname; } catch { return false; }
+  try {
+    const r = await fetchFn(`https://${host}/`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(4_000) });
+    return r.status < 500 && frameAllowed(r.headers);
+  } catch { return false; }
+}

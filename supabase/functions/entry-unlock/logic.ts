@@ -1,7 +1,8 @@
 // entry-unlock v1 (2026-12-18): the Staff app's front door button. POST { action, ... } with the caller's own session (verify_jwt = true).
 //   mine      -> { ok, buttons: [{ entry_key, label }], owner }            any signed-in staff member; laundry and disabled accounts get no button
 //   unlock    { entry_key, request_id, pin } -> { ok, opened, code[, open_url] } the button; PIN (or password) checked again on every press.
-//             With the link adapter the answer is code link_page + open_url (that key's eKey page), handed only to this signed-in key holder.
+//             With the link adapter the answer is code link_page + open_url (that key's eKey page), handed only to this signed-in key holder,
+//             and in_app (the page's host lets the Staff app show it in a frame, judged from the host's root page headers only).
 //   overview  -> { ok, paused, adapter, grants, log, keys }               the settings owner only; keys = Set / Not set + host, never a link
 //   pause / resume { pin on resume }                                      the settings owner only
 //   staff     { on, pin on switching on } -> { ok, staff_on }             owner or admin (entry_set_staff_v1): staff door access on or off
@@ -38,6 +39,8 @@ export interface Deps {
   keyNames(): KeyName[];
   secrets(): unknown;
   inspect(key: KeyName): Promise<PageShape | { error: string }>;
+  /** May the key page be shown inside the app? Asks the host's root page only (adapters.pageFrameable). Never throws. */
+  frameable(link: string): Promise<boolean>;
   /** Push to every phone of that user, then Telegram to the owner's chat. Never throws. */
   alert(ownerUserId: string | null, a: Alert): Promise<void>;
   now(): Date;
@@ -191,7 +194,8 @@ async function unlock(body: Record<string, unknown>, userId: string, deps: Deps)
     else {
       await finish('opened', 'link_page');
       await deps.alert(g.owner_user_id ?? null, { title: 'Front door page opened', body: `${who} opened the door page from the Staff app, ${manilaTime(deps.now())}.` });
-      return json({ ok: true, opened: false, code: 'link_page', open_url: r.url });
+      const inApp = await deps.frameable(r.url).catch(() => false);
+      return json({ ok: true, opened: false, code: 'link_page', open_url: r.url, in_app: inApp === true });
     }
   }
   const code = /^[a-z_0-9]{2,40}$/.test(r.code) ? r.code : 'adapter_failed';
