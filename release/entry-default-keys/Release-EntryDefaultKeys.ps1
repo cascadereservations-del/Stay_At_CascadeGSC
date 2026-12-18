@@ -66,8 +66,8 @@ $SiteSlug    = 'cascadereservations-del/Stay_At_CascadeGSC'
 $StaffSlug   = 'cascadereservations-del/cascade-staff'
 $SolBranch   = 'codex/cascade-waves-0-1-sol'
 $Pr98 = 98; $Pr98Branch = 'claude/entry-default-keys';     $Pr98Head = '0fa721ce13f1ea89239762156230163ce45d7fa6'
-$Pr99 = 99; $Pr99Branch = 'claude/entry-default-keys-sol'; $Pr99Head = 'f29bf838c5e5192da0521e29b8cbe1a4566b6d25'
-$Pr41 = 41; $Pr41Branch = 'claude/staff-door-today';       $Pr41Head = '8ea327979e2bd895f77ec410b8034b2edb26403b'
+$Pr99 = 99; $Pr99Branch = 'claude/entry-default-keys-sol'; $Pr99Head = 'af291946a1802908be032f23ede8f2252de1746a'
+$Pr41 = 41; $Pr41Branch = 'claude/staff-door-today';       $Pr41Head = '4875062be3bf4ece696b92d4fbfc46296948cb3e'
 $Migration    = '20270121000000_entry_default_keys.sql'
 $MigVersion   = '20270121000000'
 $PrevVersion  = '20270120000000'
@@ -859,7 +859,7 @@ $sum = New-Object System.Collections.ArrayList
 [void]$sum.Add('  1. Staff app footer reads v' + $AppTo + ' after one reload (close and reopen the app if the old version stays).')
 [void]$sum.Add('  2. Your Today shows the navy Front door card. Open it: the Staff door access switch reads On.')
 [void]$sum.Add('  3. The cleaner account, signed in, sees the Front door card on Today with no setup step. Laundry sees none.')
-[void]$sum.Add('  4. One press: PIN step, then the door page opens; tap Unlock there. You get the push and the Telegram alert "Front door page opened".')
+[void]$sum.Add('  4. One press: PIN step, then the door page opens (inside the app if the TTLock site allows it, else the browser); tap Unlock there. You get the push and the Telegram alert "Front door page opened".')
 [void]$sum.Add('  5. Switch staff door access Off, then On again (the PIN is asked). While Off, the cleaner sees no door card.')
 [void]$sum.Add('')
 [void]$sum.Add('Rollback (each part on its own; to undo everything: Staff app, then function, then database):')

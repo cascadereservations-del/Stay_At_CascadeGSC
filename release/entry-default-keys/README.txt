@@ -22,6 +22,8 @@ What changes for people
     server refuses their unlock. On again needs the PIN.
   - Unchanged: the PIN on every press and the alert to the owner on every unlock (Staff push and Telegram), Pause all, the rate limit.
   - The door button: after the PIN, the phone opens that key's saved door page (TTLock link from Supabase secrets); the person taps Unlock there.
+    The page opens inside the app (full-screen sheet with Close) when the TTLock site allows framing; the function checks the site's root page
+    headers only. If the site does not allow it, the page opens in the browser instead.
     The server hands the link only to that signed-in key holder for that one press. It is never logged, stored in the app or put in an alert.
     The owner still gets "Front door page opened" each time. The staff switch off stops staff presses before any link is handed over.
 
