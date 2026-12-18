@@ -6,7 +6,7 @@ import type { Adapter } from './adapters.ts';
 
 const U = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', OWNER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', RID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 type Opts = { auth?: 'ok' | 'none' | 'denied'; email?: string | null; secret?: 'ok' | 'wrong' | 'error'; gate?: Record<string, unknown>; wrong?: number;
-  ready?: boolean; opened?: boolean; adapterThrows?: boolean; overview?: Record<string, unknown>; paused?: Record<string, unknown>; setGrant?: Record<string, unknown> };
+  ready?: boolean; opened?: boolean; adapterThrows?: boolean; overview?: Record<string, unknown>; paused?: Record<string, unknown>; setGrant?: Record<string, unknown>; setStaff?: Record<string, unknown> };
 
 function fake(o: Opts = {}) {
   const calls: { rpc: [string, Record<string, unknown>][]; alerts: { owner: string | null; title: string; body: string }[]; secrets: string[]; unlocks: string[]; adapterKinds: string[]; inspected: string[] } =
@@ -26,6 +26,7 @@ function fake(o: Opts = {}) {
       if (fn === 'entry_unlock_finish_v1') return Promise.resolve({ data: { ok: true, wrong_15m: o.wrong ?? 0 }, error: null });
       if (fn === 'entry_owner_overview_v1') return Promise.resolve({ data: o.overview ?? { ok: true, paused: false, adapter: 'link', grants: [], log: [], door: { entry_key: 'front_door', label: 'Cascade front door' } }, error: null });
       if (fn === 'entry_set_paused_v1') return Promise.resolve({ data: o.paused ?? { ok: true }, error: null });
+      if (fn === 'entry_set_staff_v1') return Promise.resolve({ data: o.setStaff ?? { ok: true, staff_on: args.p_on }, error: null });
       if (fn === 'entry_set_grant_v1') return Promise.resolve({ data: o.setGrant ?? { ok: true, key_name: args.p_key_name ?? null }, error: null });
       return Promise.resolve({ data: null, error: 'x' });
     },
@@ -142,7 +143,7 @@ Deno.test('bad requests are refused before the gate', async () => {
 Deno.test('mine: buttons and who gets the heads-up, no key names', async () => {
   const { deps } = fake();
   const j = await (await handle(post({ action: 'mine' }), deps)).json();
-  assertEquals(j, { ok: true, buttons: [{ entry_key: 'front_door', label: 'Cascade front door' }], owner: false, paused: false, owner_name: 'Zz Owner' });
+  assertEquals(j, { ok: true, buttons: [{ entry_key: 'front_door', label: 'Cascade front door' }], owner: false, paused: false, owner_name: 'Zz Owner', staff_on: true, can_switch: false });
   assert(!JSON.stringify(j).includes('key_'));
 });
 
@@ -206,4 +207,19 @@ Deno.test('grant: refused for an unknown key, a bad account id, no door, or a re
   assertEquals((await (await handle(post({ action: 'grant', user_id: T, key: 'key_a', pin: '1234' }), f.deps)).json()).error, 'no_door');
   f = fake({ setGrant: { ok: false, reason: 'not_allowed' } });
   assertEquals((await (await handle(post({ action: 'grant', user_id: T, key: 'key_a', pin: '1234' }), f.deps)).json()).error, 'not_allowed');
+});
+
+Deno.test('staff switch: off with no PIN, on only with the PIN, refused for non-managers', async () => {
+  let f = fake();
+  assertEquals(await (await handle(post({ action: 'staff', on: false }), f.deps)).json(), { ok: true, staff_on: false });
+  assertEquals(f.calls.secrets.length, 0);
+  assertEquals(f.calls.rpc.find(([fn]) => fn === 'entry_set_staff_v1')![1], { p_actor: U, p_on: false });
+  f = fake({ secret: 'wrong' });
+  assertEquals((await (await handle(post({ action: 'staff', on: true, pin: '0000' }), f.deps)).json()).error, 'wrong_pin');
+  assert(!f.calls.rpc.some(([fn]) => fn === 'entry_set_staff_v1'));
+  f = fake();
+  assertEquals(await (await handle(post({ action: 'staff', on: true, pin: '1234' }), f.deps)).json(), { ok: true, staff_on: true });
+  f = fake({ setStaff: { ok: false, reason: 'not_manager' } });
+  assertEquals((await (await handle(post({ action: 'staff', on: false }), f.deps)).json()).error, 'not_manager');
+  assertEquals((await handle(post({ action: 'staff', on: 'yes' }), f.deps)).status, 400);
 });

@@ -3,6 +3,8 @@
 //   unlock    { entry_key, request_id, pin } -> { ok, opened, code }      the button; PIN (or password) checked again on every press
 //   overview  -> { ok, paused, adapter, grants, log, keys }               the settings owner only; keys = Set / Not set + host, never a link
 //   pause / resume { pin on resume }                                      the settings owner only
+//   staff     { on, pin on switching on } -> { ok, staff_on }             owner or admin (entry_set_staff_v1): staff door access on or off
+//   (2026-12-19: keys come by role default unless the owner set one; mine also answers staff_on and can_switch.)
 //   inspect   { key, pin } -> { ok, page }                                the settings owner only; the page's shape, never its link (adapters.ts)
 // Order for unlock: session + role (requireStaffAccess, read_operations) -> gate (entry_unlock_gate_v1: grant, pause, limits; writes 'pending')
 // -> PIN -> key set? -> adapter -> finish the log line -> alert the owner (push + Telegram). There are no hours: a button works at any time,
@@ -88,8 +90,9 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 
   switch (body.action) {
     case 'mine': {
-      const d = await rpcObj<{ buttons: unknown[]; owner: boolean; paused: boolean; owner_name?: string | null }>(deps, 'entry_my_buttons_v1', { p_user_id: userId });
-      return d ? json({ ok: true, buttons: d.buttons ?? [], owner: !!d.owner, paused: !!d.paused, owner_name: typeof d.owner_name === 'string' ? d.owner_name : null }) : no('unavailable');
+      const d = await rpcObj<{ buttons: unknown[]; owner: boolean; paused: boolean; owner_name?: string | null; staff_on?: boolean; can_switch?: boolean }>(deps, 'entry_my_buttons_v1', { p_user_id: userId });
+      return d ? json({ ok: true, buttons: d.buttons ?? [], owner: !!d.owner, paused: !!d.paused, owner_name: typeof d.owner_name === 'string' ? d.owner_name : null,
+                        staff_on: d.staff_on !== false, can_switch: !!d.can_switch }) : no('unavailable');
     }
     case 'overview': {
       const d = await rpcObj<Record<string, unknown>>(deps, 'entry_owner_overview_v1', { p_actor: userId });
@@ -106,6 +109,17 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       const d = await rpcObj<{ ok: boolean; reason?: string }>(deps, 'entry_set_paused_v1', { p_actor: userId, p_paused: body.action === 'pause' });
       if (!d) return no('unavailable');
       return d.ok ? json({ ok: true, paused: body.action === 'pause' }) : no(d.reason ?? 'not_owner');
+    }
+    case 'staff': {
+      // Owner or admin switches staff door access. Off needs no PIN (the safe way); back on asks for the PIN, like resume.
+      if (typeof body.on !== 'boolean') return json({ ok: false, error: 'bad_request' }, 400);
+      if (body.on) {
+        const v = await verify(deps, userId, body.pin);
+        if (v !== 'ok') return no(v === 'wrong' ? 'wrong_pin' : 'pin_check_failed');
+      }
+      const d = await rpcObj<{ ok: boolean; reason?: string; staff_on?: boolean }>(deps, 'entry_set_staff_v1', { p_actor: userId, p_on: body.on });
+      if (!d) return no('unavailable');
+      return d.ok ? json({ ok: true, staff_on: body.on }) : no(d.reason ?? 'not_manager');
     }
     case 'inspect': {
       if (typeof body.key !== 'string' || !deps.keyNames().includes(body.key)) return json({ ok: false, error: 'bad_key' }, 400);
