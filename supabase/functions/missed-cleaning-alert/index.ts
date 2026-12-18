@@ -9,12 +9,16 @@
 // instead of only at yesterday -- a gap is chased until a report arrives.
 // verify_jwt: false — internal cron-triggered function, no user auth needed.
 // v3 (stay_times_fees_20270117): the check-out line carries the time: the stay's own (marked late check-out), else the house time.
+// v4 (cleaning_alert_cron_sig): every POST needs x-cascade-cron-secret (constant-time, cronAuthFailure); it was open to any caller,
+// and each call can send OPS Telegram alerts and open Follow-ups tasks. Fails closed when CASCADE_CRON_SHARED_SECRET is unset.
+// The pg_cron job sends the secret read from Vault cascade_cron_shared_secret at run time (migration 20270118000000).
 
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { buildMissedCleaningText, manilaDateDaysAgo, missedCleaningStep } from './cadence.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
+import { cronAuthFailure } from '../_shared/cron-auth.ts';
 import { withHeader } from '../_shared/cascade-core/format.ts'; // v3 (session 26): 🔴 ALERT first line
 import { loadCheckoutText } from '../_shared/cascade-core/stay-times.ts';
 
@@ -52,6 +56,9 @@ function fmtDate(dateStr: string): string {
 
 Deno.serve(withObservability({ functionName: 'missed-cleaning-alert', route: 'ops' }, async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  // v4: checked before any client, heartbeat, RPC or Telegram call.
+  const denied = cronAuthFailure(req, Deno.env.get('CASCADE_CRON_SHARED_SECRET'));
+  if (denied) return denied;
 
   try {
     const supabase = createClient(
