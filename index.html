@@ -141,7 +141,7 @@
       "name": "What time is check-in and check-out?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Check-in begins at 2:00 PM. Check-out is at 12:00 PM (noon). Early check-in or late check-out may be arranged depending on availability — just mention it in your booking request and we’ll do our best. Early check-in before noon carries a small hourly charge, which we confirm with you, when the calendar allows."
+        "text": "Check-in begins at 2:00 PM. Check-out is at 12:00 PM (noon). Early check-in or late check-out may be arranged depending on availability — just mention it in your booking request and we’ll do our best. Early check-in from 12:00 NN and late check-out until 2:00 PM are charged by the hour, when the calendar allows. You can pick them, and see the fee, when you book."
       }
     },
     {
@@ -5490,6 +5490,20 @@
   .bs-stepper { display: flex; align-items: center; gap: 0.9rem; }
   .bs-stepper button { width: 2.75rem; height: 2.75rem; border-radius: 50%; border: 1px solid var(--gs-rule); background: var(--gs-paper); color: var(--gs-ink); font-size: 1.25rem; cursor: pointer; }
   .bs-stepper strong { font-size: 1.125rem; min-width: 1rem; text-align: center; }
+  /* stay times: arrive early / leave late picks (rate-card stay_times) */
+  .bs-row.bs-times { display: block; }
+  .bs-row.bs-times[hidden], .bs-lines[hidden] { display: none; }
+  .bs-times .bs-sub { margin-top: 0.15rem; }
+  .bs-opts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+  .bs-opt { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 5.25rem; min-height: 3.25rem; padding: 0.3rem 0.65rem; border: 1px solid var(--gs-rule); border-radius: 0.875rem; background: var(--gs-paper); color: var(--gs-ink); font-family: var(--gs-body); font-size: 0.9375rem; font-weight: 600; line-height: 1.25; font-variant-numeric: lining-nums tabular-nums; cursor: pointer; }
+  .bs-opt small { font-size: 0.8125rem; font-weight: 500; color: var(--gs-muted); }
+  .bs-opt[aria-pressed="true"] { background: var(--gs-deep); color: var(--gs-on-deep); border-color: var(--gs-deep); }
+  .bs-opt[aria-pressed="true"] small { color: var(--gs-on-deep); }
+  [data-theme="espresso"] .bs-opt[aria-pressed="true"] { background: var(--gs-accent); color: var(--gs-on-accent); border-color: var(--gs-accent); }
+  [data-theme="espresso"] .bs-opt[aria-pressed="true"] small { color: var(--gs-on-accent); }
+  .bs-opt:disabled { opacity: 0.55; cursor: not-allowed; }
+  .bs-lines { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9375rem; font-variant-numeric: lining-nums tabular-nums; }
+  .bs-lines > div { display: flex; justify-content: space-between; gap: 0.75rem; }
   #bsS3 .bs-actions { position: static; background: none; }
   .bs-actions { position: sticky; bottom: 0; margin-top: auto; padding: 0.75rem 0 calc(1rem + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 0.6rem; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--gs-bg) 92%, transparent) 0.9rem); }
   .bs-total { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; font-size: 0.9375rem; }
@@ -7434,7 +7448,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
                 </label>
                 <textarea class="form-input form-textarea" id="message" name="message"
                   rows="3"
-                  placeholder="Anything you'd like us to prepare? Early check-in, special occasion, accessibility needs... We're happy to help."
+                  placeholder="Anything you'd like us to prepare? A special occasion, accessibility needs... We're happy to help."
                   autocomplete="off" aria-describedby="message-hint"></textarea>
                 <span class="form-hint" id="message-hint">
                   Mentioning a longer stay (5+ nights) helps us prepare your best rate.
@@ -7784,7 +7798,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
           </summary>
           <div class="faq-body-wrap">
             <div class="faq-body">
-              <p class="faq-answer">Check-in begins at 2:00 PM. Check-out is at 12:00 PM (noon). Early check-in or late check-out may be arranged depending on availability &mdash; just mention it in your booking request and we&rsquo;ll do our best. Early check-in before noon carries a small hourly charge, which we confirm with you, when the calendar allows.</p>
+              <p class="faq-answer">Check-in begins at 2:00 PM. Check-out is at 12:00 PM (noon). Early check-in or late check-out may be arranged depending on availability &mdash; just mention it in your booking request and we&rsquo;ll do our best. Early check-in from 12:00 NN and late check-out until 2:00 PM are charged by the hour, when the calendar allows. You can pick them, and see the fee, when you book.</p>
             </div>
           </div>
         </details>
@@ -8366,7 +8380,18 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
             <div><span class="bs-lbl">Guests</span><p class="bs-sub">Up to 3</p></div>
             <div class="bs-stepper"><button type="button" id="bsFewer" aria-label="Fewer guests">&#8722;</button><strong id="bsGuests" aria-live="polite">2</strong><button type="button" id="bsMore" aria-label="More guests">+</button></div>
           </div>
+          <div class="bs-row bs-times" id="bsArriveRow" hidden>
+            <span class="bs-lbl" id="bsArriveL">Arrive</span><p class="bs-sub" id="bsArriveSub"></p>
+            <div class="bs-opts" id="bsArrive" role="group" aria-labelledby="bsArriveL" aria-describedby="bsArriveSub"></div>
+            <p class="bs-sub bs-times-note" id="bsArriveNote" hidden></p>
+          </div>
+          <div class="bs-row bs-times" id="bsLeaveRow" hidden>
+            <span class="bs-lbl" id="bsLeaveL">Leave</span><p class="bs-sub" id="bsLeaveSub"></p>
+            <div class="bs-opts" id="bsLeave" role="group" aria-labelledby="bsLeaveL" aria-describedby="bsLeaveSub"></div>
+            <p class="bs-sub bs-times-note" id="bsLeaveNote" hidden></p>
+          </div>
           <div class="bs-actions">
+            <div class="bs-lines" id="bsLines" hidden></div>
             <div class="bs-total"><span id="bsRange">Tap a check-in date</span><strong id="bsTotal"></strong></div>
             <p class="bs-err" id="bsErr1" role="alert"></p>
             <p class="bs-sub" id="bsQuoteNote" role="status"></p>
@@ -8379,7 +8404,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
 
         <section class="bs-step" id="bsS2" aria-labelledby="bsH2" hidden>
           <h2 class="bs-h" id="bsH2" tabindex="-1">Who&#8217;s staying?</h2>
-          <div class="bs-card"><div><span id="bsSum2"></span><strong id="bsSumTotal2"></strong></div></div>
+          <div class="bs-card"><div><span id="bsSum2"></span><strong id="bsSumTotal2"></strong></div><div class="bs-sub" id="bsSumTimes2" hidden></div></div>
           <form id="bsForm" novalidate autocomplete="on" class="bs-step" style="flex:1">
             <div class="bs-field"><label class="bs-lbl" for="bsName">Your name</label><input class="bs-in" id="bsName" name="name" autocomplete="name" aria-describedby="bsNameE"><span class="bs-err" id="bsNameE" role="alert"></span></div>
             <div class="bs-field"><label class="bs-lbl" for="bsPhone">Mobile number</label>
@@ -8427,7 +8452,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
           <p class="bs-sub" id="bsDoneKicker" style="font-weight:600;color:var(--gs-accent-text)">Payment reported</p>
           <h2 class="bs-h bs-h--big" id="bsH4" tabindex="-1">Request sent.</h2>
           <p class="bs-sub" id="bsDoneCode" style="font-size:1rem;color:var(--gs-ink)">We confirm personally, usually within a couple of hours. Your door code is sent by the host once your payment, your IDs and the &#8369;800 deposit are in.</p>
-          <div class="bs-card" style="width:100%;box-sizing:border-box"><div><span id="bsDoneRange"></span><strong id="bsDoneTotal"></strong></div><div class="bs-sub"><span id="bsDoneRef"></span><span id="bsDoneFee"></span></div><div class="bs-sub"><span>Check-in 2 PM &middot; Check-out 12 noon</span></div><div class="bs-sub"><span id="bsDoneDep">Security deposit &#8369;800, refundable: send it by the day before check-in if you have not already. It is returned as soon as possible, within 3 business days of check-out, to the same account or payment mode it came from.</span></div></div>
+          <div class="bs-card" style="width:100%;box-sizing:border-box"><div><span id="bsDoneRange"></span><strong id="bsDoneTotal"></strong></div><div class="bs-sub"><span id="bsDoneRef"></span><span id="bsDoneFee"></span></div><div class="bs-sub"><span id="bsDoneTimes">Check-in 2:00 PM &middot; Check-out 12:00 NN</span></div><div class="bs-sub"><span id="bsDoneDep">Security deposit &#8369;800, refundable: send it by the day before check-in if you have not already. It is returned as soon as possible, within 3 business days of check-out, to the same account or payment mode it came from.</span></div></div>
           <p class="bs-sub" id="bsDoneReach" style="font-size:1rem;color:var(--gs-ink)"></p>
           <div class="bs-actions" style="width:100%">
             <p class="bs-sub" id="bsDoneNote" role="status"></p>
@@ -11258,7 +11283,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
   renderContact(); loadContact();
 
   /* ---------- state (sessionStorage, never the receipt file) ---------- */
-  function fresh() { return { step: 1, open: false, ci: '', co: '', guests: 2, name: '', cc: '+63', phone: '', email: '', ref: '', method: 'gcash', view: '', hold: null, done: null }; }
+  function fresh() { return { step: 1, open: false, ci: '', co: '', guests: 2, arrive: '', leave: '', name: '', cc: '+63', phone: '', email: '', ref: '', method: 'gcash', view: '', hold: null, done: null }; }
   function load() { try { var s = JSON.parse(sessionStorage.getItem(KEY)); return s && typeof s === 'object' ? Object.assign(fresh(), s) : fresh(); } catch (e) { return fresh(); } }
   var S = load(), file = null, opener = null, Q = null, qBusy = '', qFail = '', qFailN = 0, qFailKey = '', holdTimer = 0, lastAction = null, busy = false;
   function save() { try { sessionStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* private mode */ } document.dispatchEvent(new CustomEvent('cascade:sheet', { detail: { ci: S.ci, co: S.co } })); }
@@ -11292,7 +11317,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     qBusy = key; qFail = ''; if (qFailKey !== key) { qFailKey = key; qFailN = 0; }
     fetch(sb.url + '/functions/v1/rate-card?checkin=' + encodeURIComponent(S.ci) + '&checkout=' + encodeURIComponent(S.co))
       .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('rate-card ' + r.status)); })
-      .then(function (j) { if (qBusy === key) qBusy = ''; if (!j.quote) throw new Error('no quote'); window.cascadeNoteRate(j); Q = { key: key, q: j.quote, long: j.long_stay }; paint(); })
+      .then(function (j) { if (qBusy === key) qBusy = ''; if (!j.quote) throw new Error('no quote'); window.cascadeNoteRate(j); Q = { key: key, q: j.quote, long: j.long_stay, st: j.stay_times && typeof j.stay_times === 'object' ? j.stay_times : null }; fitPicks(); paint(); })
       .catch(function () { if (qBusy === key) qBusy = ''; qFail = key; qFailN++; paint(); });
   }
   function money() {
@@ -11302,8 +11327,79 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     var daysOut = Math.round((parse(S.ci) - parse(todayISO())) / 86400000), canHold = daysOut >= RULE.HOLD_MIN_DAYS_OUT;
     /* payment rule D-428: the whole stay is paid to confirm; dep = the amount due to confirm = the stay total.
        The server quote's own deposit field is not used (a current server still sends half of it). */
-    return { n: n, total: q.total, dep: q.total, deposit: window.cascadeSecDep(), canHold: canHold };
+    /* stay_times_fees_20270117: an early check-in / late check-out pick adds its fee to the amount due to confirm (submit-booking does the same sum) */
+    var f = timeFees();
+    return { n: n, stay: q.total, fee: f.total, lines: f.lines, times: f.times, inT: hhOf(f.inM), outT: hhOf(f.outM), arrive: f.arrive, leave: f.leave, total: q.total + f.total, dep: q.total + f.total, deposit: window.cascadeSecDep(), canHold: canHold };
   }
+
+  /* ---------- stay times: arrive early / leave late (rate-card stay_times; missing on an older server = house times, no rows) ---------- */
+  function minsOf(t) { var m = /^([01]?\d|2[0-3]):([0-5]\d)/.exec(String(t == null ? '' : t)); return m ? +m[1] * 60 + +m[2] : null; }
+  function hhOf(x) { return pad(Math.floor(x / 60)) + ':' + pad(x % 60); }
+  function clockOf(x) { var h = Math.floor(x / 60); return x === 720 ? '12:00 NN' : (h % 12 === 0 ? 12 : h % 12) + ':' + pad(x % 60) + ' ' + (h >= 12 ? 'PM' : 'AM'); }
+  function curW() { return Q && Q.key === S.ci + '|' + S.co && Q.st ? Q.st : null; }
+  /* the options of one side: the house time first, then one per hour out to the cap; open = selectable */
+  function timeOpts(kind) {
+    var w = curW(); if (!w) return null;
+    var early = kind === 'arrive', house = minsOf(early ? w.check_in : w.check_out);
+    if (house === null) house = early ? 840 : 720;
+    var lim = minsOf(early ? w.earliest_in : w.latest_out); if (lim === null) lim = house;
+    var cap = Math.max(0, Math.min(12, Math.floor(Number(early ? w.early_max_hours : w.late_max_hours) || 0)));
+    var rate = Number(early ? w.early_fee_per_hour : w.late_fee_per_hour) || 0, isOpen = !!(early ? w.early_open : w.late_open), rows = [];
+    for (var h = 0; h <= cap; h++) {
+      var m = early ? house - h * 60 : house + h * 60;
+      if (m < 0 || m > 23 * 60) break;
+      rows.push({ v: h === 0 ? '' : hhOf(m), m: m, h: h, fee: Math.floor(h * rate), ok: h === 0 || (isOpen && (early ? m >= lim : m <= lim)) });
+    }
+    return { house: house, cap: cap, rate: rate, open: isOpen, rows: rows };
+  }
+  function pickedRow(kind) {
+    var o = timeOpts(kind), v = S[kind]; if (!o || !v) return null;
+    return o.rows.filter(function (r) { return r.v === v && r.ok && r.h > 0; })[0] || null;
+  }
+  function hoursWord(h) { return h + (h === 1 ? ' hour' : ' hours'); }
+  function timeFees() {
+    var a = pickedRow('arrive'), l = pickedRow('leave'), w = curW(), lines = [];
+    var inM = a ? a.m : (w && minsOf(w.check_in) !== null ? minsOf(w.check_in) : 840), outM = l ? l.m : (w && minsOf(w.check_out) !== null ? minsOf(w.check_out) : 720);
+    if (a) lines.push(['Arrive at ' + clockOf(a.m) + ' (' + hoursWord(a.h) + ')', a.fee]);
+    if (l) lines.push(['Leave at ' + clockOf(l.m) + ' (' + hoursWord(l.h) + ')', l.fee]);
+    return { total: (a ? a.fee : 0) + (l ? l.fee : 0), lines: lines, arrive: a ? a.v : '', leave: l ? l.v : '', times: 'Check-in ' + clockOf(inM) + ' \u00b7 Check-out ' + clockOf(outM), inM: inM, outM: outM };
+  }
+  /* once the window for these dates is in: a pick that no longer fits goes back to the house time */
+  function fitPicks() {
+    var ch = false;
+    ['arrive', 'leave'].forEach(function (k) { if (S[k] && !pickedRow(k)) { S[k] = ''; ch = true; } });
+    if (ch) save();
+  }
+  function feeWhat(mn) {
+    var p = []; if (mn.arrive) p.push('early check-in'); if (mn.leave) p.push('late check-out'); return p.join(' and ');
+  }
+  function paintTimes(mn) {
+    ['arrive', 'leave'].forEach(function (k) {
+      var early = k === 'arrive', id = early ? 'bsArrive' : 'bsLeave', o = mn ? timeOpts(k) : null, row = $(id + 'Row'), box = $(id);
+      row.hidden = !(o && o.cap > 0);
+      if (row.hidden) return;
+      setText(id + 'Sub', (early ? 'Check-in is from ' : 'Check-out is by ') + clockOf(o.house) + '. ' + (early ? 'Earlier' : 'Later') + (o.rate > 0 ? ' is ' + peso(o.rate) + ' an hour.' : ' is free when the calendar allows.'));
+      var sig = o.rows.map(function (r) { return r.v + ':' + r.ok + ':' + r.fee; }).join(',');
+      if (box.getAttribute('data-sig') !== sig) {
+        box.setAttribute('data-sig', sig);
+        box.innerHTML = o.rows.map(function (r) {
+          return '<button type="button" class="bs-opt" data-t="' + r.v + '" aria-pressed="false"' + (r.ok ? '' : ' disabled') + '><span>' + clockOf(r.m) + '</span> <small>' +
+            (r.h === 0 ? 'Included' : !r.ok ? 'Not open' : '+ ' + peso(r.fee)) + '</small></button>';
+        }).join('');
+      }
+      var cur = (pickedRow(k) || { v: '' }).v;
+      Array.prototype.forEach.call(box.querySelectorAll('.bs-opt'), function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-t') === cur)); });
+      var note = $(id + 'Note'); note.hidden = o.open;
+      setText(id + 'Note', o.open ? '' : early ? 'Another guest leaves that morning, so the earliest arrival is ' + clockOf(o.house) + '.' : 'Another guest arrives that day, so the latest check-out is ' + clockOf(o.house) + '.');
+    });
+    var lines = $('bsLines'), on = !!(mn && mn.fee > 0);
+    lines.hidden = !on; lines.textContent = '';
+    if (on) [[mn.n + (mn.n === 1 ? ' night' : ' nights'), mn.stay]].concat(mn.lines).forEach(function (x) {
+      var d = document.createElement('div'), a = document.createElement('span'), b = document.createElement('span');
+      a.textContent = x[0]; b.textContent = peso(x[1]); d.appendChild(a); d.appendChild(b); lines.appendChild(d);
+    });
+  }
+  function pickTime(kind, v) { S[kind] = v || ''; showErr('bsErr1', ''); save(); paint1(); }
   function isLong(n) { return window.cascadeIsLong(n, Q && Q.key === S.ci + '|' + S.co ? Q.long : undefined); }   /* the server's long_stay answer wins; 28 nights is the fallback */
 
   /* ---------- network: one POST helper with the 20 s abort ---------- */
@@ -11321,7 +11417,8 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
   function phoneFull() { return S.cc + ' ' + (S.cc === '+63' ? S.phone.replace(/^\s*0+/, '') : S.phone).trim(); }
   function buildPayload(m, notes) {
     return { guest_name: S.name.trim(), guest_phone: phoneFull(), guest_email: S.email.trim() || undefined, checkin_date: S.ci, checkout_date: S.co,
-      pax: S.guests, notes: notes || undefined, total_amount: m.total, deposit_amount: m.total, pay_full: true, contact_type: 'phone' };   /* deposit_amount = the amount due to confirm = the stay total; pay_full:true makes a server that still stores half store the full amount */
+      pax: S.guests, notes: notes || undefined, total_amount: m.stay, deposit_amount: m.stay, pay_full: true, contact_type: 'phone',   /* deposit_amount = the amount due to confirm = the stay total; pay_full:true makes a server that still stores half store the full amount */
+      arrive_time: m.arrive || undefined, leave_time: m.leave || undefined };   /* "HH:00", only when not the house time; the server adds the fee to the amount due */
   }
   function postBooking(payload) { return post(sb.url + '/functions/v1/submit-booking', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); }
   function uploadReceipt(f, token) {
@@ -11381,8 +11478,9 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     setText('bsAvailNote', !a.loaded ? 'Checking availability…' : a.failed ? 'Live availability could not be loaded. Our team will double-check before confirming.' : 'Crossed-out dates are booked.');
     setText('bsGuests', S.guests); $('bsFewer').disabled = S.guests <= MIN_GUESTS; $('bsMore').disabled = S.guests >= MAX_GUESTS;
     var has = S.ci && S.co, mn = has ? money() : null, ready = !!mn, longStay = !!has && isLong(nightsOf(S.ci, S.co)), failed = has && !mn && !longStay && qFail === S.ci + '|' + S.co;
-    setText('bsRange', has ? rangeLabel() : S.ci ? 'Now tap your check-out date' : 'Tap your check-in date');
+    setText('bsRange', has ? (mn && mn.fee > 0 ? 'Total' : rangeLabel()) : S.ci ? 'Now tap your check-out date' : 'Tap your check-in date');
     setText('bsTotal', mn ? peso(mn.total) : '');
+    paintTimes(mn);
     var hard = failed && qFailN >= 2;
     setText('bsQuoteNote', longStay ? LONG_NOTE : has && !mn ? (hard ? 'Prices are not loading. Message us and we will quote you.' : failed ? 'We could not confirm the price just now. Tap Continue to try again.' : 'Confirming your price…') : '');
     $('bsQuoteMsgr').hidden = !(hard || longStay); if (hard || longStay) $('bsQuoteMsgr').href = MESSENGER;
@@ -11435,6 +11533,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     var mn = money();
     setText('bsSum2', S.ci && S.co ? rangeLabel() + ' · ' + S.guests + (S.guests === 1 ? ' guest' : ' guests') : '');
     setText('bsSumTotal2', mn ? peso(mn.total) : '');
+    $('bsSumTimes2').hidden = !(mn && mn.fee > 0); setText('bsSumTimes2', mn && mn.fee > 0 ? mn.times + '. Includes ' + peso(mn.fee) + ' for ' + feeWhat(mn) + '.' : '');
     ['bsName', 'bsPhone', 'bsEmail'].forEach(function (id, i) { var v = [S.name, S.phone, S.email][i]; if ($(id).value !== v) $(id).value = v; });
     $('bsCc').value = S.cc; ccLabel(); ensureQuote();
   }
@@ -11455,7 +11554,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     if (!mn) { showErr('bsErr2', 'Confirming your price… please tap again in a moment.'); ensureQuote(); return; }
     startHold(mn);
   }
-  function holdKey() { return S.ci + '|' + S.co; }
+  function holdKey() { return S.ci + '|' + S.co + (S.arrive ? '|in ' + S.arrive : '') + (S.leave ? '|out ' + S.leave : ''); }   /* new picks = a new request (the server supersedes the guest's earlier one) */
   function contactNow() { return { name: S.name.trim(), phone: phoneFull().replace(/[^\d+]/g, ''), email: S.email.trim().toLowerCase() }; }
   /* a live hold made before this change has no stored contact: treat it as unchanged (never re-send) */
   function contactChanged() {
@@ -11479,8 +11578,14 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
       setBusy('bsNext2', false);
       if (e.network) { showError(); return; }
       if (/dates_unavailable/.test(e.message)) { S.ci = S.co = ''; S.hold = null; S.step = 1; save(); show(1); showErr('bsErr1', 'Those dates are no longer available. Please pick new dates.'); return; }
+      if (/stay_time_unavailable|invalid_(arrive|leave)_time/.test(e.message)) { timeGone(); return; }
       showErr('bsErr2', 'We could not hold your dates just now. Please try again or email ' + EMAIL + '.');
     });
+  }
+  /* 409 stay_time_unavailable: the early / late pick no longer fits these dates; back to step 1 on the house times, with a fresh window */
+  function timeGone() {
+    S.arrive = S.leave = ''; S.hold = null; S.step = 1; Q = null; save(); show(1); ensureQuote();
+    showErr('bsErr1', 'That time is no longer open for these dates. Please pick again.');
   }
   function setBusy(id, on, label) {
     var b = $(id); busy = on; b.disabled = on;
@@ -11554,7 +11659,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     var holdOn = holdLive();
     setText('bsH3', holdOn ? 'Your dates are held' : 'Pay and confirm');
     if (!busy) setText('bsNext3', 'I\u2019ve sent the payment');
-    setText('bsPayLbl', 'Your stay, paid in full to confirm');
+    setText('bsPayLbl', mn && mn.fee > 0 ? 'Your stay with ' + feeWhat(mn) + ', paid in full to confirm' : 'Your stay, paid in full to confirm');
     setText('bsDepLine', mn ? depLine() : '');
     setText('bsPayTotal', 'Security deposit ' + peso(window.cascadeSecDep())); setText('bsPayLater', 'Refundable, paid separately');
     setText('bsHoldLine', !mn ? '' : holdOn ? 'We’ll hold ' + fmtMd(S.ci) + ' to ' + (S.ci.slice(0, 7) === S.co.slice(0, 7) ? +S.co.slice(8) : fmtMd(S.co)) + ' for 24 hours. Pay the full stay amount to confirm.'
@@ -11608,6 +11713,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
       setBusy('bsNext3', false);
       if (e.network) { showError(); return; }
       if (/dates_unavailable/.test(e.message)) { S.ci = S.co = ''; S.hold = null; S.step = 1; save(); show(1); showErr('bsErr1', 'Those dates are no longer available. Please pick new dates.'); return; }
+      if (/stay_time_unavailable|invalid_(arrive|leave)_time/.test(e.message)) { timeGone(); return; }
       showErr('bsErr3', file && e.message.indexOf('upload') === 0 ? 'Your request was received, but the screenshot did not upload. Tap again to retry, or send it on Messenger.' : 'Something went wrong. Please try again or email ' + EMAIL + '.');
     });
   }
@@ -11616,7 +11722,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
   function summary() {
     var mn = money() || (S.done && S.done.mn), ref = (S.done && S.done.ref) || (S.hold && S.hold.ref) || '';
     return 'Hi Cascade, I would like to book ' + (S.ci && S.co ? rangeLabel() : 'a stay') + ' for ' + S.guests + (S.guests === 1 ? ' guest' : ' guests') + '. Name: ' + S.name +
-      '. Mobile: ' + (S.phone ? phoneFull() : '') + (mn ? '. Stay total ' + peso(mn.total) + ', paid in full to confirm, plus a separate refundable deposit of ' + peso(window.cascadeSecDep()) : '') + (ref ? '. Booking ref ' + ref : '') + (holdLive() && contactChanged() && S.hold._name ? '. Held under ' + S.hold._name : '') + (S.ref.trim() ? '. Payment ref ' + S.ref.trim() : '') + '.';
+      '. Mobile: ' + (S.phone ? phoneFull() : '') + (mn && mn.fee > 0 ? '. ' + mn.times : '') + (mn ? '. Stay total ' + peso(mn.total) + ', paid in full to confirm, plus a separate refundable deposit of ' + peso(window.cascadeSecDep()) : '') + (ref ? '. Booking ref ' + ref : '') + (holdLive() && contactChanged() && S.hold._name ? '. Held under ' + S.hold._name : '') + (S.ref.trim() ? '. Payment ref ' + S.ref.trim() : '') + '.';
   }
   function msgrHref() { return MESSENGER + '?text=' + encodeURIComponent(summary()); }
   function paintDone() {
@@ -11624,6 +11730,7 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     setText('bsH4', 'Request sent, ' + first + '.');
     setText('bsDoneRange', S.ci && S.co ? rangeLabel() : ''); setText('bsDoneTotal', mn.total ? peso(mn.total) : '');
     setText('bsDoneRef', 'Payment reported' + (d.ref ? ' · ref ' + d.ref : '')); setText('bsDoneFee', '');
+    setText('bsDoneTimes', mn.times || 'Check-in 2:00 PM \u00b7 Check-out 12:00 NN');
     setText('bsDoneDep', depDone());
     setText('bsDoneCode', 'We confirm personally, usually within a couple of hours. Your door code is sent by the host once your payment, your IDs and the ' + peso(window.cascadeSecDep()) + ' deposit are in.');
     setText('bsDoneNote', d.upload === 'unavailable' ? 'Your screenshot did not upload. Please send it on Messenger.' : d.upload === 'none' ? 'Send your reference number on Messenger so we can match it quickly.' : '');
@@ -11639,10 +11746,11 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
     setText('bsEWho', S.name + (S.phone ? ' · ' + phoneFull() : '')); $('bsEMsgr').href = msgrHref();
   }
   function ics() {
+    var dm = (S.done && S.done.mn) || money() || {}, tIn = dm.inT || '14:00', tOut = dm.outT || '12:00';   /* the chosen times; house times when none was picked */
     var a = S.ci.replace(/-/g, ''), b = S.co.replace(/-/g, ''), now = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
     var lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Cascade Hideaway//Stay//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VTIMEZONE', 'TZID:Asia/Manila', 'BEGIN:STANDARD', 'DTSTART:19700101T000000', 'TZOFFSETFROM:+0800', 'TZOFFSETTO:+0800', 'TZNAME:PST', 'END:STANDARD', 'END:VTIMEZONE',
-      'BEGIN:VEVENT', 'UID:' + a + '-' + b + '@cascadehideaway', 'DTSTAMP:' + now, 'DTSTART;TZID=Asia/Manila:' + a + 'T140000', 'DTEND;TZID=Asia/Manila:' + b + 'T120000',
-      'SUMMARY:Stay at Cascade Hideaway', 'LOCATION:Bria Homes\\, General Santos City', 'DESCRIPTION:Check-in 2:00 PM. Check-out 12:00 noon. ' + (S.done && S.done.ref ? 'Booking ref ' + S.done.ref + '. ' : '') + 'Questions: ' + EMAIL, 'END:VEVENT', 'END:VCALENDAR'];
+      'BEGIN:VEVENT', 'UID:' + a + '-' + b + '@cascadehideaway', 'DTSTAMP:' + now, 'DTSTART;TZID=Asia/Manila:' + a + 'T' + tIn.replace(':', '') + '00', 'DTEND;TZID=Asia/Manila:' + b + 'T' + tOut.replace(':', '') + '00',
+      'SUMMARY:Stay at Cascade Hideaway', 'LOCATION:Bria Homes\\, General Santos City', 'DESCRIPTION:Check-in ' + clockOf(minsOf(tIn)) + '. Check-out ' + clockOf(minsOf(tOut)) + '. ' + (S.done && S.done.ref ? 'Booking ref ' + S.done.ref + '. ' : '') + 'Questions: ' + EMAIL, 'END:VEVENT', 'END:VCALENDAR'];
     var url = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/calendar' })), link = document.createElement('a');
     link.href = url; link.download = 'cascade-hideaway-stay.ics'; document.body.appendChild(link); link.click(); document.body.removeChild(link); setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
@@ -11673,6 +11781,9 @@ body.theme-quiet-luxury #conciergePanel, body.theme-quiet-luxury #conciergeTrigg
   $('bsFewer').addEventListener('click', function () { S.guests = Math.max(MIN_GUESTS, S.guests - 1); save(); paint1(); });
   $('bsMore').addEventListener('click', function () { S.guests = Math.min(MAX_GUESTS, S.guests + 1); save(); paint1(); });
   $('bsShare').addEventListener('click', share);
+  [['arrive', 'bsArrive'], ['leave', 'bsLeave']].forEach(function (p) {
+    $(p[1]).addEventListener('click', function (e) { var b = e.target.closest('.bs-opt'); if (b && !b.disabled) pickTime(p[0], b.getAttribute('data-t')); });
+  });
   $('bsNext1').addEventListener('click', function () {
     showErr('bsErr1', '');
     if (!(S.ci && S.co)) { showErr('bsErr1', 'Choose your check-in and check-out dates.'); return; }

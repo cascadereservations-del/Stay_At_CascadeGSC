@@ -73,7 +73,8 @@ test('the flow split (hold-first from 5 days out, pay-first under 5) is a named 
 });
 
 test('the booking sheet sends the stay total as the amount due and says pay_full on both the booking and the receipt', () => {
-  assert.match(index, /total_amount: m\.total, deposit_amount: m\.total, pay_full: true/);
+  /* stay_times_fees_20270117: the sheet sends the stay alone (m.stay); the server adds an early / late fee to the amount due itself */
+  assert.match(index, /total_amount: m\.stay, deposit_amount: m\.stay, pay_full: true/);
   assert.match(index, /'X-Receipt-Filename': f\.name, 'X-Pay-Full': 'true'/);
   assert.match(index, /deposit_amount: total,\s+\/\* the amount due to confirm = the stay total \*\/\s+pay_full:\s+true/);
 });
