@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261219T023920Z",
-    "verified_at": "2026-12-19T02:39:20.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261219T140345Z",
+    "verified_at": "2026-12-19T14:12:20.860Z",
     "production_rule": "Staff 3.8.6 item 10 (Lloyd 2026-12-19/20: mockup item10-v3, \"yes to 10 sql migration\", \"apply the item 10 SQL migration\"). The body was hand-applied to production on 2026-12-20 ~02:10 Manila without a ledger row; this release records it in the ledger and adds the push cancel (remove cancels an unsent item_request_new push, restore puts it back). Idempotent on top of the hand-applied state.",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suite item_request_edit (32)."
   },
