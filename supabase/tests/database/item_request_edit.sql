@@ -37,65 +37,65 @@ insert into public.inventory_items(id, property_id, name, category, qty_on_hand,
   (pg_temp.id('c3'), pg_temp.id('b1'), 'Zz I10 Old Soap', 'consumable', 5, 1, 5, false);
 -- r1, r2, r3: open requests by the cleaner; r4 done
 insert into public.item_requests(id, property_id, stay_key, requested_by, requester_role, items, status, resolved_at) values
-  (pg_temp.id('r1'), pg_temp.id('b1'), 'zzi10', pg_temp.id('04'), 'cleaner', '[{"item_id": null, "name": "Mop", "qty": 1}]', 'open', null),
-  (pg_temp.id('r2'), pg_temp.id('b1'), 'zzi10', pg_temp.id('04'), 'cleaner', '[{"item_id": null, "name": "Slippers", "qty": 2}]', 'open', null),
-  (pg_temp.id('r3'), pg_temp.id('b1'), 'zzi10', pg_temp.id('04'), 'cleaner', '[{"item_id": null, "name": "Ladder", "qty": 1}]', 'open', null),
-  (pg_temp.id('r4'), pg_temp.id('b1'), 'zzi10', pg_temp.id('04'), 'cleaner', '[{"item_id": null, "name": "Broom", "qty": 1}]', 'done', now());
+  (pg_temp.id('a1'), pg_temp.id('b1'), 'zzi10', pg_temp.id('04'), 'cleaner', '[{"item_id": null, "name": "Mop", "qty": 1}]', 'open', null),
+  (pg_temp.id('a2'), pg_temp.id('b1'), 'zzi10', pg_temp.id('04'), 'cleaner', '[{"item_id": null, "name": "Slippers", "qty": 2}]', 'open', null),
+  (pg_temp.id('a3'), pg_temp.id('b1'), 'zzi10', pg_temp.id('04'), 'cleaner', '[{"item_id": null, "name": "Ladder", "qty": 1}]', 'open', null),
+  (pg_temp.id('a4'), pg_temp.id('b1'), 'zzi10', pg_temp.id('04'), 'cleaner', '[{"item_id": null, "name": "Broom", "qty": 1}]', 'done', now());
 -- pushes: p1 r1 deferred (quiet hours), p2 r2 already sent, p3 r3 due now but unsent
 insert into public.supply_reminders(id, property_id, kind, ref, push_due_at, pushed_at, push_status, request_id, audience_roles, push_title, push_body) values
-  (pg_temp.id('p1'), pg_temp.id('b1'), 'item_request_new', pg_temp.id('r1')::text, now() + interval '5 hours', null, null, pg_temp.id('r1'), array['admin'], 'Zz', 'Zz'),
-  (pg_temp.id('p2'), pg_temp.id('b1'), 'item_request_new', pg_temp.id('r2')::text, now() - interval '1 hour', now(), 'sent', pg_temp.id('r2'), array['admin'], 'Zz', 'Zz'),
-  (pg_temp.id('p3'), pg_temp.id('b1'), 'item_request_new', pg_temp.id('r3')::text, now() - interval '1 minute', null, null, pg_temp.id('r3'), array['admin'], 'Zz', 'Zz');
+  (pg_temp.id('e1'), pg_temp.id('b1'), 'item_request_new', pg_temp.id('a1')::text, now() + interval '5 hours', null, null, pg_temp.id('a1'), array['admin'], 'Zz', 'Zz'),
+  (pg_temp.id('e2'), pg_temp.id('b1'), 'item_request_new', pg_temp.id('a2')::text, now() - interval '1 hour', now(), 'sent', pg_temp.id('a2'), array['admin'], 'Zz', 'Zz'),
+  (pg_temp.id('e3'), pg_temp.id('b1'), 'item_request_new', pg_temp.id('a3')::text, now() - interval '1 minute', null, null, pg_temp.id('a3'), array['admin'], 'Zz', 'Zz');
 
 -- 2. who may call
 select pg_temp.as_user(pg_temp.id('04'));
-select is(public.item_request_edit_v1(pg_temp.id('r1'), '[{"item_id": null, "name": "Mop", "qty": 2}]', null) ->> 'reason', 'not_authorized', 'a cleaner cannot edit');
-select is(public.item_request_remove_v1(array[pg_temp.id('r1')]) ->> 'reason', 'not_authorized', 'a cleaner cannot remove');
+select is(public.item_request_edit_v1(pg_temp.id('a1'), '[{"item_id": null, "name": "Mop", "qty": 2}]', null) ->> 'reason', 'not_authorized', 'a cleaner cannot edit');
+select is(public.item_request_remove_v1(array[pg_temp.id('a1')]) ->> 'reason', 'not_authorized', 'a cleaner cannot remove');
 select pg_temp.as_user(pg_temp.id('09'));
-select is(public.item_request_remove_v1(array[pg_temp.id('r1')]) ->> 'reason', 'not_authorized', 'an admin of another house cannot remove');
+select is(public.item_request_remove_v1(array[pg_temp.id('a1')]) ->> 'reason', 'not_authorized', 'an admin of another house cannot remove');
 select is(public.item_request_edit_v1(pg_temp.id('ff'), '[{"item_id": null, "name": "Mop", "qty": 2}]', null) ->> 'reason', 'not_authorized', 'an unknown id answers not_authorized');
 reset role;
 select set_config('request.jwt.claims', '{"role": "anon"}', true);
-select is(public.item_request_remove_v1(array[pg_temp.id('r1')]) ->> 'reason', 'not_authorized', 'no user: not_authorized');
+select is(public.item_request_remove_v1(array[pg_temp.id('a1')]) ->> 'reason', 'not_authorized', 'no user: not_authorized');
 
 -- 3. edit
 select pg_temp.as_user(pg_temp.id('02'));
-select is(public.item_request_edit_v1(pg_temp.id('r1'), format('[{"item_id": "%s", "name": "typed", "qty": 3}, {"item_id": null, "name": " Big\nMop ", "qty": 1}]', pg_temp.id('c1'))::jsonb, ' be quick ') ->> 'ok', 'true', 'admin edits an open request');
-select is(public.item_request_edit_v1(pg_temp.id('r4'), '[{"item_id": null, "name": "Broom", "qty": 2}]', null) ->> 'reason', 'not_open', 'a done request cannot be edited');
-select is(public.item_request_edit_v1(pg_temp.id('r1'), format('[{"item_id": "%s", "name": "x", "qty": 1}]', pg_temp.id('c2'))::jsonb, null) ->> 'reason', 'bad_items', 'an item of another house is refused');
-select is(public.item_request_edit_v1(pg_temp.id('r1'), format('[{"item_id": "%s", "name": "x", "qty": 1}]', pg_temp.id('c3'))::jsonb, null) ->> 'reason', 'bad_items', 'an inactive item is refused');
-select is(public.item_request_edit_v1(pg_temp.id('r1'), format('[{"item_id": "%1$s", "qty": 1}, {"item_id": "%1$s", "qty": 2}]', pg_temp.id('c1'))::jsonb, null) ->> 'reason', 'bad_items', 'a duplicate item is refused');
-select is(public.item_request_edit_v1(pg_temp.id('r1'), '[{"item_id": null, "name": "Mop", "qty": 21}]', null) ->> 'reason', 'bad_items', 'qty over 20 is refused');
-select is(public.item_request_edit_v1(pg_temp.id('r1'), '[{"item_id": null, "name": "Mop", "qty": 1.5}]', null) ->> 'reason', 'bad_items', 'a fractional qty is refused');
-select is(public.item_request_edit_v1(pg_temp.id('r1'), '[{"item_id": "not-a-uuid", "name": "Mop", "qty": 1}]', null) ->> 'reason', 'bad_items', 'a bad item_id is refused');
-select is(public.item_request_edit_v1(pg_temp.id('r1'), '[]', null) ->> 'reason', 'bad_items', 'an empty list is refused');
+select is(public.item_request_edit_v1(pg_temp.id('a1'), format('[{"item_id": "%s", "name": "typed", "qty": 3}, {"item_id": null, "name": " Big\nMop ", "qty": 1}]', pg_temp.id('c1'))::jsonb, ' be quick ') ->> 'ok', 'true', 'admin edits an open request');
+select is(public.item_request_edit_v1(pg_temp.id('a4'), '[{"item_id": null, "name": "Broom", "qty": 2}]', null) ->> 'reason', 'not_open', 'a done request cannot be edited');
+select is(public.item_request_edit_v1(pg_temp.id('a1'), format('[{"item_id": "%s", "name": "x", "qty": 1}]', pg_temp.id('c2'))::jsonb, null) ->> 'reason', 'bad_items', 'an item of another house is refused');
+select is(public.item_request_edit_v1(pg_temp.id('a1'), format('[{"item_id": "%s", "name": "x", "qty": 1}]', pg_temp.id('c3'))::jsonb, null) ->> 'reason', 'bad_items', 'an inactive item is refused');
+select is(public.item_request_edit_v1(pg_temp.id('a1'), format('[{"item_id": "%1$s", "qty": 1}, {"item_id": "%1$s", "qty": 2}]', pg_temp.id('c1'))::jsonb, null) ->> 'reason', 'bad_items', 'a duplicate item is refused');
+select is(public.item_request_edit_v1(pg_temp.id('a1'), '[{"item_id": null, "name": "Mop", "qty": 21}]', null) ->> 'reason', 'bad_items', 'qty over 20 is refused');
+select is(public.item_request_edit_v1(pg_temp.id('a1'), '[{"item_id": null, "name": "Mop", "qty": 1.5}]', null) ->> 'reason', 'bad_items', 'a fractional qty is refused');
+select is(public.item_request_edit_v1(pg_temp.id('a1'), '[{"item_id": "not-a-uuid", "name": "Mop", "qty": 1}]', null) ->> 'reason', 'bad_items', 'a bad item_id is refused');
+select is(public.item_request_edit_v1(pg_temp.id('a1'), '[]', null) ->> 'reason', 'bad_items', 'an empty list is refused');
 reset role;
-select is((select items from public.item_requests where id = pg_temp.id('r1')),
+select is((select items from public.item_requests where id = pg_temp.id('a1')),
           format('[{"item_id": "%s", "name": "Zz I10 Water", "qty": 3}, {"item_id": null, "name": "Big Mop", "qty": 1}]', pg_temp.id('c1'))::jsonb,
           'stored: the catalogue name, a cleaned free line');
-select ok((select note = 'be quick' and edited_at is not null from public.item_requests where id = pg_temp.id('r1')), 'note trimmed, edited_at set');
+select ok((select note = 'be quick' and edited_at is not null from public.item_requests where id = pg_temp.id('a1')), 'note trimmed, edited_at set');
 
 -- 4. remove
 select pg_temp.as_user(pg_temp.id('02'));
-select is(public.item_request_remove_v1(array[pg_temp.id('r1'), pg_temp.id('r2'), pg_temp.id('r3'), pg_temp.id('r4'), pg_temp.id('ff')]) ->> 'removed', '3', 'removes the 3 open ones; done and unknown are skipped');
-select is((public.item_requests_v1(pg_temp.id('b1'), 'recent') -> 'requests') @> format('[{"id": "%s"}]', pg_temp.id('r1'))::jsonb, false, 'item_requests_v1 hides a removed request');
+select is(public.item_request_remove_v1(array[pg_temp.id('a1'), pg_temp.id('a2'), pg_temp.id('a3'), pg_temp.id('a4'), pg_temp.id('ff')]) ->> 'removed', '3', 'removes the 3 open ones; done and unknown are skipped');
+select is((public.item_requests_v1(pg_temp.id('b1'), 'recent') -> 'requests') @> format('[{"id": "%s"}]', pg_temp.id('a1'))::jsonb, false, 'item_requests_v1 hides a removed request');
 reset role;
 select pg_temp.as_user(pg_temp.id('04'));
 select is(jsonb_array_length(public.item_requests_v1(pg_temp.id('b1'), 'mine') -> 'requests'), 1, 'the requester''s mine list keeps only the done one');
 reset role;
-select is((select status from public.item_requests where id = pg_temp.id('r4')), 'done', 'the done request is untouched');
-select is((select push_status from public.supply_reminders where id = pg_temp.id('p1')), 'request_removed', 'an unsent deferred push is cancelled');
-select is((select push_status from public.supply_reminders where id = pg_temp.id('p2')), 'sent', 'a sent push is left alone');
+select is((select status from public.item_requests where id = pg_temp.id('a4')), 'done', 'the done request is untouched');
+select is((select push_status from public.supply_reminders where id = pg_temp.id('e1')), 'request_removed', 'an unsent deferred push is cancelled');
+select is((select push_status from public.supply_reminders where id = pg_temp.id('e2')), 'sent', 'a sent push is left alone');
 
 -- 5. restore (Undo)
-update public.item_requests set resolved_at = now() - interval '2 hours' where id = pg_temp.id('r2');  -- r2 removed too long ago
+update public.item_requests set resolved_at = now() - interval '2 hours' where id = pg_temp.id('a2');  -- r2 removed too long ago
 select pg_temp.as_user(pg_temp.id('02'));
-select is(public.item_request_restore_v1(array[pg_temp.id('r1'), pg_temp.id('r2'), pg_temp.id('r3'), pg_temp.id('r4')]) ->> 'restored', '2', 'restores r1 and r3; r2 is past the hour, r4 was never removed');
+select is(public.item_request_restore_v1(array[pg_temp.id('a1'), pg_temp.id('a2'), pg_temp.id('a3'), pg_temp.id('a4')]) ->> 'restored', '2', 'restores r1 and r3; r2 is past the hour, r4 was never removed');
 reset role;
-select is((select status from public.item_requests where id = pg_temp.id('r1')), 'open', 'r1 is open again');
-select is((select push_status from public.supply_reminders where id = pg_temp.id('p1')), null, 'the deferred push is back in the queue');
-select ok((select push_status is distinct from 'request_removed' from public.supply_reminders where id = pg_temp.id('p3')), 'the due push was handed to supply_push_v1 (no_push on a copy)');
-select is((select status from public.item_requests where id = pg_temp.id('r2')), 'removed', 'r2 stays removed');
+select is((select status from public.item_requests where id = pg_temp.id('a1')), 'open', 'r1 is open again');
+select is((select push_status from public.supply_reminders where id = pg_temp.id('e1')), null, 'the deferred push is back in the queue');
+select ok((select push_status is distinct from 'request_removed' from public.supply_reminders where id = pg_temp.id('e3')), 'the due push was handed to supply_push_v1 (no_push on a copy)');
+select is((select status from public.item_requests where id = pg_temp.id('a2')), 'removed', 'r2 stays removed');
 
 select * from finish();
 rollback;
