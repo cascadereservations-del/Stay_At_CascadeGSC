@@ -6,14 +6,14 @@ import type { Adapter } from './adapters.ts';
 
 const U = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', OWNER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', RID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 type Opts = { auth?: 'ok' | 'none' | 'denied'; email?: string | null; secret?: 'ok' | 'wrong' | 'error'; gate?: Record<string, unknown>; wrong?: number;
-  ready?: boolean; opened?: boolean; adapterThrows?: boolean; overview?: Record<string, unknown>; paused?: Record<string, unknown>; setGrant?: Record<string, unknown> };
+  ready?: boolean; opened?: boolean; adapterThrows?: boolean; linkPage?: string; frameable?: boolean; overview?: Record<string, unknown>; paused?: Record<string, unknown>; setGrant?: Record<string, unknown>; setStaff?: Record<string, unknown> };
 
 function fake(o: Opts = {}) {
-  const calls: { rpc: [string, Record<string, unknown>][]; alerts: { owner: string | null; title: string; body: string }[]; secrets: string[]; unlocks: string[]; adapterKinds: string[]; inspected: string[] } =
-    { rpc: [], alerts: [], secrets: [], unlocks: [], adapterKinds: [], inspected: [] };
+  const calls: { rpc: [string, Record<string, unknown>][]; alerts: { owner: string | null; title: string; body: string }[]; secrets: string[]; unlocks: string[]; adapterKinds: string[]; inspected: string[]; logs: string[]; framed: string[] } =
+    { rpc: [], alerts: [], secrets: [], unlocks: [], adapterKinds: [], inspected: [], logs: [], framed: [] };
   const adapter: Adapter = {
     ready: () => o.ready ?? true,
-    unlock: (k) => { calls.unlocks.push(k); if (o.adapterThrows) throw new Error('x'); return Promise.resolve({ opened: o.opened ?? true, code: (o.opened ?? true) ? 'opened' : 'link_recipe_pending' }); },
+    unlock: (k) => { calls.unlocks.push(k); if (o.adapterThrows) throw new Error('x'); if (o.linkPage !== undefined) return Promise.resolve({ opened: false, code: 'link_page', url: o.linkPage }); return Promise.resolve({ opened: o.opened ?? true, code: (o.opened ?? true) ? 'opened' : 'not_opened' }); },
   };
   const deps: Deps = {
     authorize: () => o.auth === 'none' ? Promise.reject(new StaffAuthError(401, 'invalid_or_expired_session')) : o.auth === 'denied' ? Promise.reject(new StaffAuthError(403, 'staff_access_denied')) : Promise.resolve({ userId: U }),
@@ -26,6 +26,7 @@ function fake(o: Opts = {}) {
       if (fn === 'entry_unlock_finish_v1') return Promise.resolve({ data: { ok: true, wrong_15m: o.wrong ?? 0 }, error: null });
       if (fn === 'entry_owner_overview_v1') return Promise.resolve({ data: o.overview ?? { ok: true, paused: false, adapter: 'link', grants: [], log: [], door: { entry_key: 'front_door', label: 'Cascade front door' } }, error: null });
       if (fn === 'entry_set_paused_v1') return Promise.resolve({ data: o.paused ?? { ok: true }, error: null });
+      if (fn === 'entry_set_staff_v1') return Promise.resolve({ data: o.setStaff ?? { ok: true, staff_on: args.p_on }, error: null });
       if (fn === 'entry_set_grant_v1') return Promise.resolve({ data: o.setGrant ?? { ok: true, key_name: args.p_key_name ?? null }, error: null });
       return Promise.resolve({ data: null, error: 'x' });
     },
@@ -33,9 +34,10 @@ function fake(o: Opts = {}) {
     keyNames: () => ['key_a', 'key_b'],
     secrets: () => ({ links: [{ key: 'key_a', set: true, host: 'e.example.test' }, { key: 'key_b', set: false, host: null }], api: { set: false } }),
     inspect: (k) => { calls.inspected.push(k); return Promise.resolve({ host: 'e.example.test', status: 200, title: 'eKey', scripts: [], hints: [] }); },
+    frameable: (l) => { calls.framed.push(l); return Promise.resolve(o.frameable ?? false); },
     alert: (owner, a) => { calls.alerts.push({ owner, ...a }); return Promise.resolve(); },
     now: () => new Date('2026-12-18T07:42:00Z'),
-    log: () => {},
+    log: (l) => { calls.logs.push(l); },
   };
   return { deps, calls };
 }
@@ -116,10 +118,10 @@ Deno.test('key not set: no unlock call, logged no_key, the owner alerted', async
   assertEquals(calls.alerts.length, 1);
 });
 
-Deno.test('not opened (link recipe pending, or the adapter throws): logged, alerted, reported', async () => {
+Deno.test('not opened (the adapter says no, or throws): logged, alerted, reported', async () => {
   let f = fake({ opened: false });
-  assertEquals(await (await handle(press(), f.deps)).json(), { ok: true, opened: false, code: 'link_recipe_pending' });
-  assertEquals(finishes(f.calls)[0], { p_request_id: RID, p_result: 'not_opened', p_reason: 'link_recipe_pending' });
+  assertEquals(await (await handle(press(), f.deps)).json(), { ok: true, opened: false, code: 'not_opened' });
+  assertEquals(finishes(f.calls)[0], { p_request_id: RID, p_result: 'not_opened', p_reason: 'not_opened' });
   assertEquals(f.calls.alerts[0].title, 'Front door not opened');
   f = fake({ adapterThrows: true });
   assertEquals((await (await handle(press(), f.deps)).json()).code, 'adapter_failed');
@@ -142,7 +144,7 @@ Deno.test('bad requests are refused before the gate', async () => {
 Deno.test('mine: buttons and who gets the heads-up, no key names', async () => {
   const { deps } = fake();
   const j = await (await handle(post({ action: 'mine' }), deps)).json();
-  assertEquals(j, { ok: true, buttons: [{ entry_key: 'front_door', label: 'Cascade front door' }], owner: false, paused: false, owner_name: 'Zz Owner' });
+  assertEquals(j, { ok: true, buttons: [{ entry_key: 'front_door', label: 'Cascade front door' }], owner: false, paused: false, owner_name: 'Zz Owner', staff_on: true, can_switch: false });
   assert(!JSON.stringify(j).includes('key_'));
 });
 
@@ -206,4 +208,56 @@ Deno.test('grant: refused for an unknown key, a bad account id, no door, or a re
   assertEquals((await (await handle(post({ action: 'grant', user_id: T, key: 'key_a', pin: '1234' }), f.deps)).json()).error, 'no_door');
   f = fake({ setGrant: { ok: false, reason: 'not_allowed' } });
   assertEquals((await (await handle(post({ action: 'grant', user_id: T, key: 'key_a', pin: '1234' }), f.deps)).json()).error, 'not_allowed');
+});
+
+Deno.test('staff switch: off with no PIN, on only with the PIN, refused for non-managers', async () => {
+  let f = fake();
+  assertEquals(await (await handle(post({ action: 'staff', on: false }), f.deps)).json(), { ok: true, staff_on: false });
+  assertEquals(f.calls.secrets.length, 0);
+  assertEquals(f.calls.rpc.find(([fn]) => fn === 'entry_set_staff_v1')![1], { p_actor: U, p_on: false });
+  f = fake({ secret: 'wrong' });
+  assertEquals((await (await handle(post({ action: 'staff', on: true, pin: '0000' }), f.deps)).json()).error, 'wrong_pin');
+  assert(!f.calls.rpc.some(([fn]) => fn === 'entry_set_staff_v1'));
+  f = fake();
+  assertEquals(await (await handle(post({ action: 'staff', on: true, pin: '1234' }), f.deps)).json(), { ok: true, staff_on: true });
+  f = fake({ setStaff: { ok: false, reason: 'not_manager' } });
+  assertEquals((await (await handle(post({ action: 'staff', on: false }), f.deps)).json()).error, 'not_manager');
+  assertEquals((await handle(post({ action: 'staff', on: 'yes' }), f.deps)).status, 400);
+});
+
+const FAKE_PAGE = 'https://e.example.test/ekey/web/FAKEPAGE9876?k=zz';
+Deno.test('link page: after gate and PIN the key page goes to this phone only; log and alert carry no link', async () => {
+  const { deps, calls } = fake({ linkPage: FAKE_PAGE });
+  const r = await handle(press(), deps);
+  assertEquals(await r.json(), { ok: true, opened: false, code: 'link_page', open_url: FAKE_PAGE, in_app: false });
+  assertEquals(calls.secrets, ['88881234']);
+  assertEquals(finishes(calls), [{ p_request_id: RID, p_result: 'opened', p_reason: 'link_page' }]);
+  assertEquals(calls.alerts, [{ owner: OWNER, title: 'Front door page opened', body: 'Staff One opened the door page from the Staff app, 3:42 PM.' }]);
+  const everything = JSON.stringify([calls.rpc, calls.alerts, calls.logs]);
+  assert(!everything.includes('FAKEPAGE') && !everything.includes('example.test/ekey'), 'the link is never logged, stored or alerted');
+});
+
+Deno.test('link page: no link without the PIN, the gate (staff switch off, no key) or a sound https link', async () => {
+  let f = fake({ linkPage: FAKE_PAGE, secret: 'wrong' });
+  let j = await (await handle(press(), f.deps)).json();
+  assertEquals(j.open_url, undefined); assertEquals(j.error, 'wrong_pin'); assertEquals(f.calls.unlocks, []);
+  f = fake({ linkPage: FAKE_PAGE, gate: { ok: false, reason: 'staff_off' } });
+  j = await (await handle(press(), f.deps)).json();
+  assertEquals(j, { ok: false, error: 'staff_off' }); assertEquals(f.calls.unlocks, []); assertEquals(f.calls.secrets, []);
+  f = fake({ linkPage: FAKE_PAGE, ready: false });
+  j = await (await handle(press(), f.deps)).json();
+  assertEquals(j, { ok: false, error: 'no_key' }); assertEquals(f.calls.unlocks, []);
+  f = fake({ linkPage: 'http://e.example.test/plain' });
+  j = await (await handle(press(), f.deps)).json();
+  assertEquals(j, { ok: true, opened: false, code: 'key_not_a_link' });
+  assertEquals(finishes(f.calls)[0], { p_request_id: RID, p_result: 'not_opened', p_reason: 'key_not_a_link' });
+});
+
+Deno.test('link page: in_app comes from the host check; a failing check means the browser', async () => {
+  let f = fake({ linkPage: FAKE_PAGE, frameable: true });
+  assertEquals((await (await handle(press(), f.deps)).json()).in_app, true);
+  assertEquals(f.calls.framed, [FAKE_PAGE]);
+  f = fake({ linkPage: FAKE_PAGE });
+  f.deps.frameable = () => Promise.reject(new Error('x'));
+  assertEquals((await (await handle(press(), f.deps)).json()).in_app, false);
 });

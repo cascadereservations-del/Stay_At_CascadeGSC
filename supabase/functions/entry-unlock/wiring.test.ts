@@ -49,9 +49,9 @@ async function run(o: { session?: boolean; pinOk?: boolean } = {}) {
   } finally { globalThis.fetch = real; restore(); }
 }
 
-Deno.test('wiring: session and role first (caller token), then the gate (service role), PIN on its own client, link never sent', async () => {
+Deno.test('wiring: session and role first (caller token), then the gate (service role), PIN on its own client, the link page only to this phone', async () => {
   const { json, calls } = await run();
-  assertEquals(json, { ok: true, opened: false, code: 'link_recipe_pending' });
+  assertEquals(json, { ok: true, opened: false, code: 'link_page', open_url: FAKE_LINK, in_app: false });
   const order = calls.map((c) => c.host === 'api.telegram.org' ? 'telegram' : c.path);
   assertEquals(order.slice(0, 2), ['/auth/v1/user', '/rest/v1/rpc/current_staff_authorized']);
   assert(calls[0].auth.endsWith('phone-token') && calls[1].auth.endsWith('phone-token'));
@@ -64,7 +64,8 @@ Deno.test('wiring: session and role first (caller token), then the gate (service
   assertEquals(logout.search, '?scope=local');
   assert(logout.auth.endsWith('check-session'), 'only the check session is ended, never the phone');
   assert(order.includes('telegram'));
-  for (const c of calls) assert(!c.body.includes('FAKEFAKEFAKE') && !c.search.includes('FAKEFAKEFAKE') && c.host !== 'e.example.test', 'the link went somewhere');
+  for (const c of calls) assert(!c.body.includes('FAKEFAKEFAKE') && !c.search.includes('FAKEFAKEFAKE') && !c.path.includes('FAKEFAKEFAKE'), 'the link went somewhere');
+  assertEquals(calls.filter((c) => c.host === 'e.example.test').map((c) => c.path + c.search), ['/'], 'only the host root page is asked (frame check), never the key link');
 });
 
 Deno.test('wiring: signed out means nothing else is called', async () => {

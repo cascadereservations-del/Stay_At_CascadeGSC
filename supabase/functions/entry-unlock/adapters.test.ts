@@ -1,6 +1,6 @@
 // entry-unlock adapters: invented links and secrets only (example.test). Nothing here reaches a real lock.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { inspectLinkPage, keyNamesFrom, keySecret, keyStatus, linkAdapter, maskText, md5Hex, secretPartsOf, secretsStatus, ttlockApiAdapter } from './adapters.ts';
+import { frameAllowed, inspectLinkPage, pageFrameable, keyNamesFrom, keySecret, keyStatus, linkAdapter, maskText, md5Hex, secretPartsOf, secretsStatus, ttlockApiAdapter } from './adapters.ts';
 
 const FAKE_LINK = 'https://e.example.test/ekey/web/Xy7Qw9Lm2Pa8Rt?lockKey=ab12cd&id=7788990011';
 const env = (o: Record<string, string>) => (k: string) => o[k];
@@ -20,7 +20,7 @@ Deno.test('key names come from the secret NAMES, never from code or values', () 
   assertEquals(keySecret('key_a'), 'TTLOCK_UNLOCK_KEY_A');
 });
 
-Deno.test('link adapter: makes no network call and answers link_recipe_pending', async () => {
+Deno.test('link adapter: makes no network call and hands over the key page link (link_page)', async () => {
   const real = globalThis.fetch;
   let called = 0;
   globalThis.fetch = (() => { called++; return Promise.reject(new Error('no')); }) as typeof fetch;
@@ -29,7 +29,11 @@ Deno.test('link adapter: makes no network call and answers link_recipe_pending',
     assertEquals(a.ready('key_b'), true);
     assertEquals(a.ready('key_a'), false);
     assertEquals(a.ready('KEY_B'), false);
-    assertEquals(await a.unlock('key_b'), { opened: false, code: 'link_recipe_pending' });
+    assertEquals(await a.unlock('key_b'), { opened: false, code: 'link_page', url: FAKE_LINK });
+    assertEquals(await a.unlock('key_a'), { opened: false, code: 'key_not_a_link' });
+    assertEquals(await linkAdapter(env({ TTLOCK_UNLOCK_KEY_B: 'http://e.example.test/x' })).unlock('key_b'), { opened: false, code: 'key_not_a_link' });
+    assertEquals(await linkAdapter(env({ TTLOCK_UNLOCK_KEY_B: 'not a link' })).unlock('key_b'), { opened: false, code: 'key_not_a_link' });
+    assertEquals(await linkAdapter(env({ TTLOCK_UNLOCK_KEY_B: 'javascript:alert(1)' })).unlock('key_b'), { opened: false, code: 'key_not_a_link' });
     assertEquals(called, 0);
   } finally { globalThis.fetch = real; }
 });
@@ -98,4 +102,26 @@ Deno.test('maskText and secretPartsOf', () => {
   const parts = secretPartsOf(new URL(FAKE_LINK));
   assert(parts.includes('Xy7Qw9Lm2Pa8Rt') && parts.includes('ab12cd'));
   assertEquals(maskText('see https://e.example.test/ekey/web/Xy7Qw9Lm2Pa8Rt now', parts), 'see e.example.test/••• now');
+});
+
+Deno.test('frame check: X-Frame-Options or a frame-ancestors without the Staff app means no; none means yes', () => {
+  const H = (o: Record<string, string>) => new Headers(o);
+  assertEquals(frameAllowed(H({})), true);
+  assertEquals(frameAllowed(H({ 'X-Frame-Options': 'SAMEORIGIN' })), false);
+  assertEquals(frameAllowed(H({ 'x-frame-options': 'DENY' })), false);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': "default-src 'self'; frame-ancestors 'self'" })), false);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': "frame-ancestors 'none'" })), false);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': 'frame-ancestors *' })), true);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': "frame-ancestors 'self' https://cascadereservations-del.github.io" })), true);
+  assertEquals(frameAllowed(H({ 'Content-Security-Policy': "script-src 'self'" })), true);
+});
+
+Deno.test('frame check asks only the host root page with HEAD, never the key link; errors mean no', async () => {
+  const seen: { url: string; method?: string }[] = [];
+  const f = (url: string, init?: RequestInit) => { seen.push({ url, method: init?.method }); return Promise.resolve(new Response(null, { status: 200 })); };
+  assertEquals(await pageFrameable(FAKE_LINK, f), true);
+  assertEquals(seen, [{ url: 'https://e.example.test/', method: 'HEAD' }]);
+  assertEquals(await pageFrameable(FAKE_LINK, () => Promise.resolve(new Response(null, { status: 200, headers: { 'x-frame-options': 'DENY' } }))), false);
+  assertEquals(await pageFrameable(FAKE_LINK, () => Promise.reject(new Error('down'))), false);
+  assertEquals(await pageFrameable('http://e.example.test/x', f), false);
 });
