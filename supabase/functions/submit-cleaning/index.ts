@@ -45,6 +45,7 @@ import {
   meterReasons, parseMeterSkip, skipRefusedFromV2, keepDeltas, meterFlagForSkip, meterNoPhotoNotice, pendingBetween,
   flagForOrder, meterBackwardsParts, meterOrderNotice, METER_BLOCKING_TYPES,
 } from './meter-skip.ts';
+import { buildReportFacts, loadReportFacts } from './report-facts.ts';
 import { deriveReadAt, serverNotes, mergeMeterNotes, clientNotesOf, prevReadingId, insertMeterReading } from './meter-guard.ts';
 import { meterNeighbours, meterOrderParts, repointNext, stayKey, stayDays, usageSamples, type MeterRow, type Neighbours } from '../_shared/meter-order.ts';
 // v29 (session 26, 2026-09-16, Telegram plan §5/§6): OPS report and Finance cards open with the
@@ -848,12 +849,25 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
       // alone can't detect a failure — the JSON body's `result` field must
       // be checked too. Any failure now posts to Finance so it's visible the
       // same day, not discovered weeks later from a missing inbox email.
-      const gasWork = fetch(GAS_URL, {
+      // Report email upgrade (Dec 2026): the checked meter figures, photo checks and the stay's utility costs travel as
+      // payload.verified, so Code.gs formats numbers this function already trusts. Any failure here is verified: null and
+      // the e-mail falls back to the old meter box; it never delays or fails the forward beyond the three short reads.
+      const factsWork = loadReportFacts(supabase, 'cleaning-photos', payload.photos, (payload as { meterPhotoMeta?: unknown }).meterPhotoMeta)
+        .then((f) => buildReportFacts({
+          checkin: checkInDate, checkout: checkOutDate, nights, isMidStay,
+          elecTyped: isNaN(elecNum) ? null : elecNum, waterTyped: isNaN(waterNum) ? null : waterNum,
+          prevElec, prevWater, deltaKwh, deltaM3, kwhPerNight, m3PerNight, orderMsg,
+          elecCached: f.elecCached, waterCached: f.waterCached, rateRows: f.rateRows, billingCfg: f.billingCfg, costDay: stayDate,
+        }))
+        .catch((e) => { console.warn('report facts skipped:', String(e).slice(0, 120)); return null; });
+      // A slow read never holds up the report: after 3 s the e-mail goes without the facts.
+      const factsOrNull = Promise.race([factsWork, new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
+      const gasWork = factsOrNull.then((verified) => fetch(GAS_URL, {
         method:  'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body:    JSON.stringify(operationalPayload),
+        body:    JSON.stringify({ ...operationalPayload, verified }),
         signal:  AbortSignal.timeout(gasTimeoutMs(t0)),
-      }).then(async (res) => {
+      })).then(async (res) => {
         const bodyText = await res.text().catch(() => '');
         const { failed, reason } = evaluateGasResponse(res.ok, res.status, bodyText);
         if (!failed) {
