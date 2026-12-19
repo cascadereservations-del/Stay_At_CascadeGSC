@@ -1,11 +1,11 @@
-HANDOFF: Staff 3.8.2 staff and laundry screen fixes, production release
+HANDOFF: Staff 3.8.3 staff and laundry screen fixes, production release
 =======================================================================
 
 What it runs
   Release-Staff382.ps1 (Windows PowerShell 5.1) ships two reviewed PRs, heads pinned in the script:
     Stay_At_CascadeGSC #100 claude/staff-names-v1 -> main            migration 20270122000000_staff_names.sql,
                                                                       pgTAP suite (18), rollback, release contract. No edge function.
-    cascade-staff      #40  claude/staff-3.8.1-staff-polish -> main  Staff 3.8.2 (cs-shell-v134): the cleaner and laundry
+    cascade-staff      #40  claude/staff-3.8.1-staff-polish -> main  Staff 3.8.3 (cs-shell-v134): the cleaner and laundry
                                                                       screens fixed to match the approved mockup, and the
                                                                       registered names in place of the role words.
   PRECHECKS.sql (read-only, 6 rows, every one must say ok) runs in step 0 and again in step 1. It prints counts only.
@@ -15,10 +15,10 @@ What it runs
 
 Run it AFTER the door release (default door keys, ledger 20270121000000) has finished.
   This release uses ledger version 20270122000000. Step 0 stops unless 20270120000000 (Staff 3.8.0) and 20270121000000
-  (door) are in the ledger and cascade-staff main is at 3.8.1 / cs-shell-v132 (the door release, Staff PR 41) with nothing PR 40 lacks.
-  If the door release changed the Staff app (main not 3.8.1, or the door PR changed after it was merged into #40), step 0 stops with nothing changed: the Staff screens
+  (door) are in the ledger and cascade-staff main is at 3.8.2 / cs-shell-v133 (the door release, Staff PR 41) with nothing PR 40 lacks.
+  If the door release changed the Staff app (main not 3.8.2, or the door PR changed after it was merged into #40), step 0 stops with nothing changed: the Staff screens
   thread then updates PR 40 with main and re-pins this script.
-  Staff 3.8.3 (admin More grouping, its own release branch) goes AFTER this one: it expects main at 3.8.2 / cs-shell-v134.
+  Staff 3.8.4 (admin More grouping, its own release branch) goes AFTER this one: it expects main at 3.8.3 / cs-shell-v134.
 
 Exact command (the laptop Claude Code session runs it in its own terminal)
   powershell -NoProfile -ExecutionPolicy Bypass -File "...\release\staff-3.8.2\Release-Staff382.ps1"
@@ -32,7 +32,7 @@ Exact command (the laptop Claude Code session runs it in its own terminal)
 Order of the steps
   0  Read-only checks: tools, PR heads, bases and CI (#100 must show green CI; cascade-staff has none, so the full Staff
      test run stands in), contract and pins, Supabase login, database state (Staff 3.8.0 and door in the ledger,
-     staff_names not yet), PRECHECKS, Staff 3.8.2 pins, Staff main at 3.8.1 with nothing PR 40 lacks, and the full Staff test run.
+     staff_names not yet), PRECHECKS, Staff 3.8.3 pins, Staff main at 3.8.2 with nothing PR 40 lacks, and the full Staff test run.
   1  PRECHECKS again (read-only).
   2  Encrypted backup, restore proof, rehearsal on a copy (migration, 3 forward checks, pgTAP staff_names 18/18), with
      production's grants replayed on the copy first (ACL-REPLAY.sql, read-only, counts only).
@@ -52,11 +52,11 @@ Confirm words, in order, and what each one changes
               TEST runs the 18-assertion suite in production inside one transaction that rolls back. It uses invented
               houses and accounts. SKIP, or any other answer, skips it (it passed on the copy).
   3. MERGE    GitHub: merges #100 into main. It changes no live site and nothing in production.
-  4. GOLIVE   GitHub: merges cascade-staff #40 into main. GitHub Pages serves Staff 3.8.2 / cs-shell-v134.
+  4. GOLIVE   GitHub: merges cascade-staff #40 into main. GitHub Pages serves Staff 3.8.3 / cs-shell-v134.
   Any other answer at APPLY, MERGE or GOLIVE stops the script with nothing changed at that step.
 
 Phone checks for Lloyd after the run
-  1. Staff app footer reads v3.8.2 (close and reopen the app if it still shows the old version).
+  1. Staff app footer reads v3.8.3 (close and reopen the app if it still shows the old version).
   2. Honey (cleaner) Today: the supplies line names the laundry account by its registered name,
      e.g. "Tell Mama Saning (laundry) what's short". If it still says "laundry", that account has no display name yet:
      set it on the admin Staff page (Display name) and reload.
@@ -67,13 +67,13 @@ Phone checks for Lloyd after the run
   5. Mama Saning (laundry) Today: the ready card names the cleaner by her registered name.
 
 Why this order, and the rollback order
-  The database goes first so 3.8.2 finds staff_names_v1 the moment it goes live. Either part can be undone alone:
-  Staff 3.8.2 falls back to task_assignees_v1 when staff_names_v1 is missing (the cleaner and laundry then see role
-  words again), and 3.8.1 never calls the new function.
+  The database goes first so 3.8.3 finds staff_names_v1 the moment it goes live. Either part can be undone alone:
+  Staff 3.8.3 falls back to task_assignees_v1 when staff_names_v1 is missing (the cleaner and laundry then see role
+  words again), and 3.8.2 never calls the new function.
   1. Staff app: revert the #40 merge commit on cascade-staff main (git revert -m 1 with the merge commit id; the summary
-     prints the exact commands), then bump the cache name to cs-shell-v135 (or the next unused number if Staff 3.8.3
+     prints the exact commands), then bump the cache name to cs-shell-v135 (or the next unused number if Staff 3.8.4
      already used it): CACHE_NAME in sw.js and PC_SHELL in app.js, and the test pins that name the shell; run npm test,
-     commit and push to main, so phones drop 3.8.2.
+     commit and push to main, so phones drop 3.8.3.
   2. Database: run supabase/rollbacks/20270122_staff_names.sql with run-sql-on-host.sh (the file has its own
      begin/commit). It drops staff_names_v1 only, and refuses if the release is not applied or the body changed.
      Delete the ledger row 20270122000000 only if the migration is to be applied again later.

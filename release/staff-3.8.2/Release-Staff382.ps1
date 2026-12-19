@@ -1,5 +1,5 @@
 # Release-Staff382.ps1
-# Production release of Staff 3.8.2 (cleaner and laundry screen fixes, on top of the door release 3.8.1) and staff_names_20270122: one read-only
+# Production release of Staff 3.8.3 (cleaner and laundry screen fixes, on top of the door release 3.8.2) and staff_names_20270122: one read-only
 # function, staff_names_v1(uuid), so the cleaner and laundry screens show the registered names ("Tell Mama Saning (laundry) what's short")
 # instead of the role words. Windows PowerShell 5.1.
 #
@@ -15,12 +15,12 @@
 # What ships (heads pinned below):
 #   Stay_At_CascadeGSC #100 claude/staff-names-v1 -> main         migration 20270122000000_staff_names.sql, pgTAP (18), rollback,
 #                                                                  release contract. No edge function.
-#   cascade-staff      #40  claude/staff-3.8.1-staff-polish -> main Staff 3.8.2 (cs-shell-v134): the cleaner and laundry screen fixes.
+#   cascade-staff      #40  claude/staff-3.8.1-staff-polish -> main Staff 3.8.3 (cs-shell-v134): the cleaner and laundry screen fixes.
 #                                                                  It calls staff_names_v1 and falls back to task_assignees_v1.
 #
 # Steps (stops at the first failure):
-#   0. Read-only: tools, repos, PR heads, bases and CI, release contract, Supabase CLI login, database state, PRECHECKS.sql, Staff 3.8.2 pins,
-#      Staff main at 3.8.1 (the door release), and the full Staff test run in a private worktree.
+#   0. Read-only: tools, repos, PR heads, bases and CI, release contract, Supabase CLI login, database state, PRECHECKS.sql, Staff 3.8.3 pins,
+#      Staff main at 3.8.2 (the door release), and the full Staff test run in a private worktree.
 #   1. PRECHECKS.sql again (read-only): every row must be ok.
 #   2. Encrypted backup, restore proof, rehearsal of the migration and the pgTAP suite on a copy (production is only read).
 #      The copy gets production's real grants first (ACL-REPLAY.sql, read-only), because the backup is taken without grants.
@@ -28,7 +28,7 @@
 #      (not merged here).                                                                                        [types APPLY]
 #      Then the pgTAP suite in production inside a rolled-back transaction, only if pgTAP is installed.         [types TEST or SKIP]
 #   4. Merge #100 into main.                                                                                     [types MERGE]
-#   5. Go live: merge cascade-staff #40 (Staff 3.8.2, wait for Pages).                                          [types GOLIVE]
+#   5. Go live: merge cascade-staff #40 (Staff 3.8.3, wait for Pages).                                          [types GOLIVE]
 #   6. Full drift check of every live function (reported, not fixed; this release changes no function).
 # Ends with a summary and the exact rollback commands (also saved in the run folder). Rollback order: Staff app, then database.
 #
@@ -65,7 +65,7 @@ $SiteSlug    = 'cascadereservations-del/Stay_At_CascadeGSC'
 $StaffSlug   = 'cascadereservations-del/cascade-staff'
 $SolBranch   = 'codex/cascade-waves-0-1-sol'
 $PrDb = 100; $PrDbBranch = 'claude/staff-names-v1'; $PrDbHead = 'd033d193477000fb0e0f45765a8b61a44a68d95e'
-$PrApp = 40; $PrAppBranch = 'claude/staff-3.8.1-staff-polish'; $PrAppHead = '8d8077c6079a2fdb304adeac46cbdffa8af2bfe6'
+$PrApp = 40; $PrAppBranch = 'claude/staff-3.8.1-staff-polish'; $PrAppHead = '88a12d682da89901e113b572f6205b5dbf1948ac'
 $Migration    = '20270122000000_staff_names.sql'
 $MigVersion   = '20270122000000'
 $S140Version  = '20270120000000'
@@ -89,8 +89,8 @@ $AclShapes = @(
   ('^alter default privileges( in schema public)? grant [A-Z, ]+ on (tables|sequences|functions|types|schemas) to (' + $AclRoles + ')( with grant option)?;$'),
   ('^alter default privileges revoke all on (tables|sequences|functions|types|schemas) from public, anon, authenticated, service_role;$'))
 $PrecheckRows = 6
-# Staff main before go-live: 3.8.1 (cs-shell-v132), the door release (Staff PR 41), which #40 already contains. It must be live first.
-$AppLiveOk = @('3.8.1'); $ShellLive = 'cs-shell-v132'; $AppTo = '3.8.2'; $ShellTo = 'cs-shell-v134'; $ShellRollback = 'cs-shell-v135'
+# Staff main before go-live: 3.8.2 (cs-shell-v133), the door release (Staff PR 41), which #40 already contains. It must be live first.
+$AppLiveOk = @('3.8.2'); $ShellLive = 'cs-shell-v133'; $AppTo = '3.8.3'; $ShellTo = 'cs-shell-v134'; $ShellRollback = 'cs-shell-v135'
 $RecSubj = 'Record: staff names release applied'
 
 # ---- output and stopping --------------------------------------------------------------------------------------------------
@@ -410,7 +410,7 @@ if ($pApp.state -eq 'OPEN' -and $pApp.baseRefName -ne 'main') {
   Warn 'Change PR 40''s base to main on GitHub (the Edit button next to the PR title, then base: main).'
   Stop-Here 'cascade-staff #40 does not target main. Nothing was changed.'
 }
-if ($DoneApp -and -not $DoneDb) { Stop-Here 'cascade-staff #40 is merged (Staff 3.8.2 live) but #100 (the database files) is not: the order was not followed. Check by hand.' }
+if ($DoneApp -and -not $DoneDb) { Stop-Here 'cascade-staff #40 is merged (Staff 3.8.3 live) but #100 (the database files) is not: the order was not followed. Check by hand.' }
 if (-not $DoneDb) {
   $HeadDbState = Assert-Head $SiteRepo '#100' $pDb.headRefOid $PrDbHead @($RecSubj)
   if ((Assert-PrChecks $pDb 'Stay_At_CascadeGSC #100') -eq 'none') { Stop-Here 'Stay_At_CascadeGSC #100 shows no CI checks; Cascade CI (the database job) should have run on it.' }
@@ -467,7 +467,7 @@ if ($Applied) {
   Invoke-Prechecks 'step0'
 }
 
-# Staff 3.8.2: already bumped on #40. Check the pins, check main is 3.8.1 (the door release, the rollback target) and holds nothing #40 lacks, run the full tests.
+# Staff 3.8.3: already bumped on #40. Check the pins, check main is 3.8.2 (the door release, the rollback target) and holds nothing #40 lacks, run the full tests.
 $AppLive = ''
 if (-not $DoneApp) {
   $enc = New-Object System.Text.UTF8Encoding($false)
@@ -586,7 +586,7 @@ $applyScript = (To-BashPath (Join-Path $script:WtDb 'scripts\migrations\apply-re
 $rollbackSql = (To-BashPath (Join-Path $script:WtDb ($RollbackRel -replace '/', '\')))
 $runSql = (To-BashPath (Join-Path $script:WtDb 'scripts\migrations\run-sql-on-host.sh'))
 $dbRollback1 = ('Database:      & "' + $GitBash + '" --noprofile --norc "' + $runSql + '" "' + $rollbackSql + '"')
-$dbRollback2 = ('               (set first: $env:CASCADE_SSH_BIN=''' + $SshBin + '''; $env:CASCADE_SUPABASE_URL_FILE=''' + $env:CASCADE_SUPABASE_URL_FILE + '''. It drops staff_names_v1 only (md5 checked). The Staff app may stay on 3.8.2: it falls back to task_assignees_v1, so the cleaner and laundry see role words again.)')
+$dbRollback2 = ('               (set first: $env:CASCADE_SSH_BIN=''' + $SshBin + '''; $env:CASCADE_SUPABASE_URL_FILE=''' + $env:CASCADE_SUPABASE_URL_FILE + '''. It drops staff_names_v1 only (md5 checked). The Staff app may stay on 3.8.3: it falls back to task_assignees_v1, so the cleaner and laundry see role words again.)')
 if (-not $Applied) {
   $null = Invoke-Native -Label 'fill-restore-point.mjs (stamp the fresh backup into the contract)' -Exe 'node' -ArgList @((Join-Path $script:WtDb 'scripts\migrations\fill-restore-point.mjs'), (Fwd $BackupRoot), $contract)
   $null = Invoke-Native -Label 'contract validator after the stamp' -Exe 'node' -ArgList @((Join-Path $script:WtDb 'scripts\migrations\verify-expand-contract.mjs'), '--root', $script:WtDb, '--release', $contract) -Capture
@@ -595,7 +595,7 @@ if (-not $Applied) {
   Info ('Applies ' + $Migration + ' to production in ONE transaction with its ledger row ' + $MigVersion + ', then runs the ' + $ForwardCount + ' forward checks.')
   Info 'It adds one function, staff_names_v1(uuid), for signed-in staff with read_operations (owner, admin, cleaner, laundry).'
   Info 'It returns only the role and display name of the house''s owner, admin, cleaner and laundry accounts (no id, email or phone).'
-  Info 'Nothing is replaced and no row is written. The Staff app live now (3.8.1) does not call it. No edge function changes.'
+  Info 'Nothing is replaced and no row is written. The Staff app live now (3.8.2) does not call it. No edge function changes.'
   Info ('After the apply it pushes one record commit (restore point and rehearsal evidence in the contract) to ' + $PrDbBranch + '. #100 is not merged here.')
   Confirm-Word 'APPLY' ('production: the Cascade database (adds staff_names_v1), then the ' + $PrDbBranch + ' branch (record commit)')
   Add-Rollback $dbRollback1; Add-Rollback $dbRollback2
@@ -683,7 +683,7 @@ if (-not $DoneDb) {
 } else { Ok '#100 already merged' }
 
 # ===========================================================================================================================
-Say '5. Go live: merge cascade-staff #40 (Staff 3.8.2)'
+Say '5. Go live: merge cascade-staff #40 (Staff 3.8.3)'
 # ===========================================================================================================================
 if ($DoneApp) {
   Ok '#40 already merged'
@@ -703,7 +703,7 @@ if ($DoneApp) {
   Add-Changed ('cascade-staff #40 merged into main (merge commit ' + $pApp.mergeCommit.oid.Substring(0, 8) + '): Staff ' + $AppTo + ' goes live')
 }
 $MergeApp = [string]$pApp.mergeCommit.oid
-$AppBack = $AppLive; if ($AppBack -eq '') { $AppBack = '3.8.1' }
+$AppBack = $AppLive; if ($AppBack -eq '') { $AppBack = '3.8.2' }
 Add-Rollback ('Staff app:     git -C "' + $StaffRepo + '" worktree add --detach "' + (Join-Path $WtDir 'app-rollback') + '" ' + $MergeApp)
 Add-Rollback ('               cd "' + (Join-Path $WtDir 'app-rollback') + '"; git revert -m 1 --no-edit ' + $MergeApp + '   (Staff ' + $AppBack + ' again)')
 Add-Rollback ('               then set CACHE_NAME in sw.js and PC_SHELL in app.js to ' + $ShellRollback + ' (and the test pins that name the shell), npm test, commit, git push ' + $StaffRemote + ' HEAD:refs/heads/main   (do this FIRST)')
@@ -729,7 +729,7 @@ Say 'Summary'
 # ===========================================================================================================================
 Show-State
 $sum = New-Object System.Collections.ArrayList
-[void]$sum.Add('Staff 3.8.2 staff and laundry screen fixes with staff_names_20270122 - release run ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
+[void]$sum.Add('Staff 3.8.3 staff and laundry screen fixes with staff_names_20270122 - release run ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
 [void]$sum.Add('Database: ' + $Migration + ' applied, ledger ' + $MigVersion + '; staff_names_v1 present')
 [void]$sum.Add('Merges: #100 ' + [string]$pDb.mergeCommit.oid + ', #40 ' + $MergeApp + ', Staff live ' + $AppTo + ' / ' + $ShellTo + ': ' + [string]$staffServed)
 [void]$sum.Add('Drift check of every live function against sol ' + $SolHead.Substring(0, 8) + ': ' + $(if ($DriftClean) { 'clean' } else { 'differences (listed on screen and in the transcript; not from this release)' }))
@@ -743,15 +743,15 @@ $sum = New-Object System.Collections.ArrayList
 [void]$sum.Add('  5. Mama Saning (laundry) Today: the ready card names the cleaner by her registered name.')
 [void]$sum.Add('')
 [void]$sum.Add('Rollback (each part on its own; the database part does not need the app part):')
-[void]$sum.Add('  Staff app back to ' + $AppBack + ' (revert the #40 merge on main, then a cache bump so phones drop 3.8.2):')
+[void]$sum.Add('  Staff app back to ' + $AppBack + ' (revert the #40 merge on main, then a cache bump so phones drop 3.8.3):')
 [void]$sum.Add('             git -C "' + $StaffRepo + '" worktree add --detach "' + (Join-Path $WtDir 'app-rollback') + '" ' + $MergeApp)
 [void]$sum.Add('             cd "' + (Join-Path $WtDir 'app-rollback') + '"; git revert -m 1 --no-edit ' + $MergeApp)
-[void]$sum.Add('             set CACHE_NAME in sw.js and PC_SHELL in app.js to ' + $ShellRollback + ' (the next unused number if Staff 3.8.3 already used it;')
+[void]$sum.Add('             set CACHE_NAME in sw.js and PC_SHELL in app.js to ' + $ShellRollback + ' (the next unused number if Staff 3.8.4 already used it;')
 [void]$sum.Add('             also the test pins that name the shell), npm test, commit, git push ' + $StaffRemote + ' HEAD:refs/heads/main')
 [void]$sum.Add('  Database (SQL rollback file ' + $RollbackRel + '):')
 [void]$sum.Add('             first set $env:CASCADE_SSH_BIN=''' + $SshBin + ''' and $env:CASCADE_SUPABASE_URL_FILE=''' + $env:CASCADE_SUPABASE_URL_FILE + '''')
 [void]$sum.Add('             & "' + $GitBash + '" --noprofile --norc "' + $runSql + '" "' + $rollbackSql + '"')
-[void]$sum.Add('             It drops staff_names_v1 (md5 checked; one transaction). Staff 3.8.2 then falls back to task_assignees_v1 (role words for')
+[void]$sum.Add('             It drops staff_names_v1 (md5 checked; one transaction). Staff 3.8.3 then falls back to task_assignees_v1 (role words for')
 [void]$sum.Add('             the cleaner and laundry). Delete the ledger row ' + $MigVersion + ' only if the migration is to be applied again later.')
 [void]$sum.Add('')
 [void]$sum.Add('Worktrees used by this run (remove later with git worktree remove and the folder path): ' + $WtDir)
