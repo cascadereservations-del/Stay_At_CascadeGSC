@@ -1,7 +1,7 @@
 # Release-EntryDefaultKeys.ps1
 # Production release of "the door works out of the box" (entry_default_keys_20270121): every active cleaner account gets the honey key and every
 # active owner and admin account the lloyd key by role (no setup step), plus the Staff door access switch for owner and admin accounts
-# (on by default; off at once; on again only with the PIN). The entry-unlock function adds the switch action, and Staff 3.8.1 (cs-shell-v132)
+# (on by default; off at once; on again only with the PIN). The entry-unlock function adds the switch action, and Staff 3.8.2 (cs-shell-v133)
 # shows the navy Front door card on Today and the switch on the door screen. The PIN on every press and the owner alert on every unlock are unchanged.
 # Windows PowerShell 5.1.
 #
@@ -15,21 +15,21 @@
 #   Stay_At_CascadeGSC #98  claude/entry-default-keys      -> main                          migration 20270121000000_entry_default_keys.sql,
 #                                                                                             pgTAP (entry_default_keys 34, entry_unlock 54), rollback, contract
 #   Stay_At_CascadeGSC #99  claude/entry-default-keys-sol  -> codex/cascade-waves-0-1-sol    entry-unlock: the staff switch action, staff_on and can_switch
-#   cascade-staff      #41  claude/staff-door-today        -> main                          Staff 3.8.1 (cs-shell-v132): Front door card on Today, switch
+#   cascade-staff      #41  claude/staff-door-today        -> main                          Staff 3.8.2 (cs-shell-v133): Front door card on Today, switch
 #
 # THE UNLOCK LINKS ARE DOOR KEYS. This script never reads, prints or calls them. It only checks that the secret NAMES exist
 # (supabase secrets list, names only), and it never presses the door button. Lloyd tests the button himself after go-live.
 #
 # Steps (stops at the first failure):
 #   0. Read-only: tools, repos, PR heads and CI, release contract, Supabase CLI login, entry-unlock live and in sync with the sol branch (or with
-#      #99 on a resume), the secret names, database state, PRECHECKS.sql, Staff 3.8.1 pins, Staff main still 3.8.0, and the full Staff test run.
+#      #99 on a resume), the secret names, database state, PRECHECKS.sql, Staff 3.8.2 pins, Staff main still 3.8.1, and the full Staff test run.
 #   1. PRECHECKS.sql again (read-only): every row must be ok.
 #   2. Encrypted backup, restore proof, rehearsal of the migration and the pgTAP suites entry_default_keys and entry_unlock on a copy.
 #      The copy gets production's real grants first (ACL-REPLAY.sql, read-only), because the backup is taken without grants.
 #   3. Apply the migration in one transaction with its ledger row and 6 forward checks, push the record commit to #98 (not merged here). [types APPLY]
 #   4. Deploy entry-unlock from #99 (verify_jwt on, drift-checked against #99).                                           [types DEPLOY]
 #      Then merge #99 into the sol branch and #98 into main, and check the function against the merged sol head.          [types MERGE]
-#   5. Go live: merge cascade-staff #41 (Staff 3.8.1, wait for Pages).                                                   [types GOLIVE]
+#   5. Go live: merge cascade-staff #41 (Staff 3.8.2, wait for Pages).                                                   [types GOLIVE]
 #   6. Full drift check of every live function (reported, not fixed).
 # Ends with a summary and the exact rollback commands (also saved in the run folder). Rollback order: Staff app, function, database.
 #
@@ -66,8 +66,8 @@ $SiteSlug    = 'cascadereservations-del/Stay_At_CascadeGSC'
 $StaffSlug   = 'cascadereservations-del/cascade-staff'
 $SolBranch   = 'codex/cascade-waves-0-1-sol'
 $Pr98 = 98; $Pr98Branch = 'claude/entry-default-keys';     $Pr98Head = '0fa721ce13f1ea89239762156230163ce45d7fa6'
-$Pr99 = 99; $Pr99Branch = 'claude/entry-default-keys-sol'; $Pr99Head = 'af291946a1802908be032f23ede8f2252de1746a'
-$Pr41 = 41; $Pr41Branch = 'claude/staff-door-today';       $Pr41Head = '4875062be3bf4ece696b92d4fbfc46296948cb3e'
+$Pr99 = 99; $Pr99Branch = 'claude/entry-default-keys-sol'; $Pr99Head = '6469b97d1c8b9e0288782dfd28c2fa04e2a48d4d'
+$Pr41 = 41; $Pr41Branch = 'claude/staff-door-today';       $Pr41Head = '64bebba8d14f5c86ffa36aee018f56543b6b794f'
 $Migration    = '20270121000000_entry_default_keys.sql'
 $MigVersion   = '20270121000000'
 $PrevVersion  = '20270120000000'
@@ -93,7 +93,7 @@ $Fn = 'entry-unlock'
 # Secret NAMES the function needs (values are never read). The two link secrets are door keys.
 $SecretNames = @('TELEGRAM_BOT_TOKEN', 'TELEGRAM_FINANCE_CHAT_ID')   # plus at least one door key secret named TTLOCK_UNLOCK_<KEY> (any key name; no key is named here)
 $KeySecretPattern = '^TTLOCK_UNLOCK_[A-Z][A-Z0-9_]{0,30}$'
-$AppLive = '3.8.0'; $ShellLive = 'cs-shell-v131'; $AppTo = '3.8.1'; $ShellTo = 'cs-shell-v132'
+$AppLive = '3.8.1'; $ShellLive = 'cs-shell-v132'; $AppTo = '3.8.2'; $ShellTo = 'cs-shell-v133'
 $RecSubj = 'Record: entry default keys release applied'
 
 # ---- output and stopping --------------------------------------------------------------------------------------------------
@@ -543,7 +543,7 @@ if (-not $Done99) {
   Ok ('#99 config.toml sets verify_jwt = true for ' + $Fn)
 }
 
-# Staff 3.8.1: already bumped on #41. Check the pins, check main still serves 3.8.0 (the rollback target), run the full tests.
+# Staff 3.8.2: already bumped on #41. Check the pins, check main still serves 3.8.1 (the rollback target), run the full tests.
 if (-not $Done41) {
   $enc = New-Object System.Text.UTF8Encoding($false)
   $appJs = [IO.File]::ReadAllText((Join-Path $WtApp 'app.js'), $enc); $swJs = [IO.File]::ReadAllText((Join-Path $WtApp 'sw.js'), $enc)
@@ -664,7 +664,7 @@ if (-not $Applied) {
   Info 'Expand only: the staff door switch on the settings row (on by default), the table entry_default_keys (server only) seeded by role:'
   Info '  cleaner -> honey key, owner and admin -> lloyd key (key names, not people; laundry never has a key), four server-only functions,'
   Info '  and the four door functions replaced with the same signatures and grants, so a key comes from the owner''s choice, else the role default.'
-  Info 'From this moment the live Staff 3.8.0 already shows the door button to every active cleaner, owner and admin account (no setup step).'
+  Info 'From this moment the live Staff 3.8.1 already shows the door button to every active cleaner, owner and admin account (no setup step).'
   Info 'Every press still needs the PIN and still alerts the owner. After the PIN the phone opens that key''s saved door page; the person taps Unlock there.'
   Info ('After the apply it pushes one record commit (restore point and rehearsal evidence in the contract) to ' + $Pr98Branch + '. #98 is not merged here.')
   Confirm-Word 'APPLY' ('production: the Cascade database (door keys by role and the staff switch), then the ' + $Pr98Branch + ' branch (record commit)')
@@ -809,7 +809,7 @@ if (-not (Test-InSync $WtSol $Fn 'sol')) { Stop-Here ($Fn + ' is not in sync wit
 Ok ($Fn + ' live matches ' + $SolBranch + ' ' + $SolAfter.Substring(0, 8))
 
 # ===========================================================================================================================
-Say '5. Go live: merge cascade-staff #41 (Staff 3.8.1)'
+Say '5. Go live: merge cascade-staff #41 (Staff 3.8.2)'
 # ===========================================================================================================================
 if ($Done41) {
   Ok '#41 already merged'
