@@ -237,4 +237,9 @@ begin
 end $function$
 ;
 
+-- backfill: a request removed through the hand-applied version (before the push cancel existed) does not get its unsent push at 07:00
+update public.supply_reminders s set push_status = 'request_removed'
+ where s.kind = 'item_request_new' and s.pushed_at is null and s.push_status is null
+   and exists (select 1 from public.item_requests q where q.id = s.request_id and q.status = 'removed');
+
 notify pgrst, 'reload schema';

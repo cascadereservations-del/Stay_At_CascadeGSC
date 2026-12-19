@@ -10,7 +10,7 @@
     "20270124000000_item_request_edit.sql"
   ],
   "migration_sha256": {
-    "20270124000000_item_request_edit.sql": "217f1f4dadfad4c99a31f527d5a67df148dbff8355fe5a730872166b2efbcd3f"
+    "20270124000000_item_request_edit.sql": "19fb0df74403fd84aa25becec654c78f7364afcf2c38e0edbefecff1e735566f"
   },
   "backup": {
     "required": true,
@@ -44,6 +44,26 @@
     {
       "name": "item10_remove_cancels_push",
       "query": "select prosrc ~ 'request_removed' from pg_proc where oid = 'public.item_request_remove_v1(uuid[])'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "item10_restore_puts_push_back",
+      "query": "select prosrc ~ 'request_removed' and prosrc ~ 'supply_push_v1' from pg_proc where oid = 'public.item_request_restore_v1(uuid[])'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "item10_definer_no_service_role",
+      "query": "select bool_and(p.prosecdef and p.proconfig @> array['search_path=\"\"'] and not has_function_privilege('service_role', p.oid, 'execute')) and count(*) = 3 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('item_request_edit_v1', 'item_request_remove_v1', 'item_request_restore_v1')",
+      "expect": true
+    },
+    {
+      "name": "item10_edited_at_column",
+      "query": "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'item_requests' and column_name = 'edited_at')",
+      "expect": true
+    },
+    {
+      "name": "item10_no_removed_push_pending",
+      "query": "select not exists (select 1 from public.supply_reminders s join public.item_requests q on q.id = s.request_id where s.kind = 'item_request_new' and s.pushed_at is null and s.push_status is null and q.status = 'removed')",
       "expect": true
     }
   ],
@@ -82,6 +102,8 @@
   ],
   "risks": [
     "A push already sent cannot be recalled; remove cancels only an unsent (quiet-hours) push.",
-    "item_request_create_v1's 6-hour same-item check still counts a removed request, so asking again for the same item within 6 hours of a removal sends no new push (the request itself is listed)."
+    "item_request_create_v1's 6-hour same-item check still counts a removed request, so asking again for the same item within 6 hours of a removal sends no new push (the request itself is listed).",
+    "The cancel is not airtight: notify-staff-supply and supply_push_v1 send any row with pushed_at null, so a removal in the same second as the 07:00 run can still let that push go (Opus minor 1; fix later in the edge function).",
+    "Edit does not rewrite an unsent push text or the Follow-ups task text; edit turns newlines in the note into spaces; edit refuses a line whose catalogue item was deactivated since the request (Opus minors 3-5, collected for the next cleanup)."
   ]
 }
