@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/item10-edit-remove",
-    "commit": "PENDING"
+    "commit": "a0ba3134bad8b25614243891100c0051ad4dafbc"
   },
   "migrations": [
     "20270124000000_item_request_edit.sql"
@@ -87,8 +87,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "PENDING rehearsal"
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-19 on backup cascade-supabase-20261219T133227Z (taken after the hand apply): forward 9/9, pgTAP item_request_edit 32/32. Live bodies of the 5 functions equal docs/mockup-386/item10-migration-APPLIED.sql (md5 read 2026-12-19). Opus 5.5 audit PASS_WITH_MINORS."
   },
   "approvals": {
     "production_required": true,
