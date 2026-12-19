@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "release_id": "item_request_edit_20270124",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/item10-edit-remove",
+    "commit": "a0ba3134bad8b25614243891100c0051ad4dafbc"
+  },
+  "migrations": [
+    "20270124000000_item_request_edit.sql"
+  ],
+  "migration_sha256": {
+    "20270124000000_item_request_edit.sql": "19fb0df74403fd84aa25becec654c78f7364afcf2c38e0edbefecff1e735566f"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261219T140345Z",
+    "verified_at": "2026-12-19T14:12:20.860Z",
+    "production_rule": "Staff 3.8.6 item 10 (Lloyd 2026-12-19/20: mockup item10-v3, \"yes to 10 sql migration\", \"apply the item 10 SQL migration\"). The body was hand-applied to production on 2026-12-20 ~02:10 Manila without a ledger row; this release records it in the ledger and adds the push cancel (remove cancels an unsent item_request_new push, restore puts it back). Idempotent on top of the hand-applied state.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suite item_request_edit (32)."
+  },
+  "forward_verification": [
+    {
+      "name": "item10_rpcs_authenticated_only",
+      "query": "select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')) and count(*) = 3 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('item_request_edit_v1', 'item_request_remove_v1', 'item_request_restore_v1')",
+      "expect": true
+    },
+    {
+      "name": "item10_status_check_has_removed",
+      "query": "select pg_get_constraintdef(oid) ~ 'removed' from pg_constraint where conrelid = 'public.item_requests'::regclass and conname = 'item_requests_status_check'",
+      "expect": true
+    },
+    {
+      "name": "item10_reads_skip_removed",
+      "query": "select prosrc ~ 'q.status <> ''removed''' from pg_proc where oid = 'public.item_requests_v1(uuid,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "item10_memory_skips_removed",
+      "query": "select prosrc ~ 'r.status <> ''removed''' from pg_proc where oid = 'public.guest_prep_memory_v1(uuid,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "item10_remove_cancels_push",
+      "query": "select prosrc ~ 'request_removed' from pg_proc where oid = 'public.item_request_remove_v1(uuid[])'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "item10_restore_puts_push_back",
+      "query": "select prosrc ~ 'request_removed' and prosrc ~ 'supply_push_v1' from pg_proc where oid = 'public.item_request_restore_v1(uuid[])'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "item10_definer_no_service_role",
+      "query": "select bool_and(p.prosecdef and p.proconfig @> array['search_path=\"\"'] and not has_function_privilege('service_role', p.oid, 'execute')) and count(*) = 3 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('item_request_edit_v1', 'item_request_remove_v1', 'item_request_restore_v1')",
+      "expect": true
+    },
+    {
+      "name": "item10_edited_at_column",
+      "query": "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'item_requests' and column_name = 'edited_at')",
+      "expect": true
+    },
+    {
+      "name": "item10_no_removed_push_pending",
+      "query": "select not exists (select 1 from public.supply_reminders s join public.item_requests q on q.id = s.request_id where s.kind = 'item_request_new' and s.pushed_at is null and s.push_status is null and q.status = 'removed')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270124_item_request_edit.sql drops the 3 RPCs, turns removed requests into cant_get (rows kept), restores the s137 status check, drops edited_at (edit times are lost) and takes the removed filter out of item_requests_v1 and guest_prep_memory_v1. It refuses (55000) when the release is not applied.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270124_item_request_edit.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "app_feature_detects",
+      "required_state": "Cascade-Staff 3.8.6 (cf7470f) shows Edit / Remove / Undo and answers PGRST202 with \"Available after the next update\"; either side can ship first."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-19 on backup cascade-supabase-20261219T133227Z (taken after the hand apply): forward 9/9, pgTAP item_request_edit 32/32. Live bodies of the 5 functions equal docs/mockup-386/item10-migration-APPLIED.sql (md5 read 2026-12-19). Opus 5.5 audit PASS_WITH_MINORS."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suite item_request_edit has not passed 32/32 on this commit"
+  ],
+  "risks": [
+    "A push already sent cannot be recalled; remove cancels only an unsent (quiet-hours) push.",
+    "item_request_create_v1's 6-hour same-item check still counts a removed request, so asking again for the same item within 6 hours of a removal sends no new push (the request itself is listed).",
+    "The cancel is not airtight: notify-staff-supply and supply_push_v1 send any row with pushed_at null, so a removal in the same second as the 07:00 run can still let that push go (Opus minor 1; fix later in the edge function).",
+    "Edit does not rewrite an unsent push text or the Follow-ups task text; edit turns newlines in the note into spaces; edit refuses a line whose catalogue item was deactivated since the request (Opus minors 3-5, collected for the next cleanup)."
+  ]
+}
