@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261218T144113Z",
-    "verified_at": "2026-12-18T14:50:45.140Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261219T013955Z",
+    "verified_at": "2026-12-19T01:47:14.059Z",
     "production_rule": "Cleaning report e-mail upgrade (Lloyd Dec 17-18: utility cost of the booking, before the next deploy). Expand only: adds the read-only security definer function cleaning_report_rates_v1() (execute to service_role only) returning the rate per month (utility_rate_by_month_v1) and utility_billing_cfg_v1(). No table, row or existing function changes.",
     "notes": "restore_point and verified_at are placeholders (the entry_unlock set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suite cleaning_report_rates (9). submit-cleaning (claude/report-email-facts-sol) can ship before or after: without the function it sends no costs."
   },
@@ -52,8 +52,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "Not rehearsed yet: rehearse with migration-rehearsal-on-host.sh and pgTAP cleaning_report_rates before apply."
+    "verified": true,
+    "evidence": "Rehearsed and applied 2026-12-19 on backup cascade-supabase-20261219T013955Z: forward 2/2 and pgTAP cleaning_report_rates 9/9 on the copy; production forward 2/2."
   },
   "approvals": {
     "production_required": true,
