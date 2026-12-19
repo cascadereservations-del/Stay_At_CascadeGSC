@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "release_id": "cleaning_report_rates_20270123",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/report-email-rates",
+    "commit": "8ddf9eac2eb6544a18db675e8d1bf10dd779a3fc"
+  },
+  "migrations": [
+    "20270123000000_cleaning_report_rates.sql"
+  ],
+  "migration_sha256": {
+    "20270123000000_cleaning_report_rates.sql": "3e16d5fd62c10f2033bee08748af56ff3209a86eb1625ec1f26a57eed8db9ca3"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261219T013955Z",
+    "verified_at": "2026-12-19T01:47:14.059Z",
+    "production_rule": "Cleaning report e-mail upgrade (Lloyd Dec 17-18: utility cost of the booking, before the next deploy). Expand only: adds the read-only security definer function cleaning_report_rates_v1() (execute to service_role only) returning the rate per month (utility_rate_by_month_v1) and utility_billing_cfg_v1(). No table, row or existing function changes.",
+    "notes": "restore_point and verified_at are placeholders (the entry_unlock set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suite cleaning_report_rates (9). submit-cleaning (claude/report-email-facts-sol) can ship before or after: without the function it sends no costs."
+  },
+  "forward_verification": [
+    {
+      "name": "report_rates_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.cleaning_report_rates_v1()', 'execute') and not has_function_privilege('anon', 'public.cleaning_report_rates_v1()', 'execute') and not has_function_privilege('authenticated', 'public.cleaning_report_rates_v1()', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "report_rates_shape",
+      "query": "select jsonb_typeof(public.cleaning_report_rates_v1() -> 'rates') = 'array' and jsonb_typeof(public.cleaning_report_rates_v1() #> '{billing,water,tiers}') = 'array'",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, without data loss: supabase/rollbacks/20270123_cleaning_report_rates.sql drops the one function; the e-mail then leaves the cost lines out. It refuses (55000) when the release is not applied.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270123_cleaning_report_rates.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "function_order_free",
+      "required_state": "submit-cleaning treats a missing function as no rates, so either can ship first."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed and applied 2026-12-19 on backup cascade-supabase-20261219T013955Z: forward 2/2 and pgTAP cleaning_report_rates 9/9 on the copy; production forward 2/2."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suite cleaning_report_rates has not passed 9/9 on this commit"
+  ],
+  "risks": [
+    "A month with no rate row prices electricity at the newest earlier month's rate; the e-mail names that month."
+  ]
+}
