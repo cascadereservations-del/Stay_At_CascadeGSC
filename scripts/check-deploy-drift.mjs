@@ -34,8 +34,10 @@ const WAVES = join(import.meta.dirname, '..');
 // it from waves; stay-site keeps a byte-identical mirror for its observability test. Map a slug here only if it
 // really deploys from another repo.
 const REPO_FOR = {};
-// B41 + the 2026-09-18 baseline: every function verifies no JWT except these three.
-const JWT_EXPECTED = new Set(['entry-unlock', 'guest-reply-draft', 'host-reply', 'inventory-categorise', 'inventory-report', 'ocr-receipt', 'staff-guest-details', 'staff-payment-proof', 'staff-inbox-recent', 'staff-reply-context', 'submit-cleaning', 'verify-meter-photo']); // host-reply: dashboard calls it with the owner's JWT (s72 L6); guest-reply-draft: same, owner/admin only (s76); staff-guest-details: staff app, owner/admin only (s77); staff-reply-context: staff app reply panel, owner/admin only (record-booking B5); staff-inbox-recent: Honey limited inbox, staff JWT (D-449); entry-unlock: Staff app front door button, staff JWT
+// Local-only on purpose (a decision says so); any other local-only folder is reported plain.
+const PARKED = { 'payment-review-queue': 'D-194' };
+// B41 + the 2026-09-18 baseline: every function verifies no JWT except the ones listed here.
+const JWT_EXPECTED = new Set(['entry-unlock', 'guest-reply-draft', 'host-reply', 'inventory-categorise', 'inventory-report', 'ocr-receipt', 'reply-coach', 'staff-guest-details', 'staff-payment-proof', 'staff-inbox-recent', 'staff-reply-context', 'submit-cleaning', 'verify-meter-photo']); // host-reply: dashboard calls it with the owner's JWT (s72 L6); guest-reply-draft: same, owner/admin only (s76); staff-guest-details: staff app, owner/admin only (s77); staff-reply-context: staff app reply panel, owner/admin only (record-booking B5); staff-inbox-recent: Honey limited inbox, staff JWT (D-449); entry-unlock: Staff app front door button, staff JWT; reply-coach: staff function, verify_jwt = true on purpose (config.toml, 6c133341)
 
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
@@ -148,7 +150,7 @@ if (!flag('--json')) process.stderr.write('\r'.padEnd(60) + '\r');
 const localSlugs = readdirSync(join(WAVES, 'supabase', 'functions'), { withFileTypes: true })
   .filter((e) => e.isDirectory() && e.name !== '_shared').map((e) => e.name);
 for (const s of localSlugs) if (!deployed.some((f) => f.slug === s) && (!ONLY.length || ONLY.includes(s)))
-  rows.push({ name: s, status: 'local only', files: 0, deployedDiffers: [], treeDirty: [], missingLocally: [] });
+  rows.push({ name: s, status: PARKED[s] ? `local only (parked, ${PARKED[s]})` : 'local only', files: 0, deployedDiffers: [], treeDirty: [], missingLocally: [] });
 
 const jwtSurprises = deployed
   .filter((f) => Boolean(f.verify_jwt) !== JWT_EXPECTED.has(f.slug))
@@ -160,7 +162,7 @@ if (flag('--json')) {
   const w = Math.max(...rows.map((r) => r.name.length), 8);
   console.log(`\nDeploy drift — project ${PROJECT_REF} — ${new Date().toISOString().slice(0, 16).replace('T', ' ')}Z\n`);
   for (const r of rows.sort((a, b) => (a.status === 'in sync') - (b.status === 'in sync') || a.name.localeCompare(b.name))) {
-    const mark = r.status === 'in sync' || r.status === 'local only' ? ' ' : '!';
+    const mark = r.status === 'in sync' || r.status.startsWith('local only') ? ' ' : '!';
     console.log(`${mark} ${r.name.padEnd(w)}  ${r.status}${r.files ? `  (${r.files} files)` : ''}`);
     if (r.deployedDiffers.length) console.log(`    deployed differs: ${r.deployedDiffers.join(', ')}`);
     if (r.treeDirty.length)       console.log(`    tree dirty:       ${r.treeDirty.join(', ')}`);
@@ -170,5 +172,5 @@ if (flag('--json')) {
 console.log(flag('--keep') ? `\n  downloaded to ${tmp}\n` : '');
 }
 
-const bad = rows.filter((r) => r.status !== 'in sync' && r.status !== 'local only').length + jwtSurprises.length;
+const bad = rows.filter((r) => r.status !== 'in sync' && !r.status.startsWith('local only')).length + jwtSurprises.length;
 process.exit(bad ? 1 : 0);
