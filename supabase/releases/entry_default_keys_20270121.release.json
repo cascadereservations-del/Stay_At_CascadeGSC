@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-PLACEHOLDER",
-    "verified_at": "2026-12-19T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261219T020525Z",
+    "verified_at": "2026-12-19T02:14:47.555Z",
     "production_rule": "Door works out of the box (owner, Dec 18: the door must not stay hidden until someone gives a key; Dec 18: owner and admin accounts can switch staff door access off any time). Expand only: adds entry_settings.staff_on (default true), staff_changed_at, staff_changed_by; the table entry_default_keys (RLS on, select to service_role only) seeded cleaner -> honey, owner -> lloyd, admin -> lloyd (key names are the <KEY> part of TTLOCK_UNLOCK_<KEY> secrets, not people); helpers entry_is_manager, entry_effective_key, entry_staff_ok (no execute grant); the service_role function entry_set_staff_v1; and replaces entry_my_buttons_v1, entry_unlock_gate_v1, entry_owner_overview_v1 and entry_set_grant_v1 (same signatures and grants) so a key comes from the owner's grant, else the role default, unless the owner ever set one for that person. PIN on every press and the alert to the owner on every unlock are unchanged (entry-unlock function).",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). No begin/commit in the migration; the rollback has its own. Rehearse with the pgTAP suites entry_default_keys (34) and entry_unlock (54). Then deploy entry-unlock from Stay_At_CascadeGSC claude/entry-default-keys-sol (adds the staff action and staff_on/can_switch on mine), then Staff 3.8.1 (cascade-staff claude/staff-door-today)."
   },
@@ -89,7 +89,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": true,
-    "evidence": "Local rehearsal 2026-12-19 on a scratch copy: migration applied, pgTAP entry_default_keys 34/34 and entry_unlock 54/54; rollback then re-apply both clean."
+    "evidence": "Rehearsed and applied 2026-12-19 on backup cascade-supabase-20261219T020525Z: forward 6/6 and pgTAP entry_default_keys 34/34 and entry_unlock 54/54 on the copy; production forward 6/6."
   },
   "approvals": {
     "production_required": true,
