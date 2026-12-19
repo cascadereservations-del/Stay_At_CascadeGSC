@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "release_id": "entry_default_keys_20270121",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/entry-default-keys",
+    "commit": "e286c1e37edb7be54016e0899f0ebd02ea7e88f9"
+  },
+  "migrations": [
+    "20270121000000_entry_default_keys.sql"
+  ],
+  "migration_sha256": {
+    "20270121000000_entry_default_keys.sql": "51e30c24d492ce7ad14cb4eea03dd99939714ddfbfc759feb4d14a25044af6ab"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261219T020525Z",
+    "verified_at": "2026-12-19T02:14:47.555Z",
+    "production_rule": "Door works out of the box (owner, Dec 18: the door must not stay hidden until someone gives a key; Dec 18: owner and admin accounts can switch staff door access off any time). Expand only: adds entry_settings.staff_on (default true), staff_changed_at, staff_changed_by; the table entry_default_keys (RLS on, select to service_role only) seeded cleaner -> honey, owner -> lloyd, admin -> lloyd (key names are the <KEY> part of TTLOCK_UNLOCK_<KEY> secrets, not people); helpers entry_is_manager, entry_effective_key, entry_staff_ok (no execute grant); the service_role function entry_set_staff_v1; and replaces entry_my_buttons_v1, entry_unlock_gate_v1, entry_owner_overview_v1 and entry_set_grant_v1 (same signatures and grants) so a key comes from the owner's grant, else the role default, unless the owner ever set one for that person. PIN on every press and the alert to the owner on every unlock are unchanged (entry-unlock function).",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). No begin/commit in the migration; the rollback has its own. Rehearse with the pgTAP suites entry_default_keys (34) and entry_unlock (54). Then deploy entry-unlock from Stay_At_CascadeGSC claude/entry-default-keys-sol (adds the staff action and staff_on/can_switch on mine), then Staff 3.8.1 (cascade-staff claude/staff-door-today)."
+  },
+  "forward_verification": [
+    {
+      "name": "entry_default_keys_rls_on_closed",
+      "query": "select (select relrowsecurity from pg_class where oid = 'public.entry_default_keys'::regclass) and not has_table_privilege('authenticated', 'public.entry_default_keys', 'select') and not has_table_privilege('anon', 'public.entry_default_keys', 'select')",
+      "expect": true
+    },
+    {
+      "name": "entry_default_keys_seeded",
+      "query": "select count(*) = 3 and bool_and(key_name = case role when 'cleaner' then 'honey' else 'lloyd' end) and bool_and(role in ('cleaner','owner','admin')) from public.entry_default_keys",
+      "expect": true
+    },
+    {
+      "name": "entry_staff_on_by_default",
+      "query": "select count(*) = 1 and bool_and(staff_on) from public.entry_settings",
+      "expect": true
+    },
+    {
+      "name": "entry_set_staff_service_role_only",
+      "query": "select has_function_privilege('service_role', 'public.entry_set_staff_v1(uuid,boolean)', 'execute') and not has_function_privilege('authenticated', 'public.entry_set_staff_v1(uuid,boolean)', 'execute') and not has_function_privilege('anon', 'public.entry_set_staff_v1(uuid,boolean)', 'execute') and not has_function_privilege('authenticated', 'public.entry_effective_key(uuid,text)', 'execute') and not has_function_privilege('authenticated', 'public.entry_unlock_gate_v1(uuid,text,uuid)', 'execute') and has_function_privilege('service_role', 'public.entry_unlock_gate_v1(uuid,text,uuid)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "entry_active_cleaner_and_manager_have_a_button",
+      "query": "select coalesce(bool_and(jsonb_array_length(public.entry_my_buttons_v1(p.user_id) -> 'buttons') = 1), true) from public.staff_access_profiles p where p.disabled_at is null and p.role in ('cleaner','owner','admin') and not exists (select 1 from public.entry_grants g where g.user_id = p.user_id)",
+      "expect": true
+    },
+    {
+      "name": "entry_laundry_has_no_button",
+      "query": "select coalesce(bool_and(jsonb_array_length(public.entry_my_buttons_v1(p.user_id) -> 'buttons') = 0), true) from public.staff_access_profiles p where p.role = 'laundry'",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, without data loss: supabase/rollbacks/20270121_entry_default_keys.sql puts back the entry_unlock_20270119 functions and drops the switch columns, entry_default_keys, entry_set_staff_v1 and the helpers; grants and the press log stay. It refuses (55000) when the release is not applied.",
+    "steps": [
+      {
+        "name": "revert_staff_app",
+        "action": "revert the cascade-staff 3.8.1 merge on main (Staff 3.8.0 again)"
+      },
+      {
+        "name": "redeploy_previous_function",
+        "action": "deploy entry-unlock from codex/cascade-waves-0-1-sol before the 3.8.1 function merge (a03f6b29); the staff action then answers bad_action"
+      },
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270121_entry_default_keys.sql with run-sql-on-host.sh (own begin/commit); delete the ledger row version 20270121000000 only if the migration is to be re-applied"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "function_after_apply",
+      "required_state": "entry-unlock 3.8.1 deploys after this apply; the old function keeps working against the new database (same RPC signatures; staff_on and can_switch are ignored)."
+    },
+    {
+      "name": "staff_app_after_function",
+      "required_state": "Staff 3.8.1 ships last; before the function, mine has no can_switch, so no switch shows."
+    },
+    {
+      "name": "link_adapter_fails_closed",
+      "required_state": "Unchanged: a press answers not_opened (link_recipe_pending) until the link page recipe is known from the owner's Check the link page."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed and applied 2026-12-19 on backup cascade-supabase-20261219T020525Z: forward 6/6 and pgTAP entry_default_keys 34/34 and entry_unlock 54/54 on the copy; production forward 6/6."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the ledger has no 20270119000000 row (entry_unlock not applied)",
+    "entry_default_keys already exists while the ledger has no 20270121000000 row",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suites entry_default_keys 34/34 and entry_unlock 54/54 have not passed on this commit"
+  ],
+  "risks": [
+    "Every active cleaner gets the honey key and every active owner and admin the lloyd key; a second cleaner account would share the honey key until the owner sets another on Door settings.",
+    "Turning staff access off stops staff presses at the gate (logged as refused, staff_off); owner and admin keep theirs. Pause all still stops everyone.",
+    "The door still answers Not opened until the link page recipe is known."
+  ]
+}
