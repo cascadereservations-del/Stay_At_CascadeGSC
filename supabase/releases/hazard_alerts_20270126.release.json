@@ -69,8 +69,8 @@
     "mode": "widening",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "Not rehearsed yet."
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-20 with migration-rehearsal-on-host.sh on a throwaway restore of backup set cascade-supabase-20261220T034713Z (taken after the L0 apply; prefix cascade-migration-rehearsal-8c0dc167cdf0, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/power_watch_notice_pre_grants.sql): migrations applied 2; forward verification 5 passed, 0 failed; pgTAP hazard_alerts 24/24, settings_lock_and_inventory_aal 13/13, power_watch_notice_closed_anon 22/22; cleanup leftovers 0. An earlier rehearsal on 20261220T031556Z failed only the policy count (that backup predates the L0 apply). Opus 5.5 audit: PASS, no blocker or major; minors (test proof of the policy, truncate/references/trigger privilege checks) go to the cleanup lane. Not applied to production."
   },
   "approvals": {
     "production_required": true,
