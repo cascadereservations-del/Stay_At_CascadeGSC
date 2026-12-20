@@ -2,7 +2,7 @@
 // Lane XS2: the notice and rain kinds. Frozen clock: NOW is 2026-10-14 11:07 in Manila (03:07Z); nothing reads Date.now().
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { claimKey, type InboxDeps, parseEvent, runInbox, type Sub } from './inbox.ts';
-import { dayLabel, hoursLabel, isImportant, type NoticeRow, noticeBody, rainBody, rainKey } from './notices.ts';
+import { dayLabel, type HazardNoticeRow, HAZARD_BODY, hoursLabel, isImportant, type NoticeRow, noticeBody, rainBody, rainKey } from './notices.ts';
 import { type DbLike, makeDeps } from './deps.ts';
 import type { PushResult } from '../_shared/C_webpush.ts';
 
@@ -166,4 +166,58 @@ Deno.test('the database calls: exact RPC name and argument key, exact table read
   const failing = makeDeps({ rpc: async () => ({ data: null, error: { code: '42883' } }), from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: 'x' } }) }) }) }) }, async () => ok, () => NOW);
   assertEquals(await failing.noticeRecipients(PROP), null);
   assertEquals(await failing.notice(N1), null);
+});
+
+// ── lane L3b: kind hazard ──────────────────────────────────────────────────
+const NIGHT = Date.UTC(2026, 9, 13, 19, 0, 0); // 03:00 Manila
+const hz = (o: Partial<HazardNoticeRow> = {}): HazardNoticeRow => ({ id: N1, property_id: PROP, notice_type: 'note', source: 'system', is_active: true, expires_at: new Date(NOW + 6 * 3_600_000).toISOString(), ...o });
+const HAZ = (urgent = false) => ({ kind: 'hazard' as const, noticeId: N1, urgent });
+
+Deno.test('hazard: the body is parsed and refused when wrong; the claim key is one per notice', () => {
+  assertEquals(parseEvent({ kind: 'hazard', notice_id: N1.toUpperCase(), urgent: true }), { ok: true, value: HAZ(true) });
+  assertEquals(parseEvent({ kind: 'hazard', notice_id: N1, urgent: 'yes' }), { ok: false, reason: 'bad_urgent' });
+  assertEquals(parseEvent({ kind: 'hazard', notice_id: 'x', urgent: false }), { ok: false, reason: 'bad_notice_id' });
+  assertEquals(claimKey(HAZ(), NOW), `hazard:${N1}`);
+});
+
+Deno.test('hazard: a system note pushes once; the lock screen has one fixed sentence and no amount', async () => {
+  let claimed = false;
+  const f = fake({ hazardNotice: async () => hz(), claim: async () => { const first = !claimed; claimed = true; return first; } });
+  assertEquals((await runInbox(HAZ(), f.deps)).push.sent, 1);
+  assertEquals((await runInbox(HAZ(), f.deps)).skipped, 'already_sent');
+  assertEquals(f.sent.length, 1);
+  assertEquals(f.sent[0].m, { title: 'Cascade Staff', body: HAZARD_BODY, url: './#calendar/notices', tag: 'notices' });
+  assert(!C_AMOUNT.test(f.sent[0].m.body));
+  assert(f.calls.includes(`notice-recipients:${PROP}`));
+});
+
+Deno.test('hazard: only an active system note that has not ended; anything else sends nothing and claims nothing', async () => {
+  for (const o of [{ notice_type: 'brownout' }, { source: 'staff' }, { source: null }, { is_active: false }, { expires_at: new Date(NOW - 1).toISOString() }, { expires_at: null }]) {
+    const f = fake({ hazardNotice: async () => hz(o) });
+    assertEquals((await runInbox(HAZ(true), f.deps)).skipped, 'not_important');
+    assertEquals([f.sent.length, f.calls.some((c) => c.startsWith('claim:'))], [0, false]);
+  }
+  assertEquals((await runInbox(HAZ(), fake({ hazardNotice: async () => undefined }).deps)).skipped, 'not_found');
+  assertEquals((await runInbox(HAZ(), fake({ hazardNotice: async () => null }).deps)).reason, 'rpc_failed');
+  assertEquals((await runInbox(HAZ(), fake().deps)).reason, 'rpc_failed'); // no hazardNotice dep: never a push
+});
+
+Deno.test('hazard: at night only an urgent one pushes; a quiet-hours skip is not claimed, so 06:00 can still send it', async () => {
+  const f = fake({ nowMs: () => NIGHT, hazardNotice: async () => hz({ expires_at: new Date(NIGHT + 6 * 3_600_000).toISOString() }) });
+  const quiet = await runInbox(HAZ(false), f.deps);
+  assertEquals([quiet.skipped, f.calls.some((c) => c.startsWith('claim:')), f.sent.length], ['quiet_hours', false, 0]);
+  assertEquals((await runInbox(HAZ(true), f.deps)).push.sent, 1);
+  const edge = (h: number) => fake({ nowMs: () => Date.UTC(2026, 9, 14, h - 8, 0, 0), hazardNotice: async () => hz({ expires_at: new Date(NOW + 24 * 3_600_000).toISOString() }) });
+  assertEquals((await runInbox(HAZ(false), edge(6).deps)).push.sent, 1); // 06:00 Manila
+  assertEquals((await runInbox(HAZ(false), edge(20).deps)).skipped, 'quiet_hours'); // 20:00 Manila
+});
+
+Deno.test('hazard: the database read selects exactly the columns the check needs', async () => {
+  const reads: string[] = [];
+  const db: DbLike = {
+    rpc: async () => ({ data: subs, error: null }),
+    from: (t: string) => ({ select: (c: string) => ({ eq: (k: string, v: string) => ({ maybeSingle: async () => { reads.push(`${t}|${c}|${k}=${v}`); return { data: hz(), error: null }; } }) }) }),
+  };
+  assertEquals((await makeDeps(db, async () => ok, () => NOW).hazardNotice!(N1))?.id, N1);
+  assertEquals(reads, [`ops_notices|id,property_id,notice_type,source,is_active,expires_at|id=${N1}`]);
 });

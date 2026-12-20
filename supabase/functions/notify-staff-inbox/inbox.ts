@@ -7,7 +7,7 @@
 // The lock-screen text carries no guest name, contact, message text or amount, ever. Same four keys as the paid notice: title, body, url, tag.
 import type { PushResult } from '../_shared/C_webpush.ts';
 import { ALERT_PUSH, alertClaimKey, validGuestAt, type AlertKind } from '../_shared/cascade-core/reply-alert.ts';
-import { dayLabel, HOUSE_PROPERTY_ID, isImportant, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
+import { dayLabel, HAZARD_BODY, hazardKey, HOUSE_PROPERTY_ID, type HazardNoticeRow, isHazardNotice, isImportant, isQuietHour, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
 // XS2 (s84): the same function also tells every active staff phone (topic `notices`) about a scheduled brownout or water interruption (kind `notice`)
 // and about rain during a brownout (kind `rain`); see notices.ts. The inbox kinds above are unchanged.
 
@@ -45,7 +45,7 @@ export const resendBody = (stay: string | null): string => stay ? `New meter pho
 export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok: false; reason: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, reason: 'bad_request' };
   const b = raw as Record<string, unknown>;
-  if (b.kind === 'notice' || b.kind === 'rain') return parseNoticeEvent(b);
+  if (b.kind === 'notice' || b.kind === 'rain' || b.kind === 'hazard') return parseNoticeEvent(b);
   if (b.kind === 'guide_name') return { ok: true, value: { kind: 'guide_name' } }; // extra fields are ignored, never carried (like the other kinds)
   if (b.kind === 'meter_resend') {
     if (typeof b.user_id !== 'string' || !UUID.test(b.user_id)) return { ok: false, reason: 'bad_user_id' };
@@ -69,6 +69,7 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
 export function claimKey(e: InboxEvent, nowMs: number): string {
   if (e.kind === 'notice') return `notice:${e.noticeId}`;
   if (e.kind === 'rain') return rainKey(e.from);
+  if (e.kind === 'hazard') return hazardKey(e.noticeId);
   if (e.kind === 'guide_name') return `guide_name:${Math.floor(nowMs / BUCKET_MS)}`; // one push per 15 minutes, any hour
   if (e.kind === 'guest_answered' || e.kind === 'reply_twice') return alertClaimKey(e.kind, e.psid, e.guestAt);
   if (e.kind === 'meter_resend') return `meter_resend:${e.readingId}:${Math.floor(nowMs / BUCKET_MS)}`;
@@ -84,6 +85,8 @@ export type InboxDeps = {
   userRecipients?: (userId: string) => Promise<Sub[] | null>;
   /** XS2: the notice row; undefined = no such notice; null = the read failed. */
   notice: (id: string) => Promise<NoticeRow | null | undefined>;
+  /** The notice row a hazard push is for; undefined = no such notice; null = the read failed. Optional so older callers still type-check (absent = read failed). */
+  hazardNotice?: (id: string) => Promise<HazardNoticeRow | null | undefined>;
   claim: (key: string) => Promise<boolean | null>; // null = the claim failed
   deleteSub: (id: string) => Promise<void>;
   touchSub: (id: string) => Promise<void>;
@@ -120,6 +123,15 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
       subs = await d.noticeRecipients(HOUSE_PROPERTY_ID);
       message = { title: INBOX_TITLE, body: rainBody(e, brownout, d.nowMs()), url: NOTICE_URL, tag: NOTICE_TAG };
     }
+  } else if (e.kind === 'hazard') {
+    // Only a notice hazard-ingest wrote. An urgent hazard pushes at any hour; the rest wait for 06:00 and are not claimed, so a later ask can still send them.
+    const n = d.hazardNotice ? await d.hazardNotice(e.noticeId) : null;
+    if (n === null) return { ok: false, reason: 'rpc_failed', push: none };
+    if (n === undefined) return { ok: true, skipped: 'not_found', push: none };
+    if (!isHazardNotice(n, d.nowMs())) return { ok: true, skipped: 'not_important', push: none };
+    if (!e.urgent && isQuietHour(d.nowMs())) return { ok: true, skipped: 'quiet_hours', push: none };
+    subs = await d.noticeRecipients(n.property_id);
+    message = { title: INBOX_TITLE, body: HAZARD_BODY, url: NOTICE_URL, tag: NOTICE_TAG };
   } else if (e.kind === 'guide_name') {
     subs = await d.recipients(); // the inbox topic phones: active owner/admin
     message = { title: INBOX_TITLE, body: GUIDE_NAME_BODY, url: GUIDE_NAME_URL, tag: GUIDE_NAME_TAG };

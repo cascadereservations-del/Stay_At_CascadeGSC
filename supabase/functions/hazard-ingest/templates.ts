@@ -1,7 +1,7 @@
 // Staff notice wording for the five urgent hazard cases that tier1() in ingest.ts can name.
 // Copied in idea from Bantay: supabase/functions/_shared/templates.ts, Bantay commit 533b0f704ecddd4548119633182db505beedfc51.
 // Changes from Bantay: no push classes, tabs, tones or "_ph" twins. No family words. The text follows Simplified Technical English.
-// Lane L3b reads this file to write the staff notice. This lane does not write any notice.
+// hazard-ingest (lane L3b) uses the title and body as the title and description of the staff notice (ops_notices, type note, source system).
 // A notice has no place name, no guest name and no value. The hazard row holds the details.
 export const TEMPLATES = {
   storm_warning: { title: 'Storm warning for the unit area', body: 'PAGASA gave a wind signal. Read the hazard row.' },

@@ -1,7 +1,7 @@
 // deno test --allow-read supabase/functions/hazard-ingest/ingest.test.ts
 // Run-loop tests for hazard-ingest. A fake port stands in for the database. No network is reached.
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { bulletinDue, clipError, MAX_ERROR_CHARS, type Port, runIngest, SOURCES, type UpsertRow } from './ingest.ts';
+import { bulletinDue, clipError, isUrgent, MAX_ERROR_CHARS, type NotifyPort, type NotifyRow, type Port, runIngest, runNotify, SOURCES, type UpsertRow, wouldNotify } from './ingest.ts';
 import { TEMPLATES } from './templates.ts';
 
 const fx = (n: string) => Deno.readTextFileSync(new URL(`./fixtures/${n}`, import.meta.url));
@@ -141,4 +141,96 @@ Deno.test('bulletinDue: minutes 0-9 and 30-39 only (each third run of a 10-minut
 Deno.test('templates: one wording for each notice template that tier1 names', () => {
   assertEquals(Object.keys(TEMPLATES).sort(), ['flood_red', 'quake_strong', 'storm_warning', 'tsunami_warning', 'volcano_raised']);
   for (const t of Object.values(TEMPLATES)) assert(!/family|bantay/i.test(t.title + t.body));
+});
+
+// ── lane L3b: staff notices ────────────────────────────────────────────────
+const NOON = Date.UTC(2026, 9, 17, 4, 0, 0); // 12:00 Manila
+const NIGHT = Date.UTC(2026, 9, 16, 19, 0, 0); // 03:00 Manila
+const MORNING = Date.UTC(2026, 9, 16, 22, 30, 0); // 06:30 Manila
+const alert = (o: Partial<NotifyRow> = {}): NotifyRow => ({
+  id: 'usgs-q1', kind: 'quake', level: 'Magnitude 6.2', title: 't', what: 'w', where_text: 'x', when_text: 'x', do_now: 'x', source: 'USGS', source_url: 'https://example.org/q1',
+  issued_at: new Date(NOON - 60_000).toISOString(), lat: 14.6, lon: 121, distance_km: 900, bulletin: 'b', expires_at: new Date(NOON + 6 * 3_600_000).toISOString(),
+  stale: false, notified_ref: null, ...o,
+});
+function fakeNotify(rows: NotifyRow[], on: boolean | 'off' = true) {
+  const sent: { ref: string; template: string; urgent: boolean }[] = [];
+  const np: NotifyPort = {
+    enabled: async () => on === true,
+    rows: async () => rows,
+    send: async ({ row, ref, template, urgent }) => { sent.push({ ref, template, urgent }); return row.id.length > 0; },
+    markNotified: async (id, ref) => { rows.find((r) => r.id === id)!.notified_ref = ref; },
+  };
+  return { np, sent, rows };
+}
+
+Deno.test('notify: the same rows twice give one notice; a higher level gives a second', async () => {
+  const f = fakeNotify([alert({ id: 'tsu-1', kind: 'tsunami', level: 'orange' })]);
+  assertEquals((await runNotify(f.np, NOON)).sent, 1);
+  assertEquals((await runNotify(f.np, NOON)).sent, 0);
+  assertEquals(f.sent.map((x) => x.ref), ['tsu-1:orange']);
+  f.rows[0].level = 'red';
+  f.rows[0].issued_at = new Date(NOON - 5 * 3_600_000).toISOString(); // a rise needs no fresh issue time
+  assertEquals((await runNotify(f.np, NOON)).sent, 1);
+  assertEquals(f.sent.map((x) => x.ref), ['tsu-1:orange', 'tsu-1:red']);
+  f.rows[0].level = 'orange'; // a downgrade names nothing
+  assertEquals((await runNotify(f.np, NOON)).sent, 0);
+});
+
+Deno.test('notify: an unreadable level, a small quake and a Minor flood give no notice', async () => {
+  const f = fakeNotify([alert({ id: 'q-nolevel', level: null }), alert({ id: 'q-5', level: 'Magnitude 5.9' }), alert({ id: 'rain-1', kind: 'rainfall', level: 'Minor' }), alert({ id: 'v-1', kind: 'volcano', level: 'Alert Level' })]);
+  assertEquals(await runNotify(f.np, NOON), { off: 0, deferred: 0, sent: 0, failed: 0 });
+  assertEquals(f.sent, []);
+});
+
+Deno.test('notify: the switch must be on; off counts the notices and writes nothing', async () => {
+  const f = fakeNotify([alert()], false);
+  assertEquals(await runNotify(f.np, NOON), { off: 1, deferred: 0, sent: 0, failed: 0 });
+  assertEquals([f.sent.length, f.rows[0].notified_ref], [0, null]);
+});
+
+Deno.test('notify: at night a non-urgent notice waits (ref unset) and goes out after 06:00; an urgent one goes at once', async () => {
+  const flood = (now: number) => alert({ id: 'rain-red', kind: 'rainfall', level: 'Red', issued_at: new Date(now - 4 * 3_600_000).toISOString(), expires_at: new Date(now + 12 * 3_600_000).toISOString() });
+  const f = fakeNotify([flood(NIGHT), alert({ id: 'q-night', issued_at: new Date(NIGHT - 60_000).toISOString(), expires_at: new Date(NIGHT + 6 * 3_600_000).toISOString() })]);
+  assertEquals(await runNotify(f.np, NIGHT), { off: 0, deferred: 1, sent: 1, failed: 0 });
+  assertEquals(f.sent.map((x) => [x.template, x.urgent]), [['quake_strong', true]]);
+  assertEquals(f.rows[0].notified_ref, null);
+  assertEquals((await runNotify(f.np, MORNING)).sent, 1); // 4 hours old at 03:00, 7.5 hours old now: still sent
+  assertEquals(f.sent.map((x) => x.template), ['quake_strong', 'flood_red']);
+});
+
+Deno.test('notify: a stale row, an old unsent quake and a failed insert name nothing and mark nothing', async () => {
+  const f = fakeNotify([alert({ id: 'q-stale', stale: true }), alert({ id: 'q-old', issued_at: new Date(NOON - 5 * 3_600_000).toISOString() })]);
+  assertEquals((await runNotify(f.np, NOON)).sent, 0);
+  const g = fakeNotify([alert()]);
+  g.np.send = async () => false;
+  assertEquals(await runNotify(g.np, NOON), { off: 0, deferred: 0, sent: 0, failed: 1 });
+  assertEquals(g.rows[0].notified_ref, null);
+});
+
+Deno.test('notify: urgent = tsunami, quake, wind signal 3 or more', () => {
+  const tcws = (n: number) => ({ ref: `pagasa-tcws-x:s${n}`, template: 'storm_warning' });
+  assertEquals([1, 2, 3, 4, 5].map((n) => isUrgent(tcws(n))), [false, false, true, true, true]);
+  assertEquals([isUrgent({ ref: 'a:red', template: 'tsunami_warning' }), isUrgent({ ref: 'a:m6', template: 'quake_strong' })], [true, true]);
+  assertEquals([isUrgent({ ref: 'a:red:d', template: 'flood_red' }), isUrgent({ ref: 'a:l3', template: 'volcano_raised' })], [false, false]);
+});
+
+Deno.test('notify: a dry run counts would-notify from the fetched rows and touches nothing', async () => {
+  const collect: Parameters<typeof wouldNotify>[0] = [];
+  const port: Port = { existing: () => Promise.reject(new Error('t')), upsert: () => Promise.reject(new Error('t')), setStale: () => Promise.reject(new Error('t')), end: () => Promise.reject(new Error('t')), recordSource: () => Promise.reject(new Error('t')) };
+  await runIngest(port, fetchFor(), NOW, { dry: true, collect });
+  assert(collect.length > 0);
+  const w = wouldNotify(collect, NOW);
+  assert(w.total >= w.urgent && w.total >= 0);
+});
+
+Deno.test('run: when the CAP feed worked, the PAGASA-web wind signal rows are ended; when it failed they stay', async () => {
+  const webRow = { 'bulletin-tcws-x': { bulletin: 'b', kind: 'tcws', expires_at: new Date(NOW + 6 * 3_600_000).toISOString() }, 'bulletin-rain-y': { bulletin: 'b', kind: 'rainfall', expires_at: new Date(NOW + 6 * 3_600_000).toISOString() } };
+  const run = async (fail: string[]) => {
+    const { port, log } = fakePort();
+    port.existing = async (s) => new Map(s === 'PAGASA-web' ? Object.entries(webRow) : []);
+    await runIngest(port, fetchFor(fail), NOW, {});
+    return log.ended;
+  };
+  assertEquals(await run([]), ['bulletin-tcws-x']);
+  assertEquals(await run(['PAGASA']), []);
 });

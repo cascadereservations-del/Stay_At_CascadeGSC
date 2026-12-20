@@ -2,13 +2,16 @@
 //   notice          a scheduled brownout or water interruption was added (any source: socoteco, gscwd, manual, system). Sent once per notice.
 //   rain            rain is likely at the house within the next 3 hours (Lloyd 2026-10-14: whenever, brownout or not; during a brownout the sentence says so).
 //                   One claim per rain episode: rain:<Manila date>:<hour the window starts>. rain-alert keeps it to one push per 3 hours.
+//   hazard          a serious hazard notice that hazard-ingest wrote (type note, source system). Sent once per notice. Pushes 06:00-20:00 Manila only, unless the caller says urgent
+//                   (tsunami, quake M6+, wind signal 3+). The lock-screen text is one fixed sentence: no place, no value, no notice text.
 // Only today or later counts, never a past notice. The lock-screen text is plain: the day, the hours, nothing else (no money, no guest data, no free text).
 export const NOTICE_URL = './#calendar/notices'; // the Notices tab of the Calendar screen in the Staff shell
 export const NOTICE_TAG = 'notices';
-export type NoticeKind = 'notice' | 'rain';
+export type NoticeKind = 'notice' | 'rain' | 'hazard';
 export const HOUSE_PROPERTY_ID = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
 export type NoticeEvent =
   | { kind: 'notice'; noticeId: string }
+  | { kind: 'hazard'; noticeId: string; urgent: boolean }
   | { kind: 'rain'; from: string; peakPct: number; brownoutNoticeId: string | null }; // from = "YYYY-MM-DDTHH:MM", Manila local time
 
 export type NoticeRow = {
@@ -18,7 +21,15 @@ export type NoticeRow = {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** The notice row a hazard push reads (a separate read from NoticeRow, so the brownout and water read is unchanged). */
+export type HazardNoticeRow = { id: string; property_id: string; notice_type: string; source: string | null; is_active: boolean; expires_at: string | null };
+
 export function parseNoticeEvent(b: Record<string, unknown>): { ok: true; value: NoticeEvent } | { ok: false; reason: string } {
+  if (b.kind === 'hazard') {
+    if (typeof b.notice_id !== 'string' || !UUID.test(b.notice_id)) return { ok: false, reason: 'bad_notice_id' };
+    if (typeof b.urgent !== 'boolean') return { ok: false, reason: 'bad_urgent' };
+    return { ok: true, value: { kind: 'hazard', noticeId: b.notice_id.toLowerCase(), urgent: b.urgent } };
+  }
   if (b.kind === 'notice') {
     if (typeof b.notice_id !== 'string' || !UUID.test(b.notice_id)) return { ok: false, reason: 'bad_notice_id' };
     return { ok: true, value: { kind: 'notice', noticeId: b.notice_id.toLowerCase() } };
@@ -33,6 +44,18 @@ export function parseNoticeEvent(b: Record<string, unknown>): { ok: true; value:
 
 /** One claim per rain episode: the Manila date and the hour the rain window starts. */
 export const rainKey = (from: string): string => `rain:${from.slice(0, 10)}:${from.slice(11, 13)}`;
+
+/** One claim per hazard notice. */
+export const hazardKey = (noticeId: string): string => `hazard:${noticeId}`;
+
+export const HAZARD_BODY = 'A serious hazard was reported. Open the app to read it.';
+/** Staff pushes run 06:00 to 20:00 Manila (D-483 Q9). */
+export const isQuietHour = (nowMs: number): boolean => { const h = new Date(nowMs + 8 * 3_600_000).getUTCHours(); return h < 6 || h >= 20; };
+
+/** Only a notice that hazard-ingest wrote: type note, source system, still active, not past its end. */
+export function isHazardNotice(n: HazardNoticeRow, nowMs: number): boolean {
+  return n.notice_type === 'note' && n.source === 'system' && n.is_active === true && n.expires_at !== null && Date.parse(n.expires_at) > nowMs;
+}
 
 export const manilaDate = (nowMs: number): string => new Date(nowMs + 8 * 3_600_000).toISOString().slice(0, 10);
 
