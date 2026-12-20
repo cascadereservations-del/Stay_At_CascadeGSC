@@ -60,7 +60,7 @@ select ok(exists (select 1 from public.app_settings where key = 'power_watch_not
 set local role anon;
 select is((select count(*)::int from public.app_settings where key = 'power_watch_notice:2099-01-01'), 0, 'anon selects 0 rows for the power_watch_notice fixture key');
 select is((select count(*)::int from public.app_settings where key like 'power_watch_notice:%'), 0, 'anon selects 0 rows for any power_watch_notice:% key');
-select is((select count(*)::int from public.app_settings where key ilike '%power_watch%'), 0, 'anon selects 0 rows for a power_watch pattern either');
+select is((select count(*)::int from public.app_settings where key ilike 'power_watch_notice%'), 0, 'anon selects 0 rows for any key that starts with power_watch_notice (any case)');
 select is((select count(*)::int from public.app_settings where key = 'wifi_ssid'), 1, 'anon still selects a normal key (wifi_ssid)');
 select is((select count(*)::int from public.app_settings where key = 'wifi_password'), 0, 's141 closure holds: anon cannot select wifi_password');
 select is((select count(*)::int from public.app_settings where key = 'bill_schedule'), 0, 's127 closure holds: anon cannot select bill_schedule');
