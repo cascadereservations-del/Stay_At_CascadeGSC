@@ -38,8 +38,8 @@ insert into public.cleaning_sessions(id, submission_id, property_id, cleaner_nam
   ('f1350000-0000-4000-8000-0000000000b1', 'zz-s135-a', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-Cleaner', date '2026-10-02', 'turnover', 'Ana Reyes', 'f1350000-0000-4000-8000-0000000000a1');
 
 -- 1-3 the function is what the release says it is
-select is((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = 'public.staff_pay_request_create_v2(jsonb,uuid[],jsonb,jsonb,text)'::regprocedure),
-          '2e29292fece7c5533395c663b29873a3', 'staff_pay_request_create_v2 is the s135 body');
+select ok((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = 'public.staff_pay_request_create_v2(jsonb,uuid[],jsonb,jsonb,text)'::regprocedure)
+          in ('2e29292fece7c5533395c663b29873a3', '01184fdc9b324f18226c5e501ffc60ad'), 'staff_pay_request_create_v2 is the s135 body (or that body with the r5_server_20270128 laundry line)');
 select ok(position('jsonb_array_length(p_extras) > 0' in (select p.prosrc from pg_proc p where p.oid = 'public.staff_pay_request_create_v2(jsonb,uuid[],jsonb,jsonb,text)'::regprocedure)) > 0
       and position('if jsonb_array_length(v_extras) > 0 then' in (select p.prosrc from pg_proc p where p.oid = 'public.staff_pay_request_create_v2(jsonb,uuid[],jsonb,jsonb,text)'::regprocedure)) = 0,
           'the attach-session test reads p_extras, not v_extras');
