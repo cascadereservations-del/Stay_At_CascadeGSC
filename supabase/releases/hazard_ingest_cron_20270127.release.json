@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "release_id": "hazard_ingest_cron_20270127",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/weather-l3-cron",
+    "commit": "cca29b264f0114d536b1e7342c8ff41a1d0bf615"
+  },
+  "migrations": [
+    "20270127000000_hazard_ingest_cron.sql"
+  ],
+  "migration_sha256": {
+    "20270127000000_hazard_ingest_cron.sql": "53219f178e0dd56aa88777b7b76da5b69f52b3f8f2882476b41b2029c3589f3d"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261220T064019Z",
+    "verified_at": "2026-12-20T06:48:12.497Z",
+    "production_rule": "Weather cohesion lane L3. 20270127000000 inserts one job_heartbeats row hazard-ingest-10m (expected_interval_seconds 1200, ops_risk false) and creates one pg_cron job hazard-ingest-10m (*/10 * * * *) that POSTs to the live edge function hazard-ingest with Content-Type json, the x-cascade-cron-secret header read from Vault cascade_cron_shared_secret at run time (never a literal), body {} and timeout_milliseconds 150000. No table, column, function or grant changes. No other cron job changes.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it); the rollback carries its own. It refuses (55000) when job_heartbeats is missing, the Vault secret is missing or empty, or more than one job is named hazard-ingest-10m. Rehearsal copies have no pg_cron: the cron block skips there; the cron forward checks run on production only. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suite hazard_ingest_cron."
+  },
+  "forward_verification": [
+    {
+      "name": "heartbeat_row_exists_with_interval",
+      "query": "select count(*) = 1 and bool_and(expected_interval_seconds = 1200 and ops_risk = false) from public.job_heartbeats where job_name = 'hazard-ingest-10m'",
+      "expect": true
+    },
+    {
+      "name": "one_active_cron_job_every_10_minutes",
+      "query": "select count(*) = 1 and bool_and(active and schedule = '*/10 * * * *') from cron.job where jobname = 'hazard-ingest-10m'",
+      "expect": true
+    },
+    {
+      "name": "the_job_sends_the_vault_secret_never_a_literal",
+      "query": "select count(*) = 1 and bool_and(command like '%/functions/v1/hazard-ingest%' and command like '%x-cascade-cron-secret%' and command like '%cascade_cron_shared_secret%' and command like '%net.http_post(%' and command like '%timeout_milliseconds := 150000%' and command !~ 'x-cascade-cron-secret''\\s*,\\s*''[^(]') from cron.job where jobname = 'hazard-ingest-10m'",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; it unschedules the job and deletes the heartbeat row. hazard-ingest stays deployed and only runs by hand.",
+    "steps": [
+      {
+        "name": "unschedule_job_and_delete_heartbeat",
+        "action": "apply supabase/rollbacks/20270127_hazard_ingest_cron.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "none",
+      "required_state": "None. hazard-ingest is already deployed; this release only starts its schedule. Apply after the hazard_alerts_20270126 release (the function writes to its tables)."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-20 on backup cascade-supabase-20261220T061953Z (prefix cascade-migration-rehearsal-a5773246c723) with pre-SQL supabase/releases/support/hazard_ingest_cron_pre.sql (baseline grants, s137 cron/net shim, vault stand-in with a dummy value, live service_role grants on hazard tables): forward 3/3; pgTAP hazard_ingest_cron 7/7, hazard_alerts 24/24; public tables 181 -> 181; leftovers 0. Opus audit PASS."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "hazard_alerts_20270126 is not applied (the function writes to its tables)",
+    "the Vault secret cascade_cron_shared_secret is missing or CASCADE_CRON_SHARED_SECRET is not set on the Edge project",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration raises 55000",
+    "the pgTAP suite hazard_ingest_cron has not passed on this commit",
+    "the Opus 5.5 review of this SQL lane has not passed"
+  ]
+}
