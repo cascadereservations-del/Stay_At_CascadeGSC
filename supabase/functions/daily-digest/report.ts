@@ -3,6 +3,7 @@
 import type { HeaderKind, Report } from '../_shared/cascade-core/format.ts';
 import { problemSentence } from '../_shared/cascade-core/health-labels.ts';
 import { maskTitle } from '../_shared/ops-money.ts'; // D-306: every report here is posted in OPS; Finance can type money into a notice or work-order title
+import { RAIN_POSSIBLE_PCT, THUNDER_ALERT_PCT, THUNDER_SEVERE_PCT } from '../_shared/B_weather.ts';
 import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 import { effectiveTime, timeLabel, type HouseTimes } from '../_shared/cascade-core/stay-times.ts';
 
@@ -90,8 +91,8 @@ export function weatherLine(w: Weather | null): string {
   if (w.rainWindow) {
     const { startHour, endHour, peakProb } = w.rainWindow;
     bits.push(`rain ${startHour === endHour ? `around ${fmtHour(startHour)}` : `${fmtHour(startHour)}–${fmtHour(endHour)}`} peak ${peakProb}%`);
-  } else if (w.rainProb >= 40) bits.push(`rain possible (${w.rainProb}%)`);
-  if (w.thunderProb >= 40) bits.push(`thunder ${w.thunderProb}%${w.thunderProb >= 70 ? ', secure outdoor items' : ''}`);
+  } else if (w.rainProb >= RAIN_POSSIBLE_PCT) bits.push(`rain possible (${w.rainProb}%)`);
+  if (w.thunderProb >= THUNDER_ALERT_PCT) bits.push(`thunder ${w.thunderProb}%${w.thunderProb >= THUNDER_SEVERE_PCT ? ', secure outdoor items' : ''}`);
   return `Weather: ${bits.join(', ')}`;
 }
 
@@ -142,7 +143,7 @@ export function opsReport(i: OpsInput): OpsReport | null {
   tmr.push(...stayOn.filter((x) => x.day === 'tomorrow').map(stayOnText));
   tmr.push(...tmrNotices.map(noticeText));
   const tw = (a || d || i.tmrArrivals.length || i.tmrDepartures.length) ? i.weather?.tomorrow : undefined;
-  if (tw) tmr.push(`${tw.description} ${tw.low}–${tw.high}°C${tw.rainProb >= 40 ? `, ${tw.rainProb}% rain` : ''}${tw.thunderProb >= 40 ? ', thunder' : ''}`);
+  if (tw) tmr.push(`${tw.description} ${tw.low}–${tw.high}°C${tw.rainProb >= RAIN_POSSIBLE_PCT ? `, ${tw.rainProb}% rain` : ''}${tw.thunderProb >= THUNDER_ALERT_PCT ? ', thunder' : ''}`);
   if (tmr.length) { brk(); lines.push(`📆 Tomorrow: ${tmr.join('; ')}`); }
 
   const arr = a ? names(i.arrivals, i.resRows, i.today, 'arrival', i.house) : '';

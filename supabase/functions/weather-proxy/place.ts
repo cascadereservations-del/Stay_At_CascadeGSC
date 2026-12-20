@@ -4,9 +4,11 @@
 // (app_settings is anon-readable); the daily limit lives in the locked table behind public.weather_here_take_v1 (service role only).
 // deno-lint-ignore-file no-explicit-any
 
+import { UNIT } from '../_shared/B_weather.ts';
+
 export type Place = { label: string; lat: number; lon: number; kind: 'cascade' | 'here' };
 
-export const CASCADE: Place = { label: 'Cascade, Bria Homes, General Santos', lat: 6.1545, lon: 125.1852, kind: 'cascade' };
+export const CASCADE: Place = { label: 'Cascade, Bria Homes, General Santos', lat: UNIT.lat, lon: UNIT.lon, kind: 'cascade' };
 export const CACHE_KEY = 'weather_proxy_cache'; // Cascade keeps the old key so nothing that reads it breaks
 export const HERE_DAILY_LIMIT = 60;
 export const HERE_TAKE_RPC = 'weather_here_take_v1';

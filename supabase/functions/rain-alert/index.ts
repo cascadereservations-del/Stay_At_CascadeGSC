@@ -13,7 +13,7 @@ import { withHeader } from '../_shared/cascade-core/format.ts';
 import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 import { withObservability } from '../_shared/observability.ts';
 import { cronOrServiceAuthorized } from '../_shared/cron-auth.ts'; // s84 XS3: rain-alert now pushes to every staff phone, so it needs the cron signature
-import { RAIN_THRESHOLD } from '../_shared/B_weather.ts'; // s81 lane B: one shared threshold (weather-proxy rain_watch uses it too)
+import { RAIN_THRESHOLD, UNIT } from '../_shared/B_weather.ts'; // s81 lane B: one shared threshold (weather-proxy rain_watch uses it too)
 import { hoursFromGoogle, type HourProb, runRainPush } from './rainpush.ts'; // s84 XS2: the staff push for rain within 3 hours
 
 const SUPABASE_URL  = Deno.env.get('SUPABASE_URL')!;
@@ -22,8 +22,6 @@ const TG_TOKEN      = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '';
 const OPS_CHAT      = Deno.env.get('TELEGRAM_CHAT_ID') ?? '';
 const WEATHER_KEY   = Deno.env.get('GOOGLE_WEATHER_API_KEY') ?? '';
 const PROPERTY_ID   = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
-const GEN_SAN_LAT   = 6.1164;
-const GEN_SAN_LNG   = 125.1716;
 const JSON_H        = { 'Content-Type': 'application/json' };
 const DEDUP_KEY      = 'rain_alert_sent_date';
 
@@ -89,8 +87,8 @@ async function checkRainAhead(manilaHour: number, today: string): Promise<RainWi
     const url = [
       `https://weather.googleapis.com/v1/forecast/hours:lookup`,
       `?key=${WEATHER_KEY}`,
-      `&location.latitude=${GEN_SAN_LAT}`,
-      `&location.longitude=${GEN_SAN_LNG}`,
+      `&location.latitude=${UNIT.lat}`,
+      `&location.longitude=${UNIT.lon}`,
       `&hours=24`,
     ].join('');
 
@@ -135,7 +133,7 @@ async function checkRainAhead(manilaHour: number, today: string): Promise<RainWi
 async function fetchHoursToday(today: string): Promise<HourProb[] | null> {
   if (!WEATHER_KEY) return null;
   try {
-    const url = `https://weather.googleapis.com/v1/forecast/hours:lookup?key=${WEATHER_KEY}&location.latitude=${GEN_SAN_LAT}&location.longitude=${GEN_SAN_LNG}&hours=24`;
+    const url = `https://weather.googleapis.com/v1/forecast/hours:lookup?key=${WEATHER_KEY}&location.latitude=${UNIT.lat}&location.longitude=${UNIT.lon}&hours=24`;
     const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
     if (!res.ok) { await res.body?.cancel().catch(() => {}); return null; }
     return hoursFromGoogle(await res.json(), today);

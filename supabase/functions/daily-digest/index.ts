@@ -13,6 +13,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
+import { RAIN_HOURS_LIST_PCT, UNIT } from '../_shared/B_weather.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
 import { cronAuthFailure } from '../_shared/cron-auth.ts';
 import { renderReport, withHeader, autoKeyboard, BTN } from '../_shared/cascade-core/format.ts';
@@ -30,8 +31,6 @@ const OPS_CHAT      = Deno.env.get('TELEGRAM_CHAT_ID') ?? '';
 const FINANCE_CHAT  = Deno.env.get('TELEGRAM_FINANCE_CHAT_ID') ?? '';
 const WEATHER_KEY   = Deno.env.get('GOOGLE_WEATHER_API_KEY') ?? '';
 const PROPERTY_ID   = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
-const GEN_SAN_LAT   = 6.1164;
-const GEN_SAN_LNG   = 125.1716;
 const JSON_H        = { 'Content-Type': 'application/json' };
 const AVG_STAY_DAYS = 2;
 const CONSOLE_URL   = 'https://cascadereservations-del.github.io/cascade-admin-dashboard/';
@@ -67,7 +66,7 @@ async function fetchWeather(): Promise<Weather | null> {
   if (!WEATHER_KEY) { console.warn('GOOGLE_WEATHER_API_KEY not set'); return null; }
   try {
     const base = 'https://weather.googleapis.com/v1';
-    const loc  = `location.latitude=${GEN_SAN_LAT}&location.longitude=${GEN_SAN_LNG}`;
+    const loc  = `location.latitude=${UNIT.lat}&location.longitude=${UNIT.lon}`;
     const k    = `key=${WEATHER_KEY}`;
     const today = getManilaDateStr();
     const [todayY, todayM, todayD] = today.split('-').map(Number);
@@ -88,7 +87,7 @@ async function fetchWeather(): Promise<Weather | null> {
     );
     const rainHrs = todayHours
       .map((h: any) => ({ hour: Number(h.displayDateTime?.hours ?? 0), prob: Number(h.precipitation?.probability?.percent ?? 0) }))
-      .filter(x => x.prob >= 50);
+      .filter(x => x.prob >= RAIN_HOURS_LIST_PCT);
     const rainWindow = rainHrs.length > 0 ? {
       startHour: rainHrs[0].hour,
       endHour:   rainHrs[rainHrs.length - 1].hour,

@@ -6,7 +6,8 @@
 //   - The hours come from the Google Weather call rain-alert already makes (the same key), read fresh: the weather-proxy cache is only refreshed when someone opens
 //     the app, so it can be hours old at cron time.
 // Pure and injectable: no clock, no network in this file.
-export const RAIN_PUSH_THRESHOLD = 60; // % chance
+import { RAIN_PUSH_PCT } from '../_shared/B_weather.ts';
+export const RAIN_PUSH_THRESHOLD = RAIN_PUSH_PCT; // % chance
 export const RAIN_LOOKAHEAD_H = 3;
 export const RAIN_MIN_GAP_MS = 3 * 3_600_000;
 const HOUR = 3_600_000;

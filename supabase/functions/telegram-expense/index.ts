@@ -24,6 +24,7 @@
 import { telegramReceiptPrompt } from '../_shared/vision-prompts.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { againForVoidedPhoto, bindHoldPrompt, droppedReceipt, HOLD_GONE_LINE, planSave, RECEIPT_LOST_LINE, takeHoldForPrompt, categoryKeyboardFrom, categoryUnion, confirmExpense, keyForMessage, keyForPending, keyForPhoto, lookalikeLine, ocrDate, ocrTxn, onReplayedReceipt, pickableCategories, readableTotal, saveExpense, typedTxn, setExpenseAmount, voidExpense, writeLineItems, voidMany } from './expense-write.ts'; // s134 (D-405): every expense save and review goes through the two Telegram RPCs
+import { HEAT_CAUTION_C, HEAT_DANGER_C, HEAT_EXTREME_C, RAIN_POSSIBLE_PCT, THUNDER_ALERT_PCT, THUNDER_SEVERE_PCT, UNIT } from '../_shared/B_weather.ts';
 import { withObservability } from '../_shared/observability.ts';
 import { VISION_PROVIDER, hasVisionKey, visionExtractText } from '../_shared/cascade-core/vision.ts';
 import { chatJson } from '../_shared/cascade-core/providers.ts'; // /ping tests the real route (2026-09-24)
@@ -69,8 +70,6 @@ const GEMINI_KEY      = Deno.env.get('CASCADE_GEMINI_BOT_KEY') ?? '';
 const TG_SECRET       = Deno.env.get('TELEGRAM_WEBHOOK_SECRET') ?? '';
 const BOT_USERNAME    = (Deno.env.get('TELEGRAM_BOT_USERNAME') ?? '').replace(/^@/,'').toLowerCase();
 const WEATHER_KEY     = Deno.env.get('GOOGLE_WEATHER_API_KEY') ?? '';
-const GEN_SAN_LAT     = 6.1164;
-const GEN_SAN_LNG     = 125.1716;
 const PROPERTY_ID     = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
 const RECEIPTS_BUCKET = 'expense-receipts';
 const JSON_H          = { 'Content-Type': 'application/json' };
@@ -459,14 +458,14 @@ function utcToManilaTime(s:string) { if(!s)return''; try{return new Date(s).toLo
 async function fetchWeather():Promise<WeatherData|null> {
   if(!WEATHER_KEY) return null;
   try{
-    const base='https://weather.googleapis.com/v1',loc=`location.latitude=${GEN_SAN_LAT}&location.longitude=${GEN_SAN_LNG}`,k=`key=${WEATHER_KEY}`;
+    const base='https://weather.googleapis.com/v1',loc=`location.latitude=${UNIT.lat}&location.longitude=${UNIT.lon}`,k=`key=${WEATHER_KEY}`;
     const today=toManilaDate();const[todayY,todayM,todayD]=today.split('-').map(Number);
     const[curRes,hrRes,dayRes]=await Promise.all([fetch(`${base}/currentConditions:lookup?${k}&${loc}`,{signal:AbortSignal.timeout(8_000)}),fetch(`${base}/forecast/hours:lookup?${k}&${loc}&hours=24`,{signal:AbortSignal.timeout(8_000)}),fetch(`${base}/forecast/days:lookup?${k}&${loc}&days=2`,{signal:AbortSignal.timeout(8_000)})]);
     if(!curRes.ok) return null;
     const cur=await curRes.json(),hr=hrRes.ok?await hrRes.json():null,day=dayRes.ok?await dayRes.json():null;
     const allH=(hr?.forecastHours??[]) as any[];
     const todH=allH.filter((h:any)=>h.displayDateTime?.year===todayY&&h.displayDateTime?.month===todayM&&h.displayDateTime?.day===todayD);
-    const rh=todH.map((h:any)=>({hour:Number(h.displayDateTime?.hours??0),prob:Number(h.precipitation?.probability?.percent??0)})).filter(x=>x.prob>=40);
+    const rh=todH.map((h:any)=>({hour:Number(h.displayDateTime?.hours??0),prob:Number(h.precipitation?.probability?.percent??0)})).filter(x=>x.prob>=RAIN_POSSIBLE_PCT);
     const rainWindow:RainWindow|undefined=rh.length>0?{startHour:rh[0].hour,endHour:rh[rh.length-1].hour,peakProb:Math.max(...rh.map(x=>x.prob))}:undefined;
     const thunderProb=todH.length?Math.max(0,...todH.map((h:any)=>Number(h.thunderstormProbability??0))):Math.round(Number(cur.thunderstormProbability??0));
     const td=(day?.forecastDays??[])[0];
@@ -484,15 +483,15 @@ function buildWeatherLine(w:WeatherData|null) {
 
   lines.push(`${emoji} *Weather — General Santos City*`);
 
-  const heatTag=w.apparent>=38?' · Extreme heat':w.apparent>=35?' · Very hot':w.apparent>=32?' · Hot and humid':'';
+  const heatTag=w.apparent>=HEAT_EXTREME_C?' · Extreme heat':w.apparent>=HEAT_DANGER_C?' · Very hot':w.apparent>=HEAT_CAUTION_C?' · Hot and humid':'';
   lines.push(`${w.description} · ${w.temp}°C (feels ${w.apparent}°C)${heatTag}`);
 
   lines.push(`UV ${w.uvIndex} ${uvLabel(w.uvIndex)} · Humidity ${w.humidity}%`);
 
   if(w.sunrise&&w.sunset) lines.push(`🌅 ${w.sunrise} · 🌇 ${w.sunset}`);
 
-  if(w.thunderProb>=40){
-    const sev=w.thunderProb>=70?' · secure outdoor items':'';
+  if(w.thunderProb>=THUNDER_ALERT_PCT){
+    const sev=w.thunderProb>=THUNDER_SEVERE_PCT?' · secure outdoor items':'';
     lines.push(`⚡ Thunderstorm ${w.thunderProb}%${sev}`);
   }
   if(w.rainWindow){
@@ -500,14 +499,14 @@ function buildWeatherLine(w:WeatherData|null) {
     const dur=Math.max(1,endHour-startHour+1);
     const range=startHour===endHour?`around ${fmtHour(startHour)}`:`${fmtHour(startHour)}–${fmtHour(endHour)}`;
     lines.push(`🌧 Rain ${range} · ~${dur}h · peak ${peakProb}%`);
-  }else if(w.rainProb>=40){
+  }else if(w.rainProb>=RAIN_POSSIBLE_PCT){
     lines.push(`🌧 Rain possible (${w.rainProb}%)`);
   }
 
   if(w.tomorrow){
     const tw=w.tomorrow;const tEmoji=descToEmoji(tw.description);
-    const tRain=tw.rainProb>=40?` · ${tw.rainProb}% rain`:'';
-    const tThund=tw.thunderProb>=40?' ⚡':'';
+    const tRain=tw.rainProb>=RAIN_POSSIBLE_PCT?` · ${tw.rainProb}% rain`:'';
+    const tThund=tw.thunderProb>=THUNDER_ALERT_PCT?' ⚡':'';
     lines.push(`— Tomorrow: ${tEmoji} ${tw.description} · ${tw.low}–${tw.high}°C${tRain}${tThund}`);
   }
 
