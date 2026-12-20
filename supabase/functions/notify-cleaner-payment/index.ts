@@ -8,7 +8,9 @@
 //   OPS      the same block without the QR, the buttons or the receipt marker (D-297.1: OPS may see staff-pay amounts, D-289 unchanged).
 // Finance taps and the transfer screenshot are handled by telegram-expense. If the Finance card cannot be posted the request is
 // cancelled at once (a request Finance cannot see must not hold the cleans). The payout QR is read here with the service role and is
-// never logged. verify_jwt stays false: requireStaffAccess checks the JWT and the submit_cleaning role inside.
+// never logged. verify_jwt stays false: requireStaffAccess checks the JWT and the role inside.
+// r5 (Staff app 3.9.0): the laundry asks too (the database builds a laundry request from the caller's runs), and after the Finance card every
+// owner/admin phone gets a Web Push (admin-push.ts: claimed once per request id, dead subscriptions pruned, Telegram line if no phone got it).
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { requireStaffAccess, staffAuthResponse } from '../_shared/staff-auth.ts';
@@ -20,6 +22,7 @@ import { createRequest, parseRequest } from './request.ts';
 import { readPaidSubs } from './subs.ts';
 import { type NoticeData, runPaid } from './paid.ts';
 import { type CardReq, redrawFinanceCard } from './card.ts';
+import { type AdminSub, notifyAdmins } from './admin-push.ts';
 
 const SUPABASE_URL  = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
@@ -28,6 +31,9 @@ const TG_TOKEN      = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '';
 const FINANCE_CHAT  = Deno.env.get('TELEGRAM_FINANCE_CHAT_ID') ?? '';
 const OPS_CHAT      = Deno.env.get('TELEGRAM_CHAT_ID') ?? '';
 const PROPERTY_ID   = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+// r5: who may ASK to be paid is decided by the role, in the database (staff_pay_request_create_v2: submit_cleaning roles, or the laundry role).
+// report_supply is the one action every one of those roles holds (owner, admin, inspector, cleaner, laundry), so the door lets them all reach it.
+const PAY_ASK_ACTION = 'report_supply';
 const CORS_H = {
   'Access-Control-Allow-Origin':  '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -147,7 +153,7 @@ Deno.serve(withObservability({ functionName: 'notify-cleaner-payment', route: 'o
   if (action === 'card') return handleCard(req, raw as Record<string, unknown>);
 
   let identity;
-  try { identity = await requireStaffAccess(req, 'submit_cleaning', PROPERTY_ID); }
+  try { identity = await requireStaffAccess(req, PAY_ASK_ACTION, PROPERTY_ID); }
   catch (e) { const r = staffAuthResponse(e, CORS_H); if (r) return r; throw e; }
   if (!TG_TOKEN || !FINANCE_CHAT || !SUPABASE_ANON) return reply({ ok: false, reason: 'not_configured' }, 500);
 
@@ -207,5 +213,34 @@ Deno.serve(withObservability({ functionName: 'notify-cleaner-payment', route: 'o
   if (saved.error) saved = await db.from('staff_pay_requests').update(ids).eq('id', r.id);
   if (saved.error) console.error('card ids not saved:', saved.error.code);
 
-  return reply({ ok: true, ref: r.ref, total: created.total });
+  // 6. r5: every owner/admin phone, app first; Telegram line under the Finance card when no phone got it. Never fatal.
+  let notified: Awaited<ReturnType<typeof notifyAdmins>> | null = null;
+  try {
+    const { data: dn } = await db.rpc('staff_display_name_v1', { p_user_id: identity.userId });
+    const vapid = vapidFromEnv((k) => Deno.env.get(k));
+    notified = await notifyAdmins({ id: r.id, ref: r.ref, name: typeof dn === 'string' && dn ? dn : r.payee_name }, {
+      claim: async (k) => {
+        const { data, error } = await db.rpc('staff_push_claim_v1', { p_key: k });
+        if (error) { console.error('staff_push_claim_v1 failed:', error.code); return null; }
+        return data === true;
+      },
+      recipients: async () => {
+        const { data, error } = await db.rpc('staff_push_role_recipients_v1', { p_property_id: PROPERTY_ID, p_roles: ['owner', 'admin'], p_to_user: null, p_skip_user: identity.userId });
+        if (error) { console.error('staff_push_role_recipients_v1 failed:', error.code); return null; }
+        return (Array.isArray(data) ? data : []) as AdminSub[];
+      },
+      push: vapid ? (s, m) => sendPush(s, m, vapid, { nowSec: Math.floor(Date.now() / 1000) }) : null,
+      deleteSub: async (sid) => { await db.from('staff_push_subscriptions').delete().eq('id', sid); },
+      touchSub: async (sid) => { await db.from('staff_push_subscriptions').update({ last_ok_at: new Date().toISOString() }).eq('id', sid); },
+      telegram: async (text) => {
+        const res = await tgJson('sendMessage', { chat_id: FINANCE_CHAT, text, reply_to_message_id: financeMessageId, allow_sending_without_reply: true });
+        return !!res?.ok;
+      },
+      log: (m) => console.warn(m),
+    });
+  } catch (e) {
+    console.warn('admin notice failed:', String(e).slice(0, 120));
+  }
+
+  return reply({ ok: true, ref: r.ref, total: created.total, ...(notified ? { pushed: notified.push.sent, telegram_backup: notified.telegram } : {}) });
 }));

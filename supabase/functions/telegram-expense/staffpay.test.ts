@@ -191,3 +191,18 @@ Deno.test('payBlock: advance lines render under Cleaning services as paid ahead,
   ].join('\n'));
   assert(financeCaption(req([adv], { status: 'paid', paid_at: '2026-10-19T10:11:45Z' }), true).includes('The cleans are marked paid in the ledger.'));
 });
+
+// r5: a laundry run is a line of kind 'laundry'; it shows under its own heading, counts in the total and words the ledger and cancel sentences.
+const run = (date: string, guest: string | undefined, amount: number): PayLine => ({ kind: 'laundry', run_id: crypto.randomUUID(), date, type: 'laundry', base: amount, transport: 0, amount, ...(guest ? { guest } : {}) });
+Deno.test('payBlock: laundry runs render under Laundry services, before other expenses, and count in the total', () => {
+  const r = req([run('2026-10-02', 'Ana', 300), run('2026-10-04', undefined, 300)], { payee_name: 'Zz Laundry' });
+  assertEquals(payBlock(r), ['Laundry services', 'Oct 2 Fri (Ana) = 300', 'Oct 4 Sun = 300', `Total: ${CUR}600`].join('\n'));
+  const mixed = req([claim('Zz soap', 50), run('2026-10-02', 'Ana', 300), clean('2026-10-02', 'Ana', 500, 0)]);
+  assertEquals(payBlock(mixed), ['Cleaning services', 'Oct 2 Fri (Ana) = 500', 'Laundry services', 'Oct 2 Fri (Ana) = 300', 'Other expenses', 'Zz soap = 50', `Total: ${CUR}850`].join('\n'));
+});
+Deno.test('finance caption: a laundry-only request says the runs are paid or free again', () => {
+  const r = req([run('2026-10-02', 'Ana', 300)], { payee_name: 'Zz Laundry' });
+  assert(financeCaption({ ...r, status: 'paid', paid_at: '2026-10-05T07:12:00Z', paid_by_name: 'Zz Admin', proof_verdict: 'match' }, true).includes('The laundry runs are marked paid in the ledger.'));
+  assert(financeCaption({ ...r, status: 'cancelled', cancelled_by_name: 'Zz Admin', cancelled_at: '2026-10-05T07:20:00Z' }, true).includes("Zz Laundry's laundry runs are free to request again."));
+  assert(financeCaption({ ...EX, status: 'cancelled', cancelled_by_name: 'Zz Admin', cancelled_at: '2026-10-05T07:20:00Z' }, true).includes("cleans are free to request again."));
+});
