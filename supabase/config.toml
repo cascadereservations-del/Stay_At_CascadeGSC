@@ -436,6 +436,10 @@ verify_jwt = false
 [functions.rain-alert]
 verify_jwt = false
 
+# Weather cohesion L3: the cron job sends only x-cascade-cron-secret (no Bearer), so the gateway must not ask for a JWT.
+[functions.hazard-ingest]
+verify_jwt = false
+
 # s124: the cron jobs send only x-cascade-cron-secret (no Bearer), so the gateway must not ask for a JWT.
 [functions.daily-digest]
 verify_jwt = false
