@@ -49,7 +49,7 @@ Deno.serve(withObservability({ functionName: 'id-face-locate', route: 'ops' }, a
     return new Response(JSON.stringify({ ok: !s.stopped, ...s }), { status: 200, headers: JSON_H });
   } catch (e) {
     console.error('id-face-locate failed:', String(e).slice(0, 120));
-    await hb('failed', 'exception');
+    await hb('failed', 'EXCEPTION');
     return new Response(JSON.stringify({ ok: false, error: 'failed' }), { status: 500, headers: JSON_H });
   }
 }));

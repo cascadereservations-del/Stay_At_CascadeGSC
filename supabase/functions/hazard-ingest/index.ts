@@ -57,6 +57,6 @@ Deno.serve(withObservability({ functionName: 'hazard-ingest', route: 'ops' }, as
   if (!dry) await hb('started');
   const sources = await runIngest(dbPort(db), fetchText, now, { dry, bulletin: bulletinDue(now) });
   const ok = Object.values(sources).some((r) => r.ok); // every source failed: 502, so the cron health shows it
-  if (!dry) await hb(ok ? 'succeeded' : 'failed', ok ? null : 'all_sources_failed');
+  if (!dry) await hb(ok ? 'succeeded' : 'failed', ok ? null : 'ALL_SOURCES_FAILED');
   return reply(ok ? 200 : 502, { ok, dry, sources });
 }));
