@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/r5-server-sql",
-    "commit": "15c5275df99ad253c42542c30a6c763b86f4fd1b"
+    "commit": "42391242c4880c4c3a2b23f0506d8ac5c9415a5d"
   },
   "migrations": [
     "20270128000000_r5_staff_names.sql",
@@ -14,10 +14,10 @@
     "20270128000400_r5_laundry_pay.sql"
   ],
   "migration_sha256": {
-    "20270128000000_r5_staff_names.sql": "2fc1baa5dddb871bc7bc38e5b2cd3b3b4c52f36608352a937cb0d1535a977862",
+    "20270128000000_r5_staff_names.sql": "f831496037df40a73b8de11759c185af6f91c13fdce2c8228f0ebf8aa7b8a544",
     "20270128000100_r5_app_settings_keys.sql": "762afb7319f93ce2a1900acbc24249a41e97a1e8e6d69ab7086a979f46b83e68",
-    "20270128000200_r5_who_is_staying.sql": "468c1b2dd37aa9b18e1412fb3da298b04cc93d629b668ad7e41e3d7e52102f7b",
-    "20270128000300_r5_reports.sql": "9bc412df97fcc5a1d52313caa76ea909bb121b8bbd14c4ffcd9bc4ab197b89d3",
+    "20270128000200_r5_who_is_staying.sql": "f51dea5d192453d1a8a414fcdb75fce82f2a89ae9c2883302b605f228acca985",
+    "20270128000300_r5_reports.sql": "79971246a68bd79eb67987ed8c9d69b288e72356bed75595703227341db034e1",
     "20270128000400_r5_laundry_pay.sql": "e226d44643dd570e4192bad956e94b3d55365a4c341e581f0fe203a5dd5edb4b"
   },
   "backup": {
@@ -25,8 +25,8 @@
     "scope": "production",
     "restore_point": "C:/Cascade-Backups/cascade-supabase-PLACEHOLDER",
     "verified_at": "2026-12-20T00:00:00.000Z",
-    "production_rule": "Cascade Staff app 3.9.0 round 5 server contracts 1-10 (owner approval 2026-12-20). Adds functions, two tables (laundry_handoffs, cleaning_report_reviews), one rate table (staff_role_pay_rates), columns stay_staying.lead_companion_id and guest_companions.id_face_thumb_path, the private bucket guest-faces with one read policy, four app_settings rows (seeded only when absent) with restrictive anon closers, and anchor patches of staff_pay_candidates_v1, staff_pay_request_create_v2, staff_pay_settle_v1 and admin_pay_rates_v1 (a laundry branch / a laundry line / a roles key; cleaner paths unchanged). staff_primary_id_path_v1 is replaced behind an md5 guard (prefers the lead's ID photo).",
-    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migrations carry no begin/commit; each rollback carries its own and they run in reverse order (5, 4, 3, 2, 1). Apply all five migrations BEFORE deploying notify-cleaner-payment (branch claude/r5-pay-push) and before Staff app 3.9.0. pgTAP suites r5_staff_names (24), r5_who_is_staying (43), r5_reports (28), r5_laundry_pay (29); s135_pay_extras_fix and settings_lock_and_inventory_aal updated for the new body and policies."
+    "production_rule": "Cascade Staff app 3.9.0 round 5 server contracts 1-10 (owner approval 2026-12-20). Adds functions, two tables (laundry_handoffs, cleaning_report_reviews), one rate table (staff_role_pay_rates), columns stay_staying.lead_companion_id and guest_companions.id_face_thumb_path, the private bucket guest-faces with one read policy, four app_settings rows (seeded only when absent) with restrictive anon closers, and anchor patches of staff_pay_candidates_v1, staff_pay_request_create_v2, staff_pay_settle_v1 and admin_pay_rates_v1 (a laundry branch / a laundry line / a roles key; cleaner paths unchanged). staff_primary_id_path_v1 is replaced behind an md5 guard (prefers the lead's ID photo). Review fixes 2026-12-20: staff_signin_list_v2 is dropped and created again with one more column hire_date (md5 guard on the s89 body; null for anon), set_stay_lead_v1 staff limits, has_id, next_stay_uid / next_guest_first, the hand-off date window and re-save (handed_at now; an older review mark stops counting), role-word display names, guest-faces bucket limits (2 MB, jpeg/webp/png).",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migrations carry no begin/commit; each rollback carries its own and they run in reverse order (5, 4, 3, 2, 1). Apply all five migrations BEFORE deploying notify-cleaner-payment (branch claude/r5-pay-push) and before Staff app 3.9.0. pgTAP suites r5_staff_names (30), r5_who_is_staying (56), r5_reports (34), r5_laundry_pay (29); s135_pay_extras_fix, settings_lock_and_inventory_aal, staff_signin_team and staff_signin_pin updated for the new bodies, policies and the hire_date column."
   },
   "forward_verification": [
     {
@@ -83,11 +83,26 @@
       "name": "r5_history_action_lead",
       "query": "select pg_get_constraintdef(oid) ~ 'lead' from pg_constraint where conrelid = 'public.stay_staying_history'::regclass and conname = 'stay_staying_history_action_check'",
       "expect": true
+    },
+    {
+      "name": "r5_signin_hire_date",
+      "query": "select pg_get_function_result('public.staff_signin_list_v2()'::regprocedure) = 'TABLE(label text, handle text, kind text, team text, hire_date date)' and has_function_privilege('anon', 'public.staff_signin_list_v2()', 'execute') and has_function_privilege('authenticated', 'public.staff_signin_list_v2()', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "r5_guest_faces_bucket_limits",
+      "query": "select exists (select 1 from storage.buckets where id = 'guest-faces' and file_size_limit = 2097152 and allowed_mime_types @> array['image/jpeg', 'image/webp', 'image/png'] and cardinality(allowed_mime_types) = 3)",
+      "expect": true
+    },
+    {
+      "name": "r5_internal_helpers_closed",
+      "query": "select bool_and(not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')) and count(*) = 3 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('r5_caller_role_v1', 'r5_role_label_v1', 'r5_report_next_stay_v1')",
+      "expect": true
     }
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time, in reverse order: supabase/rollbacks/20270128_r5_laundry_pay.sql, 20270128_r5_reports.sql, 20270128_r5_who_is_staying.sql, 20270128_r5_app_settings_keys.sql, 20270128_r5_staff_names.sql. DATA LOSS by design: laundry rates, hand-offs, review marks, leads and crop paths. Laundry pay refuses while a requested or paying request carries a laundry line.",
+    "safe_until": "any time, in reverse order: supabase/rollbacks/20270128_r5_laundry_pay.sql, 20270128_r5_reports.sql, 20270128_r5_who_is_staying.sql, 20270128_r5_app_settings_keys.sql, 20270128_r5_staff_names.sql. DATA LOSS by design: laundry rates, hand-offs, review marks, leads and crop paths. The staff names rollback puts staff_signin_list_v2 back to the s89 body (no hire_date). Laundry pay refuses while a requested or paying request carries a laundry line.",
     "steps": [
       {
         "name": "revert_laundry_pay",
@@ -122,7 +137,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": true,
-    "evidence": "Rehearsed 2026-12-20 on a scratch PostgreSQL 16 holding the full repo chain (baseline + every migration to 20270127000000, applied with ledger rows): all five migrations apply, apply again with no change, roll back in reverse order to byte-identical bodies (md5 of the 5 touched functions back to the chain values), and apply again. Full pgTAP directory: every suite that passed before passes after (guide_v8_messages_analytics has the same 1 pre-existing failure on main), plus r5 suites 24 + 43 + 28 + 29."
+    "evidence": "Rehearsed 2026-12-20 on a scratch PostgreSQL 16 holding the full repo chain (baseline + every migration to 20270127000000, applied with ledger rows): all five migrations apply, apply again with no change, roll back in reverse order to byte-identical bodies (md5, result type and ACL of the 6 touched functions back to the chain values, staff_signin_list_v2 included), and apply again (re-run 2026-12-20 after the review fixes). Full pgTAP directory: 209 of 210 suites pass; guide_v8_messages_analytics has the same 1 pre-existing failure on main; r5 suites 30 + 56 + 34 + 29."
   },
   "approvals": {
     "production_required": true,
@@ -139,6 +154,7 @@
     "Nothing writes face crops yet (id-face-locate stores only the box): staff_guest_faces_v1 answers faces [] and face_path is null until a crop writer ships; the app must keep its current face for the current and next guest meanwhile.",
     "The laundry has no rate until the owner adds one (admin_add_role_pay_rate_v1); until then the laundry's runs show base null and a request answers no_rate.",
     "The app_settings seed copies the values the shipped app carries today; an owner or admin can change them in app_settings.",
-    "guest_companions are kept per booker, not per stay, so staff_stay_people_v1 lists every companion on the booker's record plus the names typed on the stay (same data the app shows today)."
+    "guest_companions are kept per booker, not per stay, so staff_stay_people_v1 lists every companion on the booker's record plus the names typed on the stay (same data the app shows today).",
+    "staff_signin_list_v2 changes its return type (one more column, hire_date): PostgREST rows gain a key; the sign-in screen (anon) gets hire_date null, so the checklist must read it with the signed-in session. The employees fallback matches by nickname or first name and gives null when more than one active row matches."
   ]
 }
