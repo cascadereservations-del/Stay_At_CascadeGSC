@@ -57,8 +57,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "Not rehearsed yet. The orchestrator rehearses with migration-rehearsal-on-host.sh; set verified and this evidence after that run."
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-20 on backup cascade-supabase-20261220T061953Z (prefix cascade-migration-rehearsal-a5773246c723) with pre-SQL supabase/releases/support/hazard_ingest_cron_pre.sql (baseline grants, s137 cron/net shim, vault stand-in with a dummy value, live service_role grants on hazard tables): forward 3/3; pgTAP hazard_ingest_cron 7/7, hazard_alerts 24/24; public tables 181 -> 181; leftovers 0. Opus audit PASS."
   },
   "approvals": {
     "production_required": true,
