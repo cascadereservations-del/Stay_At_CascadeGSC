@@ -1,6 +1,8 @@
 // deno test supabase/functions/_shared/B_weather.test.ts - lane B weather helpers. Frozen clock, synthetic bodies only.
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { B_CORS, B_aqi, B_extras, B_iconIsDay, B_iconToCode, B_isDay, B_speedKph, B_fetchExtras, B_googleHours, B_googleTypeToCode, B_openMeteoHours, B_rainWatch, B_safeErr, B_textToCode, RAIN_THRESHOLD } from './B_weather.ts';
+import { B_CORS, B_aqi, B_extras, B_iconIsDay, B_iconToCode, B_isDay, B_speedKph, B_fetchExtras, B_googleHours, B_googleTypeToCode, B_openMeteoHours, B_rainWatch, B_safeErr, B_textToCode, RAIN_THRESHOLD, UNIT, B_LAT, B_LNG, RAIN_ALERT_PCT, RAIN_PUSH_PCT, RAIN_POSSIBLE_PCT, RAIN_HOURS_LIST_PCT, THUNDER_ALERT_PCT, THUNDER_SEVERE_PCT, HEAT_CAUTION_C, HEAT_DANGER_C, HEAT_EXTREME_C } from './B_weather.ts';
+import { CASCADE } from '../weather-proxy/place.ts';
+import { RAIN_PUSH_THRESHOLD } from '../rain-alert/rainpush.ts';
 
 const NOW = Date.parse('2026-10-13T04:20:00Z'); // 12:20 Manila
 const gh = (iso: string, pctv: number, mm: number | null, type = 'RAIN') => ({
@@ -67,7 +69,7 @@ Deno.test('B: the added keys never collide with a key the guest guide already re
 Deno.test('B: rain-alert and weather-proxy share the one threshold (no second copy of the number)', async () => {
   const rain = await Deno.readTextFile(new URL('../rain-alert/index.ts', import.meta.url));
   const proxy = await Deno.readTextFile(new URL('../weather-proxy/index.ts', import.meta.url));
-  assert(/import \{ RAIN_THRESHOLD \} from '..\/_shared\/B_weather.ts'/.test(rain), 'rain-alert imports the shared constant');
+  assert(/import \{[^}]*\bRAIN_THRESHOLD\b[^}]*\} from '..\/_shared\/B_weather.ts'/.test(rain), 'rain-alert imports the shared constant');
   assert(!/const RAIN_THRESHOLD\s*=/.test(rain), 'rain-alert has no local copy');
   assert(/from '..\/_shared\/B_weather.ts'/.test(proxy), 'weather-proxy uses the shared helpers');
 });
@@ -86,8 +88,8 @@ Deno.test('B fetch: happy path makes exactly two free calls (open-meteo hours, o
   assertEquals(m.urls.length, 2);
   const om = m.urls.find((u) => u.hostname === 'api.open-meteo.com')!, aq = m.urls.find((u) => u.hostname === 'air-quality-api.open-meteo.com')!;
   assertEquals([om.pathname, om.searchParams.get('latitude'), om.searchParams.get('longitude'), om.searchParams.get('hourly'), om.searchParams.get('timezone'), om.searchParams.get('forecast_days')],
-    ['/v1/forecast', '6.1164', '125.1716', 'precipitation_probability,precipitation,weather_code,temperature_2m', 'Asia/Manila', '2']);
-  assertEquals([aq.pathname, aq.searchParams.get('current'), aq.searchParams.get('latitude'), aq.searchParams.get('longitude')], ['/v1/air-quality', 'us_aqi', '6.1164', '125.1716']);
+    ['/v1/forecast', '6.1545', '125.1852', 'precipitation_probability,precipitation,weather_code,temperature_2m', 'Asia/Manila', '2']);
+  assertEquals([aq.pathname, aq.searchParams.get('current'), aq.searchParams.get('latitude'), aq.searchParams.get('longitude')], ['/v1/air-quality', 'us_aqi', '6.1545', '125.1852']);
   assert(!m.urls.some((u) => u.hostname.includes('googleapis')), 'no paid call on the happy path');
   assertEquals([r.hourly_source, r.hourly.length, r.aqi, r.rain_watch?.peak_pct], ['open_meteo', 2, 41, 80]);
 });
@@ -113,7 +115,7 @@ Deno.test('B fetch: Google hours are called only when open-meteo gave nothing, w
   const r = await B_fetchExtras(NOW, '', { googleKey: 'KEY1', fetchFn: m.fn });
   const g = m.urls.find((u) => u.hostname === 'weather.googleapis.com')!;
   assertEquals([m.urls.length, g.pathname, g.searchParams.get('key'), g.searchParams.get('location.latitude'), g.searchParams.get('location.longitude'), g.searchParams.get('hours')],
-    [3, '/v1/forecast/hours:lookup', 'KEY1', '6.1164', '125.1716', '24']);
+    [3, '/v1/forecast/hours:lookup', 'KEY1', '6.1545', '125.1852', '24']);
   assertEquals([r.hourly_source, r.hourly.length], ['google', 13]);
   const none = mockFetch((u) => jsonRes(u.hostname === 'api.open-meteo.com' ? { hourly: { time: [] } } : {}));
   await B_fetchExtras(NOW, '', { fetchFn: none.fn });
@@ -218,4 +220,31 @@ Deno.test('3.1.1: weather-proxy answers OPTIONS and every other response (405, 5
   assert(/status: 204, headers: CORS/.test(src));
   assertEquals((src.match(/headers: JSON_H/g) ?? []).length >= 4, true);
   assert(!/Response\([^)]*\{ status: \d+ \}\)/.test(src), 'no response without headers');
+});
+
+// L1 (PLAN-weather-cohesion 2026-12-20): one unit pin, named limits with today's numbers.
+Deno.test('UNIT is the one pin: place.ts CASCADE and B_LAT/B_LNG read it', () => {
+  assertEquals(UNIT, { lat: 6.1545, lon: 125.1852 });
+  assertEquals([CASCADE.lat, CASCADE.lon], [UNIT.lat, UNIT.lon]);
+  assertEquals([B_LAT, B_LNG], [UNIT.lat, UNIT.lon]);
+});
+
+Deno.test('no function still carries the old city-centre coordinates', async () => {
+  const bad: string[] = [];
+  const walk = async (dir: string) => {
+    for await (const e of Deno.readDir(dir)) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory) { if (e.name !== 'node_modules') await walk(p); continue; }
+      if (!/\.(ts|js|json)$/.test(e.name) || e.name === 'B_weather.test.ts') continue;
+      if (/6\.1164|125\.1716/.test(await Deno.readTextFile(p))) bad.push(p);
+    }
+  };
+  await walk(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  assertEquals(bad, []);
+});
+
+Deno.test('named limits keep their old numbers (L1 changes no behaviour)', () => {
+  assertEquals([RAIN_ALERT_PCT, RAIN_THRESHOLD, RAIN_PUSH_PCT, RAIN_PUSH_THRESHOLD], [70, 70, 60, 60]);
+  assertEquals([RAIN_POSSIBLE_PCT, RAIN_HOURS_LIST_PCT, THUNDER_ALERT_PCT, THUNDER_SEVERE_PCT], [40, 50, 40, 70]);
+  assertEquals([HEAT_CAUTION_C, HEAT_DANGER_C, HEAT_EXTREME_C], [32, 35, 38]);
 });

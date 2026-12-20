@@ -2,7 +2,13 @@
 // RAIN_THRESHOLD is the ONE place the "rain is likely" percentage lives (rain-alert alerts on it, weather-proxy's rain_watch uses it).
 // deno-lint-ignore-file no-explicit-any
 
-export const RAIN_THRESHOLD = 70; // % probability
+export const RAIN_ALERT_PCT = 70; // % probability: OPS alert and rain_watch (PLAN-weather-cohesion s5; L6 may change the number, L1 keeps it)
+export const RAIN_THRESHOLD = RAIN_ALERT_PCT; // old name, kept for the callers that import it
+export const RAIN_PUSH_PCT = 60; // staff rain push (rainpush.ts)
+export const RAIN_POSSIBLE_PCT = 40; // "rain possible": daily-digest report lines, bot weather line
+export const RAIN_HOURS_LIST_PCT = 50; // daily-digest rainy-hours list
+export const THUNDER_ALERT_PCT = 40, THUNDER_SEVERE_PCT = 70; // thunder note, then "secure outdoor items"
+export const HEAT_CAUTION_C = 32, HEAT_DANGER_C = 35, HEAT_EXTREME_C = 38; // feels-like, bot heat tag (current server numbers)
 
 // s82 lane W: `temp` (deg C) added to each hour row; every older key keeps its name and meaning.
 export type B_HourRow = { time: string; rain_chance_pct: number; mm: number | null; code: number | null; temp: number | null };
@@ -180,7 +186,9 @@ export function B_extras(src: { google?: any; openMeteo?: any; aqi?: any }, nowM
   };
 }
 
-export const B_LAT = 6.1164, B_LNG = 125.1716;
+// The unit pin 6.1545469, 125.1852321 (01-FACTS-cascade 567), rounded like weather-proxy/place.ts. The one place the house coordinates live.
+export const UNIT = { lat: 6.1545, lon: 125.1852 };
+export const B_LAT = UNIT.lat, B_LNG = UNIT.lon;
 export const B_OM_HOURS_URL = (lat = B_LAT, lng = B_LNG) =>
   `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&hourly=precipitation_probability,precipitation,weather_code,temperature_2m&timezone=Asia%2FManila&forecast_days=2`;
 export const B_AQI_URL = (lat = B_LAT, lng = B_LNG) =>
