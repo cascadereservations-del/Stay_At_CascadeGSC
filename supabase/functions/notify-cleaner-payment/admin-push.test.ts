@@ -1,6 +1,6 @@
 // deno test --no-check notify-cleaner-payment/admin-push.test.ts
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { type AdminPushDeps, type AdminSub, fallbackText, notifyAdmins, PAY_ASK_TITLE, payAskBody, requesterName } from './admin-push.ts';
+import { type AdminPushDeps, type AdminSub, fallbackText, notifyAdmins, PAY_ASK_TITLE, payAskBody, replayStep, requesterName } from './admin-push.ts';
 import type { PushResult } from '../_shared/C_webpush.ts';
 
 const sub = (n: number): AdminSub => ({ id: `s${n}`, endpoint: `https://fcm.googleapis.com/fcm/send/zz${n}`, p256dh: 'k', auth: 'a' });
@@ -90,4 +90,27 @@ Deno.test('a failed Telegram line is reported, never thrown', async () => {
   const out = await notifyAdmins(REQ, w.d);
   assertEquals(out.telegram, 'failed');
   assertEquals(w.calls.some((c) => c.startsWith('log:')), true);
+});
+
+Deno.test('review fix: a replay of a request that still waits tells the admins; one that moved on, or never got its card, does not take this path', () => {
+  assertEquals(replayStep({ replay: true, status: 'requested', finance_message_id: 4242 }), 'notify');
+  assertEquals(replayStep({ replay: true, status: 'requested', finance_message_id: null }), 'continue'); // the card was never posted: whole flow
+  assertEquals(replayStep({ replay: true, status: 'paying', finance_message_id: 4242 }), 'done');
+  assertEquals(replayStep({ replay: true, status: 'paid', finance_message_id: 4242 }), 'done');
+  assertEquals(replayStep({ replay: true, status: 'cancelled', finance_message_id: null }), 'done');
+  assertEquals(replayStep({ status: 'requested', finance_message_id: null }), 'continue'); // a new request
+  assertEquals(replayStep(null), 'continue');
+});
+
+Deno.test('review fix: replay after a first try that stopped before the push still pushes once; a second replay sends nothing', async () => {
+  let claimed = false;
+  const w = world({ subs: [sub(1)] });
+  w.d.claim = async (k) => { w.calls.push(`claim:${k}`); if (claimed) return false; claimed = true; return true; };
+  assertEquals(replayStep({ replay: true, status: 'requested', finance_message_id: 4242 }), 'notify');
+  const first = await notifyAdmins(REQ, w.d);
+  assertEquals(first, { claimed: 'yes', push: { sent: 1, gone: 0, failed: 0, subscriptions: 1 }, telegram: 'skipped' });
+  const again = await notifyAdmins(REQ, w.d);
+  assertEquals(again, { claimed: 'already', push: { sent: 0, gone: 0, failed: 0, subscriptions: 0 }, telegram: 'skipped' });
+  assertEquals(w.calls.filter((c) => c.startsWith('push:')).length, 1);
+  assertEquals(w.calls.some((c) => c.startsWith('tg:')), false);
 });

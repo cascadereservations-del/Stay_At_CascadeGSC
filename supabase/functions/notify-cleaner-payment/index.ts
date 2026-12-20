@@ -22,7 +22,7 @@ import { createRequest, parseRequest } from './request.ts';
 import { readPaidSubs } from './subs.ts';
 import { type NoticeData, runPaid } from './paid.ts';
 import { type CardReq, redrawFinanceCard } from './card.ts';
-import { type AdminSub, notifyAdmins } from './admin-push.ts';
+import { type AdminSub, notifyAdmins, replayStep } from './admin-push.ts';
 
 const SUPABASE_URL  = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
@@ -142,6 +142,39 @@ async function handleVapidKey(req: Request): Promise<Response> {
   return key ? reply({ ok: true, key }) : reply({ ok: false, reason: 'push_not_configured' });
 }
 
+// r5: every owner/admin phone gets the pay ask (admin-push.ts), Telegram line under the Finance card when no phone got it. Never fatal:
+// any failure is logged and the answer simply carries no pushed / telegram_backup.
+// deno-lint-ignore no-explicit-any
+async function tellAdmins(db: any, requesterId: string, r: { id: string; ref: string; payee_name: string }, financeMessageId: number | null) {
+  try {
+    const { data: dn } = await db.rpc('staff_display_name_v1', { p_user_id: requesterId });
+    const vapid = vapidFromEnv((k) => Deno.env.get(k));
+    return await notifyAdmins({ id: r.id, ref: r.ref, name: typeof dn === 'string' && dn ? dn : r.payee_name }, {
+      claim: async (k) => {
+        const { data, error } = await db.rpc('staff_push_claim_v1', { p_key: k });
+        if (error) { console.error('staff_push_claim_v1 failed:', error.code); return null; }
+        return data === true;
+      },
+      recipients: async () => {
+        const { data, error } = await db.rpc('staff_push_role_recipients_v1', { p_property_id: PROPERTY_ID, p_roles: ['owner', 'admin'], p_to_user: null, p_skip_user: requesterId });
+        if (error) { console.error('staff_push_role_recipients_v1 failed:', error.code); return null; }
+        return (Array.isArray(data) ? data : []) as AdminSub[];
+      },
+      push: vapid ? (s, m) => sendPush(s, m, vapid, { nowSec: Math.floor(Date.now() / 1000) }) : null,
+      deleteSub: async (sid) => { await db.from('staff_push_subscriptions').delete().eq('id', sid); },
+      touchSub: async (sid) => { await db.from('staff_push_subscriptions').update({ last_ok_at: new Date().toISOString() }).eq('id', sid); },
+      telegram: async (text) => {
+        const res = await tgJson('sendMessage', { chat_id: FINANCE_CHAT, text, ...(financeMessageId ? { reply_to_message_id: financeMessageId, allow_sending_without_reply: true } : {}) });
+        return !!res?.ok;
+      },
+      log: (m) => console.warn(m),
+    });
+  } catch (e) {
+    console.warn('admin notice failed:', String(e).slice(0, 120));
+    return null;
+  }
+}
+
 Deno.serve(withObservability({ functionName: 'notify-cleaner-payment', route: 'ops' }, async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_H });
   if (req.method !== 'POST') return reply({ ok: false, reason: 'method_not_allowed' }, 405);
@@ -172,8 +205,16 @@ Deno.serve(withObservability({ functionName: 'notify-cleaner-payment', route: 'o
     return error.code === '22P02' ? reply({ ok: false, reason: 'bad_request' }, 400) : reply({ ok: false, reason: 'create_failed' }, 500);
   }
   if (!created?.ok) return reply({ ok: false, reason: created?.reason ?? 'refused', ...(typeof created?.date === 'string' ? { date: created.date } : {}), ...(typeof created?.ref === 'string' ? { ref: created.ref } : {}) }, created?.reason === 'not_authorized' ? 403 : 409);
-  // A retry of a request whose card is already posted (or that moved on) posts nothing again.
-  if (created.replay && (created.finance_message_id || created.status !== 'requested')) return reply({ ok: true, replay: true, ref: created.ref, total: created.total });
+  // A retry of a request whose card is already posted (or that moved on) posts no card again. r5 review fix: while it still waits
+  // ('requested') the admins are told again; the payreq:<id> claim makes that a no-op when the first try already told them.
+  const step = replayStep(created);
+  if (step !== 'continue') {
+    const notified = step === 'notify'
+      ? await tellAdmins(createClient(SUPABASE_URL, SERVICE_ROLE, { auth: { persistSession: false } }), identity.userId,
+          { id: created.request_id, ref: created.ref, payee_name: created.payee_name }, Number(created.finance_message_id) || null)
+      : null;
+    return reply({ ok: true, replay: true, ref: created.ref, total: created.total, ...(notified ? { pushed: notified.push.sent, telegram_backup: notified.telegram } : {}) });
+  }
 
   const r: PayReq = { id: created.request_id, ref: created.ref, status: 'requested', payee_name: created.payee_name, lines: created.lines, total_amount: created.total };
   const db = createClient(SUPABASE_URL, SERVICE_ROLE, { auth: { persistSession: false } });
@@ -214,33 +255,7 @@ Deno.serve(withObservability({ functionName: 'notify-cleaner-payment', route: 'o
   if (saved.error) console.error('card ids not saved:', saved.error.code);
 
   // 6. r5: every owner/admin phone, app first; Telegram line under the Finance card when no phone got it. Never fatal.
-  let notified: Awaited<ReturnType<typeof notifyAdmins>> | null = null;
-  try {
-    const { data: dn } = await db.rpc('staff_display_name_v1', { p_user_id: identity.userId });
-    const vapid = vapidFromEnv((k) => Deno.env.get(k));
-    notified = await notifyAdmins({ id: r.id, ref: r.ref, name: typeof dn === 'string' && dn ? dn : r.payee_name }, {
-      claim: async (k) => {
-        const { data, error } = await db.rpc('staff_push_claim_v1', { p_key: k });
-        if (error) { console.error('staff_push_claim_v1 failed:', error.code); return null; }
-        return data === true;
-      },
-      recipients: async () => {
-        const { data, error } = await db.rpc('staff_push_role_recipients_v1', { p_property_id: PROPERTY_ID, p_roles: ['owner', 'admin'], p_to_user: null, p_skip_user: identity.userId });
-        if (error) { console.error('staff_push_role_recipients_v1 failed:', error.code); return null; }
-        return (Array.isArray(data) ? data : []) as AdminSub[];
-      },
-      push: vapid ? (s, m) => sendPush(s, m, vapid, { nowSec: Math.floor(Date.now() / 1000) }) : null,
-      deleteSub: async (sid) => { await db.from('staff_push_subscriptions').delete().eq('id', sid); },
-      touchSub: async (sid) => { await db.from('staff_push_subscriptions').update({ last_ok_at: new Date().toISOString() }).eq('id', sid); },
-      telegram: async (text) => {
-        const res = await tgJson('sendMessage', { chat_id: FINANCE_CHAT, text, reply_to_message_id: financeMessageId, allow_sending_without_reply: true });
-        return !!res?.ok;
-      },
-      log: (m) => console.warn(m),
-    });
-  } catch (e) {
-    console.warn('admin notice failed:', String(e).slice(0, 120));
-  }
+  const notified = await tellAdmins(db, identity.userId, r, financeMessageId);
 
   return reply({ ok: true, ref: r.ref, total: created.total, ...(notified ? { pushed: notified.push.sent, telegram_backup: notified.telegram } : {}) });
 }));

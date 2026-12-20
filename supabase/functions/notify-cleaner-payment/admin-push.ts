@@ -1,5 +1,6 @@
 // r5 (round 5, Staff app 3.9.0): every owner and admin hears about a new payment request in the app first, Telegram is the backup.
-// After the Finance card is posted, notify-cleaner-payment calls notifyAdmins once per request:
+// After the Finance card is posted, notify-cleaner-payment calls notifyAdmins once per request (and again on a replay of a request that still
+// waits, see replayStep; the claim keeps that from pushing twice):
 //   1. claim "payreq:<request id>" once (staff_push_claim_v1): a retry of the same request never pushes twice;
 //   2. Web Push to every owner/admin phone (staff_push_role_recipients_v1: phones holding the notices topic, or inbox for owner/admin),
 //      never to the person who asked. One retry for a transient answer (429, 5xx, no answer), none after that; a 404 or 410 deletes the subscription.
@@ -47,6 +48,19 @@ export function payAskBody(name: string): string {
 /** The Telegram backup line, posted under the Finance card when no owner/admin phone got the push. */
 export function fallbackText(name: string, ref: string): string {
   return `No owner or admin phone got the app alert for ${requesterName(name)}'s payment request (Ref CASCADE-${ref}). The card above is the request.`;
+}
+
+/**
+ * r5 review fix: what a create answer asks of the poster when it is a replay (the same idempotency key again).
+ *   'continue' not a replay, or a replay whose Finance card was never posted: run the whole flow (card, OPS, admins).
+ *   'notify'   a replay of a request that still waits (status 'requested') and whose card is up: tell the admins again. The payreq:<id>
+ *              claim makes this a no-op when they were already told, and a push when the first try stopped before it.
+ *   'done'     the request moved on (paying, paid, cancelled): nothing is sent.
+ */
+export function replayStep(c: { replay?: unknown; finance_message_id?: unknown; status?: unknown } | null | undefined): 'continue' | 'notify' | 'done' {
+  if (!c || c.replay !== true) return 'continue';
+  if (c.status !== 'requested') return 'done';
+  return c.finance_message_id ? 'notify' : 'continue';
 }
 
 export async function notifyAdmins(r: { id: string; ref: string; name: string }, d: AdminPushDeps): Promise<AdminPushOutcome> {
