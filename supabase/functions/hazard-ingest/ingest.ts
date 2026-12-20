@@ -1,0 +1,169 @@
+// hazard-ingest core: fetch each source, parse, upsert. A failed source keeps its old rows and marks them stale. Nothing is deleted.
+// Copied from Bantay: supabase/functions/alerts-ingest/ingest.ts, Bantay commit 533b0f704ecddd4548119633182db505beedfc51.
+// Changes from Bantay: no family, FCM, push or notify code. tier1() is kept as a pure function. It names the staff notices. This file never writes one (lane L3b does).
+// No PHIVOLCS, EONET or air quality source. The web page source (bulletin.ts) is the fallback when the CAP feed fails, and runs when the caller asks for it.
+// A dry run fetches and parses. It calls no port method.
+import { type AlertRow, gdacsCurrentIds, parseGdacs, parseUsgs } from './parse.ts';
+import { capUrls, FEED_URL, parseFeed, parsePagasa, signalOf } from './pagasa.ts';
+import { ADVISORY_URL, BULLETIN_URL, bulletinRows, HOME_URL, type Parsed, parseAdvisory, parseBulletins, parseHome } from './bulletin.ts';
+
+/** Run time per source name. A fallback source runs only on request or when the PAGASA CAP feed failed in the same run. */
+export interface SourceDef {
+  source: string;
+  urls: string[];
+  json: boolean;
+  fallback?: boolean;
+  /** A second round of urls from the first payloads (PAGASA: the index lists the CAP files). Their texts are appended to the payloads. */
+  more?: (texts: string[], now: number) => string[];
+  parse: (p: unknown[], now: number) => AlertRow[] | null;
+  /** Ids the raw feed still lists. A row it does not list is ended after DROP_GRACE_MS. Only for a feed that lists every live row. */
+  endsDropped?: (payloads: unknown[]) => Set<string>;
+}
+
+const page = (p: Parsed | null, kind: 'bulletin' | 'advisory' | 'home', now: number): AlertRow[] | null =>
+  p === null || p.errors > 0 ? null : bulletinRows(kind, p, now);
+
+export const SOURCES: SourceDef[] = [
+  { source: 'PAGASA', urls: [FEED_URL], json: false, more: ([index], now) => capUrls(parseFeed(index) ?? [], now), parse: parsePagasa },
+  { source: 'USGS', urls: ['https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson'], json: true, parse: ([p], now) => parseUsgs(p, now) },
+  { source: 'GDACS', urls: ['https://www.gdacs.org/xml/rss.xml'], json: false, endsDropped: ([p]) => gdacsCurrentIds(p), parse: ([p], now) => parseGdacs(p, now) },
+  {
+    source: 'PAGASA-web', fallback: true, json: false, urls: [BULLETIN_URL, ADVISORY_URL, HOME_URL],
+    parse: ([b, a, h], now) => {
+      const rows = [page(parseBulletins(b), 'bulletin', now), page(parseAdvisory(a), 'advisory', now), page(parseHome(h), 'home', now)];
+      return rows.some((r) => r === null) ? null : rows.flatMap((r) => r!);
+    },
+  },
+];
+
+/** A dropped row is ended only when its own fetched_at is older than this. One or two missed reads must not end a real warning. */
+export const DROP_GRACE_MS = 2 * 3_600_000;
+/** A new-tier notice (tsunami, quake, flood, volcano) is named only while its row is this young. A first run or an outage must not announce yesterday's quake. */
+export const NEW_TIER_MAX_AGE_MS = 2 * 3_600_000;
+/** First-round fetches retry only while the run is younger than this. CAP files always retry. */
+export const RETRY_FIRST_ROUND_MS = 30_000;
+/** The hazard_sources.last_error column allows 500 characters. */
+export const MAX_ERROR_CHARS = 500;
+export const clipError = (e: unknown): string => String((e as { message?: unknown } | null)?.message ?? e).slice(0, MAX_ERROR_CHARS);
+
+/** Bulletin pages run on every third run of a 10-minute cron: minutes 0 to 9 and 30 to 39 (so :00 and :30). No stored counter is needed. */
+export const bulletinDue = (nowMs: number): boolean => Math.floor(new Date(nowMs).getUTCMinutes() / 10) % 3 === 0;
+
+/** Order of the levels that can be raised: a tsunami colour or a PHIVOLCS alert level. -1 = unknown or not ranked. */
+const levelRank = (kind: string, level: string | null | undefined): number => {
+  if (kind === 'tsunami') return ['green', 'orange', 'red'].indexOf((level ?? '').toLowerCase());
+  if (kind === 'volcano') { const n = Number(/Alert Level (\d)\b/.exec(level ?? '')?.[1]); return Number.isFinite(n) ? n : -1; }
+  return -1;
+};
+
+export type Existing = Map<string, { bulletin: string; level?: string | null; fetched_at?: string | null; expires_at?: string | null; stale?: boolean }>;
+export type UpsertRow = AlertRow & { fetched_at: string; stale: false };
+export interface Port {
+  existing(source: string): Promise<Existing>;
+  upsert(rows: UpsertRow[]): Promise<void>;
+  setStale(source: string, stale: boolean): Promise<void>;
+  /** Set expires_at = endedAt on these ids. Never a delete. */
+  end(ids: string[], endedAt: string): Promise<void>;
+  /** Write the health row for one source. `error` is already cut to 500 characters. */
+  recordSource(source: string, ok: boolean, error: string | null, atIso: string): Promise<void>;
+}
+export type Result = Record<string, { ok: boolean; rows: number; error?: string }>;
+
+/** Where a quake counts for tier 1: the Philippines and its seas (a box, not a border). */
+const PH_BOX = { minLat: 4, maxLat: 21.5, minLon: 116, maxLon: 127 };
+
+/** Live tier-1 rows: a wind signal, a tsunami warning, a quake of M6 or more inside the Philippine box, a red rainfall level, a volcano at alert level 3 or higher.
+ *  A new level is a new ref, so a level rise names a new notice and a rerun does not. A row with no readable level never names a notice (unknown is not urgent).
+ *  The four new cases need a row issued within NEW_TIER_MAX_AGE_MS, except a tsunami or volcano row whose level rose since the stored row (`prior`).
+ *  A drop names nothing. This function only names notices. It writes nothing. */
+export function tier1(rows: AlertRow[], now: number, prior: Map<string, { level?: string | null }> = new Map()): { ref: string; template: string }[] {
+  return rows.flatMap((r) => {
+    if (r.expires_at === null || !(Date.parse(r.expires_at) > now)) return []; // an unreadable time is not live
+    if (r.kind === 'tcws') {
+      const n = signalOf(r.level);
+      return n !== null ? [{ ref: `${r.id}:s${n}`, template: 'storm_warning' }] : [];
+    }
+    const before = prior.get(r.id);
+    const was = before ? levelRank(r.kind, before.level) : -1;
+    const is = levelRank(r.kind, r.level);
+    if (before && was > is) return []; // a downgrade: the higher ref was named earlier
+    const rose = !!before && is > was;
+    if (!rose && !(now - Date.parse(r.issued_at) <= NEW_TIER_MAX_AGE_MS)) return []; // too old, or an unreadable time
+    if (r.kind === 'tsunami') return /^green$/i.test(r.level ?? '') ? [] : [{ ref: `${r.id}:${(r.level ?? 'any').toLowerCase()}`, template: 'tsunami_warning' }];
+    if (r.kind === 'quake') {
+      const mag = Number(/Magnitude (\d+(?:\.\d+)?)/.exec(r.level ?? '')?.[1]);
+      const inBox = r.lat !== null && r.lon !== null && r.lat >= PH_BOX.minLat && r.lat <= PH_BOX.maxLat && r.lon >= PH_BOX.minLon && r.lon <= PH_BOX.maxLon;
+      return Number.isFinite(mag) && mag >= 6 && inBox ? [{ ref: `${r.id}:m${Math.floor(mag)}`, template: 'quake_strong' }] : [];
+    }
+    if (r.kind === 'rainfall') {
+      // The CAP severity words Red, Severe and Extreme are the top level. Minor and Moderate are not.
+      const lv = /^(red|severe|extreme)$/i.exec(r.level ?? '')?.[1];
+      // The row id is fixed per zone. The advisory day (Manila) keeps a later advisory from being dropped as a repeat.
+      return lv ? [{ ref: `${r.id}:${lv.toLowerCase()}:${new Date(Date.parse(r.issued_at) + 8 * 3_600_000).toISOString().slice(0, 10)}`, template: 'flood_red' }] : [];
+    }
+    if (r.kind === 'volcano') {
+      const n = Number(/Alert Level (\d)\b/.exec(r.level ?? '')?.[1]); // GDACS colours are not PHIVOLCS levels: no level, no notice
+      return Number.isFinite(n) && n >= 3 ? [{ ref: `${r.id}:l${n}`, template: 'volcano_raised' }] : [];
+    }
+    return [];
+  });
+}
+
+export type FailKind = 'timeout' | 'http' | 'payload' | 'other';
+export function failKind(e: unknown): FailKind {
+  const { name, message: msg } = (typeof e === 'object' && e !== null ? e : {}) as { name?: string; message?: string };
+  if (name === 'TimeoutError' || name === 'AbortError') return 'timeout';
+  if (/^HTTP\d{3}$/.test(msg ?? '')) return 'http';
+  if (name === 'SyntaxError' || msg === 'unexpected payload') return 'payload';
+  return 'other';
+}
+
+export interface RunOptions {
+  /** true = fetch and parse only. No port method is called. */
+  dry?: boolean;
+  /** true = run the web page fallback source even when the CAP feed worked. */
+  bulletin?: boolean;
+}
+
+export async function runIngest(port: Port, fetchText: (url: string) => Promise<string>, now: number, opts: RunOptions = {}, clock: () => number = Date.now): Promise<Result> {
+  const result: Result = {};
+  const started = clock();
+  const retry = async (u: string) => fetchText(u).catch(() => fetchText(u)); // a missed CAP file could read as "signal lifted": one retry, then fail the source
+  const stamp = new Date(now).toISOString();
+  for (const s of SOURCES) {
+    // The web page fallback runs when asked, or when the CAP feed failed in this run.
+    if (s.fallback && !opts.bulletin && result['PAGASA']?.ok !== false) continue;
+    try {
+      let texts = await Promise.all(s.urls.map((u) => (clock() - started < RETRY_FIRST_ROUND_MS ? retry(u) : fetchText(u))));
+      if (s.more) texts = [...texts, ...(await Promise.all(s.more(texts, now).map(retry)))];
+      const payloads = texts.map((t) => (s.json ? JSON.parse(t) : t));
+      const parsed = s.parse(payloads, now);
+      if (parsed === null) throw new Error('unexpected payload');
+      // The web page wind signal is a fallback. When the CAP feed worked, its row would repeat the CAP row and name a second notice.
+      const kept = s.fallback && result['PAGASA']?.ok ? parsed.filter((r) => r.kind !== 'tcws') : parsed;
+      const rows = [...new Map(kept.map((r) => [r.id, r])).values()]; // one row per id (last wins): a duplicate id would make Postgres reject the batch
+      if (!opts.dry) {
+        const old = await port.existing(s.source);
+        await port.upsert(rows.map((r) => ({ ...r, fetched_at: stamp, stale: false as const })));
+        const listed = s.endsDropped?.(payloads);
+        // Ends nothing when the raw feed is empty (a hiccup), or when an old row of this source is still stale (the last read failed).
+        if (listed && listed.size > 0 && ![...old.values()].some((o) => o.stale)) {
+          const gone = [...old].filter(([id, o]) => !listed.has(id) && Date.parse(o.expires_at ?? '') > now && now - Date.parse(o.fetched_at ?? '') > DROP_GRACE_MS).map(([id]) => id);
+          await port.end(gone, stamp).catch(() => undefined); // a failed end is retried next run
+        }
+        await port.setStale(s.source, false);
+        await port.recordSource(s.source, true, null, stamp);
+      }
+      result[s.source] = { ok: true, rows: rows.length };
+    } catch (e) {
+      const error = clipError(e);
+      // Keep what we had, and say it is old. A failing write here is swallowed: the next run tries again.
+      if (!opts.dry) {
+        await port.setStale(s.source, true).catch(() => undefined);
+        await port.recordSource(s.source, false, error, stamp).catch(() => undefined);
+      }
+      result[s.source] = { ok: false, rows: 0, error };
+    }
+  }
+  return result;
+}
