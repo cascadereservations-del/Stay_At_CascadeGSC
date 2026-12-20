@@ -49,6 +49,16 @@ Deno.test('run: the web page source does not run when the CAP feed worked and th
   assert(!seen.some((u) => u.includes('severe-weather-bulletin')));
 });
 
+Deno.test('run: CAP down and the web pages down marks the PAGASA-web rows stale under the same source name the rows carry', async () => {
+  const { port, log } = fakePort({ 'bulletin-tcws-x': { bulletin: 'old', stale: false } });
+  const base = fetchFor(['PAGASA']);
+  const res = await runIngest(port, async (u) => (u.includes('pagasa.dost.gov.ph') ? Promise.reject(new Error('HTTP503')) : base(u)), NOW, {});
+  assertEquals(res['PAGASA-web'].ok, false);
+  assert(log.stale.some(([s, v]) => s === 'PAGASA-web' && v === true));
+  assert(!log.upserts.some((r) => r.source === 'PAGASA-web'));
+  assert(log.recorded.some(([s, ok]) => s === 'PAGASA-web' && !ok));
+});
+
 Deno.test('run: a CAP failure runs the web page fallback in the same run, and the failed source is stale with its error recorded', async () => {
   const { port, log } = fakePort();
   const res = await runIngest(port, fetchFor(['PAGASA']), NOW, {});
@@ -67,10 +77,10 @@ Deno.test('run: bulletin requested while CAP works runs the web pages, but drops
     const both = fakePort();
     const a = await runIngest(both.port, fetchFor(), NOW, { bulletin: true });
     assertEquals(a['PAGASA-web'].ok, true);
-    assert(!both.log.upserts.some((r) => r.source === 'PAGASA web' && r.kind === 'tcws'));
+    assert(!both.log.upserts.some((r) => r.source === 'PAGASA-web' && r.kind === 'tcws'));
     const down = fakePort();
     await runIngest(down.port, fetchFor(['PAGASA']), NOW, {});
-    assert(down.log.upserts.some((r) => r.source === 'PAGASA web' && r.kind === 'tcws' && r.level === 'Signal No. 1')); // CAP down: the fallback row stays
+    assert(down.log.upserts.some((r) => r.source === 'PAGASA-web' && r.kind === 'tcws' && r.level === 'Signal No. 1')); // CAP down: the fallback row stays
   } finally { webPages['severe-weather-bulletin'] = fx('bulletin-signals.html'); }
 });
 

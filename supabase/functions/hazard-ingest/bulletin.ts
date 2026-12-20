@@ -154,7 +154,7 @@ export function bulletinRows(page: 'bulletin' | 'advisory' | 'home', parsed: Par
   const out: AlertRow[] = [];
   for (const r of parsed.rows) {
     const issued = r.issued_at ?? new Date(now).toISOString();
-    const base = { source: 'PAGASA web', source_url: r.source_url, issued_at: issued, when_text: phTime(Date.parse(issued)), lat: null, lon: null, distance_km: null, expires_at: expires };
+    const base = { source: 'PAGASA-web', source_url: r.source_url, issued_at: issued, when_text: phTime(Date.parse(issued)), lat: null, lon: null, distance_km: null, expires_at: expires };
     if (page === 'bulletin') {
       const hit = r.signals.find((s) => mentions(s.areas)); // signals are sorted highest first
       if (!hit) continue;

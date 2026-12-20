@@ -180,7 +180,7 @@ Deno.test('bulletin pages: real active bulletin, signals by level, archive, advi
 Deno.test('bulletinRows: a signal area that names Sarangani gives a tcws row; Luzon-only gives none; home labels have level null (unknown is not urgent)', () => {
   const sarangani = { rows: [{ kind: 'tropical_cyclone' as const, title: 'Typhoon "Samuel" - Bulletin #2', issued_at: '2026-11-09T03:00:00.000Z', areas: '', signals: [{ level: 2, areas: 'Mindanao: Sarangani, Davao Occidental' }, { level: 1, areas: 'Luzon: Apayao' }], source_url: BULLETIN_URL }], errors: 0 };
   const [r] = bulletinRows('bulletin', sarangani, NOW);
-  assertEquals([r.kind, r.level, r.source, r.lat, r.distance_km], ['tcws', 'Signal No. 2', 'PAGASA web', null, null]);
+  assertEquals([r.kind, r.level, r.source, r.lat, r.distance_km], ['tcws', 'Signal No. 2', 'PAGASA-web', null, null]);
   assertEquals(r.id, 'bulletin-tcws-typhoon-samuel-bulletin-2-cascade');
   assertEquals(tier1([r], NOW)[0].ref, 'bulletin-tcws-typhoon-samuel-bulletin-2-cascade:s2');
   assertEquals(bulletinRows('bulletin', parseBulletins(fx('bulletin-signals.html'))!, NOW), []);
