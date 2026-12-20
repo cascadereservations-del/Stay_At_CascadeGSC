@@ -6,11 +6,15 @@
 -- WHAT IT ADDS
 --   laundry_handoffs                 one row per stay the laundry marks ready (items packed, short items, note, who, when). Written only by
 --                                    laundry_handoff_log_v1; RLS on, no grant to any client role. Hand-offs before this release were never saved.
---   laundry_handoff_log_v1(text, jsonb, text)   laundry role only: saves (or updates) the hand-off of a confirmed stay. items: up to 60 of
---                                    {name, qty?, done?, short?} or plain strings. Same stay again = the same row, version + 1.
+--   laundry_handoff_log_v1(text, jsonb, text)   laundry role only: saves (or updates) the hand-off of a confirmed stay that checks in by
+--                                    tomorrow (Manila). items: up to 60 of {name, qty?, done?, short?} or plain strings. Same stay again = the same
+--                                    row, version + 1, handed_at = now(); a review mark older than handed_at no longer counts (review fix: the
+--                                    re-saved hand-off reads as unreviewed again, and the next mark replaces the old one; no row is deleted).
 --   cleaning_report_reviews          one shared "reviewed" mark per report (cleaning session or laundry hand-off). RLS on, no grant.
 --   cleaning_reports_v1(text, int)   owner/admin/finance (read_finance): the latest reports, kind 'cleaning' (cleaning_sessions) or 'laundry'
---                                    (laundry_handoffs): {id, kind, stay_uid, guest_first, submitted_at, by_name, issues, reviewed_at, reviewed_by_name}.
+--                                    (laundry_handoffs): {id, kind, stay_uid, guest_first, submitted_at, by_name, issues, reviewed_at, reviewed_by_name,
+--                                    next_stay_uid, next_guest_first} (review fix: the arriving stay the clean prepared; a hand-off: its own stay).
+--   r5_report_next_stay_v1(...)      internal: that arriving stay. No grant.
 --   cleaning_report_v1(uuid)         owner/admin/finance: one report with its sections (from checklist_details), issues, meters, the photo paths
 --                                    still in the private cleaning-photos bucket, the review mark. email_sent_at is null: no table records when
 --                                    the e-mail went (email_archived = the Apps Script answered and the Drive archive is stored).
@@ -57,6 +61,8 @@ begin
   if v_n = 0 then raise exception 'stay_not_found' using errcode = 'P0002'; end if;
   if v_n > 1 then raise exception 'stay_ambiguous' using errcode = '22023'; end if;
   select * into e from public.calendar_events x where x.uid = p_stay_uid and x.status = 'confirmed' and public.current_staff_authorized('report_supply', x.property_id);
+  -- review fix: only a stay that checks in by tomorrow (Manila)
+  if e.checkin_date > (now() at time zone 'Asia/Manila')::date + 1 then raise exception 'stay_too_far_ahead' using errcode = '22023'; end if;
   if p_items is null then p_items := '[]'::jsonb; end if;
   if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) > 60 then raise exception 'bad_items' using errcode = '22023'; end if;
   for v_x in select value from jsonb_array_elements(p_items) loop
@@ -81,13 +87,13 @@ begin
 
   insert into public.laundry_handoffs as h (property_id, stay_uid, items, note, handed_by)
   values (e.property_id, e.uid, v_items, v_note, v_uid)
-  on conflict (property_id, stay_uid) do update set items = excluded.items, note = excluded.note, updated_at = now(), version = h.version + 1
+  on conflict (property_id, stay_uid) do update set items = excluded.items, note = excluded.note, handed_at = now(), updated_at = now(), version = h.version + 1
   returning h.id, h.version, (h.xmax = 0) into v_id, v_ver, v_new;
   return jsonb_build_object('ok', true, 'id', v_id, 'stay_uid', e.uid, 'created', v_new, 'version', v_ver);
 end $$;
 revoke all on function public.laundry_handoff_log_v1(text, jsonb, text) from public, anon, service_role;
 grant execute on function public.laundry_handoff_log_v1(text, jsonb, text) to authenticated;
-comment on function public.laundry_handoff_log_v1(text, jsonb, text) is 'r5: the laundry saves its hand-off when it marks a stay ready (items [{name, qty?, done?, short?}] or strings, note). Laundry role only; a confirmed stay of its house. One row per stay (again = update, version + 1).';
+comment on function public.laundry_handoff_log_v1(text, jsonb, text) is 'r5: the laundry saves its hand-off when it marks a stay ready (items [{name, qty?, done?, short?}] or strings, note). Laundry role only; a confirmed stay of its house that checks in by tomorrow (Manila; else 22023 stay_too_far_ahead). One row per stay (again = update, version + 1, handed_at now; an older review mark stops counting).';
 
 -- 2. the shared review mark ------------------------------------------------------------------------------------------------------------------------
 create table if not exists public.cleaning_report_reviews (
@@ -103,6 +109,18 @@ comment on table public.cleaning_report_reviews is 'r5: one shared reviewed mark
 
 create index if not exists cleaning_sessions_property_cleaned_idx on public.cleaning_sessions(property_id, cleaned_at desc);
 
+-- review fix: the stay a clean prepared (the first confirmed check-in on or after the departure it followed, else on or after the clean's Manila day)
+create or replace function public.r5_report_next_stay_v1(p_property_id uuid, p_checkout date, p_cleaned_at timestamptz, p_prev_uid text)
+returns table(uid text, guest_name text) language sql stable security definer set search_path = '' as $$
+  select e.uid, e.guest_name from public.calendar_events e
+   where e.property_id = p_property_id and e.status = 'confirmed'
+     and e.checkin_date >= coalesce(p_checkout, (p_cleaned_at at time zone 'Asia/Manila')::date)
+     and e.uid is distinct from p_prev_uid
+   order by e.checkin_date, e.uid limit 1;
+$$;
+revoke all on function public.r5_report_next_stay_v1(uuid, date, timestamptz, text) from public, anon, authenticated, service_role;
+comment on function public.r5_report_next_stay_v1(uuid, date, timestamptz, text) is 'r5 (internal): the arriving stay a cleaning report prepared (first confirmed check-in on or after its departure date, else the clean''s Manila day).';
+
 -- 3. the list ---------------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.cleaning_reports_v1(p_kind text default 'cleaning', p_limit integer default 30)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
@@ -116,12 +134,14 @@ begin
              nullif(split_part(btrim(coalesce(nullif(btrim(cs.last_guest_name), ''), ev.guest_name, '')), ' ', 1), '') as guest_first,
              cs.cleaned_at as submitted_at,
              coalesce(public.staff_display_name_v1(cs.submitted_by_user_id), nullif(btrim(cs.cleaner_name), ''), 'Staff') as by_name,
-             coalesce(cs.issue_count, 0) as issues, rv.reviewed_at, public.staff_display_name_v1(rv.reviewed_by) as reviewed_by_name
+             coalesce(cs.issue_count, 0) as issues, rv.reviewed_at, public.staff_display_name_v1(rv.reviewed_by) as reviewed_by_name,
+             nx.uid as next_stay_uid, nullif(split_part(btrim(coalesce(nx.guest_name, '')), ' ', 1), '') as next_guest_first
         from public.cleaning_sessions cs
         left join lateral (select e.uid, e.guest_name from public.calendar_events e
                             where e.property_id = cs.property_id and e.status = 'confirmed' and cs.checkout_date is not null and e.checkout_date = cs.checkout_date
                               and (cs.checkin_date is null or e.checkin_date = cs.checkin_date)
                             order by e.checkin_date desc, e.uid limit 1) ev on true
+        left join lateral (select n.uid, n.guest_name from public.r5_report_next_stay_v1(cs.property_id, cs.checkout_date, cs.cleaned_at, ev.uid) n) nx on true
         left join public.cleaning_report_reviews rv on rv.report_id = cs.id
        where cs.property_id in (select p.id from public.properties p where public.current_staff_authorized('read_finance', p.id))
        order by cs.cleaned_at desc, cs.id limit v_limit) x;
@@ -131,10 +151,11 @@ begin
              nullif(split_part(btrim(coalesce(ev.guest_name, '')), ' ', 1), '') as guest_first,
              h.handed_at as submitted_at, coalesce(public.staff_display_name_v1(h.handed_by), 'Staff') as by_name,
              (select count(*) from jsonb_array_elements(h.items) i where i -> 'short' = 'true'::jsonb or i -> 'done' = 'false'::jsonb)::int as issues,
-             rv.reviewed_at, public.staff_display_name_v1(rv.reviewed_by) as reviewed_by_name
+             rv.reviewed_at, public.staff_display_name_v1(rv.reviewed_by) as reviewed_by_name,
+             h.stay_uid as next_stay_uid, nullif(split_part(btrim(coalesce(ev.guest_name, '')), ' ', 1), '') as next_guest_first
         from public.laundry_handoffs h
         left join public.calendar_events ev on ev.property_id = h.property_id and ev.uid = h.stay_uid
-        left join public.cleaning_report_reviews rv on rv.report_id = h.id
+        left join public.cleaning_report_reviews rv on rv.report_id = h.id and rv.reviewed_at >= h.handed_at  -- a re-saved hand-off is unreviewed again
        where h.property_id in (select p.id from public.properties p where public.current_staff_authorized('read_finance', p.id))
        order by h.handed_at desc, h.id limit v_limit) x;
   end if;
@@ -142,7 +163,7 @@ begin
 end $$;
 revoke all on function public.cleaning_reports_v1(text, integer) from public, anon, service_role;
 grant execute on function public.cleaning_reports_v1(text, integer) to authenticated;
-comment on function public.cleaning_reports_v1(text, integer) is 'r5: the latest cleaning (cleaning_sessions) or laundry (laundry_handoffs) reports, newest first, at most 100: {id, kind, stay_uid, guest_first, submitted_at, by_name, issues, reviewed_at, reviewed_by_name}. owner/admin/finance.';
+comment on function public.cleaning_reports_v1(text, integer) is 'r5: the latest cleaning (cleaning_sessions) or laundry (laundry_handoffs) reports, newest first, at most 100: {id, kind, stay_uid, guest_first, submitted_at, by_name, issues, reviewed_at, reviewed_by_name, next_stay_uid, next_guest_first}. next_stay_uid = the arriving stay the clean prepared (a hand-off: its own stay). owner/admin/finance.';
 
 -- 4. one report -------------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.cleaning_report_v1(p_id uuid)
@@ -150,7 +171,7 @@ returns jsonb language plpgsql stable security definer set search_path = '' as $
 declare
   v_role text := public.r5_caller_role_v1();
   cs public.cleaning_sessions%rowtype; h public.laundry_handoffs%rowtype; rv public.cleaning_report_reviews%rowtype;
-  v_uid text; v_guest text; v_sections jsonb; v_photos jsonb; v_meter_photos jsonb; v_meters jsonb; v_prefix text;
+  v_uid text; v_guest text; v_sections jsonb; v_photos jsonb; v_meter_photos jsonb; v_meters jsonb; v_prefix text; v_next_uid text; v_next_guest text;
 begin
   if auth.uid() is null or v_role is null or not public.staff_access_allowed(v_role, 'read_finance', null, null) then raise exception 'forbidden' using errcode = '42501'; end if;
   select * into cs from public.cleaning_sessions s where s.id = p_id and s.property_id is not null and public.current_staff_authorized('read_finance', s.property_id);
@@ -158,6 +179,7 @@ begin
     select e.uid, e.guest_name into v_uid, v_guest from public.calendar_events e
      where e.property_id = cs.property_id and e.status = 'confirmed' and cs.checkout_date is not null and e.checkout_date = cs.checkout_date
        and (cs.checkin_date is null or e.checkin_date = cs.checkin_date) order by e.checkin_date desc, e.uid limit 1;
+    select n.uid, n.guest_name into v_next_uid, v_next_guest from public.r5_report_next_stay_v1(cs.property_id, cs.checkout_date, cs.cleaned_at, v_uid) n;
     select coalesce(jsonb_agg(jsonb_build_object(
              'name', coalesce(nullif(btrim(x.s ->> 'title'), ''), 'Checklist'),
              'done', (select count(*) from jsonb_array_elements(x.s -> 'items') i where i -> 'checked' = 'true'::jsonb),
@@ -182,6 +204,7 @@ begin
     select * into rv from public.cleaning_report_reviews r where r.report_id = cs.id;
     return jsonb_build_object('ok', true, 'report', jsonb_build_object(
       'id', cs.id, 'kind', 'cleaning', 'stay_uid', v_uid,
+      'next_stay_uid', v_next_uid, 'next_guest_first', nullif(split_part(btrim(coalesce(v_next_guest, '')), ' ', 1), ''),
       'guest_first', nullif(split_part(btrim(coalesce(nullif(btrim(cs.last_guest_name), ''), v_guest, '')), ' ', 1), ''),
       'submitted_at', cs.cleaned_at,
       'by_name', coalesce(public.staff_display_name_v1(cs.submitted_by_user_id), nullif(btrim(cs.cleaner_name), ''), 'Staff'),
@@ -197,9 +220,10 @@ begin
   select * into h from public.laundry_handoffs x where x.id = p_id and public.current_staff_authorized('read_finance', x.property_id);
   if found then
     select e.guest_name into v_guest from public.calendar_events e where e.property_id = h.property_id and e.uid = h.stay_uid;
-    select * into rv from public.cleaning_report_reviews r where r.report_id = h.id;
+    select * into rv from public.cleaning_report_reviews r where r.report_id = h.id and r.reviewed_at >= h.handed_at;  -- a re-save voids an older mark
     return jsonb_build_object('ok', true, 'report', jsonb_build_object(
       'id', h.id, 'kind', 'laundry', 'stay_uid', h.stay_uid,
+      'next_stay_uid', h.stay_uid, 'next_guest_first', nullif(split_part(btrim(coalesce(v_guest, '')), ' ', 1), ''),
       'guest_first', nullif(split_part(btrim(coalesce(v_guest, '')), ' ', 1), ''),
       'submitted_at', h.handed_at, 'by_name', coalesce(public.staff_display_name_v1(h.handed_by), 'Staff'), 'notes', h.note,
       'issues', (select count(*) from jsonb_array_elements(h.items) i where i -> 'short' = 'true'::jsonb or i -> 'done' = 'false'::jsonb),
@@ -222,15 +246,17 @@ comment on function public.cleaning_report_v1(uuid) is 'r5: one cleaning or laun
 -- 5. the review mark --------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.cleaning_report_review_v1(p_id uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare v_role text := public.r5_caller_role_v1(); v_kind text; v_prop uuid; rv public.cleaning_report_reviews%rowtype;
+declare v_role text := public.r5_caller_role_v1(); v_kind text; v_prop uuid; v_handed timestamptz; rv public.cleaning_report_reviews%rowtype;
 begin
   if auth.uid() is null or v_role is null or not public.staff_access_allowed(v_role, 'manage_operations', null, null) then raise exception 'forbidden' using errcode = '42501'; end if;
   select 'cleaning', s.property_id into v_kind, v_prop from public.cleaning_sessions s where s.id = p_id and s.property_id is not null and public.current_staff_authorized('manage_operations', s.property_id);
   if v_kind is null then
-    select 'laundry', x.property_id into v_kind, v_prop from public.laundry_handoffs x where x.id = p_id and public.current_staff_authorized('manage_operations', x.property_id);
+    select 'laundry', x.property_id, x.handed_at into v_kind, v_prop, v_handed from public.laundry_handoffs x where x.id = p_id and public.current_staff_authorized('manage_operations', x.property_id);
   end if;
   if v_kind is null then raise exception 'report_not_found' using errcode = 'P0002'; end if;
-  insert into public.cleaning_report_reviews(report_id, kind, property_id, reviewed_by) values (p_id, v_kind, v_prop, auth.uid()) on conflict (report_id) do nothing;
+  insert into public.cleaning_report_reviews as r (report_id, kind, property_id, reviewed_by) values (p_id, v_kind, v_prop, auth.uid())
+  on conflict (report_id) do update set reviewed_by = excluded.reviewed_by, reviewed_at = now()
+   where v_handed is not null and r.reviewed_at < v_handed;  -- a mark older than the latest hand-off save is replaced
   select * into rv from public.cleaning_report_reviews r where r.report_id = p_id;
   return jsonb_build_object('ok', true, 'id', p_id, 'kind', v_kind, 'reviewed_at', rv.reviewed_at, 'reviewed_by_name', public.staff_display_name_v1(rv.reviewed_by));
 end $$;

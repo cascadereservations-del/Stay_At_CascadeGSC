@@ -7,8 +7,8 @@ select ok(has_function_privilege('anon', 'public.staff_signin_list_v2()', 'execu
 select ok(has_function_privilege('authenticated', 'public.staff_signin_list_v2()', 'execute'), 'authenticated can call v2');
 select ok(not exists (select 1 from pg_proc p, aclexplode(p.proacl) a where p.oid = 'public.staff_signin_list_v2()'::regprocedure and a.grantee = 0),
   'PUBLIC has no execute grant');
-select is(pg_get_function_result('public.staff_signin_list_v2()'::regprocedure), 'TABLE(label text, handle text, kind text, team text)',
-  'the shape is unchanged: no new column, no leak');
+select is(pg_get_function_result('public.staff_signin_list_v2()'::regprocedure), 'TABLE(label text, handle text, kind text, team text, hire_date date)',
+  'the shape is unchanged since r5 (hire_date, for signed-in staff only): no other column, no leak');
 
 insert into auth.users(id, email, raw_app_meta_data, raw_user_meta_data) values
   ('e8900000-0000-4000-8000-0000000000b1', 'zz.pn.meta@example.test', '{"display_name":"Zz Meta","signin_kind":"pin"}', '{}'),

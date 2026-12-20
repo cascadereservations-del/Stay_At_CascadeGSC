@@ -3,7 +3,8 @@
 -- drops staff_guest_faces_v1, staff_stay_people_v1, set_stay_lead_v1, set_id_face_thumb_v1, the storage policy "guest faces staff read" and its helper,
 -- the crop reset trigger, guest_companions.id_face_thumb_path (DATA LOSS: crop paths; the objects stay in the bucket) and stay_staying.lead_companion_id
 -- (DATA LOSS: every lead), deletes the 'lead' history rows (DATA LOSS) and puts the s120 history action check back.
--- The private bucket guest-faces is kept (storage objects are not deleted by SQL; empty it in the dashboard if wanted).
+-- The private bucket guest-faces is kept with its limits (2 MB, image/jpeg, image/webp, image/png): storage objects are not deleted by SQL; empty and
+-- delete it in the dashboard if wanted.
 -- Refuses (55000) unless staff_primary_id_path_v1 is this release's body. One transaction: a refusal changes nothing.
 begin;
 

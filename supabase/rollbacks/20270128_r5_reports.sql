@@ -1,5 +1,5 @@
 -- Rollback of 20270128000300_r5_reports.sql (r5_server_20270128, 4 of 5). Roll back 5 first (it adds columns to laundry_handoffs).
--- Drops cleaning_report_review_v1, cleaning_report_v1, cleaning_reports_v1, laundry_handoff_log_v1, the tables cleaning_report_reviews and laundry_handoffs
+-- Drops cleaning_report_review_v1, cleaning_report_v1, cleaning_reports_v1, laundry_handoff_log_v1, r5_report_next_stay_v1, the tables cleaning_report_reviews and laundry_handoffs
 -- (DATA LOSS by design: every saved hand-off and every review mark) and the index cleaning_sessions_property_cleaned_idx. cleaning_sessions rows are untouched.
 -- The app keeps working: the Reports screen answers PGRST202. One transaction: a refusal changes nothing.
 begin;
@@ -18,6 +18,7 @@ drop function if exists public.cleaning_report_review_v1(uuid);
 drop function if exists public.cleaning_report_v1(uuid);
 drop function if exists public.cleaning_reports_v1(text, integer);
 drop function if exists public.laundry_handoff_log_v1(text, jsonb, text);
+drop function if exists public.r5_report_next_stay_v1(uuid, date, timestamptz, text);
 drop table if exists public.cleaning_report_reviews;
 drop table if exists public.laundry_handoffs;
 drop index if exists public.cleaning_sessions_property_cleaned_idx;

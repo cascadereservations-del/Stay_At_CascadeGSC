@@ -3,7 +3,7 @@
 -- the owner role; only the RPC calls run as the staff roles. Everything rolls back.
 --   house b1 (b2 another).  staff a1 admin b1 ("Zz Admin"), c1 cleaner b1 ("Zz Cleaner"), l1 laundry b1 ("Zz Laundry"), f1 finance b1, x2 admin b2.
 begin;
-select plan(28);
+select plan(34);
 
 grant usage on schema public, auth, storage to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -49,8 +49,9 @@ insert into public.staff_property_access(user_id, property_id) select pg_temp.id
 insert into public.staff_property_access(user_id, property_id) values (pg_temp.id('06'), pg_temp.id('b2'));
 insert into public.calendar_events(id, property_id, uid, source, checkin_date, checkout_date, guest_name, status) values
   (pg_temp.id('e1'), pg_temp.id('b1'), 'zz-r5r-1', 'airbnb', pg_temp.d(-3), pg_temp.d(-1), 'Zz Ana Reyes', 'confirmed'),
-  (pg_temp.id('e2'), pg_temp.id('b1'), 'zz-r5r-2', 'airbnb', pg_temp.d(2), pg_temp.d(4), 'Zz Ben Cruz', 'confirmed'),
-  (pg_temp.id('e3'), pg_temp.id('b1'), 'zz-r5r-3', 'airbnb', pg_temp.d(9), pg_temp.d(11), 'Zz Cancelled Guest', 'cancelled');
+  (pg_temp.id('e2'), pg_temp.id('b1'), 'zz-r5r-2', 'airbnb', pg_temp.d(1), pg_temp.d(4), 'Ben Cruz', 'confirmed'),
+  (pg_temp.id('e3'), pg_temp.id('b1'), 'zz-r5r-3', 'airbnb', pg_temp.d(9), pg_temp.d(11), 'Zz Cancelled Guest', 'cancelled'),
+  (pg_temp.id('e4'), pg_temp.id('b1'), 'zz-r5r-4', 'airbnb', pg_temp.d(6), pg_temp.d(8), 'Zz Far Guest', 'confirmed');
 insert into public.cleaning_sessions(id, submission_id, property_id, cleaner_name, cleaned_at, last_guest_name, checkin_date, checkout_date, completion_pct, issue_count,
                                      checklist_details, cleaning_type, submitted_by_user_id, session_folder_id) values
   (pg_temp.id('51'), 'zz-r5r-sub1', pg_temp.id('b1'), 'Zz typed name', now() - interval '1 day', 'Zz Ana Reyes', pg_temp.d(-3), pg_temp.d(-1), 90, 2,
@@ -71,6 +72,7 @@ insert into _t values ('h1', pg_temp.try($$select public.laundry_handoff_log_v1(
 insert into _t values ('h2', pg_temp.try($$select public.laundry_handoff_log_v1('zz-r5r-2', '[{"name": "Towels", "qty": 4}, {"name": "Chocolate", "done": false}]'::jsonb, null)$$));
 insert into _t values ('h_bad', pg_temp.try($$select public.laundry_handoff_log_v1('zz-r5r-2', '[{"qty": 4}]'::jsonb, null)$$));
 insert into _t values ('h_cancelled', pg_temp.try($$select public.laundry_handoff_log_v1('zz-r5r-3', '[]'::jsonb, null)$$));
+insert into _t values ('h_far', pg_temp.try($$select public.laundry_handoff_log_v1('zz-r5r-4', '[]'::jsonb, null)$$));
 select pg_temp.as_user(pg_temp.id('02'));
 insert into _t values ('h_cleaner', pg_temp.try($$select public.laundry_handoff_log_v1('zz-r5r-2', '[]'::jsonb, null)$$));
 reset role;
@@ -81,6 +83,7 @@ select is((select items from public.laundry_handoffs where id = (select (v ->> '
 select is((select v ->> 'err' from _t where k = 'h_bad'), '22023', 'an item with no name is refused');
 select is((select v ->> 'err' from _t where k = 'h_cancelled'), 'P0002', 'a cancelled stay is not a stay');
 select is((select v ->> 'err' from _t where k = 'h_cleaner'), '42501', 'only the laundry role saves a hand-off');
+select is((select v ->> 'err' from _t where k = 'h_far'), '22023', 'a stay that checks in after tomorrow is refused');
 select pg_temp.as_user(pg_temp.id('03'));
 select public.laundry_handoff_log_v1('zz-r5r-1', '[{"name": "Sheets", "short": true}]'::jsonb, 'Zz short one sheet');
 reset role;
@@ -99,8 +102,11 @@ select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', pg_t
                                                                   'issues', 2, 'reviewed_at', null, 'reviewed_by_name', null)) from _t where k = 'l_clean'),
           'finance lists the cleaning report: stay, first name, the registered account''s name, issues');
 select ok((select not (v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', pg_temp.id('52')))) from _t where k = 'l_clean'), 'a report of another house is not listed');
-select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('kind', 'laundry', 'stay_uid', 'zz-r5r-2', 'guest_first', 'Zz', 'by_name', 'Zz Laundry', 'issues', 1)) from _t where k = 'l_laundry'),
-          'the laundry list: hand-off, by name, one item not packed');
+select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('kind', 'laundry', 'stay_uid', 'zz-r5r-2', 'guest_first', 'Ben', 'by_name', 'Zz Laundry', 'issues', 1,
+                                                                  'next_stay_uid', 'zz-r5r-2', 'next_guest_first', 'Ben')) from _t where k = 'l_laundry'),
+          'the laundry list: hand-off, by name, one item not packed, prepared for its own stay');
+select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', pg_temp.id('51'), 'next_stay_uid', 'zz-r5r-2', 'next_guest_first', 'Ben')) from _t where k = 'l_clean'),
+          'the cleaning list: the arriving stay the clean prepared (next_stay_uid, next_guest_first)');
 select is((select jsonb_array_length(v -> 'rows') from (select (select v from _t where k = 'l_laundry') v) x where true) >= 2, true, 'both hand-offs are listed');
 select is((select v ->> 'err' from _t where k = 'l_badkind'), '22023', 'an unknown kind is refused');
 select is((select v ->> 'err' from _t where k = 'l_cleaner'), '42501', 'a cleaner cannot list reports');
@@ -118,6 +124,8 @@ select is((select v -> 'report' -> 'sections' from _t where k = 'r1'), jsonb_bui
             jsonb_build_object('name', 'Confirm & Leave', 'done', 1, 'total', 2, 'issues', jsonb_build_array(jsonb_build_object('text', 'Aircon off — still running', 'photo_path', null)))),
           'sections: done, total and the unchecked items as issues');
 select ok((select v -> 'report' -> 'meters' @> jsonb_build_object('power', 1234.5, 'water', 88.123, 'power_used', 12.5) from _t where k = 'r1'), 'meters: the readings of the session');
+select ok((select v -> 'report' @> jsonb_build_object('stay_uid', 'zz-r5r-1', 'next_stay_uid', 'zz-r5r-2', 'next_guest_first', 'Ben') from _t where k = 'r1')
+          and (select v -> 'report' @> jsonb_build_object('next_stay_uid', 'zz-r5r-1') from _t where k = 'r_laundry'), 'one report: next_stay_uid and next_guest_first');
 select ok((select (select count(*) from storage.buckets where id = 'cleaning-photos') = 0
                   or (jsonb_array_length(v -> 'report' -> 'photos') = 2 and jsonb_array_length(v -> 'report' -> 'meters' -> 'photo_paths') = 1) from _t where k = 'r1'),
           'photos: the session folder in cleaning-photos, meter photos apart');
@@ -146,6 +154,34 @@ select pg_temp.as_user(pg_temp.id('04'));
 insert into _t values ('l_after', pg_temp.try($$select public.cleaning_reports_v1('cleaning', 30)$$));
 reset role;
 select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', pg_temp.id('51'), 'reviewed_by_name', 'Zz Admin')) from _t where k = 'l_after'), 'every reader sees the shared mark');
+
+-- review fix: re-saving a hand-off moves handed_at to now and clears its review mark
+select pg_temp.as_user(pg_temp.id('01'));
+select public.cleaning_report_review_v1((select (v ->> 'id')::uuid from _t where k = 'hid'));
+reset role;
+update public.laundry_handoffs set handed_at = now() - interval '2 days' where id = (select (v ->> 'id')::uuid from _t where k = 'hid');
+update public.cleaning_report_reviews set reviewed_at = now() - interval '1 day' where report_id = (select (v ->> 'id')::uuid from _t where k = 'hid');
+select pg_temp.as_user(pg_temp.id('04'));
+insert into _t values ('l_rv_before', pg_temp.try($$select public.cleaning_reports_v1('laundry', 30)$$));
+reset role;
+select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', (select v ->> 'id' from _t where k = 'hid'), 'reviewed_by_name', 'Zz Admin')) from _t where k = 'l_rv_before'),
+          'the hand-off was reviewed (a day ago)');
+select pg_temp.as_user(pg_temp.id('03'));
+insert into _t values ('h_resave', pg_temp.try($$select public.laundry_handoff_log_v1('zz-r5r-1', '[{"name": "Sheets"}]'::jsonb, null)$$));
+select pg_temp.as_user(pg_temp.id('04'));
+insert into _t values ('l_rv_after', pg_temp.try($$select public.cleaning_reports_v1('laundry', 30)$$));
+insert into _t values ('r_rv_after', pg_temp.try(format('select public.cleaning_report_v1(%L)', (select v ->> 'id' from _t where k = 'hid'))));
+select pg_temp.as_user(pg_temp.id('01'));
+insert into _t values ('rv_again', pg_temp.try(format('select public.cleaning_report_review_v1(%L)', (select v ->> 'id' from _t where k = 'hid'))));
+reset role;
+select ok((select v ->> 'created' = 'false' from _t where k = 'h_resave')
+          and (select handed_at = now() from public.laundry_handoffs where id = (select (v ->> 'id')::uuid from _t where k = 'hid'))
+          and (select v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', (select v ->> 'id' from _t where k = 'hid'), 'reviewed_at', null, 'reviewed_by_name', null)) from _t where k = 'l_rv_after')
+          and (select v -> 'report' -> 'reviewed_at' = 'null'::jsonb from _t where k = 'r_rv_after'),
+          're-save: handed_at is now and the hand-off reads as unreviewed again');
+select ok((select (v ->> 'reviewed_at')::timestamptz = now() from _t where k = 'rv_again')
+          and (select count(*) = 1 from public.cleaning_report_reviews where report_id = (select (v ->> 'id')::uuid from _t where k = 'hid')),
+          'a new mark replaces the old one (still one row)');
 
 select * from finish();
 rollback;

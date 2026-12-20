@@ -4,7 +4,7 @@
 --   houses b1, b2.  staff  o1 owner (no house row)  a1 admin b1  c1 cleaner b1  l1 laundry b1  f1 finance b1  x2 cleaner b2 only  d1 disabled cleaner b1
 --                          z1 deleted laundry b1  r1 cleaner b1 whose sessions were revoked  n1 signed in, no staff profile
 begin;
-select plan(24);
+select plan(30);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -66,7 +66,7 @@ reset role;
 select is((select v ->> 'ok' from _t where k = 'c1'), 'true', 'a cleaner reads the names');
 select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('01'), 'role', 'owner', 'display_name', 'Zz Owner')) from _t where k = 'c1'), 'the owner is listed (owners reach every house)');
 select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('04'), 'role', 'laundry', 'display_name', 'Zz Laundry')) from _t where k = 'c1'), 'the laundry of the same house, app_metadata name first');
-select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('05'), 'role', 'finance', 'display_name', 'Zz R5 Finance')) from _t where k = 'c1'), 'no display name: the e-mail local part, never the address');
+select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('05'), 'role', 'finance', 'display_name', 'Finance')) from _t where k = 'c1'), 'no display name: the role word, never a piece of the e-mail');
 select ok((select not (v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('06')))) from _t where k = 'c1'), 'a cleaner of another house is not listed');
 select ok((select not (v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('07')))) and not (v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('08')))) from _t where k = 'c1'),
           'disabled and deleted accounts are not listed');
@@ -106,6 +106,24 @@ insert into _t values ('an', to_jsonb((select count(*) from public.app_settings 
 reset role;
 select is((select v::int from _t where k = 'st'), 4, 'a signed-in cleaner reads the four keys');
 select is((select v::int from _t where k = 'an'), 0, 'anon reads none of them');
+
+-- 25-30 review fixes: the display name fallback; staff_signin_list_v2 carries hire_date for a signed-in staff caller only
+select is(public.staff_display_name_v1(pg_temp.id('05')), 'Finance', 'staff_display_name_v1: no display name gives the role word');
+select is(pg_get_function_result('public.staff_signin_list_v2()'::regprocedure), 'TABLE(label text, handle text, kind text, team text, hire_date date)', 'staff_signin_list_v2: hire_date column added');
+insert into public.staff_details(user_id, start_date) values (pg_temp.id('03'), date '2026-05-07');
+insert into public.employees(id, property_id, full_name, nickname, hire_date, is_active) values
+  (pg_temp.id('e1'), pg_temp.id('b1'), 'Zz Laundry Person', 'Zz Laundry', date '2026-06-01', true),
+  (pg_temp.id('e2'), pg_temp.id('b1'), 'Zz Admin', 'Zz Admin', date '2026-01-01', true),
+  (pg_temp.id('e3'), pg_temp.id('b1'), 'Zz Admin Two', 'Zz Admin', date '2026-02-01', true);
+select pg_temp.as_user(pg_temp.id('03'));
+insert into _t select 'sl_' || handle, jsonb_build_object('hire_date', hire_date) from public.staff_signin_list_v2() where handle like 'zz-r5-%';
+select set_config('request.jwt.claims', '', true), set_config('role', 'anon', true);
+insert into _t select 'sla_' || handle, jsonb_build_object('hire_date', hire_date) from public.staff_signin_list_v2() where handle like 'zz-r5-%';
+reset role;
+select is((select v ->> 'hire_date' from _t where k = 'sl_zz-r5-cleaner@example.com'), '2026-05-07', 'hire_date: the account''s staff_details start date');
+select is((select v ->> 'hire_date' from _t where k = 'sl_zz-r5-laundry@example.com'), '2026-06-01', 'hire_date: else the one active employee whose nickname is the label');
+select ok((select v -> 'hire_date' = 'null'::jsonb from _t where k = 'sl_zz-r5-admin@example.com'), 'hire_date: two matching employees give null, never a guess');
+select ok((select count(*) > 0 and bool_and(v -> 'hire_date' = 'null'::jsonb) from _t where k like 'sla_%'), 'hire_date: anon (the sign-in screen) gets null');
 
 select * from finish();
 rollback;

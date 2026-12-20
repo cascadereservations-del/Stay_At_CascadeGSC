@@ -6,17 +6,18 @@
 --   stay_staying.lead_companion_id   uuid null -> guest_companions(id) on delete set null: the person the stay is FOR when the booker books
 --                                    for someone else ("With Rita · booked by Mark"). History action 'lead' (stay_staying_history).
 --   set_stay_lead_v1(text, uuid)     sets or clears (null) the lead of a stay. Gate = set_stay_staying_v1's: submit_cleaning (owner, admin,
---                                    inspector, cleaner). The companion must belong to the stay's guest. Same advisory lock as
+--                                    inspector, cleaner); staff without manage_operations only on the current or next stay and only while no
+--                                    lead is set (review fix). The companion must belong to the stay's guest. Same advisory lock as
 --                                    set_stay_staying_v1, version bump, history row. Same lead again = unchanged, no bump.
 --   staff_primary_id_path_v1(uuid)   prefers the lead's ID photo (lead of the guest's current or next stay, else the latest stay with a lead),
 --                                    then the old rule (companion named like the guest, else the oldest photo). So staff_guest_card_v1, the
 --                                    storage policy (staff_can_view_guest_id_object_v1) and every face box follow the lead with no other change.
---   guest_companions.id_face_thumb_path  path of a small face crop in the new PRIVATE bucket guest-faces ("<companion id>/<file>"), null until a
+--   guest_companions.id_face_thumb_path  path of a small face crop in the new PRIVATE bucket guest-faces (2 MB, jpeg/webp/png; "<companion id>/<file>"), null until a
 --                                    cropper writes it with set_id_face_thumb_v1 (service_role). Reset to null when the ID photo changes.
 --                                    NOTE: nothing writes crops yet (id-face-locate stores only the box); see the build spec's contract changes.
 --   storage policy "guest faces staff read": owner/admin read every crop; other staff only the crops of the guest in the house or arriving next.
 --   staff_stay_people_v1(text)       {ok, stay_uid, booker:{name, phone}, booker_staying, count, people:[{companion_id, name, age_group, is_lead,
---                                    phone, face_path}]}. owner/admin any stay; cleaner/laundry only the current or next stay, and phones only from
+--                                    phone, has_id, face_path}]} (has_id = an ID photo is on file; the flag only, never the path). owner/admin any stay; cleaner/laundry only the current or next stay, and phones only from
 --                                    24 h before check-in to check-out (Manila clock, house_times), else phone null. Never e-mail, never an ID path.
 --   staff_guest_faces_v1(text[])     {ok, faces:[{stay_uid, companion_id, path}]}: crop paths only, one batch (at most 60 stays). owner/admin any
 --                                    stay of their houses; other staff only the current or next stay.
@@ -53,7 +54,7 @@ returns jsonb language plpgsql volatile security definer set search_path = '' as
 declare
   v_role text := public.r5_caller_role_v1();
   e public.calendar_events%rowtype;
-  v_n int; v_guest uuid; v_row public.stay_staying%rowtype; v_before jsonb;
+  v_n int; v_guest uuid; v_row public.stay_staying%rowtype; v_before jsonb; v_manage boolean;
 begin
   if auth.uid() is null or v_role is null or not public.staff_access_allowed(v_role, 'submit_cleaning', null, null) then
     raise exception 'forbidden' using errcode = '42501';
@@ -65,6 +66,11 @@ begin
   if v_n > 1 then raise exception 'stay_ambiguous' using errcode = '22023'; end if;
   select * into e from public.calendar_events x
    where x.uid = p_stay_uid and x.status = 'confirmed' and public.current_staff_authorized('submit_cleaning', x.property_id);
+  -- review fix: staff (no manage_operations) only on the current or next stay, and only while no lead is set; owner/admin always
+  v_manage := public.current_staff_authorized('manage_operations', e.property_id);
+  if not v_manage and not exists (select 1 from public.staff_current_next_stays_v1(e.property_id) s where s.uid = e.uid) then
+    raise exception 'not_current_or_next' using errcode = '42501';
+  end if;
   if p_companion_id is not null then
     v_guest := public.staff_stay_guest_id_v1(e.property_id, e.uid, e.linked_reservation_id, e.checkin_date, e.checkout_date);
     if v_guest is null or not exists (select 1 from public.guest_companions c where c.id = p_companion_id and c.guest_id = v_guest and c.property_id = e.property_id) then
@@ -76,6 +82,9 @@ begin
   select * into v_row from public.stay_staying s where s.property_id = e.property_id and s.stay_uid = e.uid for update;
   if found and v_row.lead_companion_id is not distinct from p_companion_id then
     return jsonb_build_object('ok', true, 'stay_uid', e.uid, 'lead_companion_id', v_row.lead_companion_id, 'version', v_row.version, 'changed', false);
+  end if;
+  if not v_manage and found and v_row.lead_companion_id is not null then
+    raise exception 'lead_already_set' using errcode = '42501';
   end if;
   if not found and p_companion_id is null then
     return jsonb_build_object('ok', true, 'stay_uid', e.uid, 'lead_companion_id', null, 'version', 0, 'changed', false);
@@ -95,7 +104,7 @@ begin
 end $$;
 revoke all on function public.set_stay_lead_v1(text, uuid) from public, anon, service_role;
 grant execute on function public.set_stay_lead_v1(text, uuid) to authenticated;
-comment on function public.set_stay_lead_v1(text, uuid) is 'r5: set (companion id) or clear (null) the lead guest of a confirmed stay. submit_cleaning (owner, admin, inspector, cleaner), like set_stay_staying_v1. The companion must belong to the stay''s guest. History action lead.';
+comment on function public.set_stay_lead_v1(text, uuid) is 'r5: set (companion id) or clear (null) the lead guest of a confirmed stay. submit_cleaning (owner, admin, inspector, cleaner), like set_stay_staying_v1; staff without manage_operations only on the current or next stay and only while no lead is set (42501 not_current_or_next / lead_already_set). The companion must belong to the stay''s guest. History action lead.';
 
 -- 2. the ID photo shown for a guest follows the lead ---------------------------------------------------------------------------------------------
 create or replace function public.staff_primary_id_path_v1(p_guest_id uuid)
@@ -150,7 +159,10 @@ revoke all on function public.set_id_face_thumb_v1(uuid, text, text) from public
 grant execute on function public.set_id_face_thumb_v1(uuid, text, text) to service_role;
 comment on function public.set_id_face_thumb_v1(uuid, text, text) is 'r5 (service role): store the face crop path of a companion''s ID photo, only while the row still holds that photo (a replaced photo = false). A bad path = false, never raises.';
 
-insert into storage.buckets (id, name, public) values ('guest-faces', 'guest-faces', false) on conflict (id) do nothing;
+-- review fix: small images only (2 MB, jpeg/webp/png). Rollback keeps the bucket and these limits (storage objects are not deleted by SQL).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('guest-faces', 'guest-faces', false, 2097152, array['image/jpeg', 'image/webp', 'image/png'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 -- the one helper the storage policy calls (policies run as the caller, so authenticated needs execute on it)
 create or replace function public.staff_can_view_guest_face_v1(p_name text)
@@ -177,7 +189,7 @@ declare
   v_role text := public.r5_caller_role_v1();
   e public.calendar_events%rowtype;
   v_n int; v_manage boolean; v_phones boolean; v_guest uuid; v_hv jsonb; v_in timestamp; v_out timestamp; v_now timestamp := (now() at time zone 'Asia/Manila');
-  v_st public.stay_staying%rowtype; v_names text[]; v_booker text; v_bphone text; v_people jsonb; v_lead uuid;
+  v_st public.stay_staying%rowtype; v_names text[]; v_booker text; v_bphone text; v_people jsonb; v_lead uuid; v_booker_staying boolean;
 begin
   if auth.uid() is null or v_role is null or v_role not in ('owner', 'admin', 'cleaner', 'laundry') then raise exception 'forbidden' using errcode = '42501'; end if;
   if p_stay_uid is null or btrim(p_stay_uid) = '' then raise exception 'uid_required' using errcode = '22023'; end if;
@@ -206,10 +218,12 @@ begin
 
   with comp as (
     select c.id, btrim(c.name) as name, c.age_group, nullif(btrim(c.contact_number), '') as phone, c.id_face_thumb_path, c.created_at,
+           c.id_photo_path is not null as has_id,
            array_position(array(select lower(x) from unnest(v_names) x), lower(btrim(c.name))) as pos
       from public.guest_companions c where v_guest is not null and c.guest_id = v_guest and c.property_id = e.property_id),
   typed as (
-    select null::uuid as id, n.x as name, null::text as age_group, null::text as phone, null::text as id_face_thumb_path, null::timestamptz as created_at, n.o::int as pos
+    select null::uuid as id, n.x as name, null::text as age_group, null::text as phone, null::text as id_face_thumb_path, null::timestamptz as created_at,
+           false as has_id, n.o::int as pos
       from unnest(v_names) with ordinality n(x, o)
      where not exists (select 1 from comp c where lower(c.name) = lower(n.x))),
   everyone as (select * from comp union all select * from typed),
@@ -225,19 +239,22 @@ begin
            'age_group', r.age_group,
            'is_lead', r.rn = l.rn,
            'phone', case when v_phones then r.phone end,
-           'face_path', r.id_face_thumb_path) order by r.rn), '[]'::jsonb)
-    into v_people
+           'has_id', r.has_id,
+           'face_path', r.id_face_thumb_path) order by r.rn), '[]'::jsonb),
+         -- review fix: compare the booker with the raw names, before staff_redact_v1
+         coalesce(bool_or(v_booker is not null and lower(r.name) = lower(btrim(v_booker))), false)
+    into v_people, v_booker_staying
     from ranked r cross join ld l;
 
   return jsonb_build_object('ok', true, 'stay_uid', e.uid,
     'booker', jsonb_build_object('name', case when v_manage then v_booker else public.staff_redact_v1(v_booker) end, 'phone', case when v_phones then v_bphone end),
-    'booker_staying', v_booker is not null and exists (select 1 from jsonb_array_elements(v_people) p where lower(p->>'name') = lower(btrim(v_booker))),
+    'booker_staying', v_booker_staying,
     'count', v_st.guest_count,
     'people', v_people);
 end $$;
 revoke all on function public.staff_stay_people_v1(text) from public, anon, service_role;
 grant execute on function public.staff_stay_people_v1(text) to authenticated;
-comment on function public.staff_stay_people_v1(text) is 'r5: the booker and the people of a stay (companions of the stay''s guest plus names typed on the stay), lead first rule: set lead, else the booker''s own name, else the first. owner/admin any stay; cleaner/laundry only the current or next stay, phones from 24 h before check-in to check-out (Manila), else null. Never e-mail or an ID path; face_path is a crop.';
+comment on function public.staff_stay_people_v1(text) is 'r5: the booker and the people of a stay (companions of the stay''s guest plus names typed on the stay), lead first rule: set lead, else the booker''s own name, else the first. has_id = an ID photo is on file (flag only). owner/admin any stay; cleaner/laundry only the current or next stay, phones from 24 h before check-in to check-out (Manila), else null. Never e-mail or an ID path; face_path is a crop.';
 
 -- 5. faces, one batch ----------------------------------------------------------------------------------------------------------------------------
 create or replace function public.staff_guest_faces_v1(p_stay_uids text[])

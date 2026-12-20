@@ -5,7 +5,7 @@
 --   stays e1 in the house now (guest g1: booker "Zz Mark Booker", companions k1 "Zz Rita Lead", k2 "Zz Mark Booker", k3 "Zz Kid"),
 --         e2 arriving next (g2, companion k4), e3 far ahead (g3, companion k5).
 begin;
-select plan(43);
+select plan(56);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -34,6 +34,8 @@ select ok(has_function_privilege('authenticated', 'public.set_stay_lead_v1(text,
 select ok(has_function_privilege('authenticated', 'public.staff_stay_people_v1(text)', 'execute') and not has_function_privilege('anon', 'public.staff_stay_people_v1(text)', 'execute'), 'staff_stay_people_v1: authenticated, not anon');
 select ok(has_function_privilege('authenticated', 'public.staff_guest_faces_v1(text[])', 'execute') and not has_function_privilege('anon', 'public.staff_guest_faces_v1(text[])', 'execute'), 'staff_guest_faces_v1: authenticated, not anon');
 select ok(has_function_privilege('service_role', 'public.set_id_face_thumb_v1(uuid,text,text)', 'execute') and not has_function_privilege('authenticated', 'public.set_id_face_thumb_v1(uuid,text,text)', 'execute'), 'set_id_face_thumb_v1: service_role only');
+select ok((select file_size_limit = 2097152 and allowed_mime_types @> array['image/jpeg', 'image/webp', 'image/png'] and cardinality(allowed_mime_types) = 3 from storage.buckets where id = 'guest-faces'),
+          'guest-faces: 2 MB, jpeg/webp/png only');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p where p.pronamespace = 'public'::regnamespace
             and p.proname in ('set_stay_lead_v1', 'staff_stay_people_v1', 'staff_guest_faces_v1', 'set_id_face_thumb_v1', 'staff_can_view_guest_face_v1', 'staff_primary_id_path_v1')), 'all security definer, empty search_path');
 select has_column('public', 'stay_staying', 'lead_companion_id', 'stay_staying.lead_companion_id exists');
@@ -99,6 +101,24 @@ insert into _t values ('idobj_old', to_jsonb(public.staff_can_view_guest_id_obje
 reset role;
 select ok((select v = 'true'::jsonb from _t where k = 'idobj') and (select v = 'false'::jsonb from _t where k = 'idobj_old'), 'storage: a cleaner may open the lead''s ID, no longer the booker''s');
 
+-- review fix: staff may set a lead only on the current or next stay and only while none is set; owner/admin always
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t values ('lead_staff_change', pg_temp.try($$select public.set_stay_lead_v1('zz-r5w-cur', 'e5000200-0000-4000-8000-0000000000c2')$$));
+insert into _t values ('lead_staff_clear', pg_temp.try($$select public.set_stay_lead_v1('zz-r5w-cur', null)$$));
+insert into _t values ('lead_staff_far', pg_temp.try($$select public.set_stay_lead_v1('zz-r5w-far', 'e5000200-0000-4000-8000-0000000000c5')$$));
+insert into _t values ('lead_staff_next', pg_temp.try($$select public.set_stay_lead_v1('zz-r5w-next', 'e5000200-0000-4000-8000-0000000000c4')$$));
+select pg_temp.as_user(pg_temp.id('01'));
+insert into _t values ('lead_admin_far', pg_temp.try($$select public.set_stay_lead_v1('zz-r5w-far', 'e5000200-0000-4000-8000-0000000000c5')$$));
+insert into _t values ('lead_admin_change', pg_temp.try($$select public.set_stay_lead_v1('zz-r5w-next', null)$$));
+reset role;
+select ok((select v ->> 'err' = '42501' from _t where k = 'lead_staff_change') and (select v ->> 'err' = '42501' from _t where k = 'lead_staff_clear')
+          and (select lead_companion_id = pg_temp.id('c1') from public.stay_staying where property_id = pg_temp.id('b1') and stay_uid = 'zz-r5w-cur'),
+          'a cleaner cannot change or clear a lead that is already set');
+select is((select v ->> 'err' from _t where k = 'lead_staff_far'), '42501', 'a cleaner cannot set the lead of a stay that is neither current nor next');
+select ok((select v ->> 'changed' = 'true' from _t where k = 'lead_staff_next'), 'a cleaner sets the lead of the next stay while none is set');
+select ok((select v ->> 'changed' = 'true' from _t where k = 'lead_admin_far') and (select v ->> 'changed' = 'true' from _t where k = 'lead_admin_change'),
+          'an admin sets the lead of any stay and changes a set one');
+
 -- 19-31 the people of a stay
 update public.stay_staying set names = 'Zz Rita Lead, Zz Guest Friend', source = 'admin' where property_id = pg_temp.id('b1') and stay_uid = 'zz-r5w-cur';
 select pg_temp.as_user(pg_temp.id('02'));
@@ -124,6 +144,10 @@ select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('compani
 select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('companion_id', pg_temp.id('c3'), 'age_group', 'child', 'phone', null, 'face_path', null)) from _t where k = 'p_cur'), 'a child with no number and no crop');
 select is((select jsonb_array_length(v -> 'people') from _t where k = 'p_cur'), 4, 'four people: three companions and one typed name');
 select ok((select v::text !~ 'zzr5w/' and v::text !~* 'email' and v::text !~ '@' from _t where k = 'p_cur'), 'no ID photo path and no e-mail in the answer');
+select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('companion_id', pg_temp.id('c1'), 'has_id', true), jsonb_build_object('companion_id', pg_temp.id('c3'), 'has_id', false),
+                                                    jsonb_build_object('name', 'Zz Guest Friend', 'has_id', false))
+                  and not exists (select 1 from jsonb_array_elements(v -> 'people') p where not (p ? 'has_id')) from _t where k = 'p_cur'), 'has_id: the flag on every person, true only with an ID photo on file');
+select is((select v ->> 'booker_staying' from _t where k = 'p_cur'), 'true', 'the booker is staying (a companion row carries the booker''s name)');
 select ok((select v -> 'booker' ->> 'phone' is null and not exists (select 1 from jsonb_array_elements(v -> 'people') p where p ->> 'phone' is not null) from _t where k = 'p_next'),
           'the next stay, days away: no phone for staff');
 select is((select v ->> 'err' from _t where k = 'p_far'), '42501', 'a stay that is neither current nor next is refused to a cleaner');
@@ -132,6 +156,33 @@ select is((select v ->> 'ok' from _t where k = 'p_laundry'), 'true', 'the laundr
 select ok((select v ->> 'err' = '42501' from _t where k = 'p_finance') and (select v ->> 'err' = '42501' from _t where k = 'p_inspector'), 'finance and inspector are refused');
 select is((select v -> 'booker' ->> 'phone' from _t where k = 'p_admin_far'), '+639170000004', 'an admin reads any stay, phones included');
 select is((select v ->> 'err' from _t where k = 'p_other_admin'), 'P0002', 'an admin of another house does not find the stay');
+
+-- review fix: check-out day. House b3: a stay leaving today at 23:59:59 (still in the house); house b4: a stay that left today at 00:00:01.
+-- The b3 booker's name holds a phone-like number, so a cleaner sees it redacted; booker_staying still compares the raw names.
+insert into public.properties(id, name, is_active) values (pg_temp.id('b3'), 'Zz R5W Leaving', true), (pg_temp.id('b4'), 'Zz R5W Left', true);
+insert into public.staff_property_access(user_id, property_id) values (pg_temp.id('02'), pg_temp.id('b3')), (pg_temp.id('02'), pg_temp.id('b4'));
+insert into public.guests(id, property_id, name, phone) values (pg_temp.id('a4'), pg_temp.id('b3'), 'Zz Dee 09170000005', '+639170000005'),
+  (pg_temp.id('a5'), pg_temp.id('b4'), 'Zz Gone Guest', '+639170000006');
+insert into public.guest_companions(id, guest_id, property_id, name, contact_number, id_photo_path, age_group) values
+  (pg_temp.id('c6'), pg_temp.id('a4'), pg_temp.id('b3'), 'Zz Dee 09170000005', null, 'zzr5w/dee.jpg', 'adult');
+insert into public.airbnb_reservations(id, property_id, confirmation_code, status, guest_name, guest_id, checkin_date, checkout_date) values
+  (pg_temp.id('d4'), pg_temp.id('b3'), 'ZZR5W4', 'confirmed', 'Zz Dee 09170000005', pg_temp.id('a4'), pg_temp.d(-2), pg_temp.d(0)),
+  (pg_temp.id('d5'), pg_temp.id('b4'), 'ZZR5W5', 'confirmed', 'Zz Gone Guest', pg_temp.id('a5'), pg_temp.d(-2), pg_temp.d(0));
+insert into public.calendar_events(id, property_id, uid, source, checkin_date, checkout_date, checkout_time, guest_name, status, linked_reservation_id) values
+  (pg_temp.id('e4'), pg_temp.id('b3'), 'zz-r5w-leaving', 'airbnb', pg_temp.d(-2), pg_temp.d(0), time '23:59:59', 'Zz Dee 09170000005', 'confirmed', pg_temp.id('d4')),
+  (pg_temp.id('e5'), pg_temp.id('b4'), 'zz-r5w-left', 'airbnb', pg_temp.d(-2), pg_temp.d(0), time '00:00:01', 'Zz Gone Guest', 'confirmed', pg_temp.id('d5'));
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t values ('p_leaving', pg_temp.try($$select public.staff_stay_people_v1('zz-r5w-leaving')$$));
+insert into _t values ('p_left', pg_temp.try($$select public.staff_stay_people_v1('zz-r5w-left')$$));
+insert into _t values ('lead_leaving', pg_temp.try($$select public.set_stay_lead_v1('zz-r5w-leaving', 'e5000200-0000-4000-8000-0000000000c6')$$));
+reset role;
+select ok((select v ->> 'ok' = 'true' and v -> 'booker' ->> 'phone' = '+639170000005' from _t where k = 'p_leaving'), 'check-out day, before check-out time: the stay is current and staff get the phone');
+select ok((select v -> 'booker' ->> 'name' <> 'Zz Dee 09170000005' and v ->> 'booker_staying' = 'true' from _t where k = 'p_leaving'), 'booker_staying compares raw names, not the redacted ones');
+select ok((select v -> 'people' -> 0 ->> 'has_id' = 'true' and v -> 'people' -> 0 ->> 'is_lead' = 'true' from _t where k = 'p_leaving'), 'the booker''s own companion row is the lead, with an ID on file');
+select is((select v ->> 'err' from _t where k = 'p_left'), '42501', 'check-out day, after check-out time: the stay is no longer current for staff');
+select ok((select v ->> 'changed' = 'true' from _t where k = 'lead_leaving'), 'a cleaner sets the lead of the departing stay until its check-out time');
+select is((select count(*)::int from public.staff_current_next_stays_v1(pg_temp.id('b3')) s where s.slot = 'current' and s.uid = 'zz-r5w-leaving'), 1,
+          'staff_current_next_stays_v1: the departing stay is current until its check-out time');
 
 -- 32-35 faces in one batch
 select pg_temp.as_user(pg_temp.id('02'));
