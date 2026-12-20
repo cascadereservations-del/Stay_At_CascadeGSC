@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "release_id": "hazard_alerts_20270126",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/weather-l2-hazard-table",
+    "commit": "278991b027084f180def39b565148bd5a8836e0a"
+  },
+  "migrations": [
+    "20270126000000_hazard_alerts.sql",
+    "20270126000100_daily_digest_state_closed_anon.sql"
+  ],
+  "migration_sha256": {
+    "20270126000000_hazard_alerts.sql": "0aa923ecdaadb07606279895dc987cab33265021f22e5d779c563952e1dc054f",
+    "20270126000100_daily_digest_state_closed_anon.sql": "e0bf367f71975a558de7759f6c82d6eb3b314c5e5d1965368691350b9793c2d5"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261220T034713Z",
+    "verified_at": "2026-12-20T03:56:47.000Z",
+    "production_rule": "Weather cohesion lane L2. 20270126000000 creates public.hazard_alerts (official hazard warnings, columns from the Bantay AlertRow plus distance_km and notified_ref) and public.hazard_sources (last good and last failed time per feed), both with row level security on, no policy, every grant removed from anon and authenticated, and select/insert/update/delete for service_role only. 20270126000100 adds one RESTRICTIVE select policy on public.app_settings for anon, key <> 'daily_digest_state', so the public key can no longer read the digest state row (booking ids); only the daily-digest function reads it, with the service role. onground_name and onground_phone stay readable (guest guide contact). No existing table, column, row, function or other grant changes.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migrations carry no begin/commit (the runner wraps them); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh (CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/power_watch_notice_pre_grants.sql) and the pgTAP suites hazard_alerts and settings_lock_and_inventory_aal before the apply."
+  },
+  "forward_verification": [
+    {
+      "name": "hazard_tables_exist_with_rls_and_no_policy",
+      "query": "select to_regclass('public.hazard_alerts') is not null and to_regclass('public.hazard_sources') is not null and (select bool_and(relrowsecurity) from pg_class where oid in ('public.hazard_alerts'::regclass, 'public.hazard_sources'::regclass)) and not exists (select 1 from pg_policies where schemaname = 'public' and tablename in ('hazard_alerts', 'hazard_sources'))",
+      "expect": true
+    },
+    {
+      "name": "hazard_tables_closed_to_anon_and_authenticated",
+      "query": "select not (has_table_privilege('anon', 'public.hazard_alerts', 'select, insert, update, delete') or has_table_privilege('authenticated', 'public.hazard_alerts', 'select, insert, update, delete') or has_table_privilege('anon', 'public.hazard_sources', 'select, insert, update, delete') or has_table_privilege('authenticated', 'public.hazard_sources', 'select, insert, update, delete'))",
+      "expect": true
+    },
+    {
+      "name": "hazard_tables_open_to_service_role",
+      "query": "select has_table_privilege('service_role', 'public.hazard_alerts', 'select') and has_table_privilege('service_role', 'public.hazard_alerts', 'insert') and has_table_privilege('service_role', 'public.hazard_alerts', 'update') and has_table_privilege('service_role', 'public.hazard_sources', 'select') and has_table_privilege('service_role', 'public.hazard_sources', 'insert') and has_table_privilege('service_role', 'public.hazard_sources', 'update')",
+      "expect": true
+    },
+    {
+      "name": "daily_digest_state_policy_is_restrictive_select_for_anon",
+      "query": "select count(*) = 1 from pg_policies where schemaname = 'public' and tablename = 'app_settings' and policyname = 'app_settings_daily_digest_state_closed_anon' and permissive = 'RESTRICTIVE' and cmd = 'SELECT' and roles = array['anon']::name[] and qual = '(key <> ''daily_digest_state''::text)'",
+      "expect": true
+    },
+    {
+      "name": "public_settings_still_work",
+      "query": "select public.get_public_settings() is not null and not (public.get_public_settings() ? 'daily_digest_state')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; it drops the two hazard tables with their rows (a copy of public feeds, refilled by hazard-ingest) and the one policy (after it, anon can read daily_digest_state again). Stop the hazard-ingest cron first once lane L3 has scheduled it.",
+    "steps": [
+      {
+        "name": "drop_hazard_tables_and_digest_policy",
+        "action": "apply supabase/rollbacks/20270126_hazard_alerts.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_no_reader_yet",
+      "required_state": "None. No function reads or writes the hazard tables until lanes L3 (hazard-ingest) and L4 (weather-proxy v8) deploy. daily-digest reads daily_digest_state with the service role, which bypasses RLS."
+    }
+  ],
+  "compatibility": {
+    "mode": "widening",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-20 with migration-rehearsal-on-host.sh on a throwaway restore of backup set cascade-supabase-20261220T034713Z (taken after the L0 apply; prefix cascade-migration-rehearsal-8c0dc167cdf0, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/power_watch_notice_pre_grants.sql): migrations applied 2; forward verification 5 passed, 0 failed; pgTAP hazard_alerts 24/24, settings_lock_and_inventory_aal 13/13, power_watch_notice_closed_anon 22/22; cleanup leftovers 0. An earlier rehearsal on 20261220T031556Z failed only the policy count (that backup predates the L0 apply). Opus 5.5 audit: PASS, no blocker or major; minors (test proof of the policy, truncate/references/trigger privilege checks) go to the cleanup lane. Not applied to production."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000 (app_settings missing or RLS off)",
+    "the pgTAP suites hazard_alerts and settings_lock_and_inventory_aal have not passed on this commit",
+    "the Opus 5.5 review of this SQL lane has not passed"
+  ]
+}
