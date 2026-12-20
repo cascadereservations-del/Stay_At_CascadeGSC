@@ -12,7 +12,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { cronAuthFailure } from '../_shared/cron-auth.ts';
 import { heartbeat } from '../_shared/heartbeat.ts';
 import { withObservability } from '../_shared/observability.ts';
-import { bulletinDue, type NotifyPort, type NotifyRow, NOTIFY_SWITCH_KEY, type Port, runIngest, runNotify, wouldNotify } from './ingest.ts';
+import { bulletinDue, type NotifyPort, type NotifyRow, NOTIFY_SWITCH_KEY, type Port, pushHazard, runIngest, runNotify, safeSourceUrl, wouldNotify } from './ingest.ts';
 import { type AlertRow } from './parse.ts';
 import { TEMPLATES } from './templates.ts';
 
@@ -64,22 +64,20 @@ function dbNotifyPort(db: any, nowMs: number): NotifyPort {
       if (error) throw new Error('db_read');
       return (data ?? []) as NotifyRow[];
     },
-    async send({ row, template, urgent }) {
+    async send({ row, ref, template, urgent }) {
       const t = TEMPLATES[template];
-      const url = row.source_url && /^https?:\/\/.{1,490}$/.test(row.source_url) ? row.source_url : null;
+      const url = safeSourceUrl(row.source_url);
       const { data, error } = await db.from('ops_notices').insert({
         property_id: PROPERTY_ID, notice_type: 'note', source: 'system', title: t.title, description: t.body,
         effective_date: manilaDay, expires_at: row.expires_at, ...(url ? { source_url: url } : {}),
       }).select('id').single();
-      if (error || !data?.id) return false;
-      try {
-        await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/notify-staff-inbox`, {
-          method: 'POST', signal: AbortSignal.timeout(15_000),
-          headers: { ...JSON_H, 'x-cascade-cron-secret': Deno.env.get('CASCADE_CRON_SHARED_SECRET') ?? '' },
-          body: JSON.stringify({ kind: 'hazard', notice_id: data.id, urgent }),
-        });
-      } catch { /* the notice exists in the app; a lost push is not sent twice */ }
-      return true;
+      if (error || !data?.id) return 'failed';
+      const signal = Number(/:s(\d)$/.exec(ref)?.[1]) || undefined;
+      return pushHazard(() => fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/notify-staff-inbox`, {
+        method: 'POST', signal: AbortSignal.timeout(15_000),
+        headers: { ...JSON_H, 'x-cascade-cron-secret': Deno.env.get('CASCADE_CRON_SHARED_SECRET') ?? '' },
+        body: JSON.stringify({ kind: 'hazard', notice_id: data.id, urgent, template, signal }),
+      }), (m) => console.warn(m));
     },
     async markNotified(id, ref) { fail((await db.from('hazard_alerts').update({ notified_ref: ref }).eq('id', id)).error); },
   };
@@ -100,7 +98,7 @@ Deno.serve(withObservability({ functionName: 'hazard-ingest', route: 'ops' }, as
   const sources = await runIngest(dbPort(db), fetchText, now, { dry, bulletin: bulletinDue(now), collect });
   const ok = Object.values(sources).some((r) => r.ok); // every source failed: 502, so the cron health shows it
   // Notices run after the upsert and never fail the run (runNotify catches its own errors; counts only in the reply).
-  const notify = dry ? { would_notify: wouldNotify(collect, now) } : { notify: await runNotify(dbNotifyPort(db, now), now) };
+  const notify = dry ? { would_notify: wouldNotify(collect, now) } : { notify: await runNotify(dbNotifyPort(db, now), now, Date.now) };
   if (!dry) await hb(ok ? 'succeeded' : 'failed', ok ? null : 'ALL_SOURCES_FAILED');
   return reply(ok ? 200 : 502, { ok, dry, sources, ...notify });
 }));

@@ -7,7 +7,7 @@
 // The lock-screen text carries no guest name, contact, message text or amount, ever. Same four keys as the paid notice: title, body, url, tag.
 import type { PushResult } from '../_shared/C_webpush.ts';
 import { ALERT_PUSH, alertClaimKey, validGuestAt, type AlertKind } from '../_shared/cascade-core/reply-alert.ts';
-import { dayLabel, HAZARD_BODY, hazardKey, HOUSE_PROPERTY_ID, type HazardNoticeRow, isHazardNotice, isImportant, isQuietHour, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
+import { dayLabel, hazardBody, hazardKey, HOUSE_PROPERTY_ID, type HazardNoticeRow, isHazardNotice, isImportant, isQuietHour, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
 // XS2 (s84): the same function also tells every active staff phone (topic `notices`) about a scheduled brownout or water interruption (kind `notice`)
 // and about rain during a brownout (kind `rain`); see notices.ts. The inbox kinds above are unchanged.
 
@@ -131,7 +131,7 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
     if (!isHazardNotice(n, d.nowMs())) return { ok: true, skipped: 'not_important', push: none };
     if (!e.urgent && isQuietHour(d.nowMs())) return { ok: true, skipped: 'quiet_hours', push: none };
     subs = await d.noticeRecipients(n.property_id);
-    message = { title: INBOX_TITLE, body: HAZARD_BODY, url: NOTICE_URL, tag: NOTICE_TAG };
+    message = { title: INBOX_TITLE, body: hazardBody(e.template, e.signal), url: NOTICE_URL, tag: NOTICE_TAG };
   } else if (e.kind === 'guide_name') {
     subs = await d.recipients(); // the inbox topic phones: active owner/admin
     message = { title: INBOX_TITLE, body: GUIDE_NAME_BODY, url: GUIDE_NAME_URL, tag: GUIDE_NAME_TAG };

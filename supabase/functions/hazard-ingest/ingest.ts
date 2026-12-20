@@ -199,11 +199,38 @@ export interface NotifyPort {
   enabled(): Promise<boolean>;
   /** Rows with expires_at in the future. */
   rows(): Promise<NotifyRow[]>;
-  /** Insert one ops_notices row, then ask notify-staff-inbox to push it. true = the notice row exists (a failed push does not undo it). */
-  send(n: { row: NotifyRow; ref: string; template: TemplateId; urgent: boolean }): Promise<boolean>;
+  /** Insert one ops_notices row, then ask notify-staff-inbox to push it.
+   *  'sent' and 'push_failed' (the notice exists, the push call failed twice) mark the ref. 'quiet' (notify-staff-inbox said quiet_hours) and 'failed' (no notice row) do not. */
+  send(n: { row: NotifyRow; ref: string; template: TemplateId; urgent: boolean }): Promise<'sent' | 'push_failed' | 'quiet' | 'failed'>;
   markNotified(id: string, ref: string): Promise<void>;
 }
-export interface NotifyCount { off: number; deferred: number; sent: number; failed: number }
+export interface NotifyCount { off: number; deferred: number; sent: number; failed: number; push_failed: number }
+
+/** A non-urgent notice at 19:55 Manila or later waits for 06:00: the run may take a minute, and the push check at 20:00 would refuse it after the notice row is written. */
+export const isQuietAt = (ms: number): boolean => {
+  const d = new Date(ms + 8 * 3_600_000), min = d.getUTCHours() * 60 + d.getUTCMinutes();
+  return min < QUIET_FROM_HOUR * 60 || min >= QUIET_TO_HOUR * 60 - 5;
+};
+
+/** A source_url the ops_notices CHECK accepts (^https?://[^\s@]+$, 8 to 500 characters); null otherwise. */
+export const safeSourceUrl = (u: string | null | undefined): string | null => (u && /^https?:\/\/[^\s@]{5,492}$/.test(u) ? u : null);
+
+/** POST to notify-staff-inbox, at most twice (its claim hazard:<notice_id> makes a repeat safe). */
+export async function pushHazard(post: () => Promise<Response>, log: (m: string) => void): Promise<'sent' | 'push_failed' | 'quiet'> {
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await post();
+      const j = await r.json().catch(() => null) as { skipped?: string; reason?: string } | null;
+      if (r.ok) {
+        if (j?.skipped) log(`hazard push skipped: ${j.skipped}`);
+        return j?.skipped === 'quiet_hours' ? 'quiet' : 'sent';
+      }
+      log(`hazard push status ${r.status}${j?.reason ? ` ${j.reason}` : ''}`);
+    } catch (e) { log(`hazard push threw ${String((e as Error)?.message ?? e).slice(0, 80)}`); }
+  }
+  log('push_failed');
+  return 'push_failed';
+}
 
 /** Urgent = may push at any hour: a tsunami warning, a strong quake (tier1 names only M6+), a wind signal 3 or higher. */
 export function isUrgent(h: { ref: string; template: string }): boolean {
@@ -223,8 +250,8 @@ const priorFromRef = (r: NotifyRow): { level: string } | null => {
 export const manilaHour = (nowMs: number): number => new Date(nowMs + 8 * 3_600_000).getUTCHours();
 
 /** Name the notices still owed, and send the ones the switch, the quiet hours and the age rules allow. Never throws. */
-export async function runNotify(np: NotifyPort, now: number): Promise<NotifyCount> {
-  const count: NotifyCount = { off: 0, deferred: 0, sent: 0, failed: 0 };
+export async function runNotify(np: NotifyPort, now: number, clock: () => number = () => now): Promise<NotifyCount> {
+  const count: NotifyCount = { off: 0, deferred: 0, sent: 0, failed: 0, push_failed: 0 };
   try {
     const rows = (await np.rows()).filter((r) => !r.stale); // a stale row is old news: never notify from it
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -240,13 +267,13 @@ export async function runNotify(np: NotifyPort, now: number): Promise<NotifyCoun
     });
     if (!hits.length) return count;
     if (!(await np.enabled().catch(() => false))) { count.off = hits.length; return count; }
-    const hour = manilaHour(now);
-    const quiet = hour < QUIET_FROM_HOUR || hour >= QUIET_TO_HOUR;
     for (const h of hits) {
-      if (quiet && !h.urgent) { count.deferred++; continue; } // the ref stays unset: the first run after 06:00 sends it
+      if (!h.urgent && isQuietAt(clock())) { count.deferred++; continue; } // judged at send time; the ref stays unset: the first run after 06:00 sends it
       try {
-        if (await np.send({ row: h.row, ref: h.ref, template: h.template as TemplateId, urgent: h.urgent })) { await np.markNotified(h.id, h.ref); count.sent++; }
-        else count.failed++;
+        const r = await np.send({ row: h.row, ref: h.ref, template: h.template as TemplateId, urgent: h.urgent });
+        if (r === 'quiet') count.deferred++;
+        else if (r === 'failed') count.failed++;
+        else { await np.markNotified(h.id, h.ref); if (r === 'sent') count.sent++; else count.push_failed++; }
       } catch { count.failed++; }
     }
   } catch { count.failed++; }

@@ -2,7 +2,7 @@
 // Lane XS2: the notice and rain kinds. Frozen clock: NOW is 2026-10-14 11:07 in Manila (03:07Z); nothing reads Date.now().
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { claimKey, type InboxDeps, parseEvent, runInbox, type Sub } from './inbox.ts';
-import { dayLabel, type HazardNoticeRow, HAZARD_BODY, hoursLabel, isImportant, type NoticeRow, noticeBody, rainBody, rainKey } from './notices.ts';
+import { dayLabel, type HazardNoticeRow, HAZARD_BODY, hazardBody, hoursLabel, isImportant, type NoticeRow, noticeBody, rainBody, rainKey } from './notices.ts';
 import { type DbLike, makeDeps } from './deps.ts';
 import type { PushResult } from '../_shared/C_webpush.ts';
 
@@ -171,10 +171,12 @@ Deno.test('the database calls: exact RPC name and argument key, exact table read
 // ── lane L3b: kind hazard ──────────────────────────────────────────────────
 const NIGHT = Date.UTC(2026, 9, 13, 19, 0, 0); // 03:00 Manila
 const hz = (o: Partial<HazardNoticeRow> = {}): HazardNoticeRow => ({ id: N1, property_id: PROP, notice_type: 'note', source: 'system', is_active: true, expires_at: new Date(NOW + 6 * 3_600_000).toISOString(), ...o });
-const HAZ = (urgent = false) => ({ kind: 'hazard' as const, noticeId: N1, urgent });
+const HAZ = (urgent = false, template: string | null = null, signal: number | null = null) => ({ kind: 'hazard' as const, noticeId: N1, urgent, template, signal }) as Parameters<typeof runInbox>[0];
 
 Deno.test('hazard: the body is parsed and refused when wrong; the claim key is one per notice', () => {
   assertEquals(parseEvent({ kind: 'hazard', notice_id: N1.toUpperCase(), urgent: true }), { ok: true, value: HAZ(true) });
+  assertEquals(parseEvent({ kind: 'hazard', notice_id: N1, urgent: false, template: 'storm_warning', signal: 3 }), { ok: true, value: HAZ(false, 'storm_warning', 3) });
+  assertEquals(parseEvent({ kind: 'hazard', notice_id: N1, urgent: false, template: 'free text', signal: 9 }), { ok: true, value: HAZ(false) }); // unknown template and signal: generic
   assertEquals(parseEvent({ kind: 'hazard', notice_id: N1, urgent: 'yes' }), { ok: false, reason: 'bad_urgent' });
   assertEquals(parseEvent({ kind: 'hazard', notice_id: 'x', urgent: false }), { ok: false, reason: 'bad_notice_id' });
   assertEquals(claimKey(HAZ(), NOW), `hazard:${N1}`);
@@ -220,4 +222,18 @@ Deno.test('hazard: the database read selects exactly the columns the check needs
   };
   assertEquals((await makeDeps(db, async () => ok, () => NOW).hazardNotice!(N1))?.id, N1);
   assertEquals(reads, [`ops_notices|id,property_id,notice_type,source,is_active,expires_at|id=${N1}`]);
+});
+
+Deno.test('hazard: the lock-screen sentence comes from a closed map keyed by the template; unknown gets the generic sentence', async () => {
+  assertEquals(hazardBody('storm_warning', 3), 'Wind Signal 3 for General Santos.');
+  assertEquals(hazardBody('storm_warning', null), 'Wind signal for General Santos.');
+  assertEquals(hazardBody('quake_strong', null), 'Strong earthquake reported near the Philippines.');
+  assertEquals(hazardBody('tsunami_warning', null), 'Tsunami alert reported. Open the app now.');
+  assertEquals(hazardBody('flood_red', null), 'Red rainfall warning for the area.');
+  assertEquals(hazardBody('volcano_raised', null), 'Volcano alert level 3 or higher.');
+  assertEquals(hazardBody(null, null), HAZARD_BODY);
+  const f = fake({ hazardNotice: async () => hz() });
+  await runInbox(HAZ(false, 'storm_warning', 4), f.deps);
+  assertEquals(f.sent[0].m.body, 'Wind Signal 4 for General Santos.');
+  assert(!C_AMOUNT.test(f.sent[0].m.body));
 });

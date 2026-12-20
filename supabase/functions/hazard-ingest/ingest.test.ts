@@ -1,7 +1,7 @@
 // deno test --allow-read supabase/functions/hazard-ingest/ingest.test.ts
 // Run-loop tests for hazard-ingest. A fake port stands in for the database. No network is reached.
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { bulletinDue, clipError, isUrgent, MAX_ERROR_CHARS, type NotifyPort, type NotifyRow, type Port, runIngest, runNotify, SOURCES, type UpsertRow, wouldNotify } from './ingest.ts';
+import { bulletinDue, clipError, isQuietAt, isUrgent, MAX_ERROR_CHARS, type NotifyPort, type NotifyRow, type Port, pushHazard, runIngest, runNotify, safeSourceUrl, SOURCES, type UpsertRow, wouldNotify } from './ingest.ts';
 import { TEMPLATES } from './templates.ts';
 
 const fx = (n: string) => Deno.readTextFileSync(new URL(`./fixtures/${n}`, import.meta.url));
@@ -157,7 +157,7 @@ function fakeNotify(rows: NotifyRow[], on: boolean | 'off' = true) {
   const np: NotifyPort = {
     enabled: async () => on === true,
     rows: async () => rows,
-    send: async ({ row, ref, template, urgent }) => { sent.push({ ref, template, urgent }); return row.id.length > 0; },
+    send: async ({ row, ref, template, urgent }) => { sent.push({ ref, template, urgent }); return 'sent' as const; },
     markNotified: async (id, ref) => { rows.find((r) => r.id === id)!.notified_ref = ref; },
   };
   return { np, sent, rows };
@@ -178,20 +178,20 @@ Deno.test('notify: the same rows twice give one notice; a higher level gives a s
 
 Deno.test('notify: an unreadable level, a small quake and a Minor flood give no notice', async () => {
   const f = fakeNotify([alert({ id: 'q-nolevel', level: null }), alert({ id: 'q-5', level: 'Magnitude 5.9' }), alert({ id: 'rain-1', kind: 'rainfall', level: 'Minor' }), alert({ id: 'v-1', kind: 'volcano', level: 'Alert Level' })]);
-  assertEquals(await runNotify(f.np, NOON), { off: 0, deferred: 0, sent: 0, failed: 0 });
+  assertEquals(await runNotify(f.np, NOON), { off: 0, deferred: 0, sent: 0, failed: 0, push_failed: 0 });
   assertEquals(f.sent, []);
 });
 
 Deno.test('notify: the switch must be on; off counts the notices and writes nothing', async () => {
   const f = fakeNotify([alert()], false);
-  assertEquals(await runNotify(f.np, NOON), { off: 1, deferred: 0, sent: 0, failed: 0 });
+  assertEquals(await runNotify(f.np, NOON), { off: 1, deferred: 0, sent: 0, failed: 0, push_failed: 0 });
   assertEquals([f.sent.length, f.rows[0].notified_ref], [0, null]);
 });
 
 Deno.test('notify: at night a non-urgent notice waits (ref unset) and goes out after 06:00; an urgent one goes at once', async () => {
   const flood = (now: number) => alert({ id: 'rain-red', kind: 'rainfall', level: 'Red', issued_at: new Date(now - 4 * 3_600_000).toISOString(), expires_at: new Date(now + 12 * 3_600_000).toISOString() });
   const f = fakeNotify([flood(NIGHT), alert({ id: 'q-night', issued_at: new Date(NIGHT - 60_000).toISOString(), expires_at: new Date(NIGHT + 6 * 3_600_000).toISOString() })]);
-  assertEquals(await runNotify(f.np, NIGHT), { off: 0, deferred: 1, sent: 1, failed: 0 });
+  assertEquals(await runNotify(f.np, NIGHT), { off: 0, deferred: 1, sent: 1, failed: 0, push_failed: 0 });
   assertEquals(f.sent.map((x) => [x.template, x.urgent]), [['quake_strong', true]]);
   assertEquals(f.rows[0].notified_ref, null);
   assertEquals((await runNotify(f.np, MORNING)).sent, 1); // 4 hours old at 03:00, 7.5 hours old now: still sent
@@ -202,8 +202,8 @@ Deno.test('notify: a stale row, an old unsent quake and a failed insert name not
   const f = fakeNotify([alert({ id: 'q-stale', stale: true }), alert({ id: 'q-old', issued_at: new Date(NOON - 5 * 3_600_000).toISOString() })]);
   assertEquals((await runNotify(f.np, NOON)).sent, 0);
   const g = fakeNotify([alert()]);
-  g.np.send = async () => false;
-  assertEquals(await runNotify(g.np, NOON), { off: 0, deferred: 0, sent: 0, failed: 1 });
+  g.np.send = async () => 'failed';
+  assertEquals(await runNotify(g.np, NOON), { off: 0, deferred: 0, sent: 0, failed: 1, push_failed: 0 });
   assertEquals(g.rows[0].notified_ref, null);
 });
 
@@ -233,4 +233,45 @@ Deno.test('run: when the CAP feed worked, the PAGASA-web wind signal rows are en
   };
   assertEquals(await run([]), ['bulletin-tcws-x']);
   assertEquals(await run(['PAGASA']), []);
+});
+
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+Deno.test('pushHazard: a first 502 then ok is sent once; two failures give push_failed; a quiet_hours reply is quiet', async () => {
+  const logs: string[] = [];
+  let n = 0;
+  assertEquals(await pushHazard(async () => (++n === 1 ? reply(502, { reason: 'rpc_failed' }) : reply(200, { ok: true })), (m) => logs.push(m)), 'sent');
+  assertEquals(n, 2);
+  let m = 0;
+  const bad = await pushHazard(async () => { m++; throw new Error('timeout'); }, (x) => logs.push(x));
+  assertEquals([bad, m, logs.includes('push_failed')], ['push_failed', 2, true]);
+  const q: string[] = [];
+  assertEquals(await pushHazard(async () => reply(200, { ok: true, skipped: 'quiet_hours' }), (x) => q.push(x)), 'quiet');
+  assertEquals(q, ['hazard push skipped: quiet_hours']);
+});
+
+Deno.test('notify: push_failed still marks the ref (no second notice); quiet does not', async () => {
+  const f = fakeNotify([alert()]);
+  f.np.send = async () => 'push_failed';
+  assertEquals((await runNotify(f.np, NOON)).push_failed, 1);
+  assertEquals(f.rows[0].notified_ref, 'usgs-q1:m6');
+  const g = fakeNotify([alert()]);
+  g.np.send = async () => 'quiet';
+  assertEquals(await runNotify(g.np, NOON), { off: 0, deferred: 1, sent: 0, failed: 0, push_failed: 0 });
+  assertEquals(g.rows[0].notified_ref, null);
+});
+
+Deno.test('notify: quiet hours are judged at send time with a 5-minute margin: a non-urgent hit at 19:56 inserts nothing', async () => {
+  const at = (h: number, m: number) => Date.UTC(2026, 9, 17, h - 8, m, 0);
+  assertEquals([isQuietAt(at(19, 54)), isQuietAt(at(19, 55)), isQuietAt(at(5, 59)), isQuietAt(at(6, 0))], [false, true, true, false]);
+  const rain = alert({ id: 'rain-red', kind: 'rainfall', level: 'Red' });
+  const f = fakeNotify([rain]);
+  assertEquals((await runNotify(f.np, NOON, () => at(19, 56))).deferred, 1); // ingest started at noon, took until 19:56
+  assertEquals(f.sent, []);
+});
+
+Deno.test('safeSourceUrl: only http(s) links without a space or @ and within 500 characters', () => {
+  assertEquals(safeSourceUrl('https://example.org/a'), 'https://example.org/a');
+  assertEquals([safeSourceUrl('https://example.org/a b'), safeSourceUrl('https://u@example.org'), safeSourceUrl('ftp://example.org/a'), safeSourceUrl(null), safeSourceUrl('https://' + 'x'.repeat(493))], [null, null, null, null, null]);
+  assertEquals(safeSourceUrl('https://' + 'x'.repeat(492))!.length, 500);
 });

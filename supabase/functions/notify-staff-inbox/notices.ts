@@ -11,7 +11,7 @@ export type NoticeKind = 'notice' | 'rain' | 'hazard';
 export const HOUSE_PROPERTY_ID = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
 export type NoticeEvent =
   | { kind: 'notice'; noticeId: string }
-  | { kind: 'hazard'; noticeId: string; urgent: boolean }
+  | { kind: 'hazard'; noticeId: string; urgent: boolean; template: HazardTemplate | null; signal: number | null }
   | { kind: 'rain'; from: string; peakPct: number; brownoutNoticeId: string | null }; // from = "YYYY-MM-DDTHH:MM", Manila local time
 
 export type NoticeRow = {
@@ -28,7 +28,9 @@ export function parseNoticeEvent(b: Record<string, unknown>): { ok: true; value:
   if (b.kind === 'hazard') {
     if (typeof b.notice_id !== 'string' || !UUID.test(b.notice_id)) return { ok: false, reason: 'bad_notice_id' };
     if (typeof b.urgent !== 'boolean') return { ok: false, reason: 'bad_urgent' };
-    return { ok: true, value: { kind: 'hazard', noticeId: b.notice_id.toLowerCase(), urgent: b.urgent } };
+    const template = HAZARD_TEMPLATES.find((t) => t === b.template) ?? null; // unknown or absent: the generic sentence
+    const signal = Number.isInteger(b.signal) && (b.signal as number) >= 1 && (b.signal as number) <= 5 ? (b.signal as number) : null;
+    return { ok: true, value: { kind: 'hazard', noticeId: b.notice_id.toLowerCase(), urgent: b.urgent, template, signal } };
   }
   if (b.kind === 'notice') {
     if (typeof b.notice_id !== 'string' || !UUID.test(b.notice_id)) return { ok: false, reason: 'bad_notice_id' };
@@ -49,6 +51,19 @@ export const rainKey = (from: string): string => `rain:${from.slice(0, 10)}:${fr
 export const hazardKey = (noticeId: string): string => `hazard:${noticeId}`;
 
 export const HAZARD_BODY = 'A serious hazard was reported. Open the app to read it.';
+/** The template ids hazard-ingest sends (hazard-ingest/templates.ts). A closed map: no free text reaches the lock screen. */
+export const HAZARD_TEMPLATES = ['storm_warning', 'tsunami_warning', 'quake_strong', 'flood_red', 'volcano_raised'] as const;
+export type HazardTemplate = (typeof HAZARD_TEMPLATES)[number];
+export function hazardBody(template: HazardTemplate | null, signal: number | null): string {
+  switch (template) {
+    case 'storm_warning': return signal ? `Wind Signal ${signal} for General Santos.` : 'Wind signal for General Santos.';
+    case 'quake_strong': return 'Strong earthquake reported near the Philippines.';
+    case 'tsunami_warning': return 'Tsunami alert reported. Open the app now.'; // not "warning": the source can be GDACS
+    case 'flood_red': return 'Red rainfall warning for the area.';
+    case 'volcano_raised': return 'Volcano alert level 3 or higher.';
+    default: return HAZARD_BODY;
+  }
+}
 /** Staff pushes run 06:00 to 20:00 Manila (D-483 Q9). */
 export const isQuietHour = (nowMs: number): boolean => { const h = new Date(nowMs + 8 * 3_600_000).getUTCHours(); return h < 6 || h >= 20; };
 
