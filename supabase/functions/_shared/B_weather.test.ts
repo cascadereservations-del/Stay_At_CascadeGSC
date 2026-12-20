@@ -69,7 +69,7 @@ Deno.test('B: the added keys never collide with a key the guest guide already re
 Deno.test('B: rain-alert and weather-proxy share the one threshold (no second copy of the number)', async () => {
   const rain = await Deno.readTextFile(new URL('../rain-alert/index.ts', import.meta.url));
   const proxy = await Deno.readTextFile(new URL('../weather-proxy/index.ts', import.meta.url));
-  assert(/import \{ RAIN_THRESHOLD \} from '..\/_shared\/B_weather.ts'/.test(rain), 'rain-alert imports the shared constant');
+  assert(/import \{[^}]*\bRAIN_THRESHOLD\b[^}]*\} from '..\/_shared\/B_weather.ts'/.test(rain), 'rain-alert imports the shared constant');
   assert(!/const RAIN_THRESHOLD\s*=/.test(rain), 'rain-alert has no local copy');
   assert(/from '..\/_shared\/B_weather.ts'/.test(proxy), 'weather-proxy uses the shared helpers');
 });

@@ -148,7 +148,7 @@ Deno.test('B guard: lane B top-level names are unique across its files and carry
     for (const m of src.matchAll(/^(?:export )?(?:async )?(?:function|const|type) ([A-Za-z_][A-Za-z0-9_]*)/gm)) names.push(m[1]);
   }
   assertEquals(names.filter((n, i) => names.indexOf(n) !== i), [], 'duplicate top-level name');
-  const allowed = ['RAIN_THRESHOLD', 'MONTHS', 'MON', 'HOUR', 'DAY_MS', 'round1', 'pct', 'nextHours', 'manilaYmd', 'pad', 'to24', 'merOf', 'RANGE', 'AFTER_MONTH', 'Send', 'FetchFn', 'WATER_LINK', 'POWER_LINK', 'PREFIX', 'HOST', 'ANY_LINK_ONLY'];
+  const allowed = ['RAIN_THRESHOLD', 'UNIT', 'RAIN_ALERT_PCT', 'RAIN_PUSH_PCT', 'RAIN_POSSIBLE_PCT', 'RAIN_HOURS_LIST_PCT', 'THUNDER_ALERT_PCT', 'THUNDER_SEVERE_PCT', 'HEAT_CAUTION_C', 'HEAT_DANGER_C', 'HEAT_EXTREME_C', 'MONTHS', 'MON', 'HOUR', 'DAY_MS', 'round1', 'pct', 'nextHours', 'manilaYmd', 'pad', 'to24', 'merOf', 'RANGE', 'AFTER_MONTH', 'Send', 'FetchFn', 'WATER_LINK', 'POWER_LINK', 'PREFIX', 'HOST', 'ANY_LINK_ONLY'];
   assertEquals(names.filter((n) => !n.startsWith('B_') && !allowed.includes(n)), []);
 });
 
