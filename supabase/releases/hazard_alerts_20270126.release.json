@@ -17,8 +17,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "PLACEHOLDER",
-    "verified_at": "PLACEHOLDER",
+    "restore_point": "PLACEHOLDER_RESTAMP_AT_APPLY_TIME",
+    "verified_at": "1970-01-01T00:00:00.000Z",
     "production_rule": "Weather cohesion lane L2. 20270126000000 creates public.hazard_alerts (official hazard warnings, columns from the Bantay AlertRow plus distance_km and notified_ref) and public.hazard_sources (last good and last failed time per feed), both with row level security on, no policy, every grant removed from anon and authenticated, and select/insert/update/delete for service_role only. 20270126000100 adds one RESTRICTIVE select policy on public.app_settings for anon, key <> 'daily_digest_state', so the public key can no longer read the digest state row (booking ids); only the daily-digest function reads it, with the service role. onground_name and onground_phone stay readable (guest guide contact). No existing table, column, row, function or other grant changes.",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migrations carry no begin/commit (the runner wraps them); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh (CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/power_watch_notice_pre_grants.sql) and the pgTAP suites hazard_alerts and settings_lock_and_inventory_aal before the apply."
   },
