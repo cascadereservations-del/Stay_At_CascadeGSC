@@ -57,8 +57,8 @@
     "mode": "widening",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "PLACEHOLDER: fill in after the rehearsal (migration-rehearsal-on-host.sh) and the pgTAP suite power_watch_notice_closed_anon. Not applied to production."
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-20 with migration-rehearsal-on-host.sh on a throwaway restore of backup set cascade-supabase-20261220T000003Z (prefix cascade-migration-rehearsal-24e74420118a, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/power_watch_notice_pre_grants.sql): migrations applied 1; forward verification 3 passed, 0 failed; pgTAP power_watch_notice_closed_anon, settings_lock_and_inventory_aal, s141_wifi_password_closed_anon 3 passed, 0 failed; cleanup leftovers 0. Opus 5.5 audit: one major in the test (fixed 216a26ea), migration/rollback/release correct. Not applied to production."
   },
   "approvals": {
     "production_required": true,
