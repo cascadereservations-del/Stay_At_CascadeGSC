@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "PLACEHOLDER_RESTAMP_AT_APPLY_TIME",
-    "verified_at": "1970-01-01T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261220T031556Z",
+    "verified_at": "2026-12-20T03:25:17.173Z",
     "production_rule": "Power-watch notice lockdown. 20270125000000 adds one RESTRICTIVE select policy on public.app_settings, app_settings_power_watch_notice_closed_anon, for the anon role with key not like power_watch_notice:%, so the public key can no longer read the daily power-watch notice rows (they hold guest names, written by _shared/cascade-core/brownout.ts). Every other key anon could read stays readable; the s127 and s141 closures, authenticated staff reads, admin writes, service_role and the SECURITY DEFINER functions are unchanged. It stops (55000) if app_settings is missing or has row level security off. No table, column, grant, function or stored row changes. Zero such rows exist today.",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suite power_watch_notice_closed_anon before the apply."
   },
