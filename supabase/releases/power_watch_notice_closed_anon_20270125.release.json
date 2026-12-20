@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "release_id": "power_watch_notice_closed_anon_20270125",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/weather-l0-pwn-anon",
+    "commit": "aacd8be23d076dba61463800036256bd2fadde5a"
+  },
+  "migrations": [
+    "20270125000000_power_watch_notice_closed_anon.sql"
+  ],
+  "migration_sha256": {
+    "20270125000000_power_watch_notice_closed_anon.sql": "5ad35b92824202696458c177fb43b047b323ccd08081c467d9afffed41d6ba64"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261220T031556Z",
+    "verified_at": "2026-12-20T03:25:17.173Z",
+    "production_rule": "Power-watch notice lockdown. 20270125000000 adds one RESTRICTIVE select policy on public.app_settings, app_settings_power_watch_notice_closed_anon, for the anon role with key not like power_watch_notice:%, so the public key can no longer read the daily power-watch notice rows (they hold guest names, written by _shared/cascade-core/brownout.ts). Every other key anon could read stays readable; the s127 and s141 closures, authenticated staff reads, admin writes, service_role and the SECURITY DEFINER functions are unchanged. It stops (55000) if app_settings is missing or has row level security off. No table, column, grant, function or stored row changes. Zero such rows exist today.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it); the rollback carries its own. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suite power_watch_notice_closed_anon before the apply."
+  },
+  "forward_verification": [
+    {
+      "name": "policy_is_restrictive_select_for_anon",
+      "query": "select count(*) = 1 from pg_policies where schemaname = 'public' and tablename = 'app_settings' and policyname = 'app_settings_power_watch_notice_closed_anon' and permissive = 'RESTRICTIVE' and cmd = 'SELECT' and roles = array['anon']::name[] and qual = '(key !~~ ''power_watch_notice:%''::text)'",
+      "expect": true
+    },
+    {
+      "name": "rls_is_on_for_app_settings",
+      "query": "select relrowsecurity from pg_class where oid = 'public.app_settings'::regclass",
+      "expect": true
+    },
+    {
+      "name": "public_settings_still_work_and_expose_no_power_watch_notice_key",
+      "query": "select public.get_public_settings() is not null and not exists (select 1 from jsonb_object_keys(public.get_public_settings()) k where k like 'power_watch_notice%')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; it only drops the one policy (after it, anon can read power_watch_notice:* rows again)",
+    "steps": [
+      {
+        "name": "drop_power_watch_notice_policy",
+        "action": "apply supabase/rollbacks/20270125_power_watch_notice_closed_anon.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag_only_service_role_reads_power_watch_notice",
+      "required_state": "None. brownout.ts reads and writes the rows with the service role, which bypasses RLS; no anon front-end reads them."
+    }
+  ],
+  "compatibility": {
+    "mode": "widening",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-20 with migration-rehearsal-on-host.sh on a throwaway restore of backup set cascade-supabase-20261220T000003Z (prefix cascade-migration-rehearsal-24e74420118a, CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/power_watch_notice_pre_grants.sql): migrations applied 1; forward verification 3 passed, 0 failed; pgTAP power_watch_notice_closed_anon, settings_lock_and_inventory_aal, s141_wifi_password_closed_anon 3 passed, 0 failed; cleanup leftovers 0. Opus 5.5 audit: one major in the test (fixed 216a26ea), migration/rollback/release correct. Not applied to production."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000 (app_settings missing or RLS off)",
+    "the pgTAP suite power_watch_notice_closed_anon has not passed on this commit",
+    "the Opus 5.5 review of this SQL lane has not passed"
+  ]
+}
