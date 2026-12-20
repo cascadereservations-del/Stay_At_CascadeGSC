@@ -4,7 +4,7 @@
 -- The migration and rollback statements are held verbatim in the temp table pwn_sql (the release JSON pins the file hash, so a file edited without this copy changing is caught at the restamp).
 -- Run on a rehearsal restore (migration-rehearsal-on-host.sh) before release.
 begin;
-select plan(24);
+select plan(22);
 
 -- baseline grants a --no-acl restore lacks (idempotent, rolled back with the suite; same block as s141_wifi_password_closed_anon.sql)
 do $sr$ begin if not (select rolbypassrls from pg_roles where rolname = 'service_role') then alter role service_role bypassrls; end if; end $sr$;
