@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "PLACEHOLDER_RESTAMP_AT_APPLY_TIME",
-    "verified_at": "1970-01-01T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261220T064019Z",
+    "verified_at": "2026-12-20T06:48:12.497Z",
     "production_rule": "Weather cohesion lane L3. 20270127000000 inserts one job_heartbeats row hazard-ingest-10m (expected_interval_seconds 1200, ops_risk false) and creates one pg_cron job hazard-ingest-10m (*/10 * * * *) that POSTs to the live edge function hazard-ingest with Content-Type json, the x-cascade-cron-secret header read from Vault cascade_cron_shared_secret at run time (never a literal), body {} and timeout_milliseconds 150000. No table, column, function or grant changes. No other cron job changes.",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it); the rollback carries its own. It refuses (55000) when job_heartbeats is missing, the Vault secret is missing or empty, or more than one job is named hazard-ingest-10m. Rehearsal copies have no pg_cron: the cron block skips there; the cron forward checks run on production only. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suite hazard_ingest_cron."
   },
