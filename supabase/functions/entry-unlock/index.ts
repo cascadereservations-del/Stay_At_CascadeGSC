@@ -18,7 +18,6 @@ Deno.serve(async (req: Request) => {
   const vapid = vapidFromEnv(env);
   return handle(req, makeDeps({
     db,
-    anonClient: () => createClient(url!, anon!, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }),
     requireStaff: (r) => requireStaffAccess(r, 'read_operations', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd'),
     env,
     envNames: () => Object.keys(Deno.env.toObject()),
