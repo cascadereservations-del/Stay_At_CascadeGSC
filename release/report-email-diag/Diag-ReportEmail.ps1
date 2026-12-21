@@ -5,7 +5,7 @@
 # With -Resend (only on Lloyd's word) it also replays that one report through resend-cleaning-report, the existing admin
 # tool: Apps Script files the photos and sends ONE e-mail to cascadereservations@gmail.com marked "(resent)", and the
 # tool's answer shows Apps Script's own error and stack if it fails. The cron secret is read inside the database (Vault)
-# by pg_net and is never printed.
+# by pg_net and is never printed. The function URL is built from -ProjectRef (the Vault secret cascade_supabase_url is not set).
 #
 # Run from this repo's clone on the laptop (Windows PowerShell 5.1):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File "<clone>\release\report-email-diag\Diag-ReportEmail.ps1"
@@ -122,8 +122,14 @@ if ($Resend) {
 \pset format unaligned
 \pset tuples_only on
 begin;
+-- Stop (no call) when the Vault cron secret is missing: the function would refuse the call anyway.
+do `$`$ begin
+  if not exists (select 1 from vault.decrypted_secrets where name = 'cascade_cron_shared_secret' and coalesce(decrypted_secret, '') <> '') then
+    raise exception 'Vault secret cascade_cron_shared_secret is missing or empty; nothing was sent';
+  end if;
+end `$`$;
 select 'REQ=' || net.http_post(
-  url := (select decrypted_secret from vault.decrypted_secrets where name = 'cascade_supabase_url') || '/functions/v1/resend-cleaning-report',
+  url := 'https://$ProjectRef.supabase.co/functions/v1/resend-cleaning-report',
   body := jsonb_build_object('session_id', '$sid'),
   headers := jsonb_build_object('Content-Type', 'application/json',
              'X-Cascade-Cron-Secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cascade_cron_shared_secret')),
