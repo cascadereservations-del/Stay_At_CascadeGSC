@@ -166,8 +166,19 @@ Deno.test('staff endpoint returns generic errors for authorization and database 
 
 Deno.test('laundry accounts can be created, hold no action here, and are managed by owner and admin', () => {
   const ok = parseManagementRequest({ target_user_id: '123e4567-e89b-12d3-a456-426614174000', action: 'upsert', role: 'laundry', property_ids: ['123e4567-e89b-12d3-a456-426614174001'], reason: 'new laundry staff' });
-  equal(ok.ok, true, 'laundry role accepted');
+  equal(ok.ok, true, 'laundry role accepted (stored as supplies, r5)');
   equal(staffActionAllowed('laundry', 'submit_cleaning', null, 'aal2'), false, 'laundry submit_cleaning');
   equal(staffActionAllowed('laundry', 'read_finance', null, 'aal2'), false, 'laundry finance');
   equal(mayManageTarget('admin', 'laundry'), true, 'admin manages laundry');
+});
+
+Deno.test('r5: supplies is the role, laundry its old value: both accepted, laundry stored as supplies, same (no) actions here', () => {
+  const sup = parseManagementRequest({ target_user_id: '123e4567-e89b-12d3-a456-426614174000', action: 'upsert', role: 'supplies', property_ids: ['123e4567-e89b-12d3-a456-426614174001'], reason: 'new supplies staff' });
+  equal(sup.ok && sup.value.role, 'supplies', 'supplies role accepted');
+  const old = parseManagementRequest({ target_user_id: '123e4567-e89b-12d3-a456-426614174000', action: 'upsert', role: 'laundry', property_ids: ['123e4567-e89b-12d3-a456-426614174001'], reason: 'old word' });
+  equal(old.ok && old.value.role, 'supplies', 'the old word laundry is stored as supplies');
+  for (const a of ['manage_staff', 'approve_payment', 'read_finance', 'inspect_cleaning', 'submit_cleaning', 'manage_maintenance'] as const) {
+    equal(staffActionAllowed('supplies', a, null, 'aal2'), staffActionAllowed('laundry', a, null, 'aal2'), `supplies = laundry for ${a}`);
+  }
+  equal(mayManageTarget('admin', 'supplies'), true, 'admin manages supplies');
 });

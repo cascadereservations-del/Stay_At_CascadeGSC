@@ -42,7 +42,9 @@ export const DUE_SLACK_MS = 60_000;
 const NAME_MAX = 40;
 export const TITLE_MAX = 60;
 export const BODY_MAX = 160;
-export const ROLES: readonly string[] = ['owner', 'admin', 'finance', 'inspector', 'cleaner', 'maintenance', 'laundry'];
+// r5 (2026-12-21): 'supplies' is the role, 'laundry' its old value; an audience naming either reaches accounts of both values.
+export const ROLES: readonly string[] = ['owner', 'admin', 'finance', 'inspector', 'cleaner', 'maintenance', 'supplies', 'laundry'];
+const SUPPLIES_SIDE: readonly string[] = ['supplies', 'laundry'];
 
 /** Owners and admins, every active staff phone of the property, or (s137) the roles the row names. */
 export type Audience = 'admins' | 'everyone' | 'roles';
@@ -117,9 +119,10 @@ export function eventMessage(r: ReminderRow): Message {
   return { title, body, url: './#home', tag: key ? `item-request:${key.toLowerCase()}` : 'item-request' };
 }
 
-/** s137: the roles a row names (known roles only, sorted, no repeats), its one extra person and its one excluded person. */
+/** s137: the roles a row names (known roles only, sorted, no repeats; r5: supplies and laundry go together), its one extra person and its one excluded person. */
 export function eventAudience(r: ReminderRow): { roles: string[]; to: string | null; skip: string | null } {
-  const roles = [...new Set((Array.isArray(r.audience_roles) ? r.audience_roles : []).filter((x) => typeof x === 'string' && ROLES.includes(x)))].sort();
+  const named = (Array.isArray(r.audience_roles) ? r.audience_roles : []).filter((x) => typeof x === 'string' && ROLES.includes(x));
+  const roles = [...new Set(named.some((x) => SUPPLIES_SIDE.includes(x)) ? [...named, ...SUPPLIES_SIDE] : named)].sort();
   const u = (x: unknown) => (typeof x === 'string' && UUID.test(x) ? x.toLowerCase() : null);
   return { roles, to: u(r.to_user), skip: u(r.skip_user) };
 }

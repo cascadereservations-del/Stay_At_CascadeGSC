@@ -247,14 +247,14 @@ Deno.test('s137: event rows never merge; one recipients read per distinct audien
   const f = fake([ev(1, 'item_request_new', same), ev(2, 'item_request_new', same), ev(3, 'item_request_resolved', { audience_roles: [], to_user: U(4), skip_user: U(2) })]);
   const out = await runSupply([id(1), id(2), id(3)], f.deps);
   assertEquals(out.groups.map((g) => [g.kind, g.rows]), [['item_request_new', 1], ['item_request_new', 1], ['item_request_resolved', 1]]);
-  assertEquals(f.calls.filter((c) => c.startsWith('roles:')), [`roles:${P}|laundry|null|${U(4)}`, `roles:${P}||${U(4)}|${U(2)}`]);
+  assertEquals(f.calls.filter((c) => c.startsWith('roles:')), [`roles:${P}|laundry,supplies|null|${U(4)}`, `roles:${P}||${U(4)}|${U(2)}`]);
   assertEquals(f.sent.length, 6);
 });
 
 Deno.test('s137: the day-before ask opens the Ask sheet for its stay', async () => {
   const f = fake([ev(1, 'prep_ask', { ref: 'zz137-nextairbnbcom', audience_roles: ['cleaner', 'inspector', 'laundry'], skip_user: null, push_title: 'VIP arriving tomorrow', push_body: 'What are you preparing for Mira?' })]);
   await runSupply([id(1)], f.deps);
-  assertEquals(f.calls[1], `roles:${P}|cleaner,inspector,laundry|null|null`);
+  assertEquals(f.calls[1], `roles:${P}|cleaner,inspector,laundry,supplies|null|null`);
   assertEquals(f.sent[0].m, { title: 'VIP arriving tomorrow', body: 'What are you preparing for Mira?', url: './?ask=zz137-nextairbnbcom#home', tag: 'prep-ask:zz137-nextairbnbcom' });
 });
 
@@ -270,8 +270,15 @@ Deno.test('s137: words are cleaned and capped; empty words fall back; a bad ref 
 
 Deno.test('s137: the audience keeps known roles only (sorted, once) and well-formed user ids', () => {
   assertEquals(eventAudience(ev(1, 'item_request_new', { audience_roles: ['laundry', 'superuser', 'admin', 'laundry'], to_user: 'x', skip_user: U(5).toUpperCase() })),
-    { roles: ['admin', 'laundry'], to: null, skip: U(5) });
+    { roles: ['admin', 'laundry', 'supplies'], to: null, skip: U(5) });
   assertEquals(eventAudience(ev(1, 'item_request_new', { audience_roles: null, to_user: U(4) })), { roles: [], to: U(4), skip: U(5) });
+});
+
+Deno.test('r5: supplies and its old word laundry go together in an audience; other roles are left as they are', () => {
+  assertEquals(eventAudience(ev(1, 'prep_tell_laundry', { audience_roles: ['supplies'] })).roles, ['laundry', 'supplies']);
+  assertEquals(eventAudience(ev(1, 'prep_tell_laundry', { audience_roles: ['laundry'] })).roles, ['laundry', 'supplies']);
+  assertEquals(eventAudience(ev(1, 'prep_ask', { audience_roles: ['cleaner', 'inspector', 'supplies', 'laundry'] })).roles, ['cleaner', 'inspector', 'laundry', 'supplies']);
+  assertEquals(eventAudience(ev(1, 'prep_laundry_ready', { audience_roles: ['cleaner', 'inspector'] })).roles, ['cleaner', 'inspector']);
 });
 
 Deno.test('s137: nobody named (no roles, no person) reads no phones and is stamped no_recipients', async () => {
@@ -343,7 +350,7 @@ Deno.test('s137 hand-off: Mark ready goes to the cleaner side only, never the se
 Deno.test('s137 hand-off: Tell laundry goes to laundry only; no admin or owner audience is added by the edge', async () => {
   const f = fake([ev(1, 'prep_tell_laundry', { ref: 'zz137-nextairbnbcom', audience_roles: ['laundry'], skip_user: U(4), push_title: 'Short for the next guest', push_body: 'Short: Hand towel x2. For Mira (Fri).' })]);
   await runSupply([id(1)], f.deps);
-  assertEquals(f.calls.filter((c) => c.startsWith('roles:') || c === 'admins' || c.startsWith('everyone:')), [`roles:${P}|laundry|null|${U(4)}`]);
+  assertEquals(f.calls.filter((c) => c.startsWith('roles:') || c === 'admins' || c.startsWith('everyone:')), [`roles:${P}|laundry,supplies|null|${U(4)}`]);
   assertEquals(f.sent[0].m, { title: 'Short for the next guest', body: 'Short: Hand towel x2. For Mira (Fri).', url: './#home', tag: 'prep-short:zz137-nextairbnbcom' });
 });
 
@@ -364,7 +371,7 @@ Deno.test('s137 hand-off: two hand-offs and an item request in one call stay sep
   const out = await runSupply([id(1), id(2), id(3)], f.deps);
   assertEquals(out.groups.map((g) => g.kind), ['prep_laundry_ready', 'prep_tell_laundry', 'item_request_new']);
   assertEquals(f.calls.filter((c) => c.startsWith('roles:')),
-    [`roles:${P}|cleaner,inspector|null|${U(5)}`, `roles:${P}|laundry|null|${U(4)}`, `roles:${P}|admin,cleaner,inspector,owner|null|${U(5)}`]);
+    [`roles:${P}|cleaner,inspector|null|${U(5)}`, `roles:${P}|laundry,supplies|null|${U(4)}`, `roles:${P}|admin,cleaner,inspector,owner|null|${U(5)}`]);
 });
 
 Deno.test('s137 hand-off: quiet hours defer a hand-off row for the 07:00 job', async () => {
