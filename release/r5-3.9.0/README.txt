@@ -3,7 +3,7 @@ HANDOFF: round 5 (Staff 3.9.0), production release
 
 What it runs
   Release-R5.ps1 (Windows PowerShell 5.1) ships three reviewed PRs, heads pinned in the script (step 0 stops if a head moved):
-    Stay_At_CascadeGSC #112 claude/r5-server-sql  6a84b00a -> main                         six migrations 20270128000000..0500 (release
+    Stay_At_CascadeGSC #112 claude/r5-server-sql  d8a35d68 -> main                         six migrations 20270128000000..0500 (release
                                                                                             r5_server_20270128: staff names, house settings,
                                                                                             Who is staying, Reports, supplies pay, the role
                                                                                             value supplies accepted wherever laundry is),
@@ -48,8 +48,9 @@ Order of the steps: 0 (read-only), then APPLY, DEPLOY, GOLIVE, ROLE
      registered name. An account with NO registered name gets a WARN (not a stop): add a name in the dashboard, Settings > Staff (rename);
      until then the app shows "Supplies team" / "Cleaning team" for it.
      COMPARE THE PNGs WITH THE ROUND 5 BOARD before typing APPLY: https://claude.ai/artifact/DW5TBVE5ayvXz5zv2pL3Ym
-  1  PRECHECKS again, encrypted backup, restore proof, rehearsal on a copy (six migrations, 19 forward checks, 14 pgTAP suites: r5 x5 and
-     the 9 suites #112 updated; production is only read), restore point stamped into the contract, then APPLY.
+  1  PRECHECKS again, encrypted backup, restore proof, rehearsal on a copy (six migrations, 19 forward checks, 13 pgTAP suites: r5 x4 and
+     the 9 suites #112 updated), a second rehearsal that adds the data step (22 forward checks, pgTAP r5_supplies_role 40/40; production
+     is only read), restore point stamped into the contract, then APPLY.
   2  DEPLOY.
   3  GOLIVE (waits up to 15 minutes for GitHub Pages to serve 3.9.0).
   4  Backup, restore proof and rehearsal of the data step on a copy (pgTAP r5_supplies_role 40/40, 3 forward checks), restore point

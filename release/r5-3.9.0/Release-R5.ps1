@@ -68,7 +68,7 @@ $SiteSlug  = 'cascadereservations-del/Stay_At_CascadeGSC'
 $StaffSlug = 'cascadereservations-del/Cascade-Staff'
 $StaffRepoName = 'Cascade-Staff'   # the repo was renamed from cascade-staff; clone and remote matching ignores case
 $SolBranch = 'codex/cascade-waves-0-1-sol'
-$Pr112 = 112; $Pr112Branch = 'claude/r5-server-sql';  $Pr112Head = '6a84b00a251734c51b97d6752433cfa8c5080dfa'
+$Pr112 = 112; $Pr112Branch = 'claude/r5-server-sql';  $Pr112Head = 'd8a35d6828a429d5a6404bb4cedea6a88abb1571'
 $Pr113 = 113; $Pr113Branch = 'claude/r5-pay-push';    $Pr113Head = 'ef61d538d6c871647ac62ffaec65ff3319444af7'
 $Pr47  = 47;  $Pr47Branch  = 'claude/staff-3.9.0-r5'; $Pr47Head  = 'ac95d1090e2fac57160f3c98d6c78b9a1e63b1d8'
 $Migrations = @(
@@ -82,9 +82,10 @@ $ContractRel  = 'supabase/releases/r5_server_20270128.release.json'
 $ContractId   = 'r5_server_20270128'
 $ForwardCount = 19
 $ContractPrechecks = 0
-# The rehearsal runs the five r5 suites and the nine older suites #112 updated for the new bodies (plans as in each file).
+# The rehearsal of the six migrations runs four r5 suites and the nine older suites #112 updated for the new bodies (plans as in each file).
+# r5_supplies_role ($DataSuite) asserts the state AFTER the data step, so it runs in a second rehearsal that adds 20270128000600.
 $RehearsalSuites = @(
-  @('r5_staff_names', 30), @('r5_who_is_staying', 56), @('r5_reports', 34), @('r5_laundry_pay', 29), @('r5_supplies_role', 40),
+  @('r5_staff_names', 30), @('r5_who_is_staying', 56), @('r5_reports', 34), @('r5_laundry_pay', 29),
   @('s110_kpi_supply_laundry', 150), @('s135_pay_extras_fix', 21), @('s137_ready_checklist', 121), @('s138_guest_setout', 92),
   @('s139_prep_list_changed', 30), @('s140_admin_marks_age', 64), @('settings_lock_and_inventory_aal', 13), @('staff_signin_team', 13), @('staff_signin_pin', 10))
 # Rollback files, in the order they run (6, 5, 4, 3, 2, 1). Each carries its own begin/commit. The 0500 rollback refuses while any row
@@ -759,7 +760,7 @@ if ($cPreN -ne $ContractPrechecks) { Stop-Here ('The contract lists ' + $cPreN +
 if (@($c.forward_verification).Count -ne $ForwardCount) { Stop-Here ('The contract lists ' + @($c.forward_verification).Count + ' forward checks, expected ' + $ForwardCount + '.') }
 $null = Git -Repo $script:WtDb -GitArgs @('merge-base', '--is-ancestor', $c.source.commit, 'HEAD') -Label 'contract source.commit is in #112'
 foreach ($rb in $RollbackRels) { if (-not (Test-Path -LiteralPath (Join-Path $script:WtDb ($rb -replace '/', '\')) -PathType Leaf)) { Stop-Here ('The rollback file ' + $rb + ' is missing in the #112 worktree.') } }
-foreach ($s in $RehearsalSuites) { if (-not (Test-Path -LiteralPath (Join-Path $script:WtDb ('supabase\tests\database\' + $s[0] + '.sql')) -PathType Leaf)) { Stop-Here ('The pgTAP suite ' + $s[0] + '.sql is missing in the #112 worktree.') } }
+foreach ($s in ($RehearsalSuites + ,$DataSuite)) { if (-not (Test-Path -LiteralPath (Join-Path $script:WtDb ('supabase\tests\database\' + $s[0] + '.sql')) -PathType Leaf)) { Stop-Here ('The pgTAP suite ' + $s[0] + '.sql is missing in the #112 worktree.') } }
 Ok ('contract ' + $ContractId + ' valid: ' + $Migrations.Count + ' migrations (sha256 checked against the files), ' + $ForwardCount + ' forward checks, ' + $RollbackRels.Count + ' rollback files, ' + $RehearsalSuites.Count + ' pgTAP suites, source commit in #112')
 # The data step's own contract (ROLE, after GOLIVE): one migration, one precheck, three forward checks, its rollback and its suite.
 $dataContract = Join-Path $script:WtDb ($DataContractRel -replace '/', '\')
@@ -878,6 +879,20 @@ if (-not $Applied) {
   if (@($rh.Out | Where-Object { ([string]$_) -match ('^forward verification: ' + $ForwardCount + ' passed, 0 failed') }).Count -ne 1) { Stop-Here ('The rehearsal did not report all ' + $ForwardCount + ' forward checks passed.') }
   $RehearsalText = 'forward ' + $ForwardCount + '/' + $ForwardCount + ' and pgTAP ' + (($RehearsalSuites | ForEach-Object { $_[0] + ' ' + $_[1] + '/' + $_[1] }) -join ', ') + ' on the copy'
   Ok ('rehearsal passed on ' + $setName + ': ' + $RehearsalText)
+
+  # Second rehearsal, before APPLY: the same six migrations plus the data step on a fresh copy, so the supplies suite runs in full before production changes.
+  $fullContract = Join-Path $RunDir 'rehearsal-with-data-step.json'
+  $full = @{ migrations = @(@($Migrations | ForEach-Object { $_[0] }) + $DataMigration[0]); forward_verification = @(@($c.forward_verification) + @($dc.forward_verification)) }
+  [IO.File]::WriteAllText($fullContract, ($full | ConvertTo-Json -Depth 10))
+  $fullForward = $ForwardCount + $DataForwardCount
+  $rhF = Bash -Label 'rehearsal of the six migrations plus the data step and pgTAP r5_supplies_role on the copy (migration-rehearsal-on-host.sh)' -BashArgs @((To-BashPath (Join-Path $script:WtDb 'scripts\recovery\p6\migration-rehearsal-on-host.sh')), $setPath, (To-BashPath $fullContract), (To-BashPath (Join-Path $script:WtDb ('supabase\tests\database\' + $DataSuite[0] + '.sql')))) -Capture -OkCodes @(0..255) -LogFile (Join-Path $script:LogDir 'rehearsal-with-data-step.log')
+  foreach ($l in @($rhF.Out)) { Info ([string]$l) }
+  if ($rhF.Code -ne 0) { Stop-Here ('The rehearsal with the data step failed (exit ' + $rhF.Code + '). Production was not touched. See logs\rehearsal-with-data-step.log.') }
+  $tapF = $DataSuite[0] + '.sql (' + $DataSuite[1] + '/' + $DataSuite[1] + ')'
+  if (@($rhF.Out | Where-Object { ([string]$_).Contains($tapF) }).Count -ne 1) { Stop-Here ('The rehearsal with the data step did not report pgTAP ' + $tapF + '.') }
+  if (@($rhF.Out | Where-Object { ([string]$_) -match ('^forward verification: ' + $fullForward + ' passed, 0 failed') }).Count -ne 1) { Stop-Here ('The rehearsal with the data step did not report all ' + $fullForward + ' forward checks passed.') }
+  $RehearsalText += '; with the data step: forward ' + $fullForward + '/' + $fullForward + ' and pgTAP ' + $tapF
+  Ok ('rehearsal with the data step passed on ' + $setName + ': forward ' + $fullForward + '/' + $fullForward + ', pgTAP ' + $tapF)
 
   $null = Invoke-Native -Label 'fill-restore-point.mjs (stamp the fresh backup into the contract)' -Exe 'node' -ArgList @((Join-Path $script:WtDb 'scripts\migrations\fill-restore-point.mjs'), (Fwd $BackupRoot), $contract)
   $null = Invoke-Native -Label 'contract validator after the stamp' -Exe 'node' -ArgList @((Join-Path $script:WtDb 'scripts\migrations\verify-expand-contract.mjs'), '--root', $script:WtDb, '--release', $contract) -Capture
