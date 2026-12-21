@@ -210,16 +210,15 @@ Deno.test('grant: refused for an unknown key, a bad account id, no door, or a re
   assertEquals((await (await handle(post({ action: 'grant', user_id: T, key: 'key_a', pin: '1234' }), f.deps)).json()).error, 'not_allowed');
 });
 
-Deno.test('staff switch: off with no PIN, on only with the PIN, refused for non-managers', async () => {
+Deno.test('staff switch: one tap both ways with no PIN (owner ask 2026-12-21), refused for non-managers', async () => {
   let f = fake();
   assertEquals(await (await handle(post({ action: 'staff', on: false }), f.deps)).json(), { ok: true, staff_on: false });
   assertEquals(f.calls.secrets.length, 0);
   assertEquals(f.calls.rpc.find(([fn]) => fn === 'entry_set_staff_v1')![1], { p_actor: U, p_on: false });
-  f = fake({ secret: 'wrong' });
-  assertEquals((await (await handle(post({ action: 'staff', on: true, pin: '0000' }), f.deps)).json()).error, 'wrong_pin');
-  assert(!f.calls.rpc.some(([fn]) => fn === 'entry_set_staff_v1'));
   f = fake();
-  assertEquals(await (await handle(post({ action: 'staff', on: true, pin: '1234' }), f.deps)).json(), { ok: true, staff_on: true });
+  assertEquals(await (await handle(post({ action: 'staff', on: true }), f.deps)).json(), { ok: true, staff_on: true });
+  assertEquals(f.calls.secrets.length, 0);
+  assertEquals(f.calls.rpc.find(([fn]) => fn === 'entry_set_staff_v1')![1], { p_actor: U, p_on: true });
   f = fake({ setStaff: { ok: false, reason: 'not_manager' } });
   assertEquals((await (await handle(post({ action: 'staff', on: false }), f.deps)).json()).error, 'not_manager');
   assertEquals((await handle(post({ action: 'staff', on: 'yes' }), f.deps)).status, 400);
