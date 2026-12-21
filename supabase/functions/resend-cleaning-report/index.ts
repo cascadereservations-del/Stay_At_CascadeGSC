@@ -24,7 +24,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { cronSecretMatches } from '../_shared/cron-auth.ts';
 import { evaluateGasResponse, GAS_TIMEOUT_MS } from '../submit-cleaning/gas-response.ts';
-import { carryMeterTags, drivePhotos, type ResendPhoto } from './archive-photos.ts';
+import { carryMeterTags, drivePhotos, orderMeters, type ResendPhoto } from './archive-photos.ts';
 import { parseDriveArchive } from '../submit-cleaning/drive-archive.ts';
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type, x-cascade-cron-secret' };
@@ -86,6 +86,8 @@ Deno.serve(async (req: Request) => {
     const key = sectionFor(f.name);
     (photos[key] ??= []).push({ name: f.name, url: signed.signedUrl, fileId: f.id ?? '' });
   }
+  for (const key of Object.keys(photos)) if (/meter/i.test(key)) photos[key] = orderMeters(photos[key]);
+  const meterPhotos = Object.entries(photos).flatMap(([key, list]) => /meter/i.test(key) ? list : []);
   const photoCount = Object.values(photos).reduce((s, a) => s + a.length, 0);
   if (photoCount === 0) return json({ ok: false, error: 'no photos found for this session; refusing to send an email with no photos' }, 422);
 
@@ -109,6 +111,7 @@ Deno.serve(async (req: Request) => {
     completionRate: session.completion_pct,
     meta: { rate: session.completion_pct, doneItems: null, totalItems: null },
     photos,
+    meterPhotoMeta: meterPhotos.filter((p) => p.meter && p.fileId).map((p) => ({ fileId: p.fileId, meter: p.meter })),
     // With Drive photos, reuse the original report folder so nothing is filed twice.
     sessionFolderId: fromDrive ? session.session_folder_id ?? null : null,
     checklistDetails: session.checklist_details ?? [],
@@ -138,7 +141,7 @@ Deno.serve(async (req: Request) => {
     const archive = parseDriveArchive(bodyText);
     if (archive) {
       const { error: upErr } = await db.from('cleaning_sessions').update({
-        session_folder_id: archive.folderId, session_folder_url: archive.folderUrl, drive_files: carryMeterTags(session.drive_files, archive.files), // s104: keep s103 taken_at/meter
+        session_folder_id: archive.folderId, session_folder_url: archive.folderUrl, drive_files: carryMeterTags(meterPhotos.map((p) => ({ section: 'section_meter', meter: p.meter })), carryMeterTags(session.drive_files, archive.files)), // s104: keep s103 taken_at/meter
       }).eq('id', sessionId);
       idsStored = !upErr;
       if (upErr) console.warn('resend: drive archive not stored:', upErr.message);
