@@ -123,9 +123,11 @@ select is((select public.utility_rate_record_auto_v1(12.9, current_date - 5, 'ht
 select is((select public.utility_rate_record_auto_v1(12.9, current_date - 5, 'https://example.invalid/post/1') ->> 'inserted'), 'false', 'the same auto rate again is not inserted twice');
 select is((select public.utility_rate_record_auto_v1(150, current_date, null) ->> 'error'), 'invalid_rate', 'an auto rate out of bounds is refused');
 reset role;
-select is((select count(*)::integer from public.utility_rates where source = 'auto' and effective_from = current_date - 5), 1, 'one auto row exists');
+select is((select count(*)::integer from public.utility_rates where source = 'auto' and effective_from = current_date - 5 and source_url = 'https://example.invalid/post/1'), 1, 'one auto row exists');
 select pg_temp.as_user(pg_temp.id('a4'));
-select is((select jsonb_array_length(public.utility_rate_list_v1(pg_temp.id('b0'), 20) -> 'rates')), 2, 'finance reads the rate list (manual + auto)');
+-- only this suite's two rates: a rehearsal copy also holds production's own rates
+select is((select count(*)::integer from jsonb_array_elements(public.utility_rate_list_v1(pg_temp.id('b0'), 100) -> 'rates') r
+            where (r ->> 'id')::uuid = (select id from _rate) or r ->> 'source_url' = 'https://example.invalid/post/1'), 2, 'finance reads the rate list (manual + auto)');
 select pg_temp.as_user(pg_temp.id('a1'));
 select is((select public.utility_rate_list_v1(pg_temp.id('b0'), 20) ->> 'error'), 'forbidden', 'a cleaner cannot read the rate list');
 reset role;

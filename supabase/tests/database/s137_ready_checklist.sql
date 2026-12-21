@@ -360,7 +360,8 @@ select is((select s.push_body from public.supply_reminders s where s.kind = 'pre
   case when to_regclass('public.s138_release_objects') is null then 'Ready for the next guest.' else 'For the next guest.' end,
   'an admin may mark ready; a stay the calendar does not know reads "the next guest"');
 select ok((select v ->> 'push' in ('now', 'deferred') from _t where k = 'h1later'), 'ten minutes on, the same hand-off pushes again');
-select is((select count(*)::integer from public.supply_reminders s where s.kind in ('prep_laundry_ready', 'prep_tell_laundry')), 5, 'five hand-off rows: two ready for Mira, one unknown stay, two tell-laundry');
+-- only the fixture houses: a rehearsal copy also holds production's own hand-offs
+select is((select count(*)::integer from public.supply_reminders s where s.kind in ('prep_laundry_ready', 'prep_tell_laundry') and s.property_id::text like '51370000-%'), 5, 'five hand-off rows: two ready for Mira, one unknown stay, two tell-laundry');
 select is((select count(*)::integer from public.supply_reminders s where s.kind in ('prep_laundry_ready', 'prep_tell_laundry') and s.audience_roles && array['owner', 'admin']), 0,
   'no hand-off push goes to owners or admins');
 select ok((select (select count(*) from public.item_requests) = r and (select count(*) from public.inventory_shopping_list) = l and (select count(*) from public.follow_up_tasks) = f from _n0),
