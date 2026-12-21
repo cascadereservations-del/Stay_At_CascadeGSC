@@ -1,7 +1,7 @@
 // entry-unlock adapters (2026-12-18): the one place that turns "unlock with this key" into a call to the lock. Two kinds, chosen by
 // entry_settings.adapter, so the switch from the eKey links to the TTLock Open API is a settings change, not a rebuild.
 //   link        one eKey link per key, held as the secret TTLOCK_UNLOCK_<KEY> (key names come from the secret names, never from code). Lloyd 2026-12-19:
-//               "embed the link to the app in the form of a button". After the gate and the PIN, the link is handed to that one signed-in key holder's
+//               "embed the link to the app in the form of a button". After the gate, the link is handed to that one signed-in key holder's
 //               phone (code link_page), which opens the eKey page at once; the person taps unlock there. This adapter makes NO network call itself.
 //               The link is never logged, stored, or put in an alert; it travels only in that one press's answer. The owner-only page check is kept.
 //   ttlock_api  TTLock Open API: POST {base}/oauth2/token, then POST {base}/v3/lock/unlock. Secrets by name: TTLOCK_CLIENT_ID, TTLOCK_CLIENT_SECRET,
