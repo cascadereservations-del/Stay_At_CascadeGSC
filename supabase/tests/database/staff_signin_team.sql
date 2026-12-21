@@ -9,8 +9,8 @@ select ok(has_function_privilege('anon', 'public.staff_signin_list_v2()', 'execu
 select ok(has_function_privilege('authenticated', 'public.staff_signin_list_v2()', 'execute'), 'authenticated can call v2');
 select ok(not exists (select 1 from pg_proc p, aclexplode(p.proacl) a where p.oid = 'public.staff_signin_list_v2()'::regprocedure and a.grantee = 0),
   'PUBLIC has no execute grant');
-select is(pg_get_function_result('public.staff_signin_list_v2()'::regprocedure), 'TABLE(label text, handle text, kind text, team text)',
-  'the shape is label, handle, kind, team and nothing else');
+select is(pg_get_function_result('public.staff_signin_list_v2()'::regprocedure), 'TABLE(label text, handle text, kind text, team text, hire_date date)',
+  'the shape is label, handle, kind, team (and r5 hire_date) and nothing else');
 select ok(has_function_privilege('anon', 'public.staff_signin_list_v1()', 'execute'), 'v1 is still there and callable');
 
 insert into auth.users(id, email, raw_app_meta_data, raw_user_meta_data, banned_until) values

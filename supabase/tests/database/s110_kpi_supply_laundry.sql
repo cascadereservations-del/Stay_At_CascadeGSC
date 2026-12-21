@@ -78,7 +78,7 @@ select ok(public.staff_access_allowed('cleaner', 'report_supply', null, null) an
 select ok(not public.staff_access_allowed('finance', 'report_supply', null, null) and not public.staff_access_allowed('maintenance', 'report_supply', null, null), 'finance and maintenance do not');
 select ok(public.staff_access_allowed('cleaner', 'submit_cleaning', null, null) and not public.staff_access_allowed('cleaner', 'read_finance', null, null), 'the cleaner matrix is unchanged');
 select ok(public.staff_access_allowed('finance', 'read_finance', null, null) and public.staff_access_allowed('owner', 'manage_staff', null, null), 'finance and owner keep their capabilities');
-select ok(pg_get_functiondef('public.manage_staff_access(uuid,text,text,uuid[],text)'::regprocedure) like '%''maintenance'',''laundry'')%', 'manage_staff_access accepts laundry in its role list');
+select ok(pg_get_functiondef('public.manage_staff_access(uuid,text,text,uuid[],text)'::regprocedure) ~ '''maintenance'',''laundry''(,''supplies'')?\)', 'manage_staff_access accepts laundry in its role list (r5: and supplies)');
 
 select pg_temp.as_user(pg_temp.id('a2'));
 select is((select pg_temp.try($q$select public.record_inventory_usage('d1100000-0000-4000-8000-0000000000b0', current_date, 'Laundry', null, '[{"item_id":"d1100000-0000-4000-8000-0000000000c4","used_qty":3}]'::jsonb)$q$) ->> 'ok'), 'true',
@@ -123,9 +123,11 @@ select is((select public.utility_rate_record_auto_v1(12.9, current_date - 5, 'ht
 select is((select public.utility_rate_record_auto_v1(12.9, current_date - 5, 'https://example.invalid/post/1') ->> 'inserted'), 'false', 'the same auto rate again is not inserted twice');
 select is((select public.utility_rate_record_auto_v1(150, current_date, null) ->> 'error'), 'invalid_rate', 'an auto rate out of bounds is refused');
 reset role;
-select is((select count(*)::integer from public.utility_rates where source = 'auto' and effective_from = current_date - 5), 1, 'one auto row exists');
+select is((select count(*)::integer from public.utility_rates where source = 'auto' and effective_from = current_date - 5 and source_url = 'https://example.invalid/post/1'), 1, 'one auto row exists');
 select pg_temp.as_user(pg_temp.id('a4'));
-select is((select jsonb_array_length(public.utility_rate_list_v1(pg_temp.id('b0'), 20) -> 'rates')), 2, 'finance reads the rate list (manual + auto)');
+-- only this suite's two rates: a rehearsal copy also holds production's own rates
+select is((select count(*)::integer from jsonb_array_elements(public.utility_rate_list_v1(pg_temp.id('b0'), 100) -> 'rates') r
+            where (r ->> 'id')::uuid = (select id from _rate) or r ->> 'source_url' = 'https://example.invalid/post/1'), 2, 'finance reads the rate list (manual + auto)');
 select pg_temp.as_user(pg_temp.id('a1'));
 select is((select public.utility_rate_list_v1(pg_temp.id('b0'), 20) ->> 'error'), 'forbidden', 'a cleaner cannot read the rate list');
 reset role;

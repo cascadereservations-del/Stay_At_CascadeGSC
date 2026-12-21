@@ -176,7 +176,7 @@ select is((select s.audience_roles from public.supply_reminders s where s.kind =
 select is((select s.skip_user from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c1')),
   pg_temp.id('05'), 'never the requester');
 select is((select s.push_title || ' / ' || s.push_body from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'c1')),
-  case when to_regclass('public.s138_release_objects') is null then 'Item request: Laundry' else 'Extra items requested: laundry' end -- s138 renamed the phone-alert titles (checklist phraseology)
+  case when to_regclass('public.s138_release_objects') is null then 'Item request: Laundry' when (public.s137_role_label_v1('laundry') = 'Supplies') then 'Extra items requested: supplies' else 'Extra items requested: laundry' end -- s138 renamed the phone-alert titles (checklist phraseology); r5 says supplies
     || ' / Zz S137 Towel x2, plus 1 other item for Mira (' || to_char(public.manila_today() + 1, 'Dy') || ')',
   'the lock-screen words: which side (never the person), the catalogue names, a typed line only counted, for which guest');
 select ok((select t.title like '%Zz S137 Towel x2, Rubber slippers x2%' from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 'c1')),
@@ -301,7 +301,7 @@ insert into _t values ('arr1', pg_temp.try(format($$select public.supply_arrival
 insert into _t values ('arr2', pg_temp.try(format($$select public.supply_arrival_v1(public.manila_today(), %L)$$, pg_temp.id('b1'))));
 select is((select (v ->> 'asks')::integer from _t where k = 'arr1'), 1, 'one ask for the one stay arriving tomorrow');
 select is((select s.audience_roles::text || '|' || s.push_title || '|' || s.push_body from public.supply_reminders s where s.kind = 'prep_ask' and s.ref = 'zz137-nextairbnbcom'),
-  '{cleaner,inspector,laundry}|VIP arriving tomorrow|What are you preparing for Mira?', 'the cleaner side and laundry are asked, by the guest''s first name; ref is the app''s stay key');
+  case when (public.s137_role_label_v1('laundry') = 'Supplies') then '{cleaner,inspector,supplies,laundry}' else '{cleaner,inspector,laundry}' end || '|VIP arriving tomorrow|What are you preparing for Mira?', 'the cleaner side and laundry are asked, by the guest''s first name; ref is the app''s stay key');
 select is((select (v ->> 'asks')::integer from _t where k = 'arr2'), 0, 'a second run asks nothing again');
 select is((select (v ->> 'stays')::integer from _t where k = 'arr1'), 1, 'the s136 low-stock part still runs (the towel is low)');
 
@@ -338,7 +338,7 @@ reset role;
 select ok((select v ->> 'ok' = 'true' and v ->> 'push' in ('now', 'deferred') from _t where k = 'h1'), 'laundry marks the linens and pack ready: one push (now, or 07:00 in quiet hours)');
 select is((select s.audience_roles::text || '|' || s.skip_user::text || '|' || s.push_title || '|' || s.push_body from public.supply_reminders s
             where s.kind = 'prep_laundry_ready' and s.ref = 'zz137-nextairbnbcom' order by s.created_at limit 1),
-  '{cleaner,inspector}|' || pg_temp.id('05')::text || case when to_regclass('public.s138_release_objects') is null then '|Linens and pack ready|Ready for Mira (' else '|Laundry ready: standard set packed|For Mira (' end
+  '{cleaner,inspector}|' || pg_temp.id('05')::text || case when to_regclass('public.s138_release_objects') is null then '|Linens and pack ready|Ready for Mira (' when (public.s137_role_label_v1('laundry') = 'Supplies') then '|Supplies ready: standard set packed|For Mira (' else '|Laundry ready: standard set packed|For Mira (' end
     || to_char(public.manila_today() + 1, 'Dy') || '). Short: 2 bath towels, call [hidden]',
   'ready: the cleaner side only, never the sender; the body names what is short (redacted)');
 select is((select v from _t where k = 'h1again'), '{"ok": true, "push": "skipped"}'::jsonb, 'the same kind for the same stay within 10 minutes: one push, not two');
@@ -351,7 +351,7 @@ select is((select v ->> 'reason' from _t where k = 'h4empty'), 'short_required',
 select is((select v ->> 'ok' from _t where k = 'h4tell'), 'true', 'a cleaner tells laundry');
 select is((select s.audience_roles::text || '|' || s.skip_user::text || '|' || s.push_title || '|' || s.push_body from public.supply_reminders s
             where s.kind = 'prep_tell_laundry' and s.ref = 'zz137-nextairbnbcom'),
-  '{laundry}|' || pg_temp.id('04')::text || case when to_regclass('public.s138_release_objects') is null then '|Short for the next guest' else '|Standard set short' end
+  case when (public.s137_role_label_v1('laundry') = 'Supplies') then '{supplies,laundry}|' else '{laundry}|' end || pg_temp.id('04')::text || case when to_regclass('public.s138_release_objects') is null then '|Short for the next guest' else '|Standard set short' end
     || '|Short: Hand towel x2. For Mira (' || to_char(public.manila_today() + 1, 'Dy') || ').',
   'tell laundry: laundry only, never the sender');
 select is((select v ->> 'ok' from _t where k = 'h8tell'), 'true', 'an inspector is the cleaner side too');
@@ -360,7 +360,8 @@ select is((select s.push_body from public.supply_reminders s where s.kind = 'pre
   case when to_regclass('public.s138_release_objects') is null then 'Ready for the next guest.' else 'For the next guest.' end,
   'an admin may mark ready; a stay the calendar does not know reads "the next guest"');
 select ok((select v ->> 'push' in ('now', 'deferred') from _t where k = 'h1later'), 'ten minutes on, the same hand-off pushes again');
-select is((select count(*)::integer from public.supply_reminders s where s.kind in ('prep_laundry_ready', 'prep_tell_laundry')), 5, 'five hand-off rows: two ready for Mira, one unknown stay, two tell-laundry');
+-- only the fixture houses: a rehearsal copy also holds production's own hand-offs
+select is((select count(*)::integer from public.supply_reminders s where s.kind in ('prep_laundry_ready', 'prep_tell_laundry') and s.property_id::text like '51370000-%'), 5, 'five hand-off rows: two ready for Mira, one unknown stay, two tell-laundry');
 select is((select count(*)::integer from public.supply_reminders s where s.kind in ('prep_laundry_ready', 'prep_tell_laundry') and s.audience_roles && array['owner', 'admin']), 0,
   'no hand-off push goes to owners or admins');
 select ok((select (select count(*) from public.item_requests) = r and (select count(*) from public.inventory_shopping_list) = l and (select count(*) from public.follow_up_tasks) = f from _n0),

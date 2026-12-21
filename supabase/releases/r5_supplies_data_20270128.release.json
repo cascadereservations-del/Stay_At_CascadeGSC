@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "release_id": "r5_supplies_data_20270128",
+  "phase": "backfill",
+  "source": {
+    "branch": "claude/r5-server-sql",
+    "commit": "1f1f27b8d08a4b4c68de9e900cacda9cbf7d64d7"
+  },
+  "migrations": [
+    "20270128000600_r5_supplies_role_data.sql"
+  ],
+  "migration_sha256": {
+    "20270128000600_r5_supplies_role_data.sql": "fa9c3e01fe21ec51796ed79071ceaf99bb85754e77e3c4bb239b6d23735697e6"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-PLACEHOLDER",
+    "verified_at": "2026-12-21T00:00:00.000Z",
+    "production_rule": "Supplies rename 2026-12-21 (owner: \"rename laundry (word and function) to supplies\"), the data step. Changes the stored role value laundry to supplies in staff_access_profiles.role, auth.users raw_app_meta_data.role, item_requests.requester_role, stay_prep_answers.role, cassy_draft_log.staff_role and inside supply_reminders.audience_roles (no repeats, order kept). Adds r5_supplies_role_audit (RLS on, no grant) with one row per changed row and its old value. Sessions are not revoked. The role checks keep both values.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). Run ONLY after release r5_server_20270128 is applied, the claude/r5-pay-push edge functions are deployed and Staff app 3.9.0 is live (its own release step, confirm word ROLE). The migration carries no begin/commit; the rollback carries its own."
+  },
+  "forward_verification": [
+    {
+      "name": "r5_no_laundry_value_left",
+      "query": "select not exists (select 1 from public.staff_access_profiles where role = 'laundry') and not exists (select 1 from public.item_requests where requester_role = 'laundry') and not exists (select 1 from public.stay_prep_answers where role = 'laundry') and not exists (select 1 from public.cassy_draft_log where staff_role = 'laundry') and not exists (select 1 from public.supply_reminders where 'laundry' = any(audience_roles)) and not exists (select 1 from auth.users where raw_app_meta_data ->> 'role' = 'laundry')",
+      "expect": true
+    },
+    {
+      "name": "r5_supplies_audit_closed",
+      "query": "select c.relrowsecurity and not has_table_privilege('authenticated', c.oid, 'select') and not has_table_privilege('anon', c.oid, 'select') and not has_table_privilege('service_role', c.oid, 'select') from pg_class c where c.oid = 'public.r5_supplies_role_audit'::regclass",
+      "expect": true
+    },
+    {
+      "name": "r5_checks_keep_both",
+      "query": "select count(*) = 3 and bool_and(pg_get_constraintdef(c.oid) like '%''supplies''%' and pg_get_constraintdef(c.oid) like '%''laundry''%') from pg_constraint c where c.conname in ('staff_access_profiles_role_check', 'item_requests_requester_role_check', 'stay_prep_answers_role_check')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270128_r5_supplies_role_data.sql puts laundry back on exactly the rows r5_supplies_role_audit recorded (where the row still holds what the step wrote) and drops the audit table. Rows that were supplies before the step are not touched.",
+    "steps": [
+      {
+        "name": "revert_supplies_data",
+        "action": "apply supabase/rollbacks/20270128_r5_supplies_role_data.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "app_normalises",
+      "required_state": "Staff app 3.9.0 is live and reads supplies (it normalises laundry to supplies on load); the claude/r5-pay-push edge functions are deployed (they treat laundry and supplies as one role). Staff 3.8.6 still works after the step for every screen that goes through the database; a 3.8.6 screen that compares the role to the word laundry itself would show the cleaner layout until 3.9.0 is loaded."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-21 on a scratch PostgreSQL 16 holding the full repo chain plus r5_server_20270128: committed laundry fixtures in all six places; the step applies twice (second run changes nothing), leaves no laundry value, audits 9 rows; its rollback gives back every role value and updated_at byte-identical (md5 of all role columns equal to before the step). pgTAP r5_supplies_role 40/40 on the stepped copy."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the precheck r5_server_applied is false",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "Staff app 3.9.0 is not live yet"
+  ],
+  "risks": [
+    "A client still running Staff 3.8.6 that compares the role to the word laundry in its own code shows the cleaner layout for a supplies account until it loads 3.9.0.",
+    "The JWT of a signed-in supplies account keeps app_metadata.role laundry until it refreshes; no policy or function reads that value."
+  ],
+  "prechecks": [
+    {
+      "name": "r5_server_applied",
+      "query": "select to_regprocedure('public.r5_is_supplies_role(text)') is not null and (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.staff_push_role_recipients_v1(uuid,text[],uuid,uuid)'::regprocedure) = 'b02cdbb0d84eb7abc2309c47910c1d2a'",
+      "expect": true
+    }
+  ]
+}

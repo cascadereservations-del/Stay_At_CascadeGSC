@@ -195,7 +195,7 @@ select is((select s.push_body from public.supply_reminders s where s.kind = 'ite
 select ok((select position('Rosalind' in s.push_title || s.push_body) = 0 from public.supply_reminders s
             where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'g1')), 'the lock screen never names the admin');
 select is((select s.audience_roles from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'g1')),
-  array['owner', 'admin', 'cleaner', 'inspector', 'laundry'], 'audience: owners, admins, the cleaner side and laundry');
+  case when (public.s137_role_label_v1('laundry') = 'Supplies') then array['owner', 'admin', 'cleaner', 'inspector', 'supplies', 'laundry'] else array['owner', 'admin', 'cleaner', 'inspector', 'laundry'] end, 'audience: owners, admins, the cleaner side and laundry (r5: supplies too)');
 select is((select s.skip_user from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 'g1')),
   pg_temp.id('02'), 'never the admin who added it');
 select is((select t.title from public.follow_up_tasks t where t.source_kind = 'item_request' and t.source_ref = (select v ->> 'request_id' from _t where k = 'g1')),
@@ -221,7 +221,7 @@ select is((select s.skip_user from public.supply_reminders s where s.kind = 'ite
 select is((select r.source || '|' || coalesce(r.channel, 'null') from public.item_requests r where r.id = (select (v ->> 'request_id')::uuid from _t where k = 's5b')), 'staff|null',
   'item_request_create_v1 still stores source staff and no channel');
 select is((select s.push_title from public.supply_reminders s where s.kind = 'item_request_new' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 's5b')),
-  'Extra items requested: laundry', 'a staff push names the side that asked, lower case: "Extra items requested: laundry"');
+  case when (public.s137_role_label_v1('laundry') = 'Supplies') then 'Extra items requested: supplies' else 'Extra items requested: laundry' end, 'a staff push names the side that asked, lower case: "Extra items requested: laundry" (r5: supplies)');
 select is((select v ->> 'push' from _t where k = 's5'), 'skipped', 'a staff request of an item a guest request just pushed: one alert, not two (the s137 rule)');
 select ok((select t.title like 'Extra items requested by %: Bottled Water' from public.follow_up_tasks t where t.source_ref = (select v ->> 'request_id' from _t where k = 's5')),
   'a staff request''s task reads "Extra items requested by <name>: <items>"');
@@ -271,7 +271,7 @@ select is((select s.push_title || '|' || s.push_body from public.supply_reminder
 select is((select s.push_title || '|' || s.push_body from public.supply_reminders s where s.kind = 'item_request_resolved' and s.request_id = (select (v ->> 'request_id')::uuid from _t where k = 's5b')),
   'Extra items: can''t get|1 item. Can''t get: see the app.', 'can''t get: "Extra items: can''t get", the reason stays in the app');
 select is((select s.push_title || '|' || s.push_body from public.supply_reminders s where s.kind = 'prep_laundry_ready' and s.ref = 'zz138-nextairbnbcom'),
-  'Laundry ready: standard set packed|For Zz (' || to_char(public.manila_today() + 1, 'Dy') || '). Short: 2 bath towels', 'laundry ready: the whole side, then for whom and what is short');
+  case when (public.s137_role_label_v1('laundry') = 'Supplies') then 'Supplies' else 'Laundry' end || ' ready: standard set packed|For Zz (' || to_char(public.manila_today() + 1, 'Dy') || '). Short: 2 bath towels', 'laundry ready: the whole side, then for whom and what is short');
 select is((select s.push_title || '|' || s.push_body from public.supply_reminders s where s.kind = 'prep_tell_laundry' and s.ref = 'zz138-nextairbnbcom'),
   'Standard set short|Short: Hand towel x2. For Zz (' || to_char(public.manila_today() + 1, 'Dy') || ').', 'tell laundry: "Standard set short", the body as s137');
 select is((select count(*)::integer from public.supply_reminders s where s.property_id = pg_temp.id('b1')

@@ -48,8 +48,9 @@ select ok(has_function_privilege('authenticated', 'public.set_companion_age_v1(u
           and not has_function_privilege('anon', 'public.set_companion_age_v1(uuid,text)', 'execute'), 'set_companion_age_v1: signed-in staff yes, anon no');
 select ok(not has_function_privilege('authenticated', 'public.staff_guest_companions_v1(uuid)', 'execute'), 'staff_guest_companions_v1 stays an internal helper');
 select ok((select relrowsecurity from pg_class where oid = 'public.s140_release_objects'::regclass), 'the s140 marker table has row level security on');
-select is((select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.staff_stay_marks_v1(text,date)'::regprocedure), '6972482dddad3eb6e212cce9446a1cba',
-  'staff_stay_marks_v1 is the s140 body');
+select is((select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.staff_stay_marks_v1(text,date)'::regprocedure),
+  case when (public.s137_role_label_v1('laundry') = 'Supplies') then 'a886b3df77420fdaa808cbc3b7ec77d0' else '6972482dddad3eb6e212cce9446a1cba' end,
+  'staff_stay_marks_v1 is the s140 body (r5: with supplies in its role list)');
 select is((select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.staff_guest_companions_v1(uuid)'::regprocedure), 'd77dc168c6e295dd4e8ecde27f3350b0',
   'staff_guest_companions_v1 is the s140 body');
 select ok(exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'guest_companions' and column_name = 'age_group' and is_nullable = 'YES'),
