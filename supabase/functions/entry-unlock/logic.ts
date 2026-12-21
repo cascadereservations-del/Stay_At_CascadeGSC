@@ -5,7 +5,7 @@
 //             and in_app (the page's host lets the Staff app show it in a frame, judged from the host's root page headers only).
 //   overview  -> { ok, paused, adapter, grants, log, keys }               the settings owner only; keys = Set / Not set + host, never a link
 //   pause / resume { pin on resume }                                      the settings owner only
-//   staff     { on, pin on switching on } -> { ok, staff_on }             owner or admin (entry_set_staff_v1): staff door access on or off
+//   staff     { on } -> { ok, staff_on }                            owner or admin (entry_set_staff_v1): staff door access on or off
 //   (2026-12-19: keys come by role default unless the owner set one; mine also answers staff_on and can_switch.)
 //   inspect   { key, pin } -> { ok, page }                                the settings owner only; the page's shape, never its link (adapters.ts)
 // Order for unlock: session + role (requireStaffAccess, read_operations) -> gate (entry_unlock_gate_v1: grant, pause, limits; writes 'pending')
@@ -115,12 +115,8 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       return d.ok ? json({ ok: true, paused: body.action === 'pause' }) : no(d.reason ?? 'not_owner');
     }
     case 'staff': {
-      // Owner or admin switches staff door access. Off needs no PIN (the safe way); back on asks for the PIN, like resume.
+      // Owner or admin switches staff door access, one tap both ways (owner ask 2026-12-21: no PIN or password; signing in is the check).
       if (typeof body.on !== 'boolean') return json({ ok: false, error: 'bad_request' }, 400);
-      if (body.on) {
-        const v = await verify(deps, userId, body.pin);
-        if (v !== 'ok') return no(v === 'wrong' ? 'wrong_pin' : 'pin_check_failed');
-      }
       const d = await rpcObj<{ ok: boolean; reason?: string; staff_on?: boolean }>(deps, 'entry_set_staff_v1', { p_actor: userId, p_on: body.on });
       if (!d) return no('unavailable');
       return d.ok ? json({ ok: true, staff_on: body.on }) : no(d.reason ?? 'not_manager');
