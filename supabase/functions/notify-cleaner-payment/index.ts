@@ -9,7 +9,7 @@
 // Finance taps and the transfer screenshot are handled by telegram-expense. If the Finance card cannot be posted the request is
 // cancelled at once (a request Finance cannot see must not hold the cleans). The payout QR is read here with the service role and is
 // never logged. verify_jwt stays false: requireStaffAccess checks the JWT and the role inside.
-// r5 (Staff app 3.9.0): the laundry asks too (the database builds a laundry request from the caller's runs), and after the Finance card every
+// r5 (Staff app 3.9.0): the supplies role asks too (old value laundry; the database builds a supplies request from the caller's runs), and after the Finance card every
 // owner/admin phone gets a Web Push (admin-push.ts: claimed once per request id, dead subscriptions pruned, Telegram line if no phone got it).
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
@@ -31,8 +31,8 @@ const TG_TOKEN      = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '';
 const FINANCE_CHAT  = Deno.env.get('TELEGRAM_FINANCE_CHAT_ID') ?? '';
 const OPS_CHAT      = Deno.env.get('TELEGRAM_CHAT_ID') ?? '';
 const PROPERTY_ID   = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
-// r5: who may ASK to be paid is decided by the role, in the database (staff_pay_request_create_v2: submit_cleaning roles, or the laundry role).
-// report_supply is the one action every one of those roles holds (owner, admin, inspector, cleaner, laundry), so the door lets them all reach it.
+// r5: who may ASK to be paid is decided by the role, in the database (staff_pay_request_create_v2: submit_cleaning roles, or the supplies role,
+// old value laundry). report_supply is the one action every one of those roles holds (owner, admin, inspector, cleaner, supplies), so the door lets them all reach it.
 const PAY_ASK_ACTION = 'report_supply';
 const CORS_H = {
   'Access-Control-Allow-Origin':  '*',

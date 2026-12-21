@@ -8,7 +8,7 @@ const OK: PushResult = { ok: true, status: 201, gone: false, transient: false };
 const GONE: PushResult = { ok: false, status: 410, gone: true, transient: false };
 const BUSY: PushResult = { ok: false, status: 503, gone: false, transient: true };
 const DENIED: PushResult = { ok: false, status: 403, gone: false, transient: false };
-const REQ = { id: '00000000-0000-4000-8000-00000000r5aa', ref: 'R5AA0001', name: 'Zz Laundry' };
+const REQ = { id: '00000000-0000-4000-8000-00000000r5aa', ref: 'R5AA0001', name: 'Zz Supplies' };
 
 function world(o: { claim?: boolean | null; subs?: AdminSub[] | null; answers?: Record<string, PushResult[]>; vapid?: boolean; tgOk?: boolean } = {}) {
   const calls: string[] = [];
@@ -42,9 +42,9 @@ Deno.test('every owner/admin phone gets the push, claimed once by request id; no
 Deno.test('the lock screen names the requester by display name and carries no amount', async () => {
   const w = world();
   await notifyAdmins(REQ, w.d);
-  assertEquals(w.calls.find((c) => c.startsWith('push:')), `push:s1:${PAY_ASK_TITLE}|Zz Laundry sent a payment request. Open Cascade Staff to pay.|./#home|cascade-payreq-R5AA0001`);
-  assertEquals(/₱|\d/.test(payAskBody('Zz Laundry')), false);
-  assertEquals(requesterName('  Zz\n Laundry  '), 'Zz Laundry');
+  assertEquals(w.calls.find((c) => c.startsWith('push:')), `push:s1:${PAY_ASK_TITLE}|Zz Supplies sent a payment request. Open Cascade Staff to pay.|./#home|cascade-payreq-R5AA0001`);
+  assertEquals(/₱|\d/.test(payAskBody('Zz Supplies')), false);
+  assertEquals(requesterName('  Zz\n Supplies  '), 'Zz Supplies');
   assertEquals(requesterName(''), 'A staff member');
 });
 
@@ -73,7 +73,7 @@ Deno.test('no phone got it: the Telegram backup line goes under the Finance card
     const w = world(o);
     const out = await notifyAdmins(REQ, w.d);
     assertEquals(out.telegram, 'sent');
-    assertEquals(w.calls.filter((c) => c.startsWith('tg:')), [`tg:${fallbackText('Zz Laundry', 'R5AA0001')}`]);
+    assertEquals(w.calls.filter((c) => c.startsWith('tg:')), [`tg:${fallbackText('Zz Supplies', 'R5AA0001')}`]);
   }
 });
 

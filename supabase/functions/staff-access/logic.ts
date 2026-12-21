@@ -1,4 +1,5 @@
-export type StaffRole = 'owner' | 'admin' | 'finance' | 'inspector' | 'cleaner' | 'maintenance' | 'laundry';
+// r5 (2026-12-21): 'supplies' is the role; 'laundry' is its old value, the same role until a later cleanup.
+export type StaffRole = 'owner' | 'admin' | 'finance' | 'inspector' | 'cleaner' | 'maintenance' | 'supplies' | 'laundry';
 export type StaffAction = 'manage_staff' | 'approve_payment' | 'read_finance' | 'inspect_cleaning' | 'submit_cleaning' | 'manage_maintenance';
 
 export type StaffProfile = {
@@ -19,7 +20,8 @@ const PERMISSIONS: Record<StaffRole, readonly StaffAction[]> = {
   inspector: ['inspect_cleaning'],
   cleaner: ['submit_cleaning'],
   maintenance: ['manage_maintenance'],
-  laundry: [], // s110: supply reports and read_operations are checked in SQL (staff_access_allowed), none of the actions here
+  supplies: [], // s110/r5: supply reports and read_operations are checked in SQL (staff_access_allowed), none of the actions here
+  laundry: [], // the old value of supplies: the same (none)
 };
 
 const MFA_REQUIRED: readonly StaffAction[] = ['manage_staff', 'approve_payment', 'read_finance'];

@@ -6,6 +6,7 @@
 // mail is ever sent to it.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { normRole, registeredName, roleAllowed, roleChanged } from './roles.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -13,7 +14,6 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 const STAFF_DOMAIN = 'staff.cascade.invalid';
-const ROLES = ['admin', 'finance', 'inspector', 'cleaner', 'maintenance', 'laundry'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function json(data: unknown, status = 200): Response {
@@ -92,8 +92,10 @@ Deno.serve(async (req: Request) => {
         const meta = (u?.app_metadata ?? {}) as Record<string, unknown>;
         const isStaffLogin = (u?.email ?? '').endsWith('@' + STAFF_DOMAIN);
         return {
-          user_id: p.user_id, role: p.role, disabled: !!p.disabled_at,
+          user_id: p.user_id, role: normRole(p.role), disabled: !!p.disabled_at,
           name: displayName(u?.email, meta),
+          // r5: no registered display name yet: the app offers the owner/admin "Add a name for this account" (a rename here)
+          needs_name: registeredName(meta, (u?.user_metadata ?? {}) as Record<string, unknown>) === null,
           sign_in_name: isStaffLogin ? (u?.email ?? '').split('@')[0] : null,
           is_mailbox_login: !isStaffLogin,
           last_sign_in_at: u?.last_sign_in_at ?? null, created_at: p.created_at,
@@ -106,11 +108,11 @@ Deno.serve(async (req: Request) => {
     if (action === 'create') {
       const name = String(body.name ?? '').trim();
       const password = String(body.password ?? '');
-      const role = String(body.role ?? 'cleaner');
+      const role = normRole(String(body.role ?? 'cleaner'));
       const propertyId = String(body.propertyId ?? '');
       if (name.length < 2 || !slugify(name)) return json({ ok: false, error: 'name_required' }, 400);
       if (password.length < 8) return json({ ok: false, error: 'password_min_8' }, 400);
-      if (!ROLES.includes(role)) return json({ ok: false, error: 'invalid_role' }, 400);
+      if (!roleAllowed(role)) return json({ ok: false, error: 'invalid_role' }, 400);
       if (role === 'admin' && !actorIsOwner) return json({ ok: false, error: 'owner_only' }, 403);
       if (!UUID_RE.test(propertyId)) return json({ ok: false, error: 'invalid_property_id' }, 400);
       const email = staffEmail(name);
@@ -157,9 +159,9 @@ Deno.serve(async (req: Request) => {
       if (newName) updates.user_metadata = { display_name: newName };
       let role = before.role;
       if (newRole) {
-        if (!ROLES.includes(newRole)) return json({ ok: false, error: 'invalid_role' }, 400);
+        if (!roleAllowed(newRole)) return json({ ok: false, error: 'invalid_role' }, 400);
         if (newRole === 'admin' && !actorIsOwner) return json({ ok: false, error: 'owner_only' }, 403);
-        role = newRole;
+        if (roleChanged(before.role, newRole)) role = normRole(newRole);  // r5: laundry <-> supplies is the same role
       }
       if (Object.keys(updates).length) {
         const { error } = await admin.auth.admin.updateUserById(targetId, updates);

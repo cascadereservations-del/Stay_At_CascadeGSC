@@ -11,8 +11,8 @@ export type PayLine =
   | { kind: 'clean'; session_id: string; date: string; type?: string; base: number | string; transport: number | string; amount: number | string; guest?: string }
   | { kind: 'advance'; checkout_date: string; date?: string; type?: string; base: number | string; transport: number | string; amount: number | string; guest?: string | null }
   | { kind: 'claim'; claim_id: string; date: string; description: string; amount: number | string; receipt?: boolean }
-  /** r5: one laundry run (a saved hand-off) at the laundry rate of that day. */
-  | { kind: 'laundry'; run_id: string; date: string; type?: string; base: number | string; transport?: number | string; amount: number | string; guest?: string | null };
+  /** r5: one supplies run (a saved hand-off) at the supplies rate of that day. 'laundry' is the old word for the same line (2026-12-21 rename). */
+  | { kind: 'supplies' | 'laundry'; run_id: string; date: string; type?: string; base: number | string; transport?: number | string; amount: number | string; guest?: string | null };
 
 /** The columns of staff_pay_requests the cards read. */
 export type PayReq = {
@@ -87,7 +87,8 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd
 const isClean = (l: PayLine): l is Extract<PayLine, { kind: 'clean' }> => l.kind === 'clean';
 const isAdvance = (l: PayLine): l is Extract<PayLine, { kind: 'advance' }> => l.kind === 'advance';
 const isClaim = (l: PayLine): l is Extract<PayLine, { kind: 'claim' }> => l.kind === 'claim';
-const isLaundry = (l: PayLine): l is Extract<PayLine, { kind: 'laundry' }> => l.kind === 'laundry';
+type RunLine = Extract<PayLine, { run_id: string }>;
+const isRun = (l: PayLine): l is RunLine => l.kind === 'supplies' || l.kind === 'laundry';
 const ref = (r: PayReq) => `Ref CASCADE-${r.ref}`;
 export const payReference = (r: PayReq) => `CASCADE-${r.ref}`;
 
@@ -103,8 +104,8 @@ function advanceLine(l: Extract<PayLine, { kind: 'advance' }>): string {
   const tr = n2(l.transport);
   return `${dayLabel(l.checkout_date || l.date || '')}${guest ? ` (${guest})` : ''} = ${num(l.amount)}${tr > 0 ? ` (${num(l.base)} + ${num(tr)} transport)` : ''} · paid ahead, report owed`;
 }
-/** r5: a laundry run, worded like a clean line: "<Mon d> <Weekday> (<guest>) = <amount>". */
-function laundryLine(l: Extract<PayLine, { kind: 'laundry' }>): string {
+/** r5: a supplies run, worded like a clean line: "<Mon d> <Weekday> (<guest>) = <amount>". */
+function runLine(l: RunLine): string {
   const guest = one(l.guest);
   return `${dayLabel(l.date)}${guest ? ` (${guest})` : ''} = ${num(l.amount)}`;
 }
@@ -122,14 +123,14 @@ function expenseLine(l: Extract<PayLine, { kind: 'claim' }>, o: { receipts?: boo
  */
 export function payBlock(r: PayReq, o: { receipts?: boolean; clip?: number; budget?: number } = {}): string {
   const cleans = r.lines.filter((l) => isClean(l) || isAdvance(l)).map((l) => (isAdvance(l) ? advanceLine(l) : cleanLine(l as Extract<PayLine, { kind: 'clean' }>)));
-  const runs = r.lines.filter(isLaundry).map(laundryLine);
+  const runs = r.lines.filter(isRun).map(runLine);
   const exps = r.lines.filter(isClaim).map((l) => expenseLine(l, o));
   const total = `Total: ${peso(r.total_amount)}`;
   const all = [...cleans.map((l) => ({ g: 'c', l })), ...runs.map((l) => ({ g: 'l', l })), ...exps.map((l) => ({ g: 'e', l }))];
   const render = (drop: number): string => {
     const keep = all.slice(0, all.length - drop);
     const c = keep.filter((x) => x.g === 'c').map((x) => x.l), w = keep.filter((x) => x.g === 'l').map((x) => x.l), e = keep.filter((x) => x.g === 'e').map((x) => x.l);
-    return [...(c.length ? ['Cleaning services', ...c] : []), ...(w.length ? ['Laundry services', ...w] : []), ...(e.length ? ['Other expenses', ...e] : []),
+    return [...(c.length ? ['Cleaning services', ...c] : []), ...(w.length ? ['Supplies services', ...w] : []), ...(e.length ? ['Other expenses', ...e] : []),
             ...(drop ? [`+${drop} more`] : []), total].join('\n');
   };
   let drop = 0;
@@ -142,7 +143,7 @@ const clean = (r: PayReq) => r.lines.some((l) => isClean(l) || isAdvance(l));
 const claims = (r: PayReq) => r.lines.filter(isClaim).length;
 function ledgerSentence(r: PayReq): string {
   const k = claims(r), c = clean(r);
-  if (!c && !k && r.lines.some(isLaundry)) return 'The laundry runs are marked paid in the ledger.';
+  if (!c && !k && r.lines.some(isRun)) return 'The supplies runs are marked paid in the ledger.';
   if (c && k) return `The cleans and the ${k === 1 ? 'expense' : 'expenses'} are marked paid in the ledger.`;
   if (c) return 'The cleans are marked paid in the ledger.';
   return `The ${k === 1 ? 'expense is' : 'expenses are'} marked paid in the ledger.`;
@@ -172,7 +173,7 @@ function headLine(r: PayReq, hasQr: boolean): string {
   }
   if (r.status === 'cancelled') {
     const t = manilaTime(r.cancelled_at);
-    return `Cancelled by ${r.cancelled_by_name || 'Finance'}${t ? ` at ${t}` : ''}. Nothing was paid; ${P}'s ${r.lines.some(isLaundry) && !clean(r) ? 'laundry runs are' : 'cleans are'} free to request again.`;
+    return `Cancelled by ${r.cancelled_by_name || 'Finance'}${t ? ` at ${t}` : ''}. Nothing was paid; ${P}'s ${r.lines.some(isRun) && !clean(r) ? 'supplies runs are' : 'cleans are'} free to request again.`;
   }
   return `${P} is asking to be paid ${amt}. Finance: pay ${P}${hasQr ? ' with the QR above' : ''}, then tap I'm paying this.`;
 }
