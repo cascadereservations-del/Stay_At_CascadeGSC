@@ -42,3 +42,25 @@ Deno.test('carryMeterTags leaves the list alone on a count mismatch, no old list
   assertEquals(carryMeterTags(null, next as never), [{ section: 'section_meter' }]);
   assertEquals(carryMeterTags([], null), null);
 });
+
+import { orderMeters } from './archive-photos.ts';
+Deno.test('orderMeters: the Dec 19 2026 Storage list (water listed first, electric taken twice) gives electric then water', () => {
+  const water = 'd33c90db-5528-48d8-ba68-8246d811cd97-water_meter_2026-12-19_1797685612611.jpg';
+  const retake = 'e85a3d2c-17ea-4aa7-a5e0-e800ee608099-electric_meter_2026-12-19_1797685649448.jpg';
+  const old = 'fa10c139-e34c-4dc5-ab80-88f9abbc5185-electric_meter_2026-12-19_1797685607523.jpg';
+  for (const names of [[water, retake, old], [old, water, retake]]) {
+    const out = orderMeters(names.map((name) => ({ name, url: '', fileId: name })));
+    assertEquals(out.map((p) => p.name), [retake, water, old]);
+    assertEquals(out.map((p) => p.meter), ['electric', 'water', 'electric']);
+  }
+});
+Deno.test('orderMeters: Drive tags win over position; unlabelled photos keep their order; water alone keeps its label', () => {
+  const drive = drivePhotos([
+    { section: 'section_meter', name: 'photo_1.jpg', fileId: 'W', meter: 'water' },
+    { section: 'section_meter', name: 'photo_2.jpg', fileId: 'E', meter: 'electric' },
+  ])!;
+  assertEquals(orderMeters(drive.section_meter).map((p) => [p.fileId, p.meter]), [['E', 'electric'], ['W', 'water']]);
+  const plain = [{ name: 'photo_1.jpg', url: '' }, { name: 'photo_2.jpg', url: '' }];
+  assertEquals(orderMeters(plain), plain);
+  assertEquals(orderMeters([{ name: 'x-water_meter_a.jpg', url: '' }])[0].meter, 'water');
+});
