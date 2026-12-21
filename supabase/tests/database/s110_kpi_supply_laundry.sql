@@ -78,7 +78,7 @@ select ok(public.staff_access_allowed('cleaner', 'report_supply', null, null) an
 select ok(not public.staff_access_allowed('finance', 'report_supply', null, null) and not public.staff_access_allowed('maintenance', 'report_supply', null, null), 'finance and maintenance do not');
 select ok(public.staff_access_allowed('cleaner', 'submit_cleaning', null, null) and not public.staff_access_allowed('cleaner', 'read_finance', null, null), 'the cleaner matrix is unchanged');
 select ok(public.staff_access_allowed('finance', 'read_finance', null, null) and public.staff_access_allowed('owner', 'manage_staff', null, null), 'finance and owner keep their capabilities');
-select ok(pg_get_functiondef('public.manage_staff_access(uuid,text,text,uuid[],text)'::regprocedure) like '%''maintenance'',''laundry'')%', 'manage_staff_access accepts laundry in its role list');
+select ok(pg_get_functiondef('public.manage_staff_access(uuid,text,text,uuid[],text)'::regprocedure) ~ '''maintenance'',''laundry''(,''supplies'')?\)', 'manage_staff_access accepts laundry in its role list (r5: and supplies)');
 
 select pg_temp.as_user(pg_temp.id('a2'));
 select is((select pg_temp.try($q$select public.record_inventory_usage('d1100000-0000-4000-8000-0000000000b0', current_date, 'Laundry', null, '[{"item_id":"d1100000-0000-4000-8000-0000000000c4","used_qty":3}]'::jsonb)$q$) ->> 'ok'), 'true',

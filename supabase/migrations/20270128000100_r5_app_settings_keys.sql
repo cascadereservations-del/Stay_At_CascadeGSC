@@ -1,4 +1,4 @@
--- r5_server_20270128 (2 of 5): four house values move out of the Staff app code into app_settings, so a change needs no app release
+-- r5_server_20270128 (2 of 7): four house values move out of the Staff app code into app_settings, so a change needs no app release
 -- (round 5 names sweep: app.js tgOps / tgFinance, lib.js address and area).
 -- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction.
 --

@@ -1,4 +1,4 @@
--- Rollback of 20270128000200_r5_who_is_staying.sql (r5_server_20270128, 3 of 5). Roll back 5 and 4 first.
+-- Rollback of 20270128000200_r5_who_is_staying.sql (r5_server_20270128, 3 of 7). Roll back 7, 6, 5 and 4 first.
 -- Restores staff_primary_id_path_v1 to the 20261005120000 body (md5 16524051ea4b9fde853a8f0226433125: the lead no longer picks the ID shown);
 -- drops staff_guest_faces_v1, staff_stay_people_v1, set_stay_lead_v1, set_id_face_thumb_v1, the storage policy "guest faces staff read" and its helper,
 -- the crop reset trigger, guest_companions.id_face_thumb_path (DATA LOSS: crop paths; the objects stay in the bucket) and stay_staying.lead_companion_id

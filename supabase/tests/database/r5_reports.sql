@@ -28,14 +28,14 @@ create temp table _t(k text primary key, v jsonb);
 grant all on _t to public;
 
 -- 1-6 shape and grants
-select has_table('public', 'laundry_handoffs', 'laundry_handoffs exists');
-select ok((select c.relrowsecurity from pg_class c where c.oid = 'public.laundry_handoffs'::regclass) and (select c.relrowsecurity from pg_class c where c.oid = 'public.cleaning_report_reviews'::regclass)
-      and not has_table_privilege('authenticated', 'public.laundry_handoffs', 'select') and not has_table_privilege('authenticated', 'public.cleaning_report_reviews', 'select')
-      and not has_table_privilege('anon', 'public.laundry_handoffs', 'select'), 'both tables: RLS on, no client grant');
+select has_table('public', 'supplies_handoffs', 'supplies_handoffs exists');
+select ok((select c.relrowsecurity from pg_class c where c.oid = 'public.supplies_handoffs'::regclass) and (select c.relrowsecurity from pg_class c where c.oid = 'public.cleaning_report_reviews'::regclass)
+      and not has_table_privilege('authenticated', 'public.supplies_handoffs', 'select') and not has_table_privilege('authenticated', 'public.cleaning_report_reviews', 'select')
+      and not has_table_privilege('anon', 'public.supplies_handoffs', 'select'), 'both tables: RLS on, no client grant');
 select ok((select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef
-                           and p.proconfig @> array['search_path=""']) and count(*) = 4
-             from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('laundry_handoff_log_v1', 'cleaning_reports_v1', 'cleaning_report_v1', 'cleaning_report_review_v1')),
-          'the four RPCs: authenticated only, security definer, empty search_path');
+                           and p.proconfig @> array['search_path=""']) and count(*) = 5
+             from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('laundry_handoff_log_v1', 'supplies_handoff_log_v1', 'cleaning_reports_v1', 'cleaning_report_v1', 'cleaning_report_review_v1')),
+          'the five RPCs (laundry_handoff_log_v1 is the old name of supplies_handoff_log_v1): authenticated only, security definer, empty search_path');
 select ok(exists (select 1 from pg_indexes where schemaname = 'public' and tablename = 'cleaning_sessions' and indexname = 'cleaning_sessions_property_cleaned_idx'), 'index cleaning_sessions (property_id, cleaned_at desc)');
 
 -- fixtures
@@ -78,7 +78,7 @@ insert into _t values ('h_cleaner', pg_temp.try($$select public.laundry_handoff_
 reset role;
 select ok((select v ->> 'ok' = 'true' and v ->> 'created' = 'true' and (v ->> 'version')::int = 1 from _t where k = 'h1'), 'the laundry saves a hand-off');
 select ok((select v ->> 'created' = 'false' and (v ->> 'version')::int = 2 and v ->> 'id' = (select v ->> 'id' from _t where k = 'h1') from _t where k = 'h2'), 'the same stay again updates the same row');
-select is((select items from public.laundry_handoffs where id = (select (v ->> 'id')::uuid from _t where k = 'h1')),
+select is((select items from public.supplies_handoffs where id = (select (v ->> 'id')::uuid from _t where k = 'h1')),
           '[{"name": "Towels", "qty": 4, "done": true, "short": false}, {"name": "Chocolate", "qty": null, "done": false, "short": false}]'::jsonb, 'items are normalised');
 select is((select v ->> 'err' from _t where k = 'h_bad'), '22023', 'an item with no name is refused');
 select is((select v ->> 'err' from _t where k = 'h_cancelled'), 'P0002', 'a cancelled stay is not a stay');
@@ -102,7 +102,7 @@ select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', pg_t
                                                                   'issues', 2, 'reviewed_at', null, 'reviewed_by_name', null)) from _t where k = 'l_clean'),
           'finance lists the cleaning report: stay, first name, the registered account''s name, issues');
 select ok((select not (v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', pg_temp.id('52')))) from _t where k = 'l_clean'), 'a report of another house is not listed');
-select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('kind', 'laundry', 'stay_uid', 'zz-r5r-2', 'guest_first', 'Ben', 'by_name', 'Zz Laundry', 'issues', 1,
+select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('kind', 'supplies', 'stay_uid', 'zz-r5r-2', 'guest_first', 'Ben', 'by_name', 'Zz Laundry', 'issues', 1,
                                                                   'next_stay_uid', 'zz-r5r-2', 'next_guest_first', 'Ben')) from _t where k = 'l_laundry'),
           'the laundry list: hand-off, by name, one item not packed, prepared for its own stay');
 select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', pg_temp.id('51'), 'next_stay_uid', 'zz-r5r-2', 'next_guest_first', 'Ben')) from _t where k = 'l_clean'),
@@ -113,7 +113,7 @@ select is((select v ->> 'err' from _t where k = 'l_cleaner'), '42501', 'a cleane
 select is((select v ->> 'err' from _t where k = 'l_laundry_role'), '42501', 'the laundry cannot list reports');
 
 -- 20-25 one report
-insert into _t select 'hid', jsonb_build_object('id', h.id) from public.laundry_handoffs h where h.stay_uid = 'zz-r5r-1' and h.property_id = pg_temp.id('b1');
+insert into _t select 'hid', jsonb_build_object('id', h.id) from public.supplies_handoffs h where h.stay_uid = 'zz-r5r-1' and h.property_id = pg_temp.id('b1');
 select pg_temp.as_user(pg_temp.id('01'));
 insert into _t values ('r1', pg_temp.try($$select public.cleaning_report_v1('e5000300-0000-4000-8000-000000000051')$$));
 insert into _t values ('r_other', pg_temp.try($$select public.cleaning_report_v1('e5000300-0000-4000-8000-000000000052')$$));
@@ -132,7 +132,7 @@ select ok((select (select count(*) from storage.buckets where id = 'cleaning-pho
 select ok((select v -> 'report' -> 'email_sent_at' = 'null'::jsonb and v -> 'report' ->> 'email_archived' = 'true' and v -> 'report' ->> 'by_name' = 'Zz Cleaner' from _t where k = 'r1'),
           'email_sent_at null (not recorded), email_archived from the Drive archive, the account name');
 select is((select v ->> 'err' from _t where k = 'r_other'), 'P0002', 'a report of another house is not found');
-select ok((select v -> 'report' ->> 'kind' = 'laundry' and v -> 'report' -> 'sections' -> 0 ->> 'total' = '1'
+select ok((select v -> 'report' ->> 'kind' = 'supplies' and v -> 'report' -> 'sections' -> 0 ->> 'total' = '1'
                   and v -> 'report' -> 'sections' -> 0 -> 'issues' -> 0 ->> 'text' = 'Sheets (short)' and v -> 'report' ->> 'notes' = 'Zz short one sheet' from _t where k = 'r_laundry'),
           'a laundry hand-off reads as a report with its short item');
 
@@ -159,7 +159,7 @@ select ok((select v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', pg_t
 select pg_temp.as_user(pg_temp.id('01'));
 select public.cleaning_report_review_v1((select (v ->> 'id')::uuid from _t where k = 'hid'));
 reset role;
-update public.laundry_handoffs set handed_at = now() - interval '2 days' where id = (select (v ->> 'id')::uuid from _t where k = 'hid');
+update public.supplies_handoffs set handed_at = now() - interval '2 days' where id = (select (v ->> 'id')::uuid from _t where k = 'hid');
 update public.cleaning_report_reviews set reviewed_at = now() - interval '1 day' where report_id = (select (v ->> 'id')::uuid from _t where k = 'hid');
 select pg_temp.as_user(pg_temp.id('04'));
 insert into _t values ('l_rv_before', pg_temp.try($$select public.cleaning_reports_v1('laundry', 30)$$));
@@ -175,7 +175,7 @@ select pg_temp.as_user(pg_temp.id('01'));
 insert into _t values ('rv_again', pg_temp.try(format('select public.cleaning_report_review_v1(%L)', (select v ->> 'id' from _t where k = 'hid'))));
 reset role;
 select ok((select v ->> 'created' = 'false' from _t where k = 'h_resave')
-          and (select handed_at = now() from public.laundry_handoffs where id = (select (v ->> 'id')::uuid from _t where k = 'hid'))
+          and (select handed_at = now() from public.supplies_handoffs where id = (select (v ->> 'id')::uuid from _t where k = 'hid'))
           and (select v -> 'rows' @> jsonb_build_array(jsonb_build_object('id', (select v ->> 'id' from _t where k = 'hid'), 'reviewed_at', null, 'reviewed_by_name', null)) from _t where k = 'l_rv_after')
           and (select v -> 'report' -> 'reviewed_at' = 'null'::jsonb from _t where k = 'r_rv_after'),
           're-save: handed_at is now and the hand-off reads as unreviewed again');

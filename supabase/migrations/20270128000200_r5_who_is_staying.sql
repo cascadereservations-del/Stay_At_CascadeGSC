@@ -1,4 +1,4 @@
--- r5_server_20270128 (3 of 5): who is staying, the lead guest, guest face thumbnails and guest phones for the Cascade Staff app 3.9.0
+-- r5_server_20270128 (3 of 7): who is staying, the lead guest, guest face thumbnails and guest phones for the Cascade Staff app 3.9.0
 -- (round 5, owner approval 2026-12-20). Build spec r5 "Server contracts" items 6, 7 and 8.
 -- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction.
 --
@@ -17,7 +17,7 @@
 --                                    NOTE: nothing writes crops yet (id-face-locate stores only the box); see the build spec's contract changes.
 --   storage policy "guest faces staff read": owner/admin read every crop; other staff only the crops of the guest in the house or arriving next.
 --   staff_stay_people_v1(text)       {ok, stay_uid, booker:{name, phone}, booker_staying, count, people:[{companion_id, name, age_group, is_lead,
---                                    phone, has_id, face_path}]} (has_id = an ID photo is on file; the flag only, never the path). owner/admin any stay; cleaner/laundry only the current or next stay, and phones only from
+--                                    phone, has_id, face_path}]} (has_id = an ID photo is on file; the flag only, never the path). owner/admin any stay; cleaner/supplies (old value laundry too) only the current or next stay, and phones only from
 --                                    24 h before check-in to check-out (Manila clock, house_times), else phone null. Never e-mail, never an ID path.
 --   staff_guest_faces_v1(text[])     {ok, faces:[{stay_uid, companion_id, path}]}: crop paths only, one batch (at most 60 stays). owner/admin any
 --                                    stay of their houses; other staff only the current or next stay.
@@ -191,7 +191,7 @@ declare
   v_n int; v_manage boolean; v_phones boolean; v_guest uuid; v_hv jsonb; v_in timestamp; v_out timestamp; v_now timestamp := (now() at time zone 'Asia/Manila');
   v_st public.stay_staying%rowtype; v_names text[]; v_booker text; v_bphone text; v_people jsonb; v_lead uuid; v_booker_staying boolean;
 begin
-  if auth.uid() is null or v_role is null or v_role not in ('owner', 'admin', 'cleaner', 'laundry') then raise exception 'forbidden' using errcode = '42501'; end if;
+  if auth.uid() is null or v_role is null or v_role not in ('owner', 'admin', 'cleaner', 'supplies', 'laundry') then raise exception 'forbidden' using errcode = '42501'; end if;
   if p_stay_uid is null or btrim(p_stay_uid) = '' then raise exception 'uid_required' using errcode = '22023'; end if;
   select count(*) into v_n from public.calendar_events x where x.uid = p_stay_uid and x.status = 'confirmed' and public.current_staff_authorized('read_operations', x.property_id);
   if v_n = 0 then raise exception 'stay_not_found' using errcode = 'P0002'; end if;
@@ -254,7 +254,7 @@ begin
 end $$;
 revoke all on function public.staff_stay_people_v1(text) from public, anon, service_role;
 grant execute on function public.staff_stay_people_v1(text) to authenticated;
-comment on function public.staff_stay_people_v1(text) is 'r5: the booker and the people of a stay (companions of the stay''s guest plus names typed on the stay), lead first rule: set lead, else the booker''s own name, else the first. has_id = an ID photo is on file (flag only). owner/admin any stay; cleaner/laundry only the current or next stay, phones from 24 h before check-in to check-out (Manila), else null. Never e-mail or an ID path; face_path is a crop.';
+comment on function public.staff_stay_people_v1(text) is 'r5: the booker and the people of a stay (companions of the stay''s guest plus names typed on the stay), lead first rule: set lead, else the booker''s own name, else the first. has_id = an ID photo is on file (flag only). owner/admin any stay; cleaner/supplies (old value laundry too) only the current or next stay, phones from 24 h before check-in to check-out (Manila), else null. Never e-mail or an ID path; face_path is a crop.';
 
 -- 5. faces, one batch ----------------------------------------------------------------------------------------------------------------------------
 create or replace function public.staff_guest_faces_v1(p_stay_uids text[])

@@ -39,7 +39,8 @@ select ok(has_function_privilege('authenticated', 'public.prep_list_changed_v1(u
 select ok(not has_function_privilege('anon', 'public.prep_list_changed_v1(uuid,text,text)', 'execute'), 'anon may not call prep_list_changed_v1');
 select ok((select relrowsecurity from pg_class where oid = 'public.s139_release_objects'::regclass), 'the s139 marker table has row level security on');
 select ok(exists (select 1 from public.s139_release_objects where object = 'function:prep_list_changed_v1'), 'the marker lists prep_list_changed_v1');
-select is((select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.staff_prep_tick_v1(text,text,boolean)'::regprocedure), 'f0a589b8a16250b8784bee352aaa03f4', 'staff_prep_tick_v1 is the s139 body');
+select is((select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.staff_prep_tick_v1(text,text,boolean)'::regprocedure),
+  case when (public.s137_role_label_v1('laundry') = 'Supplies') then '96ea4d6e70af2cd9def2fe4453e9a565' else 'f0a589b8a16250b8784bee352aaa03f4' end, 'staff_prep_tick_v1 is the s139 body (r5: with supplies in its role list)');
 
 -- =============================================================================================================================================
 -- Fixtures
@@ -84,8 +85,8 @@ select is((select count(*)::int from public.supply_reminders s where s.property_
 select is((select s.push_title from public.supply_reminders s where s.ref = 'zz139-nextairbnbcom' and s.push_body like '%Baby crib'), 'Prepare list changed', 'title is Prepare list changed');
 select ok((select s.push_body ~ '^For .+ \([A-Z][a-z]{2}\): Removed Coffee \(3-in-1\); Added Baby crib$' from public.supply_reminders s where s.ref = 'zz139-nextairbnbcom' and s.push_body like '%Baby crib'),
   'body names the guest and arrival day, then the change with spaces folded');
-select is((select s.audience_roles from public.supply_reminders s where s.ref = 'zz139-nextairbnbcom' and s.push_body like '%Baby crib'), array['cleaner', 'inspector', 'laundry'],
-  'laundry, the cleaner and the inspector get it');
+select is((select s.audience_roles from public.supply_reminders s where s.ref = 'zz139-nextairbnbcom' and s.push_body like '%Baby crib'), case when (public.s137_role_label_v1('laundry') = 'Supplies') then array['cleaner', 'inspector', 'supplies', 'laundry'] else array['cleaner', 'inspector', 'laundry'] end,
+  'laundry, the cleaner and the inspector get it (r5: supplies too)');
 select ok((select s.skip_user = pg_temp.id('02') and s.request_id is null and s.kind = 'item_request_new' from public.supply_reminders s where s.ref = 'zz139-nextairbnbcom' and s.push_body like '%Baby crib'),
   'the sender is skipped and the row is never counted as an item request');
 select ok((select s.push_body like '%[hidden]%' and s.push_body !~ '[0-9]{4}' from public.supply_reminders s where s.ref = 'zz139-nextairbnbcom' and s.push_body like '%towel%'),

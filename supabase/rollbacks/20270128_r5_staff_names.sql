@@ -1,11 +1,12 @@
--- Rollback of 20270128000000_r5_staff_names.sql (r5_server_20270128, 1 of 5). Roll back 5, 4 and 3 first (they call r5_caller_role_v1).
--- Drops staff_names_v2, staff_display_name_v1, r5_role_label_v1 and r5_caller_role_v1, and puts staff_signin_list_v2 back to the s89 body (no hire_date;
+-- Rollback of 20270128000000_r5_staff_names.sql (r5_server_20270128, 1 of 7). Roll back 7, 6, 5, 4 and 3 first (they call r5_caller_role_v1).
+-- Drops staff_names_v2, staff_display_name_v1, r5_role_label_v1, r5_role_norm_v1, r5_is_supplies_role and r5_caller_role_v1, and puts staff_signin_list_v2 back to the s89 body (no hire_date;
 -- the app then reads no hire date and the checklist skips the tenure fast path). No data. The app falls back to staff_names_v1. One transaction.
 begin;
 do $r$
 begin
-  if to_regprocedure('public.staff_stay_people_v1(text)') is not null or to_regclass('public.laundry_handoffs') is not null then
-    raise exception using errcode = '55000', message = 'r5 staff names rollback: roll back 20270128_r5_laundry_pay, 20270128_r5_reports and 20270128_r5_who_is_staying first';
+  if to_regprocedure('public.staff_stay_people_v1(text)') is not null or to_regclass('public.supplies_handoffs') is not null
+     or to_regclass('public.r5_supplies_role_audit') is not null then
+    raise exception using errcode = '55000', message = 'r5 staff names rollback: roll back 20270128_r5_supplies_role_data, 20270128_r5_supplies_role, 20270128_r5_laundry_pay, 20270128_r5_reports and 20270128_r5_who_is_staying first';
   end if;
 end $r$;
 -- staff_signin_list_v2 back to the s89 body (20261022000000): four columns, no hire_date
@@ -37,6 +38,8 @@ comment on function public.staff_signin_list_v2() is
 drop function if exists public.staff_names_v2();
 drop function if exists public.staff_display_name_v1(uuid);
 drop function if exists public.r5_role_label_v1(text);
+drop function if exists public.r5_role_norm_v1(text);
+drop function if exists public.r5_is_supplies_role(text);
 drop function if exists public.r5_caller_role_v1();
 notify pgrst, 'reload schema';
 commit;

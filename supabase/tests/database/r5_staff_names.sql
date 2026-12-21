@@ -65,13 +65,13 @@ insert into _t values ('c1', pg_temp.try('select public.staff_names_v2()'));
 reset role;
 select is((select v ->> 'ok' from _t where k = 'c1'), 'true', 'a cleaner reads the names');
 select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('01'), 'role', 'owner', 'display_name', 'Zz Owner')) from _t where k = 'c1'), 'the owner is listed (owners reach every house)');
-select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('04'), 'role', 'laundry', 'display_name', 'Zz Laundry')) from _t where k = 'c1'), 'the laundry of the same house, app_metadata name first');
-select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('05'), 'role', 'finance', 'display_name', 'Finance')) from _t where k = 'c1'), 'no display name: the role word, never a piece of the e-mail');
+select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('04'), 'role', 'supplies', 'display_name', 'Zz Laundry', 'needs_name', false)) from _t where k = 'c1'), 'the supplies account (old value laundry) of the same house, role written supplies, app_metadata name first');
+select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('05'), 'role', 'finance', 'display_name', null, 'needs_name', true)) from _t where k = 'c1'), 'no display name: null and needs_name, never the role word or a piece of the e-mail');
 select ok((select not (v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('06')))) from _t where k = 'c1'), 'a cleaner of another house is not listed');
 select ok((select not (v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('07')))) and not (v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('08')))) from _t where k = 'c1'),
           'disabled and deleted accounts are not listed');
-select ok((select v -> 'by_role' ?& array['owner', 'admin', 'finance', 'inspector', 'cleaner', 'laundry', 'maintenance'] from _t where k = 'c1'), 'by_role carries all seven role keys');
-select ok((select (v -> 'by_role' -> 'laundry') @> '["Zz Laundry"]'::jsonb and (v -> 'by_role' -> 'cleaner') @> '["Zz Cleaner"]'::jsonb and (v -> 'by_role' -> 'admin') @> '["Zz Admin"]'::jsonb from _t where k = 'c1'),
+select ok((select v -> 'by_role' ?& array['owner', 'admin', 'finance', 'inspector', 'cleaner', 'supplies', 'laundry', 'maintenance'] from _t where k = 'c1'), 'by_role carries the seven role keys plus laundry (the old word)');
+select ok((select (v -> 'by_role' -> 'supplies') @> '["Zz Laundry"]'::jsonb and v -> 'by_role' -> 'laundry' = v -> 'by_role' -> 'supplies' and v -> 'by_role' -> 'finance' = '[]'::jsonb and (v -> 'by_role' -> 'cleaner') @> '["Zz Cleaner"]'::jsonb and (v -> 'by_role' -> 'admin') @> '["Zz Admin"]'::jsonb from _t where k = 'c1'),
           'by_role groups the names');
 select ok((select position('@' in v::text) = 0 from _t where k = 'c1'), 'no e-mail address anywhere in the answer');
 select ok((select v -> 'people' @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.id('06'))) from _t where k = 'c1') is false, 'house scope holds');
@@ -108,7 +108,7 @@ select is((select v::int from _t where k = 'st'), 4, 'a signed-in cleaner reads 
 select is((select v::int from _t where k = 'an'), 0, 'anon reads none of them');
 
 -- 25-30 review fixes: the display name fallback; staff_signin_list_v2 carries hire_date for a signed-in staff caller only
-select is(public.staff_display_name_v1(pg_temp.id('05')), 'Finance', 'staff_display_name_v1: no display name gives the role word');
+select is(public.staff_display_name_v1(pg_temp.id('05')), null, 'staff_display_name_v1: no display name gives null, never the role word');
 select is(pg_get_function_result('public.staff_signin_list_v2()'::regprocedure), 'TABLE(label text, handle text, kind text, team text, hire_date date)', 'staff_signin_list_v2: hire_date column added');
 insert into public.staff_details(user_id, start_date) values (pg_temp.id('03'), date '2026-05-07');
 insert into public.employees(id, property_id, full_name, nickname, hire_date, is_active) values
