@@ -183,8 +183,13 @@ select ok((select v ->> 'ok' = 'true' from _t where k = 'names_s'), 'a supplies 
 select ok(public.staff_display_name_v1(pg_temp.id('03')) is null and public.staff_display_name_v1(pg_temp.id('01')) = 'Zz Supplies', 'staff_display_name_v1: the registered name or null');
 
 -- 39-40 who is staying: supplies reads the people of the current stay; a request names its side as supplies
+-- the stay sits in a synthetic house: in the real one, production's own bookings may already be the current and the next stay (rehearsal copy)
+insert into public.properties(id, name, is_active) values (pg_temp.id('b2'), 'Zz R5S House', true);
+insert into public.staff_property_access(user_id, property_id) values (pg_temp.id('01'), pg_temp.id('b2'));
+insert into public.calendar_events(id, property_id, uid, source, checkin_date, checkout_date, guest_name, status) values
+  (pg_temp.id('e3'), pg_temp.id('b2'), 'zz-r5s-3', 'airbnb', (now() at time zone 'Asia/Manila')::date, (now() at time zone 'Asia/Manila')::date + 2, 'Zz Ana Reyes', 'confirmed');
 select pg_temp.as_user(pg_temp.id('01'));
-insert into _t values ('people', pg_temp.try($$select public.staff_stay_people_v1('zz-r5s-1')$$));
+insert into _t values ('people', pg_temp.try($$select public.staff_stay_people_v1('zz-r5s-3')$$));
 insert into _t values ('ireq', pg_temp.try(format($$select public.item_request_create_v1(%L, 'zz-r5s-1', '[{"item_id": null, "name": "Zz Mop", "qty": 1}]'::jsonb, null)$$, '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd')));
 reset role;
 select is((select v ->> 'ok' from _t where k = 'people'), 'true', 'a supplies account reads who is staying');
