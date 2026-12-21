@@ -3,7 +3,7 @@
 // so nothing can be logged, scheduled or changed from this screen. Stateless: no chat history is stored.
 // Same model chain as telegram-cassy (chatTools), so every call is logged in llm_usage.
 // Secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, the CASCADE_* model keys telegram-cassy already uses,
-//   ASK_CASSY_DAILY_CAP (optional, default 60). Deploy with --no-verify-jwt; the function checks the token itself.
+//   ASK_CASSY_DAILY_CAP (optional, default 60). Deploy with JWT verification on (the default); the function checks the role itself.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { chatTools } from '../_shared/cascade-core/providers.ts';
 import { TOOL_DECLS, runTool, manilaToday } from '../_shared/cascade-core/tools.ts';
