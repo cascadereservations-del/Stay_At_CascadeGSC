@@ -16,7 +16,9 @@ export type ParseResult =
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTIONS = new Set<StaffManagementAction>(['upsert', 'disable', 'enable', 'revoke_sessions']);
-const ROLES = new Set<StaffRole>(['owner', 'admin', 'finance', 'inspector', 'cleaner', 'maintenance', 'laundry']);
+const ROLES = new Set<StaffRole>(['owner', 'admin', 'finance', 'inspector', 'cleaner', 'maintenance', 'supplies', 'laundry']);
+/** r5: the old word laundry is stored as supplies (the same role). */
+export const normaliseRole = (role: StaffRole): StaffRole => (role === 'laundry' ? 'supplies' : role);
 
 export function parseManagementRequest(input: unknown): ParseResult {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, error: 'invalid_request' };
@@ -45,7 +47,7 @@ export function parseManagementRequest(input: unknown): ParseResult {
     value: {
       target_user_id: target,
       action: 'upsert',
-      role: role as StaffRole,
+      role: normaliseRole(role as StaffRole),
       property_ids: properties,
       reason,
     },

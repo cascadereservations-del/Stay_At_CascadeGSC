@@ -1,5 +1,5 @@
-// Runs the REAL index.ts (and supabase-js) against a fake network: the session check comes before any service-role call, the PIN check uses its
-// own client and ends only its own session, and the link is never sent anywhere. Invented values only.
+// Runs the REAL index.ts (and supabase-js) against a fake network: the session check comes before any service-role call, no sign-in check is made on a
+// press (owner ask 2026-12-21), and the link is never sent anywhere. Invented values only.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { makeDeps, type Wiring } from './deps.ts';
 
@@ -23,7 +23,7 @@ await import('./index.ts');
 (Deno as any).serve = realServe;
 
 type Call = { path: string; search: string; auth: string; body: string; host: string };
-async function run(o: { session?: boolean; pinOk?: boolean } = {}) {
+async function run(o: { session?: boolean } = {}) {
   const calls: Call[] = [];
   const reply = (d: unknown, status = 200) => new Response(JSON.stringify(d), { status, headers: { 'content-type': 'application/json' } });
   const real = globalThis.fetch;
@@ -33,23 +33,19 @@ async function run(o: { session?: boolean; pinOk?: boolean } = {}) {
     if (u.host === 'api.telegram.org') return reply({ ok: true });
     if (u.pathname === '/auth/v1/user') return o.session === false ? reply({ message: 'session not found' }, 403) : reply({ id: U, aud: 'authenticated' });
     if (u.pathname === '/rest/v1/rpc/current_staff_authorized') return reply(true);
-    if (u.pathname === `/auth/v1/admin/users/${U}`) return reply({ id: U, email: 'staff1@staff.cascade.invalid' });
-    if (u.pathname === '/auth/v1/token') return o.pinOk === false ? reply({ error: 'invalid_grant', error_description: 'Invalid login credentials' }, 400)
-      : reply({ access_token: 'check-session', refresh_token: 'r', token_type: 'bearer', expires_in: 3600, expires_at: 9999999999, user: { id: U, aud: 'authenticated' } });
-    if (u.pathname === '/auth/v1/logout') return new Response(null, { status: 204 });
     if (u.pathname === '/rest/v1/rpc/entry_unlock_gate_v1') return reply({ ok: true, key_name: 'key_b', adapter: 'link', owner_user_id: U, name: 'Staff One' });
-    if (u.pathname === '/rest/v1/rpc/entry_unlock_finish_v1') return reply({ ok: true, wrong_15m: o.pinOk === false ? 1 : 0 });
+    if (u.pathname === '/rest/v1/rpc/entry_unlock_finish_v1') return reply({ ok: true, wrong_15m: 0 });
     return reply({ message: 'unexpected' }, 500);
   }) as typeof fetch;
   const restore = setEnv();
   try {
     const res = await handler(new Request('https://fn.test/entry-unlock', { method: 'POST', headers: { authorization: 'Bearer phone-token', 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'unlock', entry_key: 'front_door', request_id: RID, pin: '1234' }) }));
+      body: JSON.stringify({ action: 'unlock', entry_key: 'front_door', request_id: RID }) }));
     return { status: res.status, json: await res.json(), calls };
   } finally { globalThis.fetch = real; restore(); }
 }
 
-Deno.test('wiring: session and role first (caller token), then the gate (service role), PIN on its own client, the link page only to this phone', async () => {
+Deno.test('wiring: session and role first (caller token), then the gate (service role), no sign-in check, the link page only to this phone', async () => {
   const { json, calls } = await run();
   assertEquals(json, { ok: true, opened: false, code: 'link_page', open_url: FAKE_LINK, in_app: false });
   const order = calls.map((c) => c.host === 'api.telegram.org' ? 'telegram' : c.path);
@@ -58,11 +54,7 @@ Deno.test('wiring: session and role first (caller token), then the gate (service
   const gate = calls.find((c) => c.path === '/rest/v1/rpc/entry_unlock_gate_v1')!;
   assert(gate.auth.endsWith('service-key'));
   assertEquals(JSON.parse(gate.body), { p_user_id: U, p_entry_key: 'front_door', p_request_id: RID });
-  const token = calls.find((c) => c.path === '/auth/v1/token')!;
-  assertEquals(JSON.parse(token.body).password, '88881234');
-  const logout = calls.find((c) => c.path === '/auth/v1/logout')!;
-  assertEquals(logout.search, '?scope=local');
-  assert(logout.auth.endsWith('check-session'), 'only the check session is ended, never the phone');
+  assert(!order.some((p) => p === '/auth/v1/token' || p.startsWith('/auth/v1/admin')), 'no password check');
   assert(order.includes('telegram'));
   for (const c of calls) assert(!c.body.includes('FAKEFAKEFAKE') && !c.search.includes('FAKEFAKEFAKE') && !c.path.includes('FAKEFAKEFAKE'), 'the link went somewhere');
   assertEquals(calls.filter((c) => c.host === 'e.example.test').map((c) => c.path + c.search), ['/'], 'only the host root page is asked (frame check), never the key link');
@@ -74,13 +66,6 @@ Deno.test('wiring: signed out means nothing else is called', async () => {
   assertEquals(calls.map((c) => c.path), ['/auth/v1/user']);
 });
 
-Deno.test('wiring: a wrong PIN is logged and nothing is unlocked or alerted', async () => {
-  const { json, calls } = await run({ pinOk: false });
-  assertEquals(json, { ok: false, error: 'wrong_pin', tries_left: 2 });
-  assertEquals(JSON.parse(calls.find((c) => c.path === '/rest/v1/rpc/entry_unlock_finish_v1')!.body).p_result, 'wrong_pin');
-  assert(!calls.some((c) => c.host === 'api.telegram.org' || c.path === '/auth/v1/logout'));
-});
-
 // The alert: app push first, then Telegram Finance; the reply does not wait on it where Edge gives us waitUntil.
 function alertWiring(order: string[], pushGate?: Promise<void>): Wiring {
   const env: Record<string, string> = { TELEGRAM_BOT_TOKEN: 'tg-fake', TELEGRAM_FINANCE_CHAT_ID: '1' };
@@ -88,7 +73,7 @@ function alertWiring(order: string[], pushGate?: Promise<void>): Wiring {
   // deno-lint-ignore no-explicit-any
   const db: any = { from: () => ({ select: () => q, delete: () => q }) };
   return {
-    db, anonClient: () => { throw new Error('unused'); }, requireStaff: () => Promise.reject(new Error('unused')), env: (k) => env[k], envNames: () => [],
+    db, requireStaff: () => Promise.reject(new Error('unused')), env: (k) => env[k], envNames: () => [],
     fetch: (i) => { order.push(String(i).includes('api.telegram.org') ? 'telegram' : 'other'); return Promise.resolve(new Response('{"ok":true}')); },
     push: async () => { if (pushGate) await pushGate; order.push('push'); return { ok: true } as never; },
   };

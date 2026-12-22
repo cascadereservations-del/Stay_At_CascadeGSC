@@ -191,3 +191,25 @@ Deno.test('payBlock: advance lines render under Cleaning services as paid ahead,
   ].join('\n'));
   assert(financeCaption(req([adv], { status: 'paid', paid_at: '2026-10-19T10:11:45Z' }), true).includes('The cleans are marked paid in the ledger.'));
 });
+
+// r5: a supplies run is a line of kind 'supplies' ('laundry' is the old word for the same line); it shows under its own heading, counts in the total
+// and words the ledger and cancel sentences.
+const run = (date: string, guest: string | undefined, amount: number, kind: 'supplies' | 'laundry' = 'supplies'): PayLine =>
+  ({ kind, run_id: crypto.randomUUID(), date, type: kind, base: amount, transport: 0, amount, ...(guest ? { guest } : {}) });
+Deno.test('payBlock: supplies runs render under Supplies services, before other expenses, and count in the total', () => {
+  const r = req([run('2026-10-02', 'Ana', 300), run('2026-10-04', undefined, 300)], { payee_name: 'Zz Supplies' });
+  assertEquals(payBlock(r), ['Supplies services', 'Oct 2 Fri (Ana) = 300', 'Oct 4 Sun = 300', `Total: ${CUR}600`].join('\n'));
+  const mixed = req([claim('Zz soap', 50), run('2026-10-02', 'Ana', 300), clean('2026-10-02', 'Ana', 500, 0)]);
+  assertEquals(payBlock(mixed), ['Cleaning services', 'Oct 2 Fri (Ana) = 500', 'Supplies services', 'Oct 2 Fri (Ana) = 300', 'Other expenses', 'Zz soap = 50', `Total: ${CUR}850`].join('\n'));
+});
+Deno.test('payBlock: a line of the old kind laundry reads exactly like a supplies line', () => {
+  const r = req([run('2026-10-02', 'Ana', 300, 'laundry'), run('2026-10-04', undefined, 300, 'supplies')], { payee_name: 'Zz Supplies' });
+  assertEquals(payBlock(r), ['Supplies services', 'Oct 2 Fri (Ana) = 300', 'Oct 4 Sun = 300', `Total: ${CUR}600`].join('\n'));
+  assert(!/laundry/i.test(financeCaption(r, true)));
+});
+Deno.test('finance caption: a supplies-only request says the runs are paid or free again', () => {
+  const r = req([run('2026-10-02', 'Ana', 300)], { payee_name: 'Zz Supplies' });
+  assert(financeCaption({ ...r, status: 'paid', paid_at: '2026-10-05T07:12:00Z', paid_by_name: 'Zz Admin', proof_verdict: 'match' }, true).includes('The supplies runs are marked paid in the ledger.'));
+  assert(financeCaption({ ...r, status: 'cancelled', cancelled_by_name: 'Zz Admin', cancelled_at: '2026-10-05T07:20:00Z' }, true).includes("Zz Supplies's supplies runs are free to request again."));
+  assert(financeCaption({ ...EX, status: 'cancelled', cancelled_by_name: 'Zz Admin', cancelled_at: '2026-10-05T07:20:00Z' }, true).includes("cleans are free to request again."));
+});

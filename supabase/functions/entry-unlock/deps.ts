@@ -5,12 +5,9 @@ import type { Deps } from './logic.ts';
 
 type Sub = { id: string; endpoint: string; p256dh: string; auth: string };
 // deno-lint-ignore no-explicit-any
-type Db = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: any; error: any }>; from: (t: string) => any; auth: { admin: { getUserById: (id: string) => PromiseLike<{ data: { user: { email?: string } | null }; error: unknown }> } } };
-type AuthClient = { auth: { signInWithPassword: (c: { email: string; password: string }) => PromiseLike<{ data: { session: unknown }; error: { status?: number } | null }>; signOut: (o: { scope: 'local' }) => PromiseLike<unknown> } };
-
+type Db = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: any; error: any }>; from: (t: string) => any };
 export type Wiring = {
   db: Db | null;
-  anonClient: () => AuthClient;
   requireStaff: (req: Request) => Promise<{ userId: string }>;
   env: (k: string) => string | undefined;
   /** The names of the set secrets, never their values. */
@@ -27,20 +24,6 @@ export function makeDeps(w: Wiring): Deps {
   const db = w.db;
   return {
     authorize: async (req) => ({ userId: (await w.requireStaff(req)).userId }),
-    async emailOf(userId) {
-      if (!db) return null;
-      const { data, error } = await db.auth.admin.getUserById(userId);
-      return error || !data.user?.email ? null : data.user.email;
-    },
-    async checkSecret(email, secret) {
-      const c = w.anonClient();
-      try {
-        const { data, error } = await c.auth.signInWithPassword({ email, password: secret });
-        if (error) return error.status === 400 ? 'wrong' : 'error';
-        if (data.session) await c.auth.signOut({ scope: 'local' }); // ends only the check's own session, never the phone's
-        return 'ok';
-      } catch { return 'error'; }
-    },
     async rpc(fn, args) {
       if (!db) return { data: null, error: 'no_db' };
       const { data, error } = await db.rpc(fn, args);
