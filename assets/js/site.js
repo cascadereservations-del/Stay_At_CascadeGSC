@@ -17,6 +17,8 @@ const span = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
 const fmt = (s) => !/^\d{4}-/.test(s || '') ? '' : MON_L[+s.slice(5, 7) - 1].slice(0, 3) + ' ' + +s.slice(8);
 const wd = (s) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][utc(s).getUTCDay()];
 const peso = (v) => '₱' + Number(v).toLocaleString('en-PH');
+/* Microsoft Clarity. Empty = switched off and the guest is never asked. Loads only after the guest says yes; answers are kept on this phone. */
+const CLARITY = '';
 const track = (n, p) => { try { if (window.CascadeAnalytics) window.CascadeAnalytics.track(n, p || {}); } catch (e) { /* never blocks a booking */ } };
 const store = (kind, key, v) => { try { const S = window[kind]; if (v === undefined) return JSON.parse(S.getItem(key)); if (v === null) S.removeItem(key); else S.setItem(key, JSON.stringify(v)); } catch (e) { /* private mode */ } return null; };
 /* One request helper: a timeout, and an error that says whether the server answered. */
@@ -57,14 +59,52 @@ constructor() {
 pic(src, on, k) { const want = this.phone === (k === 4); if (on && want) this.seen[src] = 1; return this.seen[src] ? src : null; }
 ready() {
   const mq = matchMedia('(max-width:760px)'); mq.addEventListener('change', () => { this.phone = mq.matches; this.render(); });
-  let z = null;
-  document.addEventListener('touchstart', (e) => { const p = e.touches[0]; z = e.touches.length === 1 && p.clientX > 24 && e.target.closest('.card') ? [p.clientX, p.clientY] : null; }, { passive: true });
-  document.addEventListener('touchend', (e) => { const p = e.changedTouches[0]; if (z && this.onSwipe) this.onSwipe(p.clientX - z[0], p.clientY - z[1]); z = null; }, { passive: true });
+  this.gestures(); this.nudge(); this.consent();
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (this.state.big) this.setState({ big: false }); else if (this.state.q) this.setState({ q: false }); else if (this.state.zoom) this.setState({ zoom: false }); } });
   window.addEventListener('popstate', () => this.route());
   this.route(true); this.loadCal(); this.quote(); this.contact();
   const later = () => { ['studio-evening', 'rest', 'porch', 'soluna', 'lamps'].forEach((n) => { new Image().src = 'assets/images/site/' + n + (this.phone && n !== 'soluna' ? '-m' : '') + '.webp'; }); };
   if (document.readyState === 'complete') setTimeout(later, 1200); else window.addEventListener('load', () => setTimeout(later, 1200));
+}
+/* ---------- visitor analytics, only with a yes ---------- */
+consent() { if (!CLARITY) return; const v = store('localStorage', 'cascade.analytics'); if (v === null || v === undefined) setTimeout(() => this.setState({ ask: true }), 2500); else if (v) this.clarity(); }
+choose(v) { store('localStorage', 'cascade.analytics', v); this.setState({ ask: false }); if (v) this.clarity(); this.nudge(); }
+clarity() {
+  if (window.clarity) return; const c = window.clarity = function () { (c.q = c.q || []).push(arguments); };
+  c('consentv2', { ad_Storage: 'denied', analytics_Storage: 'granted' });
+  const el = document.createElement('script'); el.async = true; el.src = 'https://www.clarity.ms/tag/' + CLARITY; document.head.appendChild(el);
+}
+/* ---------- one swipe path through the whole site: home, studio photos, rest, stories, places, reserve ---------- */
+flow(d) {
+  const s = this.state; if (s.q || s.zoom || s.big) return;
+  const path = [['home', 1], ['studio', this.cnt[0], 'shot'], ['rest', 1], ['reviews', this.cnt[1], 'story'], ['nearby', this.cnt[2], 'place'], ['reserve', 1]];
+  let t = path.findIndex((x) => x[0] === s.tab), i = (path[t][2] ? s[path[t][2]] : 0) + d;
+  if (i < 0 || i >= path[t][1]) { t += d; if (!path[t]) return; i = d > 0 ? 0 : path[t][1] - 1; }
+  this.setState({ tab: path[t][0], ...(path[t][2] ? { [path[t][2]]: i } : {}), ...(path[t][0] === 'reserve' && s.done ? this.fresh() : {}) });
+}
+/* listens on the page, so a swipe that starts on words, dots or the menu counts too; the outer 20 px belong to the phone's own Back gesture */
+gestures() {
+  let z = null;
+  const ok = (e, x) => x > 20 && x < innerWidth - 20 && !e.target.closest('.qs, .qsb, .qf, .ask, input, select, textarea');
+  const end = (x, y) => {
+    if (!z) return; const dx = x - z.x, dy = y - z.y, fast = Math.abs(dx) / Math.max(1, Date.now() - z.t) > .35, card = z.card; z = null;
+    if (Math.abs(dx) < (fast ? 24 : 44) || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+    this.learned(); this.swiped = Date.now();
+    if (!card) this.flow(dx < 0 ? 1 : -1); else if (this.onSwipe) this.onSwipe(dx, dy);
+  };
+  const from = (e, p) => { z = ok(e, p.clientX) ? { x: p.clientX, y: p.clientY, t: Date.now(), card: !!e.target.closest('.card') } : null; };
+  document.addEventListener('touchstart', (e) => { if (e.touches.length === 1) from(e, e.touches[0]); else z = null; }, { passive: true });
+  document.addEventListener('touchend', (e) => end(e.changedTouches[0].clientX, e.changedTouches[0].clientY), { passive: true });
+  document.addEventListener('touchcancel', () => { z = null; }, { passive: true });
+  document.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' && e.button === 0) { from(e, e); if (z && z.card) z = null; } });
+  document.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') end(e.clientX, e.clientY); });
+}
+/* a quiet hint for a guest who has not swiped yet: 10 seconds after a tab opens, for 9 seconds */
+learned() { this.knows = true; store('sessionStorage', 'cascade.swipe', 1); clearTimeout(this.nt); if (this.state.hint) this.setState({ hint: false }); }
+nudge() {
+  clearTimeout(this.nt); if (this.state.hint) this.setState({ hint: false });
+  if (this.knows || store('sessionStorage', 'cascade.swipe') || !matchMedia('(pointer:coarse)').matches) return;
+  this.nt = setTimeout(() => { const s = this.state; if (s.tab === 'reserve' || s.q || s.zoom || s.ask) return this.nudge(); this.setState({ hint: true }); this.nt = setTimeout(() => this.setState({ hint: false }), 9000); }, 10000);
 }
 /* ---------- addresses: the phone's Back button moves one screen back ---------- */
 hash() { const s = this.state; return s.q ? 'questions' : s.tab === 'reserve' ? (['', 'reserve', 'details', 'payment', 'pay', 'thank-you'][s.step]) : s.tab === 'nearby' ? 'discover' : s.tab === 'home' ? '' : s.tab; }
@@ -89,7 +129,8 @@ fresh() { return { ci: '', co: '', step: 1, hold: null, posted: null, done: null
 after() {
   const s = this.state, k = s.tab + s.step + (s.rec ? 'r' : '') + s.q;
   if (this.was !== undefined && this.was !== k && (s.tab === 'reserve' || s.q)) { const h = document.querySelector(s.q ? '.qs h2' : '.card h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } const c = document.querySelector('.card'); if (c) c.scrollTop = 0; }
-  this.was = k;
+  if (this.wasT !== undefined && this.wasT !== s.tab && !this.knows) this.nudge();
+  this.wasT = s.tab; this.was = k;
   if (s.tab === 'reserve' && s.step >= 2 && !this.qrs) this.qrs = ['gcash', 'unionbank'].map((n) => { const i = new Image(); i.src = 'assets/images/qr-' + n + '.png'; return i; });
 }
 /* ---------- open dates and price ---------- */
@@ -234,8 +275,8 @@ const flip = (TABS.indexOf(s.tab) * 7 + s.story) % 2 === 0;
 /* two slots per tab, so one photo melts into the next */
 const SETS = { home: [[SUN], 0], studio: [SHOTS, s.shot], rest: [[REST], 0], reviews: [STORY.map((x) => x.p), s.story], nearby: [PLACES.map((x) => [...x.slice(0, 4), x[0]]), s.place], reserve: [[1, 2, 3, 4, 5].map((k) => RES[k]), Math.min(5, s.step) - 1] };
 const photos = TABS.flatMap((t) => { const [list, i] = SETS[t]; return [0, 1].flatMap((slot) => { const me = i % 2 === slot, x = list[me ? i : Math.max(0, i - 1)], on = me && t === s.tab; return [[0, 'ph desk'], [4, 'ph fone']].map(([k, cls]) => ({ cls: cls + (on ? ' on' : ''), src: this.pic(B + x[k] + X, on, k), alt: on ? x[1] : '', hide: on ? 'false' : 'true', style: 'object-position:' + x[2] + ';opacity:' + (on ? 1 : 0) })); }); });
-const go = {}, is = {}, cur = {};
-TABS.forEach((t) => { go[t] = () => this.setState({ tab: t, q: false, zoom: false, big: false, story: 0, ...(t === 'reserve' && s.done ? this.fresh() : {}) }); is[t] = s.tab === t; cur[t] = s.tab === t ? 'page' : 'false'; });
+const go = {}, is = {}, cur = {}; this.cnt = [SHOTS.length, STORY.length, PLACES.length];
+TABS.forEach((t) => { go[t] = () => this.setState({ tab: t, q: false, zoom: false, big: false, shot: 0, story: 0, place: 0, ...(t === 'reserve' && s.done ? this.fresh() : {}) }); is[t] = s.tab === t; cur[t] = s.tab === t ? 'page' : 'false'; });
 const nt = TABS[Math.min(5, TABS.indexOf(s.tab) + 1)];
 const booked = (d) => this.isBooked(d), free = (a, b) => this.free(a, b), t0 = today();
 const picking = !!s.ci && !s.co, ready = !!s.ci && !!s.co, m0 = s.view + '-01', len = new Date(Date.UTC(+s.view.slice(0, 4), +s.view.slice(5), 0)).getUTCDate(), lead = (utc(m0).getUTCDay() + 6) % 7, name = MON_L[+s.view.slice(5) - 1] + ' ' + s.view.slice(0, 4);
@@ -263,8 +304,11 @@ greet, photos, go, is, cur, P: { n: pl[3], t: pl[4], d: pl[5] }, plA: s.place % 
 stage: s.zoom ? 'stage zoom' : 'stage', look: s.zoom ? 'look in' : s.tab === 'studio' ? 'look' : 'look no',  zoomed: s.zoom, zoomLabel: s.zoom ? 'Zoom out' : 'Zoom in and look around', plus: s.zoom ? 'M6.5 9.5h6' : 'M6.5 9.5h6M9.5 6.5v6', zoom: () => this.setState({ zoom: !s.zoom }),
 thumbs: SHOTS.map((x, k) => ({ label: x[3], on: k === s.shot, pick: () => this.setState({ shot: k }), style: 'background-image:url(' + B + 't/' + x[4] + X + ')' })),
 move: (e) => { const el = e.currentTarget, b = el.getBoundingClientRect(); el.style.setProperty('--mx', (((e.clientX - b.left) / b.width) * 2 - 1).toFixed(3)); el.style.setProperty('--my', (((e.clientY - b.top) / b.height) * 2 - 1).toFixed(3)); },
-down: (e) => { this.x0 = e.clientX; }, upp: (e) => { const dx = e.clientX - (this.x0 ?? e.clientX); if (s.tab === 'home') { if (dx < -40) go.studio(); } else if (s.tab === 'rest') { if (dx < -40) go.reviews(); else if (dx > 40) this.setState({ tab: 'studio', shot: 5 }); } else if (s.tab === 'studio' && !s.zoom && s.shot === 5 && dx < -40) go.rest(); else if (s.tab === 'nearby') { if (Math.abs(dx) > 40) this.setState({ place: (s.place + (dx < 0 ? 1 : 11)) % 12 }); } else if (s.tab === 'reviews') { if (dx > 40 && s.story === 0) go.rest(); else if (Math.abs(dx) > 40) this.setState({ story: Math.min(5, Math.max(0, s.story + (dx < 0 ? 1 : -1))) }); else this.setState({ story: Math.min(5, s.story + 1) }); } else if (s.zoom) { if (Math.abs(dx) < 8) this.setState({ zoom: false }); } else if (Math.abs(dx) > 40) this.setState({ shot: (s.shot + (dx < 0 ? 1 : 5)) % 6 }); else this.setState({ zoom: true }); },
-segs: STORY.map((x, k) => ({ cls: 'seg' + (k < s.story ? ' dn' : ''), on: k === s.story, label: x.g + ' ' + x.u, pick: () => this.setState({ story: k }) })), prevS: () => this.setState({ story: Math.max(0, s.story - 1) }), nextS: () => s.story < 5 ? this.setState({ story: s.story + 1 }) : go.nearby(),
+down: (e) => { this.x0 = [e.clientX, e.clientY]; }, upp: (e) => { const a = this.x0; this.x0 = null; if (!a || Math.hypot(e.clientX - a[0], e.clientY - a[1]) > 10 || Date.now() - (this.swiped || 0) < 350) return; /* a tap */ if (s.tab === 'studio') this.setState({ zoom: !s.zoom }); else if (s.tab === 'reviews') this.flow(1); },
+hintOn: !!s.hint, hintT: { home: 'Swipe to see the studio', studio: 'Swipe for the next photo', rest: 'Swipe to hear from our guests', reviews: 'Swipe for the next story', nearby: 'Swipe for the next place' }[s.tab] || '',
+qImg: s.q || this.qSeen ? (this.qSeen = 'assets/images/site/coffee-m.webp') : null, openD: () => { track('questions_to_dates'); go.reserve(); }, askQ: () => track('questions_to_messenger'),
+ask1: !!s.ask, askY: () => this.choose(1), askN: () => this.choose(0),
+segs: STORY.map((x, k) => ({ cls: 'seg' + (k < s.story ? ' dn' : ''), on: k === s.story, label: x.g + ' ' + x.u, pick: () => this.setState({ story: k }) })), prevS: () => this.setState({ story: Math.max(0, s.story - 1) }), nextS: () => this.flow(1),
 pager: s.tab === 'studio' || s.tab === 'rest' ? [...SHOTS.map((x, k) => ({ label: x[3], on: s.tab === 'studio' && k === s.shot, pick: () => this.setState({ tab: 'studio', shot: k }) })), { label: 'Rest', on: s.tab === 'rest', pick: () => this.setState({ tab: 'rest' }) }] : s.tab === 'reviews' ? STORY.map((x, k) => ({ label: x.g + ' ' + x.u, on: k === s.story, pick: () => this.setState({ story: k }) })) : [0, 1, 2, 3].map((n) => { const k = Math.floor(s.place / 4) * 4 + n; return { label: PLACES[k][3], on: k === s.place, pick: () => this.setState({ place: k }) }; }),
 barsC: W && W.mv === 'ink' ? 'bars fone dk' : 'bars fone', inkL: W && W.v === 'ink' ? 'ink' : '', curS: s.tab === 'studio' || s.tab === 'rest' ? 'page' : 'false',
 q: s.q, qB: s.q ? 'qsb on' : 'qsb', qC: s.q ? 'panel qs on' : 'panel qs', qShut: !s.q, help: () => this.setState({ q: !s.q }), showNext: s.tab !== 'reserve', nextName: NAMES[nt], nextTab: go[nt],
@@ -290,7 +334,7 @@ ways: [['g', 'GCash', 'QR or app'], ['b', 'Bank transfer', 'Any bank app']].map(
 goT: bank ? 'Pay by bank' : 'Pay with GCash', s4T: s.rec ? 'All set to send?' : s.back ? 'Welcome back.' : 'Ready when you are.', noRec: !s.rec, hasRec: !!s.rec, way2: bank ? 'UnionBank' : 'GCash', noRecT: () => document.getElementById('rcf').click(), sendRec: () => this.send(), sendL: s.busy === 'send' ? 'Sending…' : 'Send my receipt', busy: !!s.busy, recUrl: s.rec && s.rec.url, recPdf: !!s.rec && !s.rec.url, ownT: away >= RULE.holdDays ? 'Dates often fill early.' : 'Your dates are yours once we confirm.', scanT: s.rec ? 'Check that the amount and date can be read.' : bank ? 'Scan with any bank app.' : 'Scan with GCash.', saveT: s.rec ? 'Check that the amount and date can be read.' : bank ? 'Save the code, then scan it in your bank app.' : 'Save the code, then upload it in GCash’s QR scanner.', openT: s.copied === 'n' ? 'Copied' : 'Copy number', amtT: s.copied === 'a' ? 'Copied' : 'Copy amount', copyAmt: () => this.copy(String(due), 'a'), acT: bank ? '1094 2361 1134' : '0956 011 5744', acD: 'Marifel Suzanne Boncales', again: () => this.copy(bank ? '109423611134' : '09560115744', 'n'), save: () => this.saveQr(), addRec: () => document.getElementById('rcf').click(),
 pay: () => this.pay(), otherWay: () => this.setState(s.rec ? { rec: null, note: '' } : { step: 3, note: '', back: false }), qrG: !bank, qrU: bank, qrErr: (e) => { const i = e.currentTarget, k = +(i.dataset.n || 0); if (k > 2) return; i.dataset.n = k + 1; setTimeout(() => { i.src = i.src.split('?')[0] + '?r=' + (k + 1); }, 1500 * (k + 1)); }, note: s.step === 1 ? '' : s.note, noteM: !!s.note && s.step > 2, ask: MSG + '?text=' + encodeURIComponent(sum),
 hello: MSG + '?text=' + encodeURIComponent('Hi Cascade Hideaway, I’ve just booked ' + (ready ? fmt(s.ci) + ' to ' + fmt(s.co) : 'a stay') + (dn.ref ? '. My booking is ' + dn.ref : '') + '.'), refB: dn.ref ? 'Booking ' + dn.ref.replace(/^DIR-/, '') : 'Your booking', sentT: peso(dn.due || 0) + ' sent', nextT: dn.up === false ? 'Your request is with your host. Please send your receipt to us on Messenger, so we can match it to your stay.' : 'Your receipt is with your host, and we’re beginning to prepare for your stay. When you have a quiet moment, please keep a valid ID ready for each guest.', stUrl: /^https:\/\/cascadereservations-del\.github\.io\/Stay_At_CascadeGSC\/stay\.html#t=/.test(dn.url || '') ? dn.url : null, later: !withDep,
-bigQr: !!s.big && s.step === 4, swipe: this.onSwipe = (x, y) => { if (s.big || Math.abs(x) < 56 || Math.abs(x) < Math.abs(y) * 1.6) return; if (s.step === 1) this.month(x < 0 ? 1 : -1); else if (x > 0) { if (s.busy) return; if (s.step === 4 && s.rec) this.setState({ rec: null }); else if (s.step > 1 && s.step < 5) this.setState({ step: s.step - 1 }); } }, zoomQr: () => this.setState({ big: !s.big }), zoomA: 'Enlarge the ' + (bank ? 'UnionBank' : 'GCash') + ' QR code',
+bigQr: !!s.big && s.step === 4, swipe: this.onSwipe = (x, y) => { if (s.big || Math.abs(x) < 56 || Math.abs(x) < Math.abs(y) * 1.6) return; if (s.step === 1) { if (x > 0 && s.view <= today().slice(0, 7)) this.flow(-1); else this.month(x < 0 ? 1 : -1); } else if (x > 0) { if (s.busy) return; if (s.step === 4 && s.rec) this.setState({ rec: null }); else if (s.step > 1 && s.step < 5) this.setState({ step: s.step - 1 }); } }, zoomQr: () => this.setState({ big: !s.big }), zoomA: 'Enlarge the ' + (bank ? 'UnionBank' : 'GCash') + ' QR code',
 saves: sv >= 200, svT: peso(sv), svL: withDep ? 'Stay ' + peso(total) + ', about ' + peso(bnb) + ' on Airbnb' : Math.floor((bnb - total) / bnb * 100) + '% less than about ' + peso(bnb) + ' on Airbnb', totL: withDep ? 'Total with deposit' : 'Total today', saveBig: 'You save about ' + peso(sv),
 sideQ: s.step === 2 ? '“The hosts took great care of me…”' : s.step === 3 ? '“Always easy to communicate with…”' : '“They are accommodating…”', sideW: s.step === 2 ? 'Von, July 2026' : s.step === 3 ? 'Bianca, November 2026' : 'Dale Anwen, October 2026', stay: ready ? fmt(s.ci) + ' to ' + fmt(s.co) : 'Dates',
 notReady: !ready || (!long && !Q1 && !s.qErr), ctaText: long ? 'Arrange this stay with us' : ready && s.qErr ? 'Check the price again' : ready && !Q1 ? 'Checking the price…' : ready ? 'Continue with these dates' : 'Choose your dates',

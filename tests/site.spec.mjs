@@ -155,9 +155,33 @@ test.describe('the page', () => {
   });
 
   test('Questions opens, closes with Escape, and the call button uses the number from the app', async ({ page }) => {
-    await open(page); await page.getByRole('button', { name: 'Questions' }).first().click(); await expect(page.getByRole('heading', { name: 'Good to know' })).toBeVisible();
-    await expect(page.locator('[data-contact="tel"]')).toHaveAttribute('href', 'tel:+639175550000'); await page.getByText('What is the cancellation policy?').click(); await expect(page.locator('.faq-item[open]')).toContainText('Free cancellation until 5 days before check-in');
-    await page.keyboard.press('Escape'); await expect(page.getByRole('heading', { name: 'Good to know' })).toBeHidden();
+    await open(page); await page.getByRole('button', { name: 'Questions' }).first().click(); await expect(page.getByRole('heading', { name: 'How can we help you?' })).toBeVisible();
+    await expect(page.locator('[data-contact="tel"]')).toHaveAttribute('href', 'tel:+639175550000'); await page.getByText('If your plans change').click(); await expect(page.locator('.qg[open]')).toContainText('Free cancellation until 5 days before check-in'); await page.getByText('Your arrival').click(); await expect(page.locator('.qg[open]')).toHaveCount(1);
+    await page.keyboard.press('Escape'); await expect(page.getByRole('heading', { name: 'How can we help you?' })).toBeHidden();
+  });
+
+  test('Questions leads to the calendar or to Messenger', async ({ page }) => {
+    await open(page, { url: '/#questions' }); await expect(page.locator('.qend a')).toHaveAttribute('href', /messenger\.com\/t\/699640026568720/);
+    await page.getByRole('button', { name: 'See open dates' }).click(); await expect(page.locator('.card .grid')).toBeVisible();
+  });
+
+  test('swiping goes through every screen once, both ways, and starts on words and dots too', async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, baseURL: test.info().project.use.baseURL }), page = await ctx.newPage(), net = await open(page);
+    const swipe = (x0, x1, y0, y1 = y0) => page.evaluate(([a, b, c, d]) => { const el = document.elementFromPoint(a, c), t = (x, y) => new Touch({ identifier: 1, target: el, clientX: x, clientY: y }), f = (n, x, y) => el.dispatchEvent(new TouchEvent(n, { bubbles: true, touches: n === 'touchend' ? [] : [t(x, y)], changedTouches: [t(x, y)] })); f('touchstart', a, c); f('touchend', b, d); }, [x0, x1, y0, y1]);
+    const at = () => page.evaluate(() => location.hash.slice(1) + [...document.querySelectorAll('.bars button')].findIndex((x) => x.getAttribute('aria-pressed') === 'true'));
+    const want = ['-1', ...[0, 1, 2, 3, 4, 5].map((n) => 'studio' + n), 'rest6', ...[0, 1, 2, 3, 4, 5].map((n) => 'reviews' + n), ...[0, 1, 2].flatMap(() => [0, 1, 2, 3].map((n) => 'discover' + n)), 'reserve-1'], got = [await at()];
+    for (let i = 1; i < want.length; i++) { await swipe(320, 90, [150, 560, 674, 740][i % 4]); got.push(await at()); }
+    expect(got).toEqual(want);
+    await expect(page.locator('.card .grid')).toBeVisible(); const back = [await at()]; for (let i = 1; i < want.length; i++) { await swipe(90, 320, 300); back.push(await at()); }
+    expect(back).toEqual([...want].reverse());
+    await swipe(200, 150, 200, 500); await swipe(5, 300, 300); expect(await at()).toBe('-1'); expect(net.errors).toEqual([]); await ctx.close();
+  });
+
+  test('the swipe hint comes after 10 seconds, goes away, and never comes back once the guest has swiped', async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, baseURL: test.info().project.use.baseURL }), page = await ctx.newPage(); await page.clock.install(); await open(page);
+    const hint = page.locator('.hintS'); await page.clock.runFor(9000); await expect(hint).toHaveCount(0); await page.clock.runFor(1500); await expect(hint).toHaveText('Swipe to see the studio'); await page.clock.runFor(9500); await expect(hint).toHaveCount(0);
+    await page.evaluate(() => { const el = document.elementFromPoint(300, 300), t = (x) => new Touch({ identifier: 1, target: el, clientX: x, clientY: 300 }), f = (n, x) => el.dispatchEvent(new TouchEvent(n, { bubbles: true, touches: n === 'touchend' ? [] : [t(x)], changedTouches: [t(x)] })); f('touchstart', 300); f('touchend', 100); });
+    await expect(page).toHaveURL(/#studio$/); await page.clock.runFor(30000); await expect(hint).toHaveCount(0); await ctx.close();
   });
 
   test('photos: only the ones on screen are asked for at the start', async ({ page }) => {

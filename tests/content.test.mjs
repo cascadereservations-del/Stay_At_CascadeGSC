@@ -70,7 +70,7 @@ test('SEO: no self-serving aggregateRating, FAQPage equals the visible FAQ word 
   const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
   assert.ok(!html.includes('"aggregateRating"'));
   const faq = blocks.find((b) => b['@type'] === 'FAQPage');
-  const visible = [...html.matchAll(/<details class="faq-item"><summary>([\s\S]*?)<\/summary><p class="faq-answer">([\s\S]*?)<\/p>/g)].map((m) => [clean(m[1]), clean(m[2])]);
+  const visible = [...html.matchAll(/<div class="faq-item"><h4>([\s\S]*?)<\/h4><p class="faq-answer">([\s\S]*?)<\/p>/g)].map((m) => [clean(m[1]), clean(m[2])]);
   assert.deepEqual(faq.mainEntity.map((e) => [e.name, e.acceptedAnswer.text.replace(/\s+/g, ' ').trim()]), visible);
   const desc = html.match(/<meta name="description" content="([^"]*)"/)[1];
   assert.ok(desc.length <= 160); assert.doesNotMatch(desc, /[₱\d]/);
@@ -107,4 +107,27 @@ test('no reply-time promise, no em dash and no invented scarcity in the guest wo
   assert.doesNotMatch(html + js, /couple of hours|within an hour|only \d+ (nights?|dates?) left/i);
   const words = html.slice(html.indexOf('<body')).replace(/<[^>]+>/g, ' ') + [...js.matchAll(/'([^'\n]{12,})'/g)].map((m) => m[1]).join(' ');
   assert.doesNotMatch(words, /—/);
+});
+
+test('the Questions panel: five groups with a picture, short simple sentences, and no contractions', () => {
+  const groups = [...html.matchAll(/<details class="qg" name="qg"><summary><b class="qi"><svg/g)]; assert.equal(groups.length, 5);
+  const answers = [...html.matchAll(/<p class="faq-answer">([\s\S]*?)<\/p>/g)].map((m) => m[1]);
+  assert.ok(answers.length <= 20);
+  for (const a of answers) {
+    assert.doesNotMatch(a, /\b(?:don|can|won|isn|aren|doesn)[’']t\b|[’'](?:re|ll|ve)\b/, a);
+    for (const line of a.split(/(?<=[.?!])\s+(?=[A-Z])/)) assert.ok(line.split(/\s+/).length <= 30, `too long: ${line}`);
+  }
+});
+
+test('quotes in the Questions panel are exact pieces of dated five-star reviews', async () => {
+  const { reviews } = JSON.parse(await readFile(new URL('./fixtures/reviews-verified.json', import.meta.url), 'utf8'));
+  const M = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'], flat = (x) => x.replace(/[’‘]/g, "'").replace(/^…/, '').replace(/\.$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const quotes = [...html.matchAll(/<p class="qw">“([^”]+)”<small>(.+), (\w+) (\d{4})<\/small>/g)]; assert.equal(quotes.length, 3);
+  for (const [, q, who, m, y] of quotes) assert.ok(reviews.some((r) => r.name === who && r.stars === 5 && r.month === `${y}-${String(M.indexOf(m) + 1).padStart(2, '0')}` && flat(r.text).includes(flat(q))), q);
+});
+
+test('visitor analytics load only after a yes, never on the private booking page', async () => {
+  const stay = await readFile(new URL('../stay.html', import.meta.url), 'utf8'), privacy = await readFile(new URL('../privacy.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(stay, /clarity/i); assert.doesNotMatch(html, /clarity\.ms/); assert.match(js, /else if \(v\) this\.clarity\(\)/); assert.match(js, /if \(v\) this\.clarity\(\)/);
+  assert.match(js, /ad_Storage: 'denied'/); assert.match(html, /aria-label="Reserve" data-clarity-mask="true"/); assert.match(privacy, /Microsoft Clarity/);
 });
