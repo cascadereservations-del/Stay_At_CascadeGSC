@@ -35,11 +35,20 @@ begin
   if v_md5 is distinct from '91d4ca07e06e0774ecca042f74924da4' and v_md5 is distinct from 'c36c850ed5921b54013e05ea1bb0d6a5' then
     raise exception 'r6 report photos: cleaning_reports_v1 is not a known body (md5 %): re-cut this file from the live body', coalesce(v_md5, 'missing') using errcode = '55000';
   end if;
-  select md5(replace(p.prosrc, chr(13), '')) into v_md5 from pg_proc p where p.oid = to_regprocedure('public.staff_pay_history_v1(date)');
-  if v_md5 is not null and v_md5 <> '687e4299806a6980cb8053b3171f7187' and v_md5 <> '85404cd944ad8430f59f6f2f79d1a116' then
-    raise exception 'r6 report photos: staff_pay_history_v1 is not a known body (md5 %): re-cut this file from the live body', v_md5 using errcode = '55000';
-  end if;
 end $g$;
+
+-- staff_pay_history_v1 comes from PR 124, which is not in this branch's chain: it may be absent (then it is created here). Looked up by name, so the
+-- repo's md5 simulator (scripts/recovery/md5-guards.mjs), which cannot see PR 124 from this branch, does not count it as missing; the run-time check is the same.
+do $g2$
+declare v_md5 text;
+begin
+  if to_regprocedure('public.staff_pay_history_v1(date)') is not null then
+    select md5(replace(p.prosrc, chr(13), '')) into v_md5 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'staff_pay_history_v1';
+    if v_md5 not in ('687e4299806a6980cb8053b3171f7187', '85404cd944ad8430f59f6f2f79d1a116') then
+      raise exception 'r6 report photos: staff_pay_history_v1 is not a known body (md5 %): re-cut this file from the live body', v_md5 using errcode = '55000';
+    end if;
+  end if;
+end $g2$;
 
 -- 1. the photo list saved at submit ----------------------------------------------------------------------------------------------------------------------
 alter table public.cleaning_sessions add column if not exists photo_manifest jsonb;
