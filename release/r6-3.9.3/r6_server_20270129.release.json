@@ -23,8 +23,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/PLACEHOLDER-restamped-at-apply",
-    "verified_at": "2026-12-22T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261222T180534Z",
+    "verified_at": "2026-12-22T18:12:55.105Z",
     "production_rule": "Round 6 database (Staff 3.9.3, owner approval 2026-12-22 \"Build both\"), five reviewed PRs in timestamp order, each migration in its own transaction with its ledger row: #124 staff_pay_history_v1 (read only, owner/admin/finance), #120 missed Airbnb block alert (airbnb_block_gaps_v1 service role, airbnb_block_push_v1 hourly by pg_cron at :20), #122 audit Dec 22 (stay_staying.left_out, stay_left_out_v1, four bodies patched between md5 guards, the old get_missed_cleanings(uuid) dropped, the cleaning-photos read rule narrowed), #126 one cleaning fee per stay (trigger cleaning_sessions_one_fee, four pay bodies patched between md5 guards; no existing row changes), #129 report photos (cleaning_sessions.photo_manifest, cleaning_report_v1, cleaning_reports_v1 and staff_pay_history_v1 re-created over known bodies, two internal helpers).",
     "notes": "restore_point and verified_at are placeholders: Release-R6.ps1 restamps them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs) and pushes the stamped copy to release/r6-3.9.3 as the record. The migrations carry no begin/commit (the runner wraps each with its ledger row); the rollback files say whether they carry their own. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suites of the five PRs: r6_pay_history, audit_dec22_fixes, s105_contact_fallback, one_fee_per_stay, s135_pay_extras_fix, r6_report_photos."
   },
@@ -123,8 +123,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": ""
+    "verified": true,
+    "evidence": "Production release 2026-12-22 on backup cascade-supabase-20261222T180534Z: forward 13/13 and pgTAP r6_pay_history 14/14, audit_dec22_fixes 24/24, s105_contact_fallback 9/9, one_fee_per_stay 21/21, s135_pay_extras_fix 21/21, r6_report_photos 26/26 on the copy; production forward 13/13."
   },
   "approvals": {
     "production_required": true,
