@@ -285,7 +285,7 @@ async function handleStatus(db:any,chatId:any){
   const today=toManilaDate();
   const[pend,unpaid,low,nextCo,sync]=await Promise.all([
     db.from('transactions').select('id',{count:'exact',head:true}).eq('property_id',PROPERTY_ID).eq('status','pending_review'),
-    db.from('cleaning_sessions').select('id',{count:'exact',head:true}).eq('property_id',PROPERTY_ID).is('fee_paid_at',null),
+    db.from('cleaning_sessions').select('id',{count:'exact',head:true}).eq('property_id',PROPERTY_ID).is('fee_paid_at',null).or('fee_amount.is.null,fee_amount.gt.0'),
     db.from('inventory_items').select('qty_on_hand,reorder_below').eq('property_id',PROPERTY_ID).eq('is_active',true).eq('is_optional',false), // s136: optional items never count as low
     db.from('airbnb_reservations').select('guest_name,checkout_date').eq('property_id',PROPERTY_ID).neq('status','cancelled').gte('checkout_date',today).order('checkout_date').limit(1),
     db.from('calendar_sync_log').select('created_at').order('created_at',{ascending:false}).limit(1),
@@ -374,7 +374,7 @@ async function runAdvisoryOcr(db:any,chatId:any,bytes:Uint8Array,mime:string,fro
 }
 
 async function payCleanList(db:any,chatId:any) {
-  const {data,error:feeErr}=await db.from('cleaning_sessions').select('id,cleaner_name,cleaning_type,checkin_date,checkout_date,cleaned_at').eq('property_id',PROPERTY_ID).is('fee_paid_at',null).is('pay_request_id',null).order('cleaned_at',{ascending:false}).limit(10);
+  const {data,error:feeErr}=await db.from('cleaning_sessions').select('id,cleaner_name,cleaning_type,checkin_date,checkout_date,cleaned_at').eq('property_id',PROPERTY_ID).is('fee_paid_at',null).is('pay_request_id',null).or('fee_amount.is.null,fee_amount.gt.0').order('cleaned_at',{ascending:false}).limit(10);
   if(feeErr){await tgSend(chatId,'\u26a0\ufe0f Could not read the cleaning fees right now, so this is not a list of what is settled. Try again in a minute.');return;}
   const sessions=(data??[]) as any[];
   if (!sessions.length){await tgSend(chatId,'\u2705 No unpaid cleans. All settled.');return;}

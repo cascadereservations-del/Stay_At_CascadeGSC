@@ -54,7 +54,7 @@ import { meterNeighbours, meterOrderParts, repointNext, stayKey, stayDays, usage
 //   cleaning session is recorded first; work-order failures only warn.
 import { withHeader, autoKeyboard } from '../_shared/cascade-core/format.ts';
 import { feeDueText, payDay } from '../_shared/cleaning-fee.ts';
-import { resolveFee } from './fee.ts';
+import { isNoFee, NO_SECOND_FEE, resolveFee } from './fee.ts';
 import { raiseWorkOrder, suggestFix, workOrderCard } from '../_shared/cascade-core/workorders.ts';
 
 // This recovered function predates generated database types. Keep its helper
@@ -244,13 +244,14 @@ async function dispatchFinanceCard(
   totalPhotoCount: number,
   checkInDate:    string | null,
   checkOutDate:   string | null,
+  noFee:          boolean, // one fee per stay: the database saved this report with fee_amount 0
 ): Promise<void> {
   if (!tgToken || !tgFinanceId) return;
 
   const typeLabel = typeLabelOf(cleaningType);
 
   if (isComplete) {
-    const feeAmount = await resolveFee(supabase, propertyId, cleaningType, payDay({ checkout_date: checkOutDate, checkin_date: checkInDate, cleaned_at: new Date().toISOString() }, cleaningDate));
+    const feeAmount = noFee ? null : await resolveFee(supabase, propertyId, cleaningType, payDay({ checkout_date: checkOutDate, checkin_date: checkInDate, cleaned_at: new Date().toISOString() }, cleaningDate));
 
     const lines = [
       `\uD83E\uDDF9 *Cleaning Complete \u2014 ${unitName}*`,
@@ -260,8 +261,10 @@ async function dispatchFinanceCard(
       `\uD83D\uDCF7 Photos: ${totalPhotoCount} total  (pre:${precleanCount} | after:${aftercleanCount} | meter:${meterCount})`,
       `\u2705 Completion: 100%`,
       ``,
-      `\uD83D\uDCB0 *Fee due: ${feeDueText(feeAmount)}*`,
-      `\u2139\uFE0F Send /payclean to issue payment card.`,
+      ...(feeAmount ? [
+        `\uD83D\uDCB0 *Fee due: ${feeDueText(feeAmount)}*`,
+        `\u2139\uFE0F Send /payclean to issue payment card.`,
+      ] : [NO_SECOND_FEE]),
     ];
     await tgPost(tgToken, 'sendMessage', {
       chat_id:    tgFinanceId,
@@ -634,7 +637,7 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         meter_photos_skipped:   meterPhotosSkipped,
         meter_photo_skip_note:  meterPhotosSkipped ? meterSkipNote : null,
       })
-      .select('id')
+      .select('id, fee_amount')
       .single();
 
     if (sessionErr) throw sessionErr;
@@ -785,7 +788,7 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         cleanerName, unitName, cleaningDate, cleaningType,
         isComplete, reasons,
         precleanCount, aftercleanCount, meterCount, totalPhotoCount,
-        checkInDate, checkOutDate,
+        checkInDate, checkOutDate, isNoFee(session),
       ).catch(err => console.warn('[finance-card] non-fatal:', err));
     }
 

@@ -1,7 +1,7 @@
 // deno test --no-check --allow-env submit-cleaning/fee.test.ts
 // D-301: the fee in the Finance message is the schedule row of the clean's pay day, for its property, or an honest "missing" / "unreadable".
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { resolveFee } from './fee.ts';
+import { isNoFee, resolveFee } from './fee.ts';
 import { feeDueText, payDay } from '../_shared/cleaning-fee.ts';
 
 // A fake PostgREST client that records the filters and answers a fixed result.
@@ -55,4 +55,18 @@ Deno.test('the Finance line: amount, rate missing (set it) and rate unreadable (
   assertEquals(feeDueText({ fee: 500, error: false }), '₱500');
   assertEquals(feeDueText({ fee: null, error: false }), 'rate missing, set it in Settings, Pay rates');
   assertEquals(feeDueText({ fee: null, error: true }), 'rate could not be read, try again');
+});
+
+Deno.test('one fee per stay: only a stored 0 means no fee; a report not priced yet still has one due', () => {
+  assertEquals([{ fee_amount: 0 }, { fee_amount: '0' }].map(isNoFee), [true, true]);
+  assertEquals([{ fee_amount: null }, {}, null, undefined, { fee_amount: 500 }].map(isNoFee), [false, false, false, false, false]);
+  const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url));
+  assertEquals(src.includes("select('id, fee_amount')") && src.includes('isNoFee(session),'), true, 'the Finance message reads the saved row');
+});
+
+Deno.test('/payclean and /status leave out reports with no fee', () => {
+  const src = Deno.readTextFileSync(new URL('../telegram-expense/index.ts', import.meta.url));
+  const lines = src.split('\n').filter((l) => l.includes("from('cleaning_sessions')") && l.includes(".is('fee_paid_at',null)") && l.includes('.select('));
+  assertEquals(lines.length, 2);
+  assertEquals(lines.every((l) => l.includes(".or('fee_amount.is.null,fee_amount.gt.0')")), true);
 });
