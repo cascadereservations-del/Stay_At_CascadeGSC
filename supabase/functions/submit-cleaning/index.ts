@@ -41,6 +41,7 @@ import { withObservability } from '../_shared/observability.ts';
 import { evaluateGasResponse, gasTimeoutMs } from './gas-response.ts';
 import { parseDriveArchive, archiveNotice, tagTakenAt } from './drive-archive.ts';
 import { countUploaded, type PhotoEntry, photoOutsideScope, photoUrl, refreshSignedPhotoUrls } from './photos.ts';
+import { buildPhotoManifest } from './photo-manifest.ts';
 import {
   meterReasons, parseMeterSkip, skipRefusedFromV2, keepDeltas, meterFlagForSkip, meterNoPhotoNotice, pendingBetween,
   flagForOrder, meterBackwardsParts, meterOrderNotice, METER_BLOCKING_TYPES,
@@ -642,6 +643,15 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
 
     if (sessionErr) throw sessionErr;
     const sessionId: string = session.id;
+
+    // Round 6 set A: the photo list of this report (what was sent, by group, and what the checklist expected but never came),
+    // read by cleaning_report_v1. A separate write so a missing column (function deployed before the migration) or any other
+    // error never loses the report: the report screen then shows the photo folder as before.
+    try {
+      const { error: manifestErr } = await supabase.from('cleaning_sessions')
+        .update({ photo_manifest: buildPhotoManifest(ph, cleaningType, meterPhotosSkipped) }).eq('id', sessionId);
+      if (manifestErr) console.warn('[photo-manifest] not saved (non-fatal):', manifestErr.message);
+    } catch (err) { console.warn('[photo-manifest] threw (non-fatal):', err); }
 
     // Insert diagnostics row (D) - admin-only, non-blocking
     if (payload.diagnostics && propertyId) {
