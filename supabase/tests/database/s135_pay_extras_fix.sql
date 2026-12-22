@@ -39,7 +39,7 @@ insert into public.cleaning_sessions(id, submission_id, property_id, cleaner_nam
 
 -- 1-3 the function is what the release says it is
 select ok((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = 'public.staff_pay_request_create_v2(jsonb,uuid[],jsonb,jsonb,text)'::regprocedure)
-          in ('2e29292fece7c5533395c663b29873a3', 'd6395703742f48d512c76b8894c33366'), 'staff_pay_request_create_v2 is the s135 body (or that body with the r5_server_20270128 supplies line)');
+          in ('2e29292fece7c5533395c663b29873a3', 'd6395703742f48d512c76b8894c33366', '0dd31b0bf7cb465bf05142cce917f28f'), 'staff_pay_request_create_v2 is the s135 body (or that body with the r5_server_20270128 supplies line, or with the one fee per stay guard too)');
 select ok(position('jsonb_array_length(p_extras) > 0' in (select p.prosrc from pg_proc p where p.oid = 'public.staff_pay_request_create_v2(jsonb,uuid[],jsonb,jsonb,text)'::regprocedure)) > 0
       and position('if jsonb_array_length(v_extras) > 0 then' in (select p.prosrc from pg_proc p where p.oid = 'public.staff_pay_request_create_v2(jsonb,uuid[],jsonb,jsonb,text)'::regprocedure)) = 0,
           'the attach-session test reads p_extras, not v_extras');
