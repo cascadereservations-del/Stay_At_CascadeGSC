@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "release_id": "r6b_server_20270129",
+  "phase": "expand",
+  "source": {
+    "branch": "release/r6b-3.10.0 (main after go-live 1 + Stay_At_CascadeGSC #130 claude/r6b-problem-pay-lines, merged locally by Release-R6b.ps1)",
+    "commit": "f8f55b5194ea93a212fdbff7f983232e07ef5d0a"
+  },
+  "migrations": [
+    "20270129000400_r6b_problem_pay_lines.sql"
+  ],
+  "migration_sha256": {
+    "20270129000400_r6b_problem_pay_lines.sql": "a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/PLACEHOLDER-restamped-at-apply",
+    "verified_at": "2026-12-23T00:00:00.000Z",
+    "production_rule": "Round 6 set B database (Staff 3.10.0, go-live 2, owner approval 2026-12-22 \"Build both\"), one reviewed PR in its own transaction with its ledger row: #130 staff_problem_report_v1 (authenticated; Report a problem saved as an open work order that Needs you lists), r6b_pay_line_stay_v1 (internal, no grant), staff_pay_admin_list_v1 and staff_pay_history_v1 re-created over the go-live 1 bodies (md5 ae47d054 and 85404cd9) so each pay line also says its transport, receipt and stay dates.",
+    "notes": "restore_point and verified_at are placeholders: Release-R6b.ps1 restamps them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs) and pushes the stamped copy to release/r6b-3.10.0 as the record. The migration carries no begin/commit (the runner wraps it with its ledger row); its rollback file has its own begin/commit. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suites r6b_problem_pay_lines plus the pay and task suites it touches: r6_pay_history, r6_report_photos, one_fee_per_stay, s135_pay_extras_fix, s94_pay_ahead, d301_pay_rates_tasks, midstay_clean_task, s81_staff_pay_push, s82_staff_31, s82_staff_31_fix, admin_read_models_v1, guest_message_reads."
+  },
+  "forward_verification": [
+    {
+      "name": "r6b_problem_report_authenticated_not_anon",
+      "query": "select to_regprocedure('public.staff_problem_report_v1(uuid,text,boolean,text,text)') is not null and has_function_privilege('authenticated', 'public.staff_problem_report_v1(uuid,text,boolean,text,text)', 'execute') and not has_function_privilege('anon', 'public.staff_problem_report_v1(uuid,text,boolean,text,text)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "r6b_pay_line_stay_internal_only",
+      "query": "select to_regprocedure('public.r6b_pay_line_stay_v1(uuid,jsonb)') is not null and not has_function_privilege('authenticated', 'public.r6b_pay_line_stay_v1(uuid,jsonb)', 'execute') and not has_function_privilege('anon', 'public.r6b_pay_line_stay_v1(uuid,jsonb)', 'execute') and not has_function_privilege('service_role', 'public.r6b_pay_line_stay_v1(uuid,jsonb)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "r6b_new_bodies_md5",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_problem_report_v1(uuid,text,boolean,text,text)')) = '486d1de4ef81e75cbec13976c0ed798c', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.r6b_pay_line_stay_v1(uuid,jsonb)')) = '9b539275fd1a7108ec6de00efa29c8d2', false)",
+      "expect": true
+    },
+    {
+      "name": "r6b_pay_reads_md5",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_pay_admin_list_v1()')) = '7a919ad3b98c3a3b1d00e9ee92ca4870', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_pay_history_v1(date)')) = '23230bc91c4283c299a3d18284715ad7', false)",
+      "expect": true
+    },
+    {
+      "name": "r6b_pay_reads_authenticated_not_anon",
+      "query": "select has_function_privilege('authenticated', 'public.staff_pay_admin_list_v1()', 'execute') and not has_function_privilege('anon', 'public.staff_pay_admin_list_v1()', 'execute') and has_function_privilege('authenticated', 'public.staff_pay_history_v1(date)', 'execute') and not has_function_privilege('anon', 'public.staff_pay_history_v1(date)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "r6b_work_orders_take_cleaning_issue",
+      "query": "select exists (select 1 from pg_constraint where conrelid = 'public.work_orders'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%source_kind%' and pg_get_constraintdef(oid) like '%cleaning_issue%') and exists (select 1 from pg_constraint where conrelid = 'public.work_orders'::regclass and contype = 'u' and pg_get_constraintdef(oid) like '%idempotency_key%')",
+      "expect": true
+    },
+    {
+      "name": "r6_go_live_1_still_in_place",
+      "query": "select exists (select 1 from pg_trigger where not tgisinternal and tgname = 'cleaning_sessions_one_fee' and tgrelid = 'public.cleaning_sessions'::regclass) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.cleaning_report_v1(uuid)')) = 'e5008e853dffeeaa09d9cf11d632835f', false) and to_regprocedure('public.airbnb_block_gaps_v1()') is not null",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270129_r6b_problem_pay_lines.sql (own begin/commit) puts back the go-live 1 bodies of staff_pay_admin_list_v1 (ae47d054) and staff_pay_history_v1 (85404cd9) and drops staff_problem_report_v1 and r6b_pay_line_stay_v1; work orders already saved stay (no data loss). It refuses (55000) when a pay body is neither this release's nor go-live 1's.",
+    "steps": [
+      {
+        "name": "revert_edge_function",
+        "action": "delete report-problem first (the 3.10.0 app then copies the problem and opens the team group, as before), so nothing calls the dropped function"
+      },
+      {
+        "name": "revert_release",
+        "action": "run supabase/rollbacks/20270129_r6b_problem_pay_lines.sql with run-sql-on-host.sh; delete the ledger row 20270129000400 only if the migration is to be applied again later"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "function_ships_after_apply",
+      "required_state": "report-problem calls staff_problem_report_v1: it deploys only after this apply (Release-R6b.ps1 order APPLY, DEPLOY, GOLIVE)."
+    },
+    {
+      "name": "app_feature_detects",
+      "required_state": "Staff 3.9.3 calls no new function and reads the pay lists as before (new keys are extra); 3.10.0 falls back to copy and open the team group when report-problem cannot take a problem, and shows the day instead of the stay when a line has no stay dates."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": ""
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "a live pay body is not the go-live 1 body the migration was cut from (the md5 guards raise 55000; PRECHECKS.sql shows the same before anything runs)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "a pgTAP suite listed in backup.notes has not passed in full on the rehearsal copy",
+    "the Cascade CI checks are red on #130"
+  ],
+  "risks": [
+    "Report a problem now writes an open work order for every send; the same key is saved once, so a double tap makes one row.",
+    "The pay reads gain keys (transport, receipt_path, checkin_date, checkout_date); every other key is unchanged, so 3.9.3 keeps working."
+  ]
+}
