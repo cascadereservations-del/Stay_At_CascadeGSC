@@ -33,8 +33,10 @@ insert into auth.users(id, email, raw_user_meta_data) values
 insert into public.properties(id, name, is_active) values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'Cascade Hideaway', true) on conflict (id) do nothing;
 insert into public.staff_access_profiles(user_id, role) values (pg_temp.id('01'), 'cleaner'), (pg_temp.id('02'), 'admin'), (pg_temp.id('03'), 'finance'), (pg_temp.id('04'), 'supplies');
 insert into public.staff_property_access(user_id, property_id) select pg_temp.id(u), '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' from unnest(array['01', '02', '03', '04']) u;
-insert into public.cleaning_expense_claims(id, property_id, submitted_by_user_id, expense_date, description, amount, receipt_path, status)
-values (pg_temp.id('c1'), '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', pg_temp.id('01'), date '2026-01-29', 'zz dish soap', 75, 'zz-r6h/receipt-1.jpg', 'paid');
+insert into public.cleaning_sessions(id, submission_id, property_id, cleaner_name, checkout_date, cleaning_type, last_guest_name, submitted_by_user_id) values
+  (pg_temp.id('b1'), 'zz-r6h-b1', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'Zz Cleaner', date '2026-01-28', 'turnover', 'Zz Guest', pg_temp.id('01'));
+insert into public.cleaning_expense_claims(id, property_id, cleaning_session_id, submitted_by_user_id, expense_date, description, amount, receipt_path, status)
+values (pg_temp.id('c1'), '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', pg_temp.id('b1'), pg_temp.id('01'), date '2026-01-29', 'zz dish soap', 75, 'zz-r6h/receipt-1.jpg', 'paid');
 insert into public.staff_pay_requests(id, property_id, payee_user_id, payee_name, idempotency_key, status, lines, total_amount, created_at,
                                       proof_file_unique_id, proof_file_id, proof_sha256, proof_verdict, proof_reference, paid_at, paid_by_name) values
   (pg_temp.id('a1'), '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', pg_temp.id('01'), 'Zz Cleaner', 'zz-r6h-q1-key', 'paid',
