@@ -22,3 +22,7 @@ export async function resolveFee(supabase: any, propertyId: string | null, clean
     return { fee: null, error: true };
   }
 }
+
+// One fee per stay: the database saves a second check-out report for the same stay with fee_amount 0 (cleaning_sessions_one_fee). Null = not priced yet, so a fee is due.
+export const isNoFee = (session: { fee_amount?: unknown } | null | undefined): boolean => session?.fee_amount != null && Number(session.fee_amount) === 0;
+export const NO_SECOND_FEE = '\u2139\uFE0F No fee for this report: this stay already has one.';
