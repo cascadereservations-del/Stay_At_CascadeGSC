@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const cssPath = new URL('../assets/css/cascade-luxury.css', import.meta.url);
+const cssPath = new URL('../assets/css/site.css', import.meta.url);
 const css = await readFile(cssPath, 'utf8');
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 
@@ -57,20 +57,12 @@ test('stylesheet braces are balanced', () => {
   assert.equal(depth, 0, `${depth} unclosed block(s)`);
 });
 
-/* Every at-rule must start at a real `@`. If a preceding rule silently
-   consumed one, this catches the count drifting to zero. */
-test('the desktop hero media query survives parsing', () => {
+test('phone, small-phone and reduced-motion rules survive parsing', () => {
   const body = stripComments(css);
-  const desktopBlocks = body.match(/@media\s*\(min-width:\s*768px\)/g) || [];
-  assert.ok(desktopBlocks.length >= 1, 'the (min-width: 768px) hero block is missing');
-  assert.match(body, /@media\s*\(min-width:\s*768px\)\s*\{[^@]*\.theme-quiet-luxury\s+\.hero-bk\s*\{[^}]*margin-top:/s);
+  for (const q of ['@container (max-width:760px)', '@media (max-height:700px)', '@media (prefers-reduced-motion:reduce)', '@supports not ((backdrop-filter']) assert.ok(body.includes(q), q);
 });
 
-test('the hero booking card is a frosted-glass surface', () => {
-  assert.match(css, /\.theme-quiet-luxury\s+\.hero-bk\s*\{[^}]*backdrop-filter:\s*blur\(/s);
-  assert.match(css, /@supports not \(\(backdrop-filter/);
-});
-
-test('the stylesheet is cache-busted whenever it changes', () => {
-  assert.match(html, /assets\/css\/cascade-luxury\.css\?v=\d{8}[a-z]/);
+test('page files are cache-busted by their content', () => {
+  const v = [...html.matchAll(/assets\/(?:css\/site\.css|js\/dc\.js|js\/site\.js)\?v=([0-9a-f]{8})/g)].map((m) => m[1]);
+  assert.equal(v.length, 3); assert.equal(new Set(v).size, 1);
 });

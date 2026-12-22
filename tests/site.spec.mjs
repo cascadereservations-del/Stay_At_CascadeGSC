@@ -1,0 +1,190 @@
+import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+
+/* The one-photo-per-tab booking site (23 Dec 2026). Every server call is answered here; nothing reaches the live system. */
+const DAY = 864e5, now = () => new Date(Date.now() + 288e5), iso = (n) => new Date(now().getTime() + n * DAY).toISOString().slice(0, 10);
+const TIERS = [[2, 5], [5, 10], [7, 15], [14, 20], [28, 25]];
+const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const PNG = { name: 'my receipt.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') };
+const TOKEN = 'https://cascadereservations-del.github.io/Stay_At_CascadeGSC/stay.html#t=' + 'A'.repeat(43);
+
+async function open(page, o = {}) {
+  const net = { book: [], receipt: [], failBook: o.failBook || [], failReceipt: o.failReceipt || 0, quoteFails: o.quoteFails || 0, errors: [] };
+  page.on('pageerror', (e) => net.errors.push(String(e)));
+  await page.route(/supabase\.co|fonts\.g/, async (route) => {
+    const u = route.request().url(), json = (b, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify(b) });
+    if (route.request().method() === 'OPTIONS') return json({});
+    if (/availability/.test(u)) return o.calFails ? json({ error: 'x' }, 500) : json(o.blocked || [{ checkin_date: iso(20), checkout_date: iso(23) }]);
+    if (/rate-card/.test(u)) {
+      if (net.quoteFails > 0) { net.quoteFails--; return json({ error: 'x' }, 500); }
+      const q = new URL(u).searchParams, n = Math.round((Date.parse(q.get('checkout')) - Date.parse(q.get('checkin'))) / DAY), pct = Math.max(0, ...TIERS.filter((t) => n >= t[0]).map((t) => t[1])), rate = Math.round(1780 * (1 - pct / 100));
+      return json({ card: { tiers: TIERS.map(([min_nights, p]) => ({ min_nights, pct: p })) }, security_deposit: o.deposit || 800, long_stay: n >= 28, quote: { total: rate * n, tier_rate: rate, tier_pct: pct, promo_nights: 0 } });
+    }
+    if (/submit-booking/.test(u)) {
+      const body = route.request().postDataJSON(); net.book.push(body);
+      const f = net.failBook.shift(); if (f === 'net') return route.abort(); if (f) return json({ error: f }, 409);
+      return json({ ok: true, inquiry_id: '7c41a9e2-0000-4000-8000-000000000000', ref: 'DIR-7C41A9E2', hold: !!body.hold, hold_expires_at: body.hold ? new Date(Date.now() + DAY).toISOString() : null, receipt_upload_token: 'tok', status_url: TOKEN });
+    }
+    if (/upload-booking-receipt/.test(u)) { net.receipt.push(route.request().headers()); if (net.failReceipt > 0) { net.failReceipt--; return route.abort(); } return json({ ok: true }); }
+    if (/app_settings/.test(u)) return json([{ key: 'onground_phone', value: '0917 555 0000' }]);
+    return route.abort();
+  });
+  await page.goto(o.url || '/'); await page.waitForFunction(() => document.documentElement.classList.contains('on'));
+  return net;
+}
+const cta = (page) => page.locator('.card .cta:visible').last();
+async function pick(page, n) {
+  const d = iso(n), title = MON[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4);
+  for (let i = 0; i < 14 && (await page.locator('.card h2').innerText()) !== title; i++) await page.getByLabel('Next month').click();
+  await page.locator('.day:not([disabled])', { hasText: new RegExp('^' + +d.slice(8) + '$') }).click();
+}
+async function toPay(page, a, b) {
+  await page.goto('/#reserve'); await expect(page.locator('.card .grid')).toBeVisible();
+  await pick(page, a); await pick(page, b); await expect(cta(page)).toHaveText('Continue with these dates'); await cta(page).click();
+  await page.fill('#nm', 'Ana Cruz'); await page.fill('#ph', '0917 123 4567'); await page.fill('#em', 'ana@example.com'); await cta(page).click();
+  await expect(page.getByRole('heading', { name: 'One last step, then rest.' })).toBeVisible();
+}
+const receipt = async (page) => { await page.setInputFiles('#rcf', PNG); await expect(page.getByRole('heading', { name: 'All set to send?' })).toBeVisible(); await cta(page).click(); };
+
+test.describe('booking', () => {
+  test('five days or more ahead: the dates are saved when the guest goes to pay, then one receipt, one booking', async ({ page }) => {
+    const net = await open(page); await toPay(page, 11, 14);
+    await expect(page.locator('.amt strong')).toHaveText('₱5,073'); await expect(page.locator('.amt p')).toContainText('You save about ₱440');
+    await expect(page.locator('.sure')).toContainText('Dates often fill early.'); expect(net.book).toHaveLength(0);
+    await cta(page).click(); await expect(page.locator('.qp')).toBeVisible();
+    expect(net.book).toHaveLength(1);
+    expect(net.book[0]).toMatchObject({ guest_name: 'Ana Cruz', guest_phone: '+63 917 123 4567', guest_email: 'ana@example.com', checkin_date: iso(11), checkout_date: iso(14), pax: 2, total_amount: 5073, deposit_amount: 5073, pay_full: true, contact_type: 'phone', hold: true });
+    await receipt(page); await expect(page.getByText('Maraming salamat po.')).toBeVisible();
+    await expect(page.locator('.tik')).toContainText('Booking 7C41A9E2'); await expect(page.locator('.tik')).toContainText('₱5,073 sent');
+    expect(net.book).toHaveLength(1); expect(net.receipt).toHaveLength(1);
+    expect(net.receipt[0].authorization).toBe('Bearer tok'); expect(net.receipt[0]['x-receipt-filename']).toBe('my_receipt.png');
+    await expect(page.getByRole('link', { name: 'Get ready for your arrival' })).toHaveAttribute('href', TOKEN);
+    const hello = await page.getByRole('link', { name: 'Say hello on Messenger' }).getAttribute('href');
+    expect(hello).toContain('https://www.messenger.com/t/699640026568720?text='); expect(decodeURIComponent(hello)).toContain('DIR-7C41A9E2');
+    expect(net.errors).toEqual([]);
+  });
+
+  test('closer than five days: nothing is sent until the receipt is', async ({ page }) => {
+    const net = await open(page); await toPay(page, 2, 4); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible();
+    expect(net.book).toHaveLength(0); await receipt(page); await expect(page.getByText('Maraming salamat po.')).toBeVisible();
+    expect(net.book).toHaveLength(1); expect(net.book[0].hold).toBeUndefined(); expect(net.receipt).toHaveLength(1);
+  });
+
+  test('the deposit: included for a check-in today or tomorrow, a choice from two days out', async ({ page }) => {
+    await open(page); await toPay(page, 1, 2);
+    await expect(page.locator('.sw')).toHaveCount(0); await expect(page.locator('.amt strong')).toHaveText('₱2,580'); await expect(page.locator('.card')).toContainText('Includes your ₱800 deposit');
+    await page.evaluate(() => sessionStorage.clear()); await page.reload(); await toPay(page, 11, 14);
+    await expect(page.locator('.sw')).toHaveAttribute('aria-checked', 'false'); await page.locator('.sw').click();
+    await expect(page.locator('.amt strong')).toHaveText('₱5,873'); await expect(page.locator('.amt p')).toContainText('Stay ₱5,073, about ₱5,520 on Airbnb');
+  });
+
+  test('with the deposit and a companion, the booking carries both in its note and still totals the stay alone', async ({ page }) => {
+    const net = await open(page); await toPay(page, 11, 14); await page.locator('.bk:visible').click(); await page.getByText('Add your companion’s name').click(); await page.fill('#mate0', 'Ben Cruz'); await cta(page).click();
+    await page.locator('.sw').click(); await page.getByRole('radio', { name: 'UnionBank' }).click(); await expect(cta(page)).toHaveText('Pay ₱5,873 with UnionBank'); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible();
+    expect(net.book[0].notes).toBe('With: Ben Cruz. Paying by bank transfer. ₱800 refundable deposit sent together'); expect(net.book[0].total_amount).toBe(5073);
+  });
+
+  test('a dropped connection never makes a second booking', async ({ page }) => {
+    const net = await open(page, { failReceipt: 1 }); await toPay(page, 2, 4); await cta(page).click(); await receipt(page);
+    await expect(page.getByRole('alert')).toContainText('Your receipt is still here'); await cta(page).click(); await expect(page.getByText('Maraming salamat po.')).toBeVisible();
+    expect(net.book).toHaveLength(1); expect(net.receipt).toHaveLength(2);
+  });
+
+  test('a double tap on Pay sends one request; a dropped one can be tried again', async ({ page }) => {
+    const net = await open(page, { failBook: ['net'] }); await toPay(page, 11, 14); await cta(page).dblclick();
+    await expect(page.getByRole('alert')).toContainText('Nothing was charged'); expect(net.book).toHaveLength(1);
+    await cta(page).click(); await expect(page.locator('.qp')).toBeVisible(); expect(net.book).toHaveLength(2);
+  });
+
+  test('dates taken by someone else go back to the calendar and say so', async ({ page }) => {
+    await open(page, { failBook: ['dates_unavailable'] }); await toPay(page, 11, 14); await cta(page).click();
+    await expect(page.locator('.card .grid')).toBeVisible(); await expect(page.locator('.card')).toContainText('Those dates have just been taken');
+  });
+
+  test('leaving to pay and coming back: the same screen, the same booking', async ({ page }) => {
+    const net = await open(page); await toPay(page, 11, 14); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible();
+    await page.reload(); await expect(page.locator('.card').getByRole('heading', { name: 'Welcome back.' })).toBeVisible(); await expect(page.locator('.qp')).toContainText('₱5,073');
+    await page.evaluate(() => sessionStorage.clear()); await page.goto('/'); await expect(page.locator('.card').getByRole('heading', { name: 'Welcome back.' })).toBeVisible();
+    await receipt(page); await expect(page.getByText('Maraming salamat po.')).toBeVisible(); expect(net.book).toHaveLength(1); expect(net.receipt).toHaveLength(1);
+  });
+
+  test('the phone Back button goes one step back and keeps what was typed', async ({ page }) => {
+    await open(page); await toPay(page, 11, 14); await page.goBack(); await expect(page.locator('#nm')).toHaveValue('Ana Cruz');
+    await page.goBack(); await expect(page.locator('.card .grid')).toBeVisible(); await page.goForward(); await expect(page.locator('#ph')).toHaveValue('0917 123 4567');
+  });
+
+  test('name and mobile are needed, email is not; a +63 number is read as one', async ({ page }) => {
+    await open(page); await page.goto('/#reserve'); await pick(page, 11); await pick(page, 14); await cta(page).click(); await cta(page).click();
+    await expect(page.locator('#nmE')).toHaveText('Please add your full name.'); await expect(page.locator('#nm')).toBeFocused();
+    await page.fill('#nm', 'Ana Cruz'); await page.fill('#ph', '+639171234567'); await expect(page.locator('#ph')).toHaveValue('9171234567'); await expect(page.locator('#cc')).toHaveValue('+63');
+    await page.fill('#em', 'ana@'); await cta(page).click(); await expect(page.locator('#emE')).toBeVisible(); await page.fill('#em', ''); await cta(page).click(); await expect(page.locator('.amt')).toBeVisible();
+  });
+
+  test('28 nights or more is arranged on Messenger, never priced', async ({ page }) => {
+    await open(page, { blocked: [] }); await page.goto('/#reserve'); await pick(page, 5); await pick(page, 33);
+    await expect(cta(page)).toHaveText('Arrange this stay with us'); await expect(page.locator('.card .tot b')).toHaveText('');
+  });
+
+  test('a price that will not load can be asked for again; a calendar that will not load says so', async ({ page }) => {
+    await open(page, { quoteFails: 3, calFails: true }); await page.goto('/#reserve'); await expect(page.locator('.card')).toContainText('We could not load the calendar just now');
+    await pick(page, 11); await pick(page, 14); await expect(cta(page)).toHaveText('Check the price again', { timeout: 10000 }); await cta(page).click(); await expect(cta(page)).toHaveText('Continue with these dates');
+  });
+
+  test('booked nights cannot be chosen, and a stay cannot cross them', async ({ page }) => {
+    await open(page, { blocked: [{ checkin_date: iso(12), checkout_date: iso(13) }] }); await page.goto('/#reserve'); await pick(page, 11); await pick(page, 14);
+    await expect(page.locator('.card')).toContainText('A night in between is booked');
+  });
+
+  test('a shared link opens on its dates', async ({ page }) => {
+    await open(page, { url: `/?checkin=${iso(11)}&checkout=${iso(14)}` }); await expect(cta(page)).toHaveText('Continue with these dates'); await expect(page.locator('.card .tot b')).toHaveText('₱5,073');
+  });
+
+  test('each bank shows its own code and number', async ({ page }) => {
+    await open(page); await toPay(page, 11, 14); await cta(page).click();
+    await expect(page.locator('.qr')).toHaveAttribute('src', /qr-gcash/); await expect(page.locator('.qp')).toContainText('0956 011 5744');
+    await page.getByRole('radio', { name: 'UnionBank' }).click(); await expect(page.locator('.qr')).toHaveCount(1); await expect(page.locator('.qr')).toHaveAttribute('src', /qr-unionbank/); await expect(page.locator('.qp')).toContainText('1094 2361 1134');
+    expect(await page.locator('.qr').evaluate((i) => i.complete && i.naturalWidth)).toBe(600);
+  });
+});
+
+test.describe('the page', () => {
+  test('every tab opens, has its own address, and Back returns', async ({ page }) => {
+    const net = await open(page); await expect(page.getByRole('heading', { name: 'Your rest matters' })).toBeVisible();
+    for (const [b, h] of [['Studio', 'studio'], ['Reviews', 'reviews'], ['Discover', 'discover'], ['Reserve', 'reserve']]) { await page.getByRole('navigation').getByRole('button', { name: b, exact: true }).first().click(); await expect(page).toHaveURL(new RegExp('#' + h + '$')); }
+    await page.goBack(); await expect(page.getByRole('heading', { name: 'Wander a little.' })).toBeVisible(); expect(net.errors).toEqual([]);
+  });
+
+  test('Questions opens, closes with Escape, and the call button uses the number from the app', async ({ page }) => {
+    await open(page); await page.getByRole('button', { name: 'Questions' }).first().click(); await expect(page.getByRole('heading', { name: 'Good to know' })).toBeVisible();
+    await expect(page.locator('[data-contact="tel"]')).toHaveAttribute('href', 'tel:+639175550000'); await page.getByText('What is the cancellation policy?').click(); await expect(page.locator('.faq-item[open]')).toContainText('Free cancellation until 5 days before check-in');
+    await page.keyboard.press('Escape'); await expect(page.getByRole('heading', { name: 'Good to know' })).toBeHidden();
+  });
+
+  test('photos: only the ones on screen are asked for at the start', async ({ page }) => {
+    const got = []; page.on('request', (r) => { if (/images\/site\/[\w-]+\.webp/.test(r.url())) got.push(r.url()); }); await open(page); await page.waitForTimeout(500); expect(new Set(got).size).toBeLessThanOrEqual(3);
+  });
+
+  for (const [w, h] of [[320, 640], [360, 740], [375, 667], [390, 844], [430, 932], [820, 1180], [1024, 768], [1280, 720], [1440, 900], [1920, 1080]]) {
+    test(`${w}x${h}: nothing scrolls sideways and every booking step fits its card`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h }); await open(page);
+      const side = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth); const wide = () => page.evaluate(() => { const c = document.querySelector('.card'); return c.scrollWidth - c.clientWidth; });
+      for (const t of ['', 'studio', 'rest', 'reviews', 'discover']) { await page.goto('/#' + t); expect(await side()).toBeLessThanOrEqual(0); }
+      await toPay(page, 11, 14); await expect.poll(wide).toBe(0); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible(); await expect.poll(wide).toBe(0);
+      const b = await cta(page).boundingBox(); expect(b.height).toBeGreaterThanOrEqual(44);
+      await receipt(page); await expect(page.getByText('Maraming salamat po.')).toBeVisible(); await expect.poll(wide).toBe(0); expect(await side()).toBeLessThanOrEqual(0);
+    });
+  }
+
+  test('with a wide fallback font (the web font did not load) the booking steps still fit a small phone', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 }); await open(page); await page.addStyleTag({ content: '*{font-family:"DejaVu Serif","DejaVu Sans",Verdana,serif!important}' });
+    const wide = () => page.evaluate(() => { const c = document.querySelector('.card'); return c.scrollWidth - c.clientWidth; });
+    await toPay(page, 11, 14); await expect.poll(wide).toBe(0); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible(); await expect.poll(wide).toBe(0);
+    await receipt(page); await expect(page.getByText('Maraming salamat po.')).toBeVisible(); await expect.poll(wide).toBe(0);
+  });
+
+  test('no serious accessibility problems on the booking steps', async ({ page }) => {
+    test.setTimeout(90000); await page.emulateMedia({ reducedMotion: 'reduce' }); await open(page);
+    const check = async (name) => { await page.waitForTimeout(400); const r = await new AxeBuilder({ page }).disableRules(['color-contrast']).analyze(); expect(r.violations.filter((v) => ['serious', 'critical'].includes(v.impact)).map((v) => name + ': ' + v.id + ' ' + v.nodes[0].html.slice(0, 120))).toEqual([]); };
+    await check('home'); await toPay(page, 11, 14); await check('payment'); await page.goBack(); await check('details'); await page.goBack(); await check('dates'); await page.goto('/#questions'); await check('questions');
+  });
+});

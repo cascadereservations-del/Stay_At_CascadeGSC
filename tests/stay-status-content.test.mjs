@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 // SPEC-42 s6: the status page repeats the booking site's policy wording exactly, writes with textContent only, and stays private.
 const stay = await readFile(new URL('../stay.html', import.meta.url), 'utf8');
 const terms = await readFile(new URL('../booking-terms.html', import.meta.url), 'utf8');
+const site = await readFile(new URL('../assets/js/site.js', import.meta.url), 'utf8');
 const index = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const plain = (html) => html.replace(/<[^>]+>/g, '').replace(/&#x20B1;/g, '₱').replace(/\s+/g, ' ');
 
@@ -39,9 +40,9 @@ test('the confirmed balance row is labelled "Balance due" and hidden once its da
   assert.match(stay, /else neutral\('We could not load your booking just now'/);
 });
 
-test('the success overlay links the private status page only from the server-returned status_url', () => {
-  assert.match(index, /id="successTrackLink" href="stay\.html"[^>]*hidden>Track your booking</);
-  assert.match(index, /statusUrl\.indexOf\('https:\/\/cascadereservations-del\.github\.io\/Stay_At_CascadeGSC\/stay\.html#t='\) === 0/);
+test('the thank-you screen links the private page only from the server-returned status_url', () => {
+  assert.match(site, /stUrl: \/\^https:/);
+  assert.match(site, /stay\\\.html#t=/);
 });
 
 test('the Before you arrive form asks for a name, a mobile, an ID type and a photo, and never an ID number, birthday or address', () => {
@@ -49,6 +50,7 @@ test('the Before you arrive form asks for a name, a mobile, an ID type and a pho
   assert.ok(form.length > 1000, 'the intake form code is present');
   assert.doesNotMatch(form, /birth|address/i);
   assert.deepEqual([...form.matchAll(/field\('([^']+)'/g)].map((m) => m[1]), ['Full name', 'Mobile number', 'ID type'], 'the only typed fields');
+  assert.match(form, /setAttribute\('capture', 'environment'\)/, 'Take a photo opens the camera'); assert.match(form, /removeAttribute\('capture'\)/, 'Choose a photo opens the gallery');
   assert.match(form, /we never record the ID number/);
   assert.match(form, /guest-intake/);
   assert.match(form, /'Content-Type': 'application\/json' \}, body: JSON\.stringify\(\{ token: t, action: 'context' \}\)/);
