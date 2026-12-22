@@ -175,6 +175,13 @@ test.describe('the page', () => {
     });
   }
 
+  test('with a wide fallback font (the web font did not load) the booking steps still fit a small phone', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 }); await open(page); await page.addStyleTag({ content: '*{font-family:"DejaVu Serif","DejaVu Sans",Verdana,serif!important}' });
+    const wide = () => page.evaluate(() => { const c = document.querySelector('.card'); return c.scrollWidth - c.clientWidth; });
+    await toPay(page, 11, 14); await expect.poll(wide).toBe(0); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible(); await expect.poll(wide).toBe(0);
+    await receipt(page); await expect(page.getByText('Maraming salamat po.')).toBeVisible(); await expect.poll(wide).toBe(0);
+  });
+
   test('no serious accessibility problems on the booking steps', async ({ page }) => {
     test.setTimeout(90000); await page.emulateMedia({ reducedMotion: 'reduce' }); await open(page);
     const check = async (name) => { await page.waitForTimeout(400); const r = await new AxeBuilder({ page }).disableRules(['color-contrast']).analyze(); expect(r.violations.filter((v) => ['serious', 'critical'].includes(v.impact)).map((v) => name + ': ' + v.id + ' ' + v.nodes[0].html.slice(0, 120))).toEqual([]); };
