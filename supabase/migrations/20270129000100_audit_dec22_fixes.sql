@@ -40,49 +40,40 @@ comment on function public.stay_left_out_v1(uuid, text, text, text, uuid[]) is '
 
 do $patch$
 declare
-  r record; v_src text; v_def text; v_md5 text;
+  r record; v_def text; v_md5 text;
 begin
+  -- one row a function: its known body, its body after, and the edits (anchor, new text), done in order
   for r in select * from (values
-    ('public.set_stay_staying_v1(uuid,text,text,text,integer,text,text)', 'e47ddac0bacc01e10614e48d280125d3', '9cf4de09ca5f31efa3f70ac362dc8cb6',
+    ('public.set_stay_staying_v1(uuid,text,text,text,integer,text,text)', 'e47ddac0bacc01e10614e48d280125d3', '9cf4de09ca5f31efa3f70ac362dc8cb6', array[
 $a$  insert into public.stay_staying_history(property_id, stay_uid, action, before_state, after_state, changed_by, reason, idempotency_key)
-  values (p_property, p_uid, 'set',$a$,
-$b$  update public.stay_staying s set left_out = public.stay_left_out_v1(p_property, p_uid, v_names, v_before ->> 'names', s.left_out)
+  values (p_property, p_uid, 'set',$a$, $b$  update public.stay_staying s set left_out = public.stay_left_out_v1(p_property, p_uid, v_names, v_before ->> 'names', s.left_out)
    where s.property_id = p_property and s.stay_uid = p_uid returning * into v_row; -- audit Dec 22: who a person left off this stay
   insert into public.stay_staying_history(property_id, stay_uid, action, before_state, after_state, changed_by, reason, idempotency_key)
-  values (p_property, p_uid, 'set',$b$),
-    ('public.staff_stay_people_v1(text)', '4315b50d389c0ee39bd7ca0720c9d6a1', '397ba9b28bc61202da886acf835a85f3',
-$a$where v_guest is not null and c.guest_id = v_guest and c.property_id = e.property_id),$a$,
-$b$where v_guest is not null and c.guest_id = v_guest and c.property_id = e.property_id
-       and not (c.id = any (coalesce(v_st.left_out, '{}'::uuid[])))), -- audit Dec 22: not the ones left off this stay$b$),
-    ('public.staff_stay_people_v1(text)', '397ba9b28bc61202da886acf835a85f3', '4aacacd7b46f78c035e627780a803605',
-$a$coalesce(nullif(btrim(g.phone_e164), ''), nullif(btrim(g.phone), ''), nullif(btrim(d.contact_number), ''), nullif(btrim(e.guest_phone), ''))$a$,
-$b$coalesce(nullif(btrim(d.contact_number), ''), nullif(btrim(g.phone_e164), ''), nullif(btrim(g.phone), ''), nullif(btrim(e.guest_phone), ''))$b$),
-    ('public.staff_stay_people_v1(text)', '4aacacd7b46f78c035e627780a803605', '32666b49c902e315598d4304744ee50d',
-$a$    'count', v_st.guest_count,$a$,
-$b$    'count', v_st.guest_count, 'version', coalesce(v_st.version, 0),$b$),
-    ('public.staff_guest_contact_v1(uuid)', '9a4f24ac5d48e4ae0c68e4967aa18710', 'bbe44998bbd707dbc80f5b4e1491b030',
-$a$coalesce(nullif(btrim(g.phone_e164), ''), nullif(btrim(g.phone), ''), nullif(btrim(d.contact_number), ''))$a$,
-$b$coalesce(nullif(btrim(d.contact_number), ''), nullif(btrim(g.phone_e164), ''), nullif(btrim(g.phone), ''))$b$),
-    ('public.staff_booking_folio_v1(uuid,uuid,text)', '26365ab47ff583a8d93e86b6ee6bdcd1', 'f91c8f6b56adc936e4827098f704964e',
-$a$'guest_id', b.guest_id, 'guest_name', b.guest_name,$a$,
-$b$'guest_id', b.guest_id, 'guest_name', coalesce((select nullif(btrim(d.display_name), '') from public.guest_profile_details d where d.guest_id = b.guest_id), b.guest_name),$b$),
-    ('public.staff_booking_folio_v1(uuid,uuid,text)', 'f91c8f6b56adc936e4827098f704964e', 'a1938dc312bf96b4760bc8267514187c',
-$a$'contact', jsonb_build_object('phone', b.guest_phone, 'email', b.guest_email),$a$,
-$b$'contact', jsonb_build_object('phone', coalesce((select nullif(btrim(d.contact_number), '') from public.guest_profile_details d where d.guest_id = b.guest_id), b.guest_phone),
-                 'email', b.guest_email, 'version', (select d.version from public.guest_profile_details d where d.guest_id = b.guest_id)),$b$)
-  ) as t(fn, md5_from, md5_to, anchor, body) loop
-    select replace(p.prosrc, chr(13), ''), pg_get_functiondef(p.oid) into v_src, v_def from pg_proc p where p.oid = to_regprocedure(r.fn);
-    v_md5 := md5(v_src);
-    continue when v_md5 = (select x from (values ('public.set_stay_staying_v1(uuid,text,text,text,integer,text,text)', '9cf4de09ca5f31efa3f70ac362dc8cb6'), ('public.staff_stay_people_v1(text)', '32666b49c902e315598d4304744ee50d'),
-      ('public.staff_guest_contact_v1(uuid)', 'bbe44998bbd707dbc80f5b4e1491b030'), ('public.staff_booking_folio_v1(uuid,uuid,text)', 'a1938dc312bf96b4760bc8267514187c')) z(f, x) where z.f = r.fn); -- already applied
+  values (p_property, p_uid, 'set',$b$]),
+    ('public.staff_stay_people_v1(text)', '4315b50d389c0ee39bd7ca0720c9d6a1', '32666b49c902e315598d4304744ee50d', array[
+$a$where v_guest is not null and c.guest_id = v_guest and c.property_id = e.property_id),$a$, $b$where v_guest is not null and c.guest_id = v_guest and c.property_id = e.property_id
+       and not (c.id = any (coalesce(v_st.left_out, '{}'::uuid[])))), -- audit Dec 22: not the ones left off this stay$b$,
+$a$coalesce(nullif(btrim(g.phone_e164), ''), nullif(btrim(g.phone), ''), nullif(btrim(d.contact_number), ''), nullif(btrim(e.guest_phone), ''))$a$, $b$coalesce(nullif(btrim(d.contact_number), ''), nullif(btrim(g.phone_e164), ''), nullif(btrim(g.phone), ''), nullif(btrim(e.guest_phone), ''))$b$,
+$a$    'count', v_st.guest_count,$a$, $b$    'count', v_st.guest_count, 'version', coalesce(v_st.version, 0),$b$]),
+    ('public.staff_guest_contact_v1(uuid)', '9a4f24ac5d48e4ae0c68e4967aa18710', 'bbe44998bbd707dbc80f5b4e1491b030', array[
+$a$coalesce(nullif(btrim(g.phone_e164), ''), nullif(btrim(g.phone), ''), nullif(btrim(d.contact_number), ''))$a$, $b$coalesce(nullif(btrim(d.contact_number), ''), nullif(btrim(g.phone_e164), ''), nullif(btrim(g.phone), ''))$b$]),
+    ('public.staff_booking_folio_v1(uuid,uuid,text)', '26365ab47ff583a8d93e86b6ee6bdcd1', 'a1938dc312bf96b4760bc8267514187c', array[
+$a$'guest_id', b.guest_id, 'guest_name', b.guest_name,$a$, $b$'guest_id', b.guest_id, 'guest_name', coalesce((select nullif(btrim(d.display_name), '') from public.guest_profile_details d where d.guest_id = b.guest_id), b.guest_name),$b$,
+$a$'contact', jsonb_build_object('phone', b.guest_phone, 'email', b.guest_email),$a$, $b$'contact', jsonb_build_object('phone', coalesce((select nullif(btrim(d.contact_number), '') from public.guest_profile_details d where d.guest_id = b.guest_id), b.guest_phone),
+                 'email', b.guest_email, 'version', (select d.version from public.guest_profile_details d where d.guest_id = b.guest_id)),$b$])
+  ) as t(fn, md5_from, md5_to, edits) loop
+    select md5(replace(p.prosrc, chr(13), '')), replace(pg_get_functiondef(p.oid), chr(13), '') into v_md5, v_def from pg_proc p where p.oid = to_regprocedure(r.fn);
+    continue when v_md5 = r.md5_to; -- already applied
     if v_md5 is distinct from r.md5_from then
       raise exception 'audit dec22: % is not a known body (md5 %): re-cut it from the live body', r.fn, coalesce(v_md5, 'missing') using errcode = '55000';
     end if;
-    v_def := replace(v_def, chr(13), '');
-    if (length(v_def) - length(replace(v_def, r.anchor, ''))) <> length(r.anchor) then
-      raise exception 'audit dec22: the anchor is not in % exactly once', r.fn using errcode = '55000';
-    end if;
-    execute replace(v_def, r.anchor, r.body);
+    for i in 1 .. array_length(r.edits, 1) / 2 loop
+      if (length(v_def) - length(replace(v_def, r.edits[2 * i - 1], ''))) <> length(r.edits[2 * i - 1]) then
+        raise exception 'audit dec22: anchor % is not in % exactly once', i, r.fn using errcode = '55000';
+      end if;
+      v_def := replace(v_def, r.edits[2 * i - 1], r.edits[2 * i]);
+    end loop;
+    execute v_def;
     select md5(replace(p.prosrc, chr(13), '')) into v_md5 from pg_proc p where p.oid = to_regprocedure(r.fn);
     if v_md5 is distinct from r.md5_to then
       raise exception 'audit dec22: % did not come out as reviewed (md5 %)', r.fn, v_md5 using errcode = '55000';
