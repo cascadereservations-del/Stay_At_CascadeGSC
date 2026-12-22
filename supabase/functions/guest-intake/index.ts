@@ -12,6 +12,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { hashGuestAccessToken } from '../_shared/guest-access-token.ts';
 import { withObservability } from '../_shared/observability.ts';
 import { opsCard, savePeople, type Context } from './intake.ts';
+import { arrivalMail, mailHost } from '../_shared/host-mail.ts';
 import { MAX_BODY_BYTES, parseSubmission, TOKEN_RE } from './validate.ts';
 
 const BUCKET = 'guest-id-photos';
@@ -68,5 +69,10 @@ Deno.serve(withObservability({ functionName: 'guest-intake', route: 'guest' }, a
   }, tokenHash, ctx as Context, parsed.people);
   const card = opsCard(ctx as Context, results);
   if (card) await tgOps(card);
+  // 23 Dec 2026: the host inbox too, after the reply so the guest never waits on the relay.
+  const c = ctx as Context;
+  const mail = mailHost(db, arrivalMail({ ref: c.ref, guest: c.guest_name, checkin: c.checkin_date, checkout: c.checkout_date, people: results }), 'guest-intake');
+  const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+  if (edge?.waitUntil) edge.waitUntil(mail); else await mail;
   return json({ ok: true, results });
 }));
