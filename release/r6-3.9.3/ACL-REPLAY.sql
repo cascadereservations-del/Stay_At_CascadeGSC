@@ -99,12 +99,27 @@ dp as (
    where d.defaclrole = current_user::regrole and (d.defaclnamespace = 0 or d.defaclnamespace = 'public'::regnamespace)
    group by d.defaclnamespace, t.word, c.name, a.is_grantable
 ),
+-- 2b/4b. storage: the schema and the two tables the suites read as a client role (audit_dec22_fixes reads storage.objects).
+stg as (
+  select 21 as k, 1 as o, format('grant %s on schema storage to %s%s;', string_agg(a.privilege_type, ', ' order by a.privilege_type), c.name,
+                       case when a.is_grantable then ' with grant option' else '' end) as s
+    from pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a join client c on c.oid = a.grantee
+   where n.nspname = 'storage'
+   group by c.name, a.is_grantable
+  union all
+  select 41, 1, format('grant %s on table %s to %s%s;', string_agg(a.privilege_type, ', ' order by a.privilege_type), cl.oid::regclass, c.name,
+                       case when a.is_grantable then ' with grant option' else '' end)
+    from pg_class cl join pg_namespace n on n.oid = cl.relnamespace and n.nspname = 'storage',
+         aclexplode(coalesce(cl.relacl, acldefault('r', cl.relowner))) a join client c on c.oid = a.grantee
+   where cl.relname in ('objects', 'buckets')
+   group by cl.oid, c.name, a.is_grantable
+),
 roles(k, o, s) as (
   select 10, 0, 'do $acl$ declare r text; begin foreach r in array array[''anon'', ''authenticated'', ''service_role''] loop if not exists (select 1 from pg_roles where rolname = r) then execute format(''create role %I nologin noinherit'', r); end if; end loop; end $acl$;'
 ),
 raw as (
   select * from roles union all select * from sch union all select * from fn union all select * from rel
-  union all select * from col union all select * from dp
+  union all select * from col union all select * from dp union all select * from stg
 ),
 -- A grant on one object (routine, relation, column) is skipped with a warning if that object did not come back in the copy's
 -- restore, instead of stopping the rehearsal. That only ever leaves the copy stricter: everything was revoked first.
