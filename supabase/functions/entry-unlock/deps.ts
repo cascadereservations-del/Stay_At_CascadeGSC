@@ -1,6 +1,6 @@
 // entry-unlock: the outside world (database, auth, push, Telegram, the lock) behind logic.ts's Deps, so a test can check every call made.
 import type { PushResult } from '../_shared/C_webpush.ts';
-import { type Fetch, inspectLinkPage, keyNamesFrom, pageFrameable, keySecret, pickAdapter, secretsStatus } from './adapters.ts';
+import { apiCheck, type Fetch, inspectLinkPage, keyNamesFrom, pageFrameable, keySecret, pickAdapter, secretsStatus } from './adapters.ts';
 import type { Deps } from './logic.ts';
 
 type Sub = { id: string; endpoint: string; p256dh: string; auth: string };
@@ -32,6 +32,7 @@ export function makeDeps(w: Wiring): Deps {
     adapter: (kind) => pickAdapter(kind, w.env, w.fetch, () => Date.now()),
     keyNames: () => keyNamesFrom(w.envNames()),
     secrets: () => secretsStatus(w.env, keyNamesFrom(w.envNames())),
+    apiCheck: () => apiCheck(w.env, w.fetch, () => Date.now()),
     inspect: (key) => inspectLinkPage(w.env(keySecret(key)), w.fetch),
     frameable: (link) => pageFrameable(link, w.fetch),
     alert(ownerUserId, a) {
