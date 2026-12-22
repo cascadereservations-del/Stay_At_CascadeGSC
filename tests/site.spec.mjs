@@ -156,7 +156,7 @@ test.describe('the page', () => {
 
   test('Questions opens, closes with Escape, and the call button uses the number from the app', async ({ page }) => {
     await open(page); await page.getByRole('button', { name: 'Questions' }).first().click(); await expect(page.getByRole('heading', { name: 'How can we help you?' })).toBeVisible();
-    await expect(page.locator('[data-contact="tel"]')).toHaveAttribute('href', 'tel:+639175550000'); await page.getByText('If your plans change').click(); await expect(page.locator('.qg[open]')).toContainText('Free cancellation until 5 days before check-in'); await page.getByText('Your arrival').click(); await expect(page.locator('.qg[open]')).toHaveCount(1);
+    await expect(page.locator('[data-contact="tel"]')).toHaveAttribute('href', 'tel:+639175550000'); await page.getByText('If your plans change').click(); await expect(page.locator('.qg[open]')).toContainText('Until 5 days before check-in: free cancellation'); await page.getByText('Your arrival').click(); await expect(page.locator('.qg[open]')).toHaveCount(1);
     await page.keyboard.press('Escape'); await expect(page.getByRole('heading', { name: 'How can we help you?' })).toBeHidden();
   });
 
@@ -177,9 +177,11 @@ test.describe('the page', () => {
     await swipe(200, 150, 200, 500); await swipe(5, 300, 300); expect(await at()).toBe('-1'); expect(net.errors).toEqual([]); await ctx.close();
   });
 
-  test('the swipe hint comes after 10 seconds, goes away, and never comes back once the guest has swiped', async ({ browser }) => {
+  test('the swipe hint comes after 10 seconds on the first page only, centred, and never again once the guest has swiped', async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, baseURL: test.info().project.use.baseURL }), page = await ctx.newPage(); await page.clock.install(); await open(page);
-    const hint = page.locator('.hintS'); await page.clock.runFor(9000); await expect(hint).toHaveCount(0); await page.clock.runFor(1500); await expect(hint).toHaveText('Swipe to see the studio'); await page.clock.runFor(9500); await expect(hint).toHaveCount(0);
+    const hint = page.locator('.hintS'); await page.clock.runFor(9000); await expect(hint).toHaveCount(0); await page.clock.runFor(1500); await expect(hint).toHaveText('Swipe to see more');
+    expect(Math.abs(await hint.locator('span').evaluate((e) => { const b = e.getBoundingClientRect(); return (b.left + b.right) / 2 - innerWidth / 2; }))).toBeLessThan(1);
+    await page.getByRole('button', { name: 'Reviews', exact: true }).last().click(); await expect(hint).toHaveCount(0); await page.clock.runFor(30000); await expect(hint).toHaveCount(0); await page.goBack(); await page.clock.runFor(10500); await expect(hint).toHaveCount(1);
     await page.evaluate(() => { const el = document.elementFromPoint(300, 300), t = (x) => new Touch({ identifier: 1, target: el, clientX: x, clientY: 300 }), f = (n, x) => el.dispatchEvent(new TouchEvent(n, { bubbles: true, touches: n === 'touchend' ? [] : [t(x)], changedTouches: [t(x)] })); f('touchstart', 300); f('touchend', 100); });
     await expect(page).toHaveURL(/#studio$/); await page.clock.runFor(30000); await expect(hint).toHaveCount(0); await ctx.close();
   });
@@ -204,6 +206,14 @@ test.describe('the page', () => {
     const wide = () => page.evaluate(() => { const c = document.querySelector('.card'); return c.scrollWidth - c.clientWidth; });
     await toPay(page, 11, 14); await expect.poll(wide).toBe(0); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible(); await expect.poll(wide).toBe(0);
     await receipt(page); await expect(page.getByText('Maraming salamat po.')).toBeVisible(); await expect.poll(wide).toBe(0);
+  });
+
+  for (const [w, h] of [[320, 568], [375, 667], [390, 844], [1280, 640], [1440, 900]]) test(`${w}x${h}: the greeting has one sentence a row, clear of the menu and the title`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h }); await page.emulateMedia({ reducedMotion: 'reduce' }); await page.clock.setFixedTime(new Date('2027-07-08T06:20:00Z')); /* 2:20 PM in GenSan */
+    await page.addInitScript(() => sessionStorage.setItem('cascade.wx.v2', JSON.stringify({ k: 'rain', t: Date.now() }))); await open(page);
+    const box = (q) => page.locator(q).boundingBox(), g = await box('.lock .g span'), ic = await box('.lock .g svg'), t = await box('.lock h1'), menu = await page.locator('header.bar button:visible, header.bar nav:visible').evaluateAll((e) => Math.max(...e.map((x) => x.getBoundingClientRect().bottom)));
+    expect(await page.locator('.lock .g').innerText()).toBe('Umuulan po sa GenSan.\nKape muna.'); expect(g.y).toBeGreaterThanOrEqual(menu - 8); expect(g.y + g.height).toBeLessThanOrEqual(t.y + 14);
+    expect(ic.x).toBeGreaterThan(g.x + g.width); expect(ic.x + ic.width).toBeLessThanOrEqual(w); expect(Math.abs(g.x + g.width / 2 - w / 2)).toBeLessThan(1.5);
   });
 
   test('no serious accessibility problems on the booking steps', async ({ page }) => {

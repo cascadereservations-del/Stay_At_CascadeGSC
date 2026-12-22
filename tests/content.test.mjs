@@ -66,11 +66,11 @@ test('does not fetch or scrape airbnb.com from client code', () => {
 });
 
 test('SEO: no self-serving aggregateRating, FAQPage equals the visible FAQ word for word, the description is short and price-free', () => {
-  const clean = (x) => x.replace(/<[^>]+>/g, '').replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+  const clean = (x) => x.replace(/<\/(?:p|li)>/g, ' ').replace(/<[^>]+>/g, '').replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
   const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
   assert.ok(!html.includes('"aggregateRating"'));
   const faq = blocks.find((b) => b['@type'] === 'FAQPage');
-  const visible = [...html.matchAll(/<div class="faq-item"><h4>([\s\S]*?)<\/h4><p class="faq-answer">([\s\S]*?)<\/p>/g)].map((m) => [clean(m[1]), clean(m[2])]);
+  const visible = [...html.matchAll(/<div class="faq-item"><h4>([\s\S]*?)<\/h4><div class="faq-answer">([\s\S]*?)<\/div>/g)].map((m) => [clean(m[1]), clean(m[2])]);
   assert.deepEqual(faq.mainEntity.map((e) => [e.name, e.acceptedAnswer.text.replace(/\s+/g, ' ').trim()]), visible);
   const desc = html.match(/<meta name="description" content="([^"]*)"/)[1];
   assert.ok(desc.length <= 160); assert.doesNotMatch(desc, /[₱\d]/);
@@ -79,7 +79,7 @@ test('SEO: no self-serving aggregateRating, FAQPage equals the visible FAQ word 
 test('words outside the booking steps show no price or percentage (they change); the cancellation share is the one exception', () => {
   const tpl = html.slice(html.indexOf('<template id="tpl">'), html.indexOf('</template>')), booking = /<section class="\{\{ panelC \}\}"[\s\S]*?<\/section>/;
   assert.match(tpl, booking);
-  const text = (html.slice(html.indexOf('<div class="pre">'), html.indexOf('<template')) + tpl.replace(booking, '')).replace(/<[^>]+>/g, ' ').replace(/we keep 50% of the stay/g, '').replace(/₱800 for direct bookings/g, '');
+  const text = (html.slice(html.indexOf('<div class="pre">'), html.indexOf('<template')) + tpl.replace(booking, '')).replace(/<[^>]+>/g, ' ').replace(/we keep 50% of the stay/g, '').replace(/₱800, fully refundable/g, '');
   assert.doesNotMatch(text, /₱\s?\d|\b\d{1,3}\s?%/);
 });
 
@@ -111,8 +111,9 @@ test('no reply-time promise, no em dash and no invented scarcity in the guest wo
 
 test('the Questions panel: five groups with a picture, short simple sentences, and no contractions', () => {
   const groups = [...html.matchAll(/<details class="qg" name="qg"><summary><b class="qi"><svg/g)]; assert.equal(groups.length, 5);
-  const answers = [...html.matchAll(/<p class="faq-answer">([\s\S]*?)<\/p>/g)].map((m) => m[1]);
+  const answers = [...html.matchAll(/<div class="faq-answer">([\s\S]*?)<\/div>/g)].map((m) => m[1].replace(/<\/(?:p|li)>/g, '. ').replace(/<[^>]+>/g, '').replace(/\.\. /g, '. ').replace(/\? \.|\?\. /g, '? '));
   assert.ok(answers.length <= 20);
+  assert.doesNotMatch(html, /Why do I pay a deposit/);
   for (const a of answers) {
     assert.doesNotMatch(a, /\b(?:don|can|won|isn|aren|doesn)[’']t\b|[’'](?:re|ll|ve)\b/, a);
     for (const line of a.split(/(?<=[.?!])\s+(?=[A-Z])/)) assert.ok(line.split(/\s+/).length <= 30, `too long: ${line}`);
@@ -130,4 +131,13 @@ test('visitor analytics load only after a yes, never on the private booking page
   const stay = await readFile(new URL('../stay.html', import.meta.url), 'utf8'), privacy = await readFile(new URL('../privacy.html', import.meta.url), 'utf8');
   assert.doesNotMatch(stay, /clarity/i); assert.doesNotMatch(html, /clarity\.ms/); assert.match(js, /else if \(v\) this\.clarity\(\)/); assert.match(js, /if \(v\) this\.clarity\(\)/);
   assert.match(js, /ad_Storage: 'denied'/); assert.match(html, /aria-label="Reserve" data-clarity-mask="true"/); assert.match(privacy, /Microsoft Clarity/);
+});
+
+test('the greeting: the right words for the day, the weather and the hour, one short line each', () => {
+  const src = js.slice(js.indexOf('const DAYS = ['), js.indexOf('const track =')), hello = new Function(src + ';return helloNow')();
+  const at = (t, k) => hello(new Date(t + ':00Z'), { k }).t;
+  assert.equal(at('2026-12-25T10:00', 'rain'), 'Maligayang Pasko po.'); assert.equal(at('2027-01-01T00:00', ''), 'Masaganang Bagong Taon po.'); assert.equal(at('2026-12-23T07:28', 'fair'), 'Simbang Gabi? Kape po muna.');
+  assert.equal(at('2027-03-28T09:00', ''), 'Maligayang Pasko ng Pagkabuhay.'); assert.equal(at('2028-04-14T09:00', ''), 'Mapayapang Semana Santa po.'); assert.equal(at('2027-05-09T09:00', ''), 'Para kay Nanay ang araw na ito.'); assert.equal(at('2027-06-20T09:00', ''), 'Para kay Tatay ang araw na ito.');
+  assert.equal(at('2027-07-08T14:00', 'rain'), 'Umuulan po sa GenSan. Kape muna.'); assert.equal(at('2027-07-08T14:00', 'hot'), 'Mainit po sa labas. Malamig dito.'); assert.match(at('2027-07-08T08:00', ''), /^Magandang umaga/); assert.equal(at('2027-07-08T23:00', ''), 'Gising pa po kayo? Pahinga na.');
+  for (let d = Date.UTC(2027, 0, 1); d < Date.UTC(2028, 0, 1); d += 36e5) for (const k of ['', 'rain', 'hot', 'grey']) { const h = hello(new Date(d), { k }); assert.ok(h.t.length <= 34, h.t); assert.ok(js.includes('\n  ' + h.i + ": 'M"), h.i); }
 });
