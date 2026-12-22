@@ -6,7 +6,7 @@
 // mail is ever sent to it.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { normRole, registeredName, roleAllowed, roleChanged } from './roles.ts';
+import { manageGate, nameOnlyUpdate, normRole, registeredName, roleAllowed, roleChanged } from './roles.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -135,11 +135,12 @@ Deno.serve(async (req: Request) => {
 
     const targetId = String(body.userId ?? '');
     if (!UUID_RE.test(targetId)) return json({ ok: false, error: 'invalid_user_id' }, 400);
-    if (targetId === actorId) return json({ ok: false, error: 'self_management_denied' }, 403);
+    const isSelf = targetId === actorId, nameOnly = nameOnlyUpdate(body);
+    if (isSelf && !(action === 'update' && nameOnly)) return json({ ok: false, error: 'self_management_denied' }, 403);
     const before = await profileOf(targetId);
     if (!before) return json({ ok: false, error: 'target_profile_not_found' }, 404);
-    if (before.role === 'owner') return json({ ok: false, error: 'owner_protected' }, 403);
-    if (before.role === 'admin' && !actorIsOwner) return json({ ok: false, error: 'owner_only' }, 403);
+    const gate = manageGate({ self: isSelf, actorIsOwner, targetRole: before.role, action, nameOnly });
+    if (gate) return json({ ok: false, error: gate }, 403);
     const nowIso = new Date().toISOString();
 
     if (action === 'update') {

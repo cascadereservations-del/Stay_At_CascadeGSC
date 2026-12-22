@@ -21,3 +21,17 @@ export function registeredName(app: Record<string, unknown> | undefined, user: R
   }
   return null;
 }
+
+// r6 (owner 2026-12-22: "why is it always shows add a name for this account?"): an owner account, or your own account, can be given a
+// display name. Only a name-only update is let through; every other change to an owner or to yourself is refused as before.
+export function nameOnlyUpdate(body: Record<string, unknown>): boolean {
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  return !!name && !(typeof body.password === 'string' && body.password) && !(typeof body.role === 'string' && body.role) && typeof body.note !== 'string';
+}
+export function manageGate(o: { self: boolean; actorIsOwner: boolean; targetRole: string; action: string; nameOnly: boolean }): string | null {
+  const nameEdit = o.action === 'update' && o.nameOnly;
+  if (o.self) return nameEdit ? null : 'self_management_denied';
+  if (o.targetRole === 'owner') return nameEdit && o.actorIsOwner ? null : 'owner_protected';
+  if (o.targetRole === 'admin' && !o.actorIsOwner) return 'owner_only';
+  return null;
+}

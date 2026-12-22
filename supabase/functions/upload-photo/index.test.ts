@@ -283,3 +283,17 @@ Deno.test({ name: 'cleaning raw-body upload (pay receipts, payment proofs): the 
     ]);
   } finally { w.done(); }
 } });
+
+Deno.test({ name: 'finance (approve_payment, no submit_cleaning) uploads a payment screenshot; a role with neither is refused and nothing is stored', ...OPT, fn: async () => {
+  const w = await world({ allowed: ['approve_payment', 'read_operations'] });
+  try {
+    const res = await w.handler(post(cleaningBody()));
+    assertEquals(res.status, 200); assertEquals((await res.json()).path, CLEAN_PATH);
+    assertEquals(rpcActions(w.calls), ['submit_cleaning', 'approve_payment']);
+  } finally { w.done(); }
+  const n = await world({ allowed: ['read_operations'] });
+  try {
+    const res = await n.handler(post(cleaningBody()));
+    assertEquals(res.status, 403); noStorage(n.calls);
+  } finally { n.done(); }
+} });
