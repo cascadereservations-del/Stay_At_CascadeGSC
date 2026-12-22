@@ -825,7 +825,21 @@ if (-not $Done54) {
     } elseif ($onlyBrowser) {
       Stop-Here 'npm test failed only because the browser tests could not start a browser. Check PW_CORE / PW_CHROME (printed above). Full log: logs\staff-npm-test.log'
     } else {
-      Stop-Here ('npm test failed on the Staff ' + $AppTo + ' worktree (0 failures expected). Full log: logs\staff-npm-test.log')
+      # Wall-clock photo tests (s120) fail now and then only under the full parallel load (3 runs on 22-23 Dec, a different test each
+      # time, each passing alone). A few failures: rerun ONLY the files that hold them, alone, once; every one must pass, else stop.
+      $outL = @($t.Out | ForEach-Object { [string]$_ })
+      $nFail = 0; foreach ($l in $outL) { if ($l -match '^\S*\s*fail (\d+)\s*$') { $nFail = [int]$Matches[1] } }
+      $fi = -1; for ($i = 0; $i -lt $outL.Count; $i++) { if ($outL[$i] -match 'failing tests:') { $fi = $i; break } }
+      $files = @(); if ($fi -ge 0) { $files = @($outL[$fi..($outL.Count - 1)] | ForEach-Object { [regex]::Matches($_, 'tests[\\/]([\w.-]+\.test\.mjs)') } | ForEach-Object { 'tests/' + $_.Groups[1].Value } | Sort-Object -Unique) }
+      if ($nFail -lt 1 -or $nFail -gt 3 -or $files.Count -lt 1) {
+        Stop-Here ('npm test failed on the Staff ' + $AppTo + ' worktree (' + $nFail + ' failures; 0 expected). Full log: logs\staff-npm-test.log')
+      }
+      Warn ('npm test: ' + $nFail + ' failure(s) under the full parallel run, in ' + ($files -join ', ') + '. Rerunning only those files, alone, once.')
+      Push-Location $WtApp
+      try { $t2 = Invoke-Native -Label 'npm test rerun of the failing files' -Exe 'node' -ArgList (@('--test', '--test-timeout=120000', '--test-concurrency=1') + $files) -Capture -OkCodes @(0, 1) -LogFile (Join-Path $script:LogDir 'staff-npm-test-rerun.log') } finally { Pop-Location }
+      foreach ($l in @($t2.Out | Where-Object { ([string]$_) -match '(tests|pass|fail) \d+\s*$' })) { Info ([string]$l) }
+      if ($t2.Code -ne 0) { Stop-Here ('npm test failed, and the failing files failed again alone (' + ($files -join ', ') + '). Logs: logs\staff-npm-test.log, logs\staff-npm-test-rerun.log') }
+      Warn ('npm test: the failing files passed alone (' + ($files -join ', ') + '): load-timing only; every other test passed in the full run.')
     }
   } else { Ok 'npm test passed (0 failures, the browser tests included)' }
 
