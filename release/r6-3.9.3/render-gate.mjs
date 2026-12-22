@@ -225,6 +225,7 @@ try {
         if (sc.kind !== 'route') await page.waitForTimeout(800);
         const st = await readPage(page);
         await page.screenshot({ path: file, fullPage: true });
+        if (sc.kind === 'zoom') await page.keyboard.press('Escape'); // the viewer has no route of its own: close it, or it covers the next screens' taps
         list.push({ file, board: sc.board });
         if (!tapped) missing.push(role + ' ' + sc.name + ' (' + sc.board + '): the tap did not open it; the PNG shows the screen before the tap. Open it by hand in ?demo&role=' + role + ' and compare.');
         if (OLD.some((re) => re.test(st.text))) notes.push(role + ' ' + sc.name + ': shows an older-server line (the demo cannot reach this screen\'s data)');

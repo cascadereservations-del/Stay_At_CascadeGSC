@@ -815,7 +815,7 @@ if (-not $Done54) {
   Info ('Staff ' + $AppTo + ': full test run in the private worktree, the Playwright browser tests included (nothing is pushed here; a few minutes)')
   Push-Location $WtApp
   try {
-    $t = Invoke-Native -Label 'npm test in the Staff worktree' -Exe 'npm.cmd' -ArgList @('test') -Capture -OkCodes @(0, 1) -LogFile (Join-Path $script:LogDir 'staff-npm-test.log')
+    $t = Invoke-Native -Label 'npm test in the Staff worktree' -Exe 'npm.cmd' -ArgList @('test', '--', '--test-concurrency=4') -Capture -OkCodes @(0, 1) -LogFile (Join-Path $script:LogDir 'staff-npm-test.log')
   } finally { Pop-Location }
   foreach ($l in @($t.Out | Where-Object { ([string]$_) -match '^(not ok |# (tests|pass|fail|skipped) )' })) { Info ([string]$l) }
   if ($t.Code -ne 0) {
