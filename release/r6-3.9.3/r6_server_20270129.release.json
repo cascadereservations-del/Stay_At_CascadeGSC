@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "release_id": "r6_server_20270129",
+  "phase": "expand",
+  "source": {
+    "branch": "release/r6-3.9.3 (main + Stay_At_CascadeGSC #124 claude/r6-pay-history, #120 claude/airbnb-block-alert-sql, #122 claude/audit-db-dec22, #126 claude/one-fee-per-stay, #129 claude/r6-report-photos, merged locally in this order by Release-R6.ps1)",
+    "commit": "97714c7924107e5b4ec3d2ddf60b09446e374d3f"
+  },
+  "migrations": [
+    "20270128000700_r6_pay_history.sql",
+    "20270129000000_airbnb_block_alert.sql",
+    "20270129000100_audit_dec22_fixes.sql",
+    "20270129000200_one_fee_per_stay.sql",
+    "20270129000300_r6_report_photos.sql"
+  ],
+  "migration_sha256": {
+    "20270128000700_r6_pay_history.sql": "79b03cd8091776356f9a3b5abb8386869e5738400f04ca432f55dcb0568b4ff6",
+    "20270129000000_airbnb_block_alert.sql": "1f7a9b88b7cc677c03bb3f73158e50d7023f2a47815a2d6ccc65df1a54b5b514",
+    "20270129000100_audit_dec22_fixes.sql": "b0e980666d59c874e0f5355334231e757bd14a66be6b7b16d117d4c7916e61ac",
+    "20270129000200_one_fee_per_stay.sql": "439024964f07056e9d881e4ee5e1f0744dd55c5e933757684c876057bbd8c2cd",
+    "20270129000300_r6_report_photos.sql": "778eb8e162778ce9ecef762181c6d1cdc7a07dc36b51ad42f0629b1b0ddd7990"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/PLACEHOLDER-restamped-at-apply",
+    "verified_at": "2026-12-22T00:00:00.000Z",
+    "production_rule": "Round 6 database (Staff 3.9.3, owner approval 2026-12-22 \"Build both\"), five reviewed PRs in timestamp order, each migration in its own transaction with its ledger row: #124 staff_pay_history_v1 (read only, owner/admin/finance), #120 missed Airbnb block alert (airbnb_block_gaps_v1 service role, airbnb_block_push_v1 hourly by pg_cron at :20), #122 audit Dec 22 (stay_staying.left_out, stay_left_out_v1, four bodies patched between md5 guards, the old get_missed_cleanings(uuid) dropped, the cleaning-photos read rule narrowed), #126 one cleaning fee per stay (trigger cleaning_sessions_one_fee, four pay bodies patched between md5 guards; no existing row changes), #129 report photos (cleaning_sessions.photo_manifest, cleaning_report_v1, cleaning_reports_v1 and staff_pay_history_v1 re-created over known bodies, two internal helpers).",
+    "notes": "restore_point and verified_at are placeholders: Release-R6.ps1 restamps them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs) and pushes the stamped copy to release/r6-3.9.3 as the record. The migrations carry no begin/commit (the runner wraps each with its ledger row); the rollback files say whether they carry their own. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suites of the five PRs: r6_pay_history, audit_dec22_fixes, s105_contact_fallback, one_fee_per_stay, s135_pay_extras_fix, r6_report_photos."
+  },
+  "forward_verification": [
+    {
+      "name": "r6_pay_history_authenticated_not_anon",
+      "query": "select to_regprocedure('public.staff_pay_history_v1(date)') is not null and has_function_privilege('authenticated', 'public.staff_pay_history_v1(date)', 'execute') and not has_function_privilege('anon', 'public.staff_pay_history_v1(date)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "airbnb_block_functions_closed",
+      "query": "select has_function_privilege('service_role', 'public.airbnb_block_gaps_v1()', 'execute') and not has_function_privilege('authenticated', 'public.airbnb_block_gaps_v1()', 'execute') and not has_function_privilege('anon', 'public.airbnb_block_gaps_v1()', 'execute') and not has_function_privilege('authenticated', 'public.airbnb_block_push_v1()', 'execute') and not has_function_privilege('anon', 'public.airbnb_block_push_v1()', 'execute') and not has_function_privilege('service_role', 'public.airbnb_block_push_v1()', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "airbnb_block_bodies_md5",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.airbnb_block_gaps_v1()')) = '254a5ff56e62ba4cb77fdec632ace6d5', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.airbnb_block_push_v1()')) = '058f6bd68ef4d8b990117a2e5a0707ad', false)",
+      "expect": true
+    },
+    {
+      "name": "airbnb_block_cron_hourly_or_no_pg_cron",
+      "query": "select case when to_regclass('cron.job') is null then true else (xpath('/row/c/text()', query_to_xml('select count(*) as c from cron.job where jobname = ''airbnb-block-alert'' and schedule = ''20 * * * *''', false, true, '')))[1]::text = '1' end",
+      "expect": true
+    },
+    {
+      "name": "audit_left_out_column_and_helper",
+      "query": "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'stay_staying' and column_name = 'left_out') and to_regprocedure('public.stay_left_out_v1(uuid,text,text,text,uuid[])') is not null and not has_function_privilege('authenticated', 'public.stay_left_out_v1(uuid,text,text,text,uuid[])', 'execute') and not has_function_privilege('anon', 'public.stay_left_out_v1(uuid,text,text,text,uuid[])', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "audit_patched_bodies_md5",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.set_stay_staying_v1(uuid,text,text,text,integer,text,text)')) = '9cf4de09ca5f31efa3f70ac362dc8cb6', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_stay_people_v1(text)')) = '32666b49c902e315598d4304744ee50d', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_guest_contact_v1(uuid)')) = 'bbe44998bbd707dbc80f5b4e1491b030', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_booking_folio_v1(uuid,uuid,text)')) = 'a1938dc312bf96b4760bc8267514187c', false)",
+      "expect": true
+    },
+    {
+      "name": "audit_one_get_missed_cleanings",
+      "query": "select to_regprocedure('public.get_missed_cleanings(uuid)') is null and to_regprocedure('public.get_missed_cleanings(uuid,integer)') is not null",
+      "expect": true
+    },
+    {
+      "name": "audit_cleaning_photos_read_rule",
+      "query": "select coalesce((select position('read_finance' in pg_get_expr(polqual, polrelid)) > 0 and position('inspect_cleaning' in pg_get_expr(polqual, polrelid)) > 0 from pg_policy where polname = 'cleaning_photos_ops_read' limit 1), false)",
+      "expect": true
+    },
+    {
+      "name": "one_fee_trigger_installed",
+      "query": "select exists (select 1 from pg_trigger where not tgisinternal and tgname = 'cleaning_sessions_one_fee' and tgrelid = 'public.cleaning_sessions'::regclass) and not has_function_privilege('authenticated', 'public.cleaning_sessions_one_fee_trg()', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "one_fee_pay_bodies_md5",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_pay_candidates_v1()')) = '935b74f720334b8f7879cec41eabbaf7', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_pay_admin_list_v1()')) = 'ae47d0544e8a342ee7cbda9e298d530a', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_pay_request_create_v2(jsonb,uuid[],jsonb,jsonb,text)')) = '0dd31b0bf7cb465bf05142cce917f28f', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_pay_admin_create_v2(uuid,jsonb,uuid[],jsonb,text)')) = 'd5abaa5dcd4eed8a852c93f5e5988dd6', false)",
+      "expect": true
+    },
+    {
+      "name": "report_photos_column",
+      "query": "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'cleaning_sessions' and column_name = 'photo_manifest') and exists (select 1 from pg_constraint where conname = 'cleaning_sessions_photo_manifest_is_object' and conrelid = 'public.cleaning_sessions'::regclass)",
+      "expect": true
+    },
+    {
+      "name": "report_photos_bodies_md5",
+      "query": "select coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.cleaning_report_v1(uuid)')) = 'e5008e853dffeeaa09d9cf11d632835f', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.cleaning_reports_v1(text,integer)')) = 'c36c850ed5921b54013e05ea1bb0d6a5', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_pay_history_v1(date)')) = '85404cd944ad8430f59f6f2f79d1a116', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.r6_report_photos_v1(uuid,uuid,text,jsonb)')) = '283c306d141c01cbf9f1da38e9557826', false) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.r6_report_reason_line_v1(text)')) = '67c09b5e33e852eec66ae0532430d153', false)",
+      "expect": true
+    },
+    {
+      "name": "report_photos_grants",
+      "query": "select has_function_privilege('authenticated', 'public.cleaning_report_v1(uuid)', 'execute') and not has_function_privilege('anon', 'public.cleaning_report_v1(uuid)', 'execute') and has_function_privilege('authenticated', 'public.cleaning_reports_v1(text,integer)', 'execute') and not has_function_privilege('anon', 'public.cleaning_reports_v1(text,integer)', 'execute') and not has_function_privilege('authenticated', 'public.r6_report_photos_v1(uuid,uuid,text,jsonb)', 'execute') and not has_function_privilege('authenticated', 'public.r6_report_reason_line_v1(text)', 'execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, in reverse order: 20270129_r6_report_photos.sql (keeps photo_manifest), 20270129_one_fee_per_stay.sql (reports saved with fee 0 keep the 0), 20270129_audit_dec22_fixes.sql (DATA LOSS: stay_staying.left_out), 20270129_airbnb_block_alert.sql, 20270128_r6_pay_history.sql. Each refuses (55000) when a body is not this release's.",
+    "steps": [
+      {
+        "name": "revert_edge_functions",
+        "action": "redeploy submit-cleaning, telegram-expense, upload-photo and staff-users from codex/cascade-waves-0-1-sol before the release, and delete admin-ask-cassy, notify-airbnb-block and direct-ical, so nothing calls a dropped function"
+      },
+      {
+        "name": "revert_release",
+        "action": "run the five rollback files with run-sql-on-host.sh in reverse timestamp order; delete the ledger rows only if the migrations are to be applied again later"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "functions_ship_after_apply",
+      "required_state": "notify-airbnb-block needs airbnb_block_gaps_v1, submit-cleaning writes photo_manifest: the edge functions deploy only after this apply (Release-R6.ps1 order APPLY, DEPLOY, GOLIVE)."
+    },
+    {
+      "name": "app_feature_detects",
+      "required_state": "Staff 3.9.2 calls none of the new functions and keeps working; 3.9.3 answers PGRST202 with the 3.9.2 screens until this is applied."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": ""
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any live body is not the one a migration was cut from (the md5 guards raise 55000; PRECHECKS.sql shows the same before anything runs)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "a pgTAP suite of the five PRs has not passed in full on the rehearsal copy",
+    "the Cascade CI database job is red on any of the five PRs"
+  ],
+  "risks": [
+    "The one-fee trigger zeroes the fee of a second check-out report for the same check-out date; reports already saved keep their fee.",
+    "The cleaning-photos read rule is narrower: a cleaner opens only the files they uploaded; owner, admin, finance and inspector read all."
+  ]
+}
