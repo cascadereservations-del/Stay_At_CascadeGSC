@@ -57,7 +57,7 @@ param(
   [string]$BackupRoot = 'C:\Cascade-Backups',
   # Holds supabase-production-db-url.txt and supabase-backup-passphrase.txt (only checked to exist; never read here). The feed link
   # direct-ical-feed-link.txt is written here (owner-only), never printed.
-  [string]$SecretRoot = 'C:\Users\Lloyd\Cascade-Secrets',
+  [string]$SecretRoot = (Join-Path $env:USERPROFILE 'Cascade-Secrets'),
   [string]$PrecheckFile = '',
   [string]$WorkRoot = '',
   [string]$LiveAppUrl = 'https://cascadereservations-del.github.io/Cascade-Staff/',
@@ -111,8 +111,8 @@ $FnPrs = @(
   @{ N = 127; Branch = 'claude/one-fee-per-stay-fn';   Head = '7113d8659947ff6644f3175334ca11d5b7713027'; Fns = @('submit-cleaning', 'telegram-expense') },
   @{ N = 128; Branch = 'claude/r6-report-photos-fn';   Head = '2274d3384139cfc6a417b9b0415edefb7037e4d9'; Fns = @('submit-cleaning', 'telegram-expense') },
   @{ N = 114; Branch = 'claude/ask-cassy-admin';       Head = 'ce8cbe412621f9c431716840a75c4f4f90333bc8'; Fns = @('admin-ask-cassy') },
-  @{ N = 121; Branch = 'claude/airbnb-block-alert';    Head = 'e440060f8e3b100b8a96642597d461debb73248e'; Fns = @('notify-airbnb-block') },
-  @{ N = 125; Branch = 'claude/direct-ical-feed';      Head = '67bb8947094cb905dd98107710ac8a0fb1bf30ee'; Fns = @('direct-ical') })
+  @{ N = 121; Branch = 'claude/airbnb-block-alert';    Head = 'ec2961477db65ce9624679be47b81397c4cf18e0'; Fns = @('notify-airbnb-block') },
+  @{ N = 125; Branch = 'claude/direct-ical-feed';      Head = 'a1360a7f9518c455b0c88c21f1b0288f7fb056ce'; Fns = @('direct-ical') })
 # The functions, in deploy order. Existing ones keep the verify_jwt they have live (read in step 0); new ones get the one given here.
 $Fns = @(
   @{ Name = 'staff-users';         New = $false; Jwt = $null },

@@ -18,8 +18,8 @@ What it runs
     #127 claude/one-fee-per-stay-fn    7113d865  submit-cleaning, telegram-expense (merged first)
     #128 claude/r6-report-photos-fn    2274d338  submit-cleaning, telegram-expense (holds #127's commit; this is what deploys)
     #114 claude/ask-cassy-admin        ce8cbe41  admin-ask-cassy      NEW, verify_jwt ON
-    #121 claude/airbnb-block-alert     e440060f  notify-airbnb-block  NEW, --no-verify-jwt (needs #120 first)
-    #125 claude/direct-ical-feed       67bb8947  direct-ical          NEW, --no-verify-jwt; before it, the secret CASCADE_ICAL_FEED_TOKEN gets
+    #121 claude/airbnb-block-alert     ec296147  notify-airbnb-block  NEW, --no-verify-jwt (needs #120 first)
+    #125 claude/direct-ical-feed       a1360a7f  direct-ical          NEW, --no-verify-jwt; before it, the secret CASCADE_ICAL_FEED_TOKEN gets
                                                                        a new random value (32 bytes as hex) made by the script, never printed,
                                                                        skipped when the secret already exists
   App, Cascade-Staff #54 claude/staff-3.9.3-r6 91463956 -> main: Staff 3.9.3, service worker cs-shell-v143 (live now 3.9.2 / cs-shell-v141 at
@@ -87,7 +87,7 @@ Confirm words, in order, and what each one changes
               anything runs). No existing row changes. Staff 3.9.2 keeps working. Then GitHub: the stamped contract is pushed to
               release/r6-3.9.3 as the record ("Record: r6 server release applied ..."), then #124, #120, #122, #126, #129 are merged into main
               in that order, each pinned to its reviewed head (each merge runs the booking site Pages workflow; no page changes).
-  2. DEPLOY   Production: the secret CASCADE_ICAL_FEED_TOKEN when absent (value written only to C:\Users\Lloyd\Cascade-Secrets\
+  2. DEPLOY   Production: the secret CASCADE_ICAL_FEED_TOKEN when absent (value written only to %USERPROFILE%\Cascade-Secrets\
               direct-ical-feed-link.txt as the full feed link, and to Supabase), then staff-users, upload-photo, submit-cleaning,
               telegram-expense, admin-ask-cassy, notify-airbnb-block, direct-ical, from the local merge of the function PRs, each
               drift-checked. Existing functions keep their live verify_jwt; admin-ask-cassy ON, notify-airbnb-block and direct-ical OFF.
@@ -128,7 +128,7 @@ Phone checks after GOLIVE (Lloyd; reload once, close and reopen the app if the o
 The owner's own step after GOLIVE (Airbnb calendar import, once)
   Airbnb > Calendar > Cascade Hideaway > Availability > Connect calendars > Connect to another website, paste the feed link, name it
   "Cascade direct stays", Add calendar. Airbnb refreshes every 3 hours.
-  The feed link is in C:\Users\Lloyd\Cascade-Secrets\direct-ical-feed-link.txt; the script opens it in Notepad at the end for him.
+  The feed link is in %USERPROFILE%\Cascade-Secrets\direct-ical-feed-link.txt; the script opens it in Notepad at the end for him.
   LAPTOP SESSION: never read, cat, print or paste that file or the link in a chat or a transcript; hand it to the owner only by opening the
   file for him (notepad), as the script does. If the secret already existed and the file is missing, the link is unknown on this laptop:
   tell the owner; rotating it (a new secret value and a new Airbnb import) is his decision.
@@ -143,7 +143,7 @@ Rollback (each part on its own; to undo everything go in reverse: Staff app, fun
      for staff-users, upload-photo, submit-cleaning, telegram-expense, with --no-verify-jwt exactly where it was off before; and the new ones:
        npx.cmd --yes supabase@3.6.0 functions delete admin-ask-cassy | notify-airbnb-block | direct-ical --project-ref qkgfhsdppslwunarczeq
      then, if the run set it: npx.cmd --yes supabase@3.6.0 secrets unset CASCADE_ICAL_FEED_TOKEN --project-ref qkgfhsdppslwunarczeq, and
-     delete C:\Users\Lloyd\Cascade-Secrets\direct-ical-feed-link.txt.
+     delete %USERPROFILE%\Cascade-Secrets\direct-ical-feed-link.txt.
   4. Sol branch: revert the merges of #125, #121, #114, #128, #127, #123, #118 (git revert -m 1 <merge>, newest first), so the drift check stays clean.
   5. Database: the five rollback files with scripts/migrations/run-sql-on-host.sh, newest first:
        supabase/rollbacks/20270129_r6_report_photos.sql   (own begin/commit; keeps cleaning_sessions.photo_manifest and its rows)
