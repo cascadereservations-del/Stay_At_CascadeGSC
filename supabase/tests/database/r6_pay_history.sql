@@ -36,7 +36,7 @@ insert into public.staff_property_access(user_id, property_id) select pg_temp.id
 insert into public.cleaning_sessions(id, submission_id, property_id, cleaner_name, checkout_date, cleaning_type, last_guest_name, submitted_by_user_id) values
   (pg_temp.id('b1'), 'zz-r6h-b1', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'Zz Cleaner', date '2026-01-28', 'turnover', 'Zz Guest', pg_temp.id('01'));
 insert into public.cleaning_expense_claims(id, property_id, cleaning_session_id, submitted_by_user_id, expense_date, description, amount, receipt_path, status)
-values (pg_temp.id('c1'), '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', pg_temp.id('b1'), pg_temp.id('01'), date '2026-01-29', 'zz dish soap', 75, 'zz-r6h/receipt-1.jpg', 'paid');
+values (pg_temp.id('c1'), '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', pg_temp.id('b1'), pg_temp.id('01'), date '2026-01-29', 'zz dish soap', 75, '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd/e6000700-0000-4000-8000-0000000000b1/receipt-1.jpg', 'paid');
 insert into public.staff_pay_requests(id, property_id, payee_user_id, payee_name, idempotency_key, status, lines, total_amount, created_at,
                                       proof_file_unique_id, proof_file_id, proof_sha256, proof_verdict, proof_reference, paid_at, paid_by_name) values
   (pg_temp.id('a1'), '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', pg_temp.id('01'), 'Zz Cleaner', 'zz-r6h-q1-key', 'paid',
@@ -73,7 +73,7 @@ select is((select r ->> 'id' from _t, jsonb_array_elements(v -> 'requests') r wh
 select is((select r ->> 'proof_path' from _t, jsonb_array_elements(v -> 'requests') r where k = 'jan' and r ->> 'id' = pg_temp.id('a1')::text), 'zz-r6h/proof-1.jpg',
           'a screenshot added in the app gives its storage path');
 select is((select l ->> 'receipt_path' from _t, jsonb_array_elements(v -> 'requests') r, jsonb_array_elements(r -> 'lines') l
-            where k = 'jan' and r ->> 'id' = pg_temp.id('a1')::text and l ->> 'kind' = 'claim'), 'zz-r6h/receipt-1.jpg', 'a claim line carries its receipt path');
+            where k = 'jan' and r ->> 'id' = pg_temp.id('a1')::text and l ->> 'kind' = 'claim'), '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd/e6000700-0000-4000-8000-0000000000b1/receipt-1.jpg', 'a claim line carries its receipt path');
 select is((select (l ->> 'transport')::numeric from _t, jsonb_array_elements(v -> 'requests') r, jsonb_array_elements(r -> 'lines') l
             where k = 'jan' and r ->> 'id' = pg_temp.id('a1')::text and l ->> 'kind' = 'clean'), 75::numeric, 'a clean line carries its stored transport');
 select ok((select bool_and(r ? 'ref' and r ? 'status' and r ? 'total' and r ? 'paid_by_name' and r ? 'bank_reference' and r ? 'has_proof' and r ? 'lines')
