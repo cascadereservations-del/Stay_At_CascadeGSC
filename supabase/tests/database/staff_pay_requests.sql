@@ -14,6 +14,13 @@ grant all on _t to public;
 
 -- Fixtures: a cleaner (C), another cleaner (D), an admin with a Telegram id (A); the property and the three rate rows a
 -- baseline database lacks (a restored backup already has them, so each insert is guarded).
+-- A rehearsal runs this suite on a restored copy of production (Dec 23 2026: a real report on a fixture's check-out date took the fixture's fee under the one-fee-per-stay
+-- rule, and a real stay ending on a fixture's date became that line's stay). Before the fixtures, make the copy's own rows inert, inside this transaction (rolled back):
+-- real stays cancelled, real check-out reports marked mid-stay (so none is a second report for a fixture's stay), real open pay requests cancelled. A fresh test database has none.
+update public.calendar_events set status = 'cancelled' where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and status <> 'cancelled' and coalesce(uid, '') not like 'zz-%';
+update public.cleaning_sessions set cleaning_type = 'mid_stay' where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and coalesce(cleaning_type, 'turnover') in ('turnover', 'checkout') and coalesce(submission_id, '') not like 'zz-%';
+update public.staff_pay_requests set status = 'cancelled', cancelled_at = now() where status in ('requested', 'paying') and coalesce(idempotency_key, '') not like 'zz-%';
+
 insert into auth.users(id) values ('f3700000-0000-4000-8000-0000000000a1'), ('f3700000-0000-4000-8000-0000000000a2'), ('f3700000-0000-4000-8000-0000000000a3');
 insert into public.staff_access_profiles(user_id, role, telegram_user_id) values
   ('f3700000-0000-4000-8000-0000000000a1', 'cleaner', null),
