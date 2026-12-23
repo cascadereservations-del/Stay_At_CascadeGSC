@@ -291,7 +291,8 @@
     var people = ctx.people || [], rows = [], bookerAt = -1;
     people.forEach(function (p, i) { if (bookerAt < 0 && exactName(p.name, ctx.guest_name)) bookerAt = i; });
     people.forEach(function (p, i) { if (bookerAt < 0 && ctx.guest_name && sameName(p.name, ctx.guest_name)) bookerAt = i; });
-    var list = people.map(function (p) { return { name: p.name, known: p }; });
+    /* saved false: a name typed at booking, no record yet, so the guest can still correct it */
+    var list = people.map(function (p) { return { name: p.name, known: p.saved === false ? null : p }; });
     if (bookerAt < 0) { list.unshift({ name: ctx.guest_name || '', known: null }); bookerAt = 0; }
     while (list.length < Math.max(1, Number(ctx.pax) || 1)) list.push({ name: '', known: null });
     if (sent) { out.className = 'ai-got'; out.textContent = thanks(list.slice(0, 12)); }
