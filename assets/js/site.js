@@ -91,7 +91,11 @@ async function shrink(f) {
     return await new Promise((ok) => c.toBlob((x) => ok(x || f), 'image/jpeg', 0.88));
   } catch (e) { return f; }
 }
-const KEY = 'cascade.book.v2', HOLD = 'cascade.hold.v2';
+const KEY = 'cascade.book.v2', HOLD = 'cascade.hold.v2', MB10 = 10485760; /* the server's own limit for a receipt */
+const TAKEN = 'Those dates have just been taken. Please choose new ones.', PAID_TAKEN = 'Someone booked these dates just before you. If you have already paid, please send us your receipt on Messenger, so your host can return your payment or offer you other dates.';
+const CLOSED = 'This request is no longer open. If you have already paid, please message us with your receipt and we will sort it out.';
+const BIG = 'That file is over 10 MB. Please choose a screenshot of your receipt instead.', TYPE = 'Please choose a JPG, PNG or PDF of your receipt. A screenshot works well.', HEIC = 'That photo is a HEIC file, which we cannot open. Please take a screenshot of it and choose the screenshot.';
+const WHO = ['guests', 'name', 'cc', 'phone', 'email', 'mates', 'co2', 'pay', 'dep']; /* kept with a hold, so it can be finished in another tab */
 const KEEP = ['tab', 'step', 'view', 'ci', 'co', 'guests', 'name', 'cc', 'phone', 'email', 'mates', 'co2', 'pay', 'dep', 'hold', 'posted', 'done'];
 
 class Site extends window.DCLogic {
@@ -209,7 +213,7 @@ after() {
 }
 /* ---------- open dates and price ---------- */
 async loadCal() {
-  try { const b = await api.blocked(); const s = this.state; this.setState({ blocked: b, cal: 'ok' }); if (!s.ci) this.openMonth(); if (s.ci && s.co && !this.done1() && !this.free(s.ci, s.co)) this.setState({ ci: '', co: '', step: 1, q1: null, note: 'Those dates have just been taken. Please choose new ones.' }); }
+  try { const b = await api.blocked(); const s = this.state; this.setState({ blocked: b, cal: 'ok' }); if (!s.ci) this.openMonth(); if (s.ci && s.co && !this.done1() && !this.mine() && !this.free(s.ci, s.co)) this.taken(); }
   catch (e) { this.setState({ cal: 'fail' }); }
 }
 /* today's weather in General Santos, from our own weather service; without it the greeting goes by the clock */
@@ -249,49 +253,86 @@ async quote() {
 /* ---------- the booking ---------- */
 valid(s) {
   const e = {}; if (s.name.trim().length < 2) e.name = 'Please add your full name.';
-  if (!/^\d{6,}$/.test(s.phone.replace(/[\s\-()]/g, ''))) e.phone = s.phone.trim() ? 'Please check the number.' : 'Please add your mobile number.';
+  if (!/^\d{6,}$/.test(this.phoneFull().slice(s.cc.length).replace(/[\s\-()]/g, ''))) e.phone = s.phone.trim() ? 'Please check the number.' : 'Please add your mobile number.';
   if (s.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.email.trim())) e.email = 'Please check this email, or leave it empty.';
   return { ok: !Object.keys(e).length, e };
 }
-phoneFull() { const s = this.state; return s.cc + ' ' + (s.cc === '+63' ? s.phone.replace(/^\s*0+/, '') : s.phone).trim(); }
+/* a Philippine number may be typed as 0917..., 917..., 63917... or 0063917... */
+phoneFull() { const s = this.state, p = s.phone.trim(); if (s.cc !== '+63') return s.cc + ' ' + p; const m = p.replace(/\D/g, '').match(/^(?:00)?630?(9\d{9})$/); return '+63 ' + (m ? m[1] : p.replace(/^0+/, '')); }
 key() { const s = this.state; return s.ci + '|' + s.co; }
 holdLive() { const h = this.state.hold; return !!(h && h.key === this.key() && h.until && new Date(h.until) > new Date()); }
+asked() { const s = this.state; return [s.hold, s.posted].find((b) => b && b.key === this.key()); } /* the guest's own earlier request for these dates */
+mine() { const b = this.asked(); return !!b && (!b.until || Date.now() - new Date(b.until) < 4e6); } /* it may still show as booked: an ended hold is cleared from the calendar once an hour */
+mates() { const s = this.state; return s.mates.slice(0, s.guests - 1).map((x) => x.trim()).filter(Boolean); }
+/* what the host was told. When any of it changes, the request is sent again */
+sig() { const s = this.state; return JSON.stringify([s.name.trim(), this.phoneFull(), s.email.trim(), s.guests, this.mates(), s.pay, this.money().withDep]); }
+told(b) { return !b.sig || b.sig === this.sig(); }
 payload() {
-  const s = this.state, q = s.q1, mates = s.mates.slice(0, s.guests - 1).map((x) => x.trim()).filter(Boolean), m = this.money();
+  const s = this.state, q = s.q1, mates = this.mates(), m = this.money();
   const notes = [mates.length ? 'With: ' + mates.join(', ') : '', 'Paying by ' + (s.pay === 'b' ? 'bank transfer' : 'GCash'), m.withDep ? peso(RULE.deposit) + ' refundable deposit sent together' : ''].filter(Boolean).join('. ');
-  return { guest_name: s.name.trim(), guest_phone: this.phoneFull(), guest_email: s.email.trim() || undefined, checkin_date: s.ci, checkout_date: s.co, pax: s.guests, notes, total_amount: q.total, deposit_amount: q.total, pay_full: true, contact_type: 'phone' };
+  return { guest_name: s.name.trim(), guest_phone: this.phoneFull(), guest_email: s.email.trim() || undefined, checkin_date: s.ci, checkout_date: s.co, pax: s.guests, notes, companions: mates, deposit_included: m.withDep || undefined, replace_token: (s.posted || s.hold || {}).token || undefined, total_amount: q.total, deposit_amount: q.total, pay_full: true, contact_type: 'phone' };
 }
 money() { const s = this.state, away = s.ci ? span(today(), s.ci) : 99, must = away < 2, withDep = must || s.dep === 1; return { away, must, withDep, due: (s.q1 ? s.q1.total : 0) + (withDep ? RULE.deposit : 0) }; }
+/* the dates went to someone else. A guest who may have paid hears what to do about the money, and a chosen receipt stays */
+taken() {
+  const s = this.state;
+  if (s.rec) this.setState({ busy: '', note: PAID_TAKEN }); else this.setState({ ...this.fresh(), busy: '', note: s.step === 4 || s.back || this.asked() ? PAID_TAKEN : TAKEN });
+}
 gone(e) {
-  if (/dates_unavailable/.test(e.message)) { this.setState({ ...this.fresh(), busy: '', note: 'Those dates have just been taken. Please choose new ones.' }); this.loadCal(); return true; }
+  if (/dates_unavailable/.test(e.message)) { this.taken(); this.loadCal(); return true; }
   return false;
 }
+/* sends the request; the server lets go of the one it replaces */
+async request(hold) {
+  const s = this.state, b = { key: this.key(), sig: this.sig(), dep: s.dep }, more = { ci: s.ci, co: s.co, q1: s.q1 }; WHO.forEach((k) => { more[k] = s[k]; });
+  const d = await api.book({ ...this.payload(), ...(hold ? { hold: true } : {}) });
+  Object.assign(b, { until: d.hold !== false && d.hold_expires_at ? d.hold_expires_at : '', id: d.inquiry_id, ref: d.ref, token: d.receipt_upload_token, url: d.status_url });
+  store('localStorage', HOLD, b.until ? { ...b, ...more } : null);
+  this.setState({ hold: b.until ? b : null, posted: b.until || !b.token ? null : b });
+  return b;
+}
 async pay() {
-  const s = this.state; if (s.busy || !s.q1) return; const m = this.money();
-  if (m.away < RULE.holdDays || this.holdLive()) { this.setState({ step: 4, note: '' }); return; } /* close dates: nothing is sent until the guest has paid */
+  const s = this.state; if (s.busy || !s.q1) return; const m = this.money(), live = this.holdLive(), v = this.valid(s);
+  if (!v.ok) { this.setState({ step: 2, err: v.e, note: '' }); return; }
+  if (m.away < RULE.holdDays || (live && this.told(s.hold))) { /* close dates: nothing is sent until the guest has paid */
+    if (!live && !this.mine()) { /* so the calendar is read once more before the code shows */
+      this.setState({ busy: 'pay', note: '' }); const b = await api.blocked().catch(() => null);
+      if (b) this.setState({ blocked: b }); if (b && !this.free(s.ci, s.co)) { this.taken(); return; }
+    }
+    this.setState({ busy: '', step: 4, note: '' }); return;
+  }
   this.setState({ busy: 'pay', note: '' }); track('reservation_submit');
-  try {
-    const d = await api.book({ ...this.payload(), hold: true });
-    const hold = d.hold !== false && d.hold_expires_at ? { key: this.key(), until: d.hold_expires_at, id: d.inquiry_id, ref: d.ref, token: d.receipt_upload_token, url: d.status_url, dep: s.dep } : null;
-    if (hold) store('localStorage', HOLD, { ...hold, ci: s.ci, co: s.co, guests: s.guests, pay: s.pay, q1: s.q1 });
-    this.setState({ busy: '', hold, step: 4 });
-  } catch (e) { if (!this.gone(e)) this.setState({ busy: '', note: e.network ? 'The connection dropped. Nothing was charged. Please tap again.' : 'That did not go through. Please try again, or message us.' }); }
+  try { await this.request(true); this.setState({ busy: '', step: 4 }); }
+  catch (e) {
+    if (live && /dates_unavailable/.test(e.message)) this.setState({ busy: '', step: 4, note: 'Your dates are still held for you, but we could not change your details just now. Please send us the change on Messenger.' });
+    else if (!this.gone(e)) this.setState({ busy: '', note: e.network ? 'The connection dropped. Nothing was charged. Please tap again.' : 'That did not go through. Please try again, or message us.' });
+  }
 }
 pick(f) {
   if (!f) return;
-  if (!/^image\/|pdf$/.test(f.type) || f.size > 25e6) { this.setState({ note: 'Please choose a photo or screenshot of your receipt.' }); return; }
+  const t = f.type || '', why = /hei[cf]/i.test(t || f.name) ? HEIC : !/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(t) ? TYPE : f.size > (/pdf/.test(t) ? MB10 : 25e6) ? BIG : '';
+  if (why) { this.setState({ note: why }); return; }
   if (this.state.rec && this.state.rec.url) URL.revokeObjectURL(this.state.rec.url);
   this.setState({ rec: { f, name: f.name || 'receipt.jpg', url: /^image/.test(f.type) ? URL.createObjectURL(f) : '' }, note: '' });
 }
 async send() {
-  const s = this.state; if (s.busy || !s.rec) return; this.setState({ busy: 'send', note: '' });
+  const s = this.state; if (s.busy || !s.rec) return; const live = this.holdLive(), v = this.valid(s);
+  if (!v.ok) { this.setState({ step: 2, err: v.e, note: '' }); return; }
+  this.setState({ busy: 'send', note: '' });
   try {
-    let b = this.holdLive() ? s.hold : s.posted && s.posted.key === this.key() ? s.posted : null;
-    if (!b) { track('reservation_submit'); const d = await api.book(this.payload()); b = { key: this.key(), id: d.inquiry_id, ref: d.ref, token: d.receipt_upload_token, url: d.status_url }; this.setState({ posted: b }); }
-    let up = true; if (b.token) await api.receipt(await shrink(s.rec.f), s.rec.name, b.token); else up = false;
+    const f = await shrink(s.rec.f); if (f.size > MB10) throw new Error('file_too_large');
+    let b = live ? s.hold : s.posted && s.posted.key === this.key() ? s.posted : null;
+    if (!b || !this.told(b)) {
+      if (!b) track('reservation_submit');
+      try { b = await this.request(live); } catch (e) { if (!b || e.network) throw e; } /* a change that is refused: the first request still stands, and the receipt goes there */
+    }
+    let up = true; if (b.token) await api.receipt(f, s.rec.name, b.token); else up = false;
     track('reservation_success'); store('localStorage', HOLD, null);
     this.setState({ busy: '', step: 5, big: false, rec: null, back: false, done: { ref: b.ref || '', url: b.url || '', up, due: this.money().due, withDep: this.money().withDep } });
-  } catch (e) { if (!this.gone(e)) this.setState({ busy: '', note: e.network ? 'The connection dropped. Your receipt is still here. Please tap again.' : 'Your receipt did not go through. Please tap again, or send it to us on Messenger.' }); }
+  } catch (e) {
+    if (this.gone(e)) return; if (/booking_closed/.test(e.message)) store('localStorage', HOLD, null);
+    this.setState({ busy: '', note: e.network ? 'The connection dropped. Your receipt is still here. Please tap again.' : /booking_closed/.test(e.message) ? CLOSED : /file_too_large/.test(e.message) ? BIG : /file_type|content_mismatch/.test(e.message) ? TYPE : 'Your receipt did not go through. Please tap again, or send it to us on Messenger.' });
+  }
 }
 async saveQr() {
   const u = 'assets/images/' + (this.state.pay === 'b' ? 'qr-unionbank' : 'qr-gcash') + '.png', name = 'cascade-' + (this.state.pay === 'b' ? 'unionbank' : 'gcash') + '-qr.png';
@@ -387,8 +428,8 @@ const T = Q1 ? Q1.tiers.map((x) => [Number(x.min_nights), Number(x.pct)]) : [], 
 const bank = s.pay === 'b', each = Q1 ? Q1.each : 0, long = n >= RULE.longNights, { away, must: depMust, withDep } = this.money(), due = total + (withDep ? D : 0);
 const live = span(AIRBNB.seen, t0) <= AIRBNB.days && Q1 && !Q1.promo && n < 14, bnb = n >= 7 ? Math.round(AIRBNB.night * AIRBNB.weekFactor) * n : AIRBNB.night * n, sv = live ? Math.floor((bnb - total) / 10) * 10 : 0;
 const up = Q1 && T.find((x) => x[0] > n && x[0] - n <= 2 && x[0] < RULE.longNights && free(s.co, addDays(s.co, x[0] - n)));
-const v5 = this.valid(s), E = s.err, held = this.holdLive(), dn = s.done || {};
-const sum = 'Hi Cascade Hideaway, ' + (ready ? 'I’d love to stay from ' + fmt(s.ci) + ' to ' + fmt(s.co) + ' for ' + s.guests + (s.guests === 1 ? ' guest' : ' guests') + '.' : 'I have a question about staying with you.');
+const v5 = this.valid(s), E = s.err, held = this.holdLive(), dn = s.done || {}, noteP = s.step === 1 && s.note === PAID_TAKEN;
+const sum = 'Hi Cascade Hideaway, ' + (s.note === PAID_TAKEN || s.note === CLOSED ? 'I have paid for my stay' + (ready ? ' from ' + fmt(s.ci) + ' to ' + fmt(s.co) : '') + ', but the request could not go through. Here is my receipt.' : ready ? 'I’d love to stay from ' + fmt(s.ci) + ' to ' + fmt(s.co) + ' for ' + s.guests + (s.guests === 1 ? ' guest' : ' guests') + '.' : 'I have a question about staying with you.');
 return {
 greet: hi.t.split(/(?<=[.?]) /)[0], greet2: hi.t.split(/(?<=[.?]) /).slice(1).join(' '), gIc: ICON[hi.i], gC: s.wx ? 'g on' : 'g', fxR: hi.f === 'rain', fxL: hi.f === 'lights', photos, go, is, cur, P: { n: pl[3], t: pl[4], d: pl[5] }, plA: s.place % 2 === 0, plB: s.place % 2 === 1, cats: ['Eat', 'Sea', 'Hills'].map((t, k) => ({ t, on: Math.floor(s.place / 4) === k, pick: () => this.setState({ place: k * 4 }) })), dthumbs: [0, 1, 2, 3].map((n) => { const k = Math.floor(s.place / 4) * 4 + n; return { label: PLACES[k][3], on: k === s.place, pick: () => { if (k !== s.place) this.setState({ place: k }); }, style: 'background-image:url(' + B + 't/' + PLACES[k][0] + X + ')' }; }), caption: sh[3],
 stage: s.zoom ? 'stage zoom' : 'stage', look: s.zoom ? 'look in' : s.tab === 'studio' ? 'look' : 'look no',  zoomed: s.zoom, zoomLabel: s.zoom ? 'Zoom out' : 'Zoom in and look around', plus: s.zoom ? 'M6.5 9.5h6' : 'M6.5 9.5h6M9.5 6.5v6', zoom: () => this.setState({ zoom: !s.zoom }),
@@ -416,14 +457,14 @@ fewer: () => this.setState({ guests: Math.max(1, s.guests - 1) }), more: () => t
 HL, txA: showT && flip, txB: showT && !flip, touch: s.tab !== 'reserve' && !s.q, showRes: s.step === 1 || s.step >= 4, showNav: s.tab !== 'reserve', panelC: s.step === 2 || s.step === 3 ? 'panel card wide' : 'panel card',
 veil: s.zoom || (s.tab === 'studio' && s.shot > 0) ? veilOf('off', 'off') : W ? veilOf(W.v, W.mv) : s.tab === 'reserve' && (s.step === 2 || s.step === 3) ? veilOf('dim', 'off') : s.tab === 'home' ? veilOf('sun', 'sun') : s.tab === 'nearby' ? `position:absolute;inset:0;pointer-events:none;--vd:${COR}, linear-gradient(to bottom, rgba(${DK},${tA}), rgba(${DK},${tA}) 33%, rgba(${DK},${(tA * .55).toFixed(2)}) 43%, rgba(${DK},0) 56%), radial-gradient(60% 66% at 6% 98%, rgba(${DK},${Math.min(.86, sh4[2] + .14).toFixed(2)}), rgba(${DK},${Math.min(.8, sh4[2] + .08).toFixed(2)}) 48%, rgba(${DK},0));--vm:${TOPM}, linear-gradient(to bottom, rgba(${DK},${tB}), rgba(${DK},${tB}) 24%, rgba(${DK},${(tB * .55).toFixed(2)}) 33%, rgba(${DK},0) 45%), linear-gradient(to top, rgba(${DK},${sh4[3]}), rgba(${DK},${sh4[3]}) 24%, rgba(${DK},${(sh4[3] * .5).toFixed(2)}) 33%, rgba(${DK},0) 46%)` : veilOf('l', 'off'), arr: !s.ci ? 'Add date' : fmt(s.ci), dep: !s.co ? 'Add date' : fmt(s.co), 
 guests: s.guests + (s.guests === 1 ? ' guest' : ' guests'),
-hint: s.note ? s.note : ready ? nights + ', cleaning included' : picking ? 'Now the day you leave.' : 'Choose the day you arrive.',
+hint: s.note && !noteP ? s.note : ready ? nights + ', cleaning included' : picking ? 'Now the day you leave.' : 'Choose the day you arrive.',
 totalText: Q1 && !long ? peso(total) : ready && !long && !s.qErr ? '…' : '', dayIn: ready ? wd(s.ci) + ' ' + fmt(s.ci) : '', dayOut: ready ? wd(s.co) + ' ' + fmt(s.co) : '', dueText: peso(due), stayText: peso(total), nightsText: nights, rateText: Q1 && !Q1.promo ? nights + ' at ' + peso(each) : nights, under: long ? '' : ready ? '' : 'Plans change. Cancel free until 5 days before.', range: ready ? fmt(s.ci) + ' to ' + fmt(s.co) : picking ? 'From ' + fmt(s.ci) : 'Your dates',
 depWhen: withDep ? 'With this payment' : ready ? 'Later, by ' + fmt(addDays(s.ci, -1)) : '', lampOn: s.tab === 'reserve' && s.step >= 5, ctA: total % 2 === 0, ctB: total % 2 === 1, withDep, depAsk: !depMust, hasDep: true, depMust, depOn: s.dep === 1, flipDep: () => this.setState({ dep: s.dep ? 0 : 1 }), depNote: ready ? 'Fully refundable, or send it by ' + fmt(addDays(s.ci, -1)) : '',
 cancelT: away >= 5 ? 'Free to cancel until ' + fmt(addDays(s.ci, -5)) + ', half refunded after.' : 'If plans change, half your stay is refunded' + (withDep ? ', and all of your deposit.' : '.'),
 gMin: s.guests === 1, gMax: s.guests === 3, coAsk: s.guests > 1 && !s.co2, coOpen: s.guests > 1 && s.co2, openCo: () => this.setState({ co2: true }), coLab: s.guests === 2 ? 'Add your companion’s name' : 'Add your companions’ names', mates: Array.from({ length: s.guests - 1 }, (_, k) => ({ id: 'mate' + k, v: s.mates[k], put: (e) => { const a = s.mates.slice(); a[k] = e.target.value; this.setState({ mates: a }); }, t: s.guests === 2 ? 'Companion’s name, optional' : (k ? 'Second' : 'First') + ' companion’s name, optional' })),
 ways: [['g', 'GCash', 'QR or app'], ['b', 'Bank transfer', 'Any bank app']].map(([k, t, d]) => ({ t, d, q: k === 'g' ? 'GCash' : 'UnionBank', c: k === 'g' ? 'pay' : 'pay b', lg: k === 'g' ? 'lg' : 'lg u', on: s.pay === k, pick: () => this.setState({ pay: k }) })), payLab: s.busy === 'pay' ? 'One moment…' : 'Pay ' + peso(due) + ' with ' + (bank ? 'UnionBank' : 'GCash'), qpC: bank ? 'qp b' : 'qp', nightsN: nights,
 goT: bank ? 'Pay by bank' : 'Pay with GCash', s4T: s.rec ? 'All set to send?' : s.back ? 'Welcome back.' : 'Ready when you are.', noRec: !s.rec, hasRec: !!s.rec, way2: bank ? 'UnionBank' : 'GCash', noRecT: () => document.getElementById('rcf').click(), sendRec: () => this.send(), sendL: s.busy === 'send' ? 'Sending…' : 'Send my receipt', busy: !!s.busy, recUrl: s.rec && s.rec.url, recPdf: !!s.rec && !s.rec.url, ownT: away >= RULE.holdDays ? 'Dates often fill early.' : 'Your dates are yours once we confirm.', scanT: s.rec ? 'Check that the amount and date can be read.' : bank ? 'Scan with any bank app.' : 'Scan with GCash.', saveT: s.rec ? 'Check that the amount and date can be read.' : bank ? 'Save the code, then scan it in your bank app.' : 'Save the code, then upload it in GCash’s QR scanner.', openT: s.copied === 'n' ? 'Copied' : 'Copy number', amtT: s.copied === 'a' ? 'Copied' : 'Copy amount', copyAmt: () => this.copy(String(due), 'a'), acT: bank ? '1094 2361 1134' : '0956 011 5744', acD: 'Marifel Suzanne Boncales', again: () => this.copy(bank ? '109423611134' : '09560115744', 'n'), save: () => this.saveQr(), addRec: () => document.getElementById('rcf').click(),
-pay: () => this.pay(), otherWay: () => this.setState(s.rec ? { rec: null, note: '' } : { step: 3, note: '', back: false }), qrG: !bank, qrU: bank, qrErr: (e) => { const i = e.currentTarget, k = +(i.dataset.n || 0); if (k > 2) return; i.dataset.n = k + 1; setTimeout(() => { i.src = i.src.split('?')[0] + '?r=' + (k + 1); }, 1500 * (k + 1)); }, note: s.step === 1 ? '' : s.note, noteM: !!s.note && s.step > 2, ask: MSG + '?text=' + encodeURIComponent(sum),
+pay: () => this.pay(), otherWay: () => this.setState(s.rec ? { rec: null, note: '' } : { step: 3, note: '', back: false }), qrG: !bank, qrU: bank, qrErr: (e) => { const i = e.currentTarget, k = +(i.dataset.n || 0); if (k > 2) return; i.dataset.n = k + 1; setTimeout(() => { i.src = i.src.split('?')[0] + '?r=' + (k + 1); }, 1500 * (k + 1)); }, note: s.step === 1 && !noteP ? '' : s.note, noteP, noteM: !!s.note && s.step > 2, ask: MSG + '?text=' + encodeURIComponent(sum),
 hello: MSG + '?text=' + encodeURIComponent('Hi Cascade Hideaway, I’ve just booked ' + (ready ? fmt(s.ci) + ' to ' + fmt(s.co) : 'a stay') + (dn.ref ? '. My booking is ' + dn.ref : '') + '.'), refB: dn.ref ? 'Booking ' + dn.ref.replace(/^DIR-/, '') : 'Your booking', sentT: peso(dn.due || 0) + ' sent', nextT: dn.up === false ? 'Your request is with your host. Please send your receipt to us on Messenger, so we can match it to your stay.' : 'Your receipt is with your host, and we’re beginning to prepare for your stay. When you have a quiet moment, please keep a valid ID ready for each guest.', stUrl: /^https:\/\/cascadereservations-del\.github\.io\/Stay_At_CascadeGSC\/stay\.html#t=/.test(dn.url || '') ? dn.url : null, later: !withDep,
 bigQr: !!s.big && s.step === 4, swipe: this.onSwipe = (x, y) => { if (s.big || Math.abs(x) < 56 || Math.abs(x) < Math.abs(y) * 1.6) return; if (s.step === 1) { if (x > 0 && s.view <= today().slice(0, 7)) this.flow(-1); else this.month(x < 0 ? 1 : -1); } else if (x > 0) { if (s.busy) return; if (s.step === 4 && s.rec) this.setState({ rec: null }); else if (s.step > 1 && s.step < 5) this.setState({ step: s.step - 1 }); } }, zoomQr: () => this.setState({ big: !s.big }), zoomA: 'Enlarge the ' + (bank ? 'UnionBank' : 'GCash') + ' QR code',
 saves: sv >= 200, svT: peso(sv), svL: withDep ? 'Stay ' + peso(total) + ', about ' + peso(bnb) + ' on Airbnb' : Math.floor((bnb - total) / bnb * 100) + '% less than about ' + peso(bnb) + ' on Airbnb', totL: withDep ? 'Total with deposit' : 'Total today', saveBig: 'You save about ' + peso(sv),
@@ -440,8 +481,12 @@ site.phone = matchMedia('(max-width:760px)').matches;
   const s = site.state, k = store('sessionStorage', KEY), h = store('localStorage', HOLD), a = P0.get('checkin'), b = P0.get('checkout'), g = Number(P0.get('guests'));
   if (k) KEEP.forEach((x) => { if (k[x] !== undefined && k[x] !== null) s[x] = k[x]; });
   if (s.step === 4) s.back = true;
-  if (h && !(h.until && new Date(h.until) > new Date())) store('localStorage', HOLD, null);
-  else if (h && !s.done && !s.hold && !(a && b)) Object.assign(s, { hold: h, ci: h.ci, co: h.co, guests: h.guests, pay: h.pay, dep: h.dep, q1: h.q1, tab: 'reserve', step: 4, back: true, name: s.name || 'Guest', phone: s.phone || '000000' }); /* came back in a new tab while the request is open */
+  const over = h ? Date.now() - new Date(h.until) : 0; /* below 0 while the hold is live; it is remembered for a day after it ends */
+  if (h && (!(over < 864e5) || h.ci < today())) store('localStorage', HOLD, null);
+  else if (h && !s.done && !s.hold && !(a && b)) { /* came back in a new tab: the same dates and details, or the details step when some are missing */
+    Object.assign(s, { hold: h, ci: h.ci, co: h.co, q1: h.q1, tab: 'reserve', back: true }); WHO.forEach((x) => { if (h[x] !== undefined) s[x] = h[x]; });
+    s.step = !site.valid(s).ok ? 2 : over < 0 ? 4 : 3;
+  }
   if (g >= 1 && g <= RULE.maxGuests) s.guests = g;
   if (a && b && DATE.test(a) && DATE.test(b) && a < b && a >= today()) Object.assign(s, site.fresh(), { ci: a, co: b, tab: 'reserve', view: a.slice(0, 7) });
   if (s.ci && s.ci < today() && !s.done) Object.assign(s, site.fresh());
