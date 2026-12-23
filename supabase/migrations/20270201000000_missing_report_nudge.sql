@@ -6,7 +6,7 @@
 --      2:00 pm, two hours of leeway). Dates only, no guest names (D-289 spirit). No client grant.
 --   2. staff_reports_missing_v1(): the Staff app's read for the Today card (cleaner) and the Needs you row (owner, admin, finance). Same gate as the pay reads.
 --   3. staff_missing_report_nudges + _due_v1 / _claim_v1 / _release_v1 / _sent_v1: the phone alert, sent by the hourly release-expired-holds drain to every
---      active cleaner of the house. Two stages per check-out: 1 from 4:00 pm on the check-out day, 2 from 9:00 am the next day; one push per cleaner per run,
+--      active cleaner of the house. Two stages per check-out: 1 from 4:00 pm on the check-out day, 2 from 8:00 am the next day (the first hour out of quiet hours, so the next morning is one push); one push per cleaner per run,
 --      however many dates; 8:00 am to 7:59 pm Manila only (same quiet hours as staff_report_reminders_due_v1). After stage 2 only the card stays.
 --      Claim before send, an unsent claim older than an hour is taken over (A1), exactly as staff_report_reminders.
 -- New objects only: nothing existing changes. Rollback: supabase/rollbacks/20270201_missing_report_nudge.sql.
@@ -74,7 +74,7 @@ language sql stable security definer set search_path = '' as $$
        and exists (select 1 from public.staff_property_access s where s.user_id = p.user_id and s.property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd')),
   st as (
     select m.checkout_date d,
-           (case when p_now >= ((m.checkout_date + 1 + time '09:00') at time zone 'Asia/Manila') then 2 else 1 end)::smallint as stg
+           (case when p_now >= ((m.checkout_date + 1 + time '08:00') at time zone 'Asia/Manila') then 2 else 1 end)::smallint as stg
       from m)
   select st.d, st.stg, w.user_id, (select array_agg(m2.checkout_date order by m2.checkout_date) from m m2)
     from st cross join who w
