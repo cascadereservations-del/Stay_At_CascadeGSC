@@ -17,8 +17,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/PLACEHOLDER-restamped-at-apply",
-    "verified_at": "2026-12-23T00:00:00.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261223T104546Z",
+    "verified_at": "2026-12-23T10:53:07.775Z",
     "production_rule": "Round 6 set B database (Staff 3.10.0, go-live 2, owner approval 2026-12-22 \"Build both\"), one reviewed PR in its own transaction with its ledger row: #130 staff_problem_report_v1 (authenticated; Report a problem saved as an open work order that Needs you lists), r6b_pay_line_stay_v1 (internal, no grant), staff_pay_admin_list_v1 and staff_pay_history_v1 re-created over the go-live 1 bodies (md5 ae47d054 and 85404cd9) so each pay line also says its transport, receipt and stay dates.",
     "notes": "restore_point and verified_at are placeholders: Release-R6b.ps1 restamps them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs) and pushes the stamped copy to release/r6b-3.10.0 as the record. The migration carries no begin/commit (the runner wraps it with its ledger row); its rollback file has its own begin/commit. Rehearse with migration-rehearsal-on-host.sh and the pgTAP suites r6b_problem_pay_lines plus the pay and task suites it touches: r6_pay_history, r6_report_photos, one_fee_per_stay, s135_pay_extras_fix, s94_pay_ahead, d301_pay_rates_tasks, midstay_clean_task, s81_staff_pay_push, s82_staff_31, s82_staff_31_fix, admin_read_models_v1, guest_message_reads, s84_pay_cancel, s99_staff_pay_ahead, staff_pay_manila_day, staff_pay_requests."
   },
@@ -111,8 +111,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": ""
+    "verified": true,
+    "evidence": "Production release 2026-12-23 on backup cascade-supabase-20261223T104546Z: forward 11/11 and pgTAP r6b_problem_pay_lines 30/30, r6_pay_history 14/14, r6_report_photos 26/26, one_fee_per_stay 21/21, s135_pay_extras_fix 21/21, s94_pay_ahead 52/52, d301_pay_rates_tasks 101/101, midstay_clean_task 36/36, s81_staff_pay_push 92/92, s82_staff_31 101/101, s82_staff_31_fix 48/48, admin_read_models_v1 22/22, guest_message_reads 12/12, s84_pay_cancel 10/10, s99_staff_pay_ahead 85/85, staff_pay_manila_day 8/8, staff_pay_requests 70/70 on the copy; production forward 11/11."
   },
   "approvals": {
     "production_required": true,
