@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "release_id": "direct_booking_people_deposit_20270131",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/direct-booking-db",
+    "commit": "6201a1e6865ebecef9c64f8711fb3aa9485ee1b2"
+  },
+  "migrations": [
+    "20270131000200_direct_booking_people_deposit.sql"
+  ],
+  "migration_sha256": {
+    "20270131000200_direct_booking_people_deposit.sql": "274ba4f1dec5e8851f64b1f6f17e0a3889628c98836be5f4686ccb8f781d50f7"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Lloyd, 23 Dec 2026 10:49: audit the app against the new booking site. Six functions patched behind md5 guards, three new functions, one read grant to service_role. No table, policy or stored row changes.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suite direct_booking_people_deposit (27)."
+  },
+  "forward_verification": [
+    {
+      "name": "dbp_first_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'ccf997d1ab7f15d23dd9e25adb70b9a0' from pg_proc where oid = 'public.booking_payment_first_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_status_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'ff3e419d1e0f34b8b5105744fde518de' from pg_proc where oid = 'public.guest_booking_status_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_supersede_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'db30ae642d8b888e1df698b79df5ddc7' from pg_proc where oid = 'public.supersede_pending_direct_requests_v1(uuid,text,text,date,date)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_resolve_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '42e685a38f578e76651a464e44c77a62' from pg_proc where oid = 'public.intake_resolve_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_context_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '82f3ae4c09c25358c74ebd032bb416da' from pg_proc where oid = 'public.intake_guest_context_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_mine_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'a966f5149b50bee604b2a5851a256259' from pg_proc where oid = 'public.staff_pay_my_requests_v1()'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_people_is_service_only",
+      "query": "select has_function_privilege('service_role', 'public.set_direct_stay_people_v1(uuid,text[])', 'execute') and not has_function_privilege('authenticated', 'public.set_direct_stay_people_v1(uuid,text[])', 'execute') and not has_function_privilege('anon', 'public.set_direct_stay_people_v1(uuid,text[])', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "dbp_evidence_tables_stay_closed",
+      "query": "select has_function_privilege('service_role', 'public.telegram_receipt_check_v1(uuid)', 'execute') and not has_table_privilege('service_role', 'public.payment_evidence_comparisons', 'select')",
+      "expect": true
+    },
+    {
+      "name": "dbp_order_sheet_reads_the_list",
+      "query": "select has_table_privilege('service_role', 'public.inventory_shopping_list', 'select')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, before or after the functions that call the new ones: they carry on without them. supabase/rollbacks/20270131_direct_booking_people_deposit.sql puts the earlier bodies back and drops the three new functions; names and payments already written stay.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270131_direct_booking_people_deposit.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "order_of_release",
+      "required_state": "This migration first, then the edge functions (submit-booking, guest-access, telegram-expense), then the booking site, then the Staff app."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed on a local copy built from the migrations: apply, apply again, rollback (same function fingerprint as before), apply. CI database job on this branch runs the full chain and pgTAP. Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suite direct_booking_people_deposit (27/27) has not passed on this commit"
+  ],
+  "risks": [
+    "A direct booking confirmed before this migration keeps its payments as they are: check past receipts that were exactly 800 above the stay and add the deposit by hand where it is missing.",
+    "Guests who booked before this migration have no names on the stay; who is staying falls back to the saved companions, as today."
+  ]
+}

@@ -111,7 +111,7 @@
   var view = document.getElementById('stView');
   var policy = document.getElementById('stPolicy');
   var arrive = document.getElementById('stArrive');
-  var intakeSeq = 0, direct = true;
+  var intakeSeq = 0, direct = true, deposit = {};
   var timers = [];
   var TEXT = {
     held: ['Your dates are held', 'We are holding your dates while you send your payment. Once you have paid, upload your receipt below. If nothing arrives before the hold ends, the hold is released and nothing is owed.'],
@@ -193,12 +193,12 @@
       btn.disabled = true; msg.className = 'st-note'; msg.textContent = 'Uploading…';
       fetch(FN + 'upload-booking-receipt', {
         method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + s.receipt_upload_token, 'Content-Type': file.type || 'application/octet-stream', 'X-Receipt-Filename': file.name },
+        headers: { 'Authorization': 'Bearer ' + s.receipt_upload_token, 'Content-Type': file.type || 'application/octet-stream', 'X-Receipt-Filename': file.name.replace(/[^\w.-]+/g, '_') },
         body: file
       }).then(function (r) {
         if (r.ok || r.status === 409) { msg.textContent = 'Receipt received. Thank you.'; timers.push(setTimeout(load, 1200)); return; }
         btn.disabled = false; msg.className = 'st-err';
-        msg.textContent = r.status === 413 || r.status === 400 ? 'We could not accept that file. Please send a JPG, PNG, WebP or PDF under 10 MB.' : 'The upload did not go through. Please try again, or message us.';
+        msg.textContent = r.status === 410 ? 'This request is no longer open. If you have already paid, please message us with your receipt and we will sort it out.' : r.status === 413 || r.status === 400 ? 'We could not accept that file. Please send a JPG, PNG, WebP or PDF under 10 MB. If your photo is a HEIC file, a screenshot of it works.' : 'The upload did not go through. Please try again, or message us.';
       }).catch(function () { btn.disabled = false; msg.className = 'st-err'; msg.textContent = 'The upload did not go through. Please check your connection and try again.'; });
     });
     wrap.appendChild(input); wrap.appendChild(el('br')); wrap.appendChild(btn); wrap.appendChild(msg);
@@ -209,12 +209,14 @@
      The photo is shrunk here first (smaller upload, and the camera's location data is dropped); the server checks it again. */
   var ID_TYPES = [['', 'Choose ID type'], ['passport', 'Passport'], ['drivers_license', 'Driver\u2019s license'], ['national_id', 'National ID'], ['other', 'Other ID']];
   var WHY = {
-    photo_type: 'Please send a JPG, PNG or WebP photo.',
+    photo_type: 'Please send a JPG, PNG or WebP photo. If yours is a HEIC file, a screenshot of it works.',
     rate_limited: 'We have reached today\u2019s limit for ID photos. Please try again tomorrow, or show your ID when you arrive.',
     save_failed: 'That one did not go through. Please try again.'
   };
-  function words(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().split(' ').filter(Boolean); }
+  function words(s) { return String(s || '').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim().split(' ').filter(Boolean); }
+  function exactName(a, b) { a = words(a).join(' '); return !!a && a === words(b).join(' '); }
   function sameName(a, b) {
+    if (exactName(a, b)) return true;
     var x = words(a), y = words(b), s = x.length <= y.length ? x : y, l = x.length <= y.length ? y : x;
     return s.length >= 2 && s.every(function (w) { return l.indexOf(w) >= 0; });
   }
@@ -264,7 +266,18 @@
     return { node: box, name: nameIn, contact: contactIn, type: typeIn, file: fileIn, got: got, self: isSelf, has: !!(known && known.has_id) };
   }
 
-  function intakeForm(ctx, t, note) {
+  /* after sending: what is still missing, by name where we have one. deposit.paid is undefined when the server does not say */
+  function thanks(list) {
+    var need = list.filter(function (p) { return !(p.known && p.known.has_id); }), named = need.filter(function (p) { return p.name; }).map(function (p) { return p.name; });
+    var blank = need.length - named.length, left = [];
+    if (named.length) left.push('an ID photo for ' + named.join(', '));
+    if (blank) left.push('the name and ID photo of ' + (blank === 1 ? '1 more guest' : blank + ' more guests'));
+    if (direct && deposit.paid === false) left.push('your ' + deposit.amount + ' refundable deposit' + (deposit.by ? ', by ' + deposit.by : ''));
+    if (left.length) return 'Thank you. We have your details. Still needed before you arrive: ' + left.join('; ') + '.';
+    return !direct || deposit.paid ? 'Thank you. We have your details, and there is nothing more to do before you arrive.' : 'Thank you. We have your details.';
+  }
+
+  function intakeForm(ctx, t, sent) {
     var card = el('section', 'st-card');
     card.appendChild(el('h2', '', 'Before you arrive'));
     card.appendChild(el('p', '', 'A valid ID for each guest lets us register you at the village gate for a smooth arrival. Lay it flat with all four corners showing. It is kept private, and we never record the ID number.'));
@@ -273,19 +286,21 @@
     priv.appendChild(a);
     card.appendChild(priv);
     var out = el('p', 'st-note'); out.setAttribute('role', 'status');
-    if (note) { out.className = 'ai-got'; out.textContent = note; }
     card.appendChild(out);
 
     var people = ctx.people || [], rows = [], bookerAt = -1;
+    people.forEach(function (p, i) { if (bookerAt < 0 && exactName(p.name, ctx.guest_name)) bookerAt = i; });
     people.forEach(function (p, i) { if (bookerAt < 0 && ctx.guest_name && sameName(p.name, ctx.guest_name)) bookerAt = i; });
-    var list = people.map(function (p) { return { name: p.name, known: p }; });
+    /* saved false: a name typed at booking, no record yet, so the guest can still correct it */
+    var list = people.map(function (p) { return { name: p.name, known: p.saved === false ? null : p }; });
     if (bookerAt < 0) { list.unshift({ name: ctx.guest_name || '', known: null }); bookerAt = 0; }
     while (list.length < Math.max(1, Number(ctx.pax) || 1)) list.push({ name: '', known: null });
+    if (sent) { out.className = 'ai-got'; out.textContent = thanks(list.slice(0, 12)); }
     /* every guest's ID is in: say so, and fold the form away */
     var all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; }), into = card;
     if (all) {
       card.insertBefore(el('p', 'st-state', direct ? 'Almost home.' : 'You\u2019re all set.'), out);
-      card.insertBefore(el('p', '', direct ? 'We have every ID, and we\u2019ll have everything ready for you. Your door code comes a day before you arrive, once your deposit is in.' : 'We have every ID, and we\u2019ll have everything ready for you.'), out);
+      card.insertBefore(el('p', '', direct ? 'We have every ID, and we\u2019ll have everything ready for you. Your door code comes a day before you arrive' + (deposit.paid ? '.' : ', once your deposit is in.') : 'We have every ID, and we\u2019ll have everything ready for you.'), out);
       var guide = el('a', 'st-btn', 'Open your welcome guide'); guide.href = 'https://tinyurl.com/WelcomeToCascade'; guide.target = '_blank'; guide.rel = 'noopener noreferrer'; card.appendChild(guide);
       into = el('details', 'ai-more'); into.appendChild(el('summary', '', 'Change a photo')); card.appendChild(into);
     }
@@ -303,6 +318,7 @@
         if (!name && !file) continue;
         if (!name) { say('st-err', 'Please add a name for each ID photo.'); return; }
         if (r.has && !file && !contact) continue;
+        if (contact && !/^\+?\d{7,15}$/.test(contact.replace(/[\s\-().]/g, ''))) { say('st-err', 'Please check the mobile number for ' + name + ', or leave it empty.'); return; }
         send.push({ row: r, name: name, file: file || null, contact: contact });
       }
       if (!send.length) { say('st-err', 'Add a name and an ID photo for at least one guest first.'); return; }
@@ -319,6 +335,7 @@
       }).then(function (r) {
         if (r.status === 404) { say('st-err', 'This link is no longer active. Please contact us and we will help.'); btn.disabled = false; return null; }
         if (r.status === 413) { say('st-err', 'That photo is too large. Please send a smaller one, up to 10 MB.'); btn.disabled = false; return null; }
+        if (r.status === 400) { say('st-err', 'Please check each name and mobile number. Names use letters only.'); btn.disabled = false; return null; }
         if (!r.ok) { say('st-err', 'That did not go through. Please try again in a moment.'); btn.disabled = false; return null; }
         return r.json();
       }).then(function (data) {
@@ -330,7 +347,7 @@
           if (res.ok) { if (res.photo) { s.row.has = true; s.row.got.hidden = false; s.row.file.value = ''; } }
           else bad.push(res.name + ': ' + (WHY[res.reason] || WHY.save_failed));
         });
-        if (!bad.length) { loadIntake(t, 'Thank you. We have your details, and there is nothing more to do before you arrive.'); return; }
+        if (!bad.length) { loadIntake(t, true); return; }
         btn.disabled = false;
         say('st-err', bad.join(' '));
       }).catch(function (e) {
@@ -342,14 +359,14 @@
     return card;
   }
 
-  function loadIntake(t, note) {
+  function loadIntake(t, sent) {
     var seq = ++intakeSeq;
     fetch(FN + 'guest-intake', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t, action: 'context' }) })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (seq !== intakeSeq || !d || !d.intake || !d.intake.can_save) return;
         arrive.textContent = '';
-        arrive.appendChild(intakeForm(d.intake, t, note));
+        arrive.appendChild(intakeForm(d.intake, t, sent));
       })
       .catch(function () { /* no form is the safe answer: the status page stands on its own */ });
   }
@@ -385,7 +402,8 @@
       var today = new Date(isFinite(Date.parse(s.server_now)) ? Date.parse(s.server_now) : Date.now()).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
       var settled = s.state === 'confirmed' && typeof m.balance_due_date === 'string' && m.balance_due_date < today; /* due date passed: a settled guest is not told they owe */
       if (!settled && rest !== 0) row(g, s.state === 'confirmed' ? 'Balance due' : 'Remaining balance', rest === null ? 'to be confirmed' : peso(rest) + ' by ' + day(m.balance_due_date));   /* paid in full (rest 0): no balance row; a part-paid booking made before the rule change still shows one */
-      row(g, 'Security deposit', peso(m.security_deposit) + ' refundable' + (m.balance_due_date ? ', by ' + day(m.balance_due_date) : ''));
+      deposit = { paid: m.security_deposit_paid, amount: peso(m.security_deposit), by: m.balance_due_date ? day(m.balance_due_date) : '' };
+      row(g, 'Security deposit', peso(m.security_deposit) + ' refundable' + (deposit.paid ? ', received' : m.balance_due_date ? ', by ' + day(m.balance_due_date) : ''));
       pay.appendChild(g);
       frag.appendChild(pay);
     }

@@ -55,7 +55,7 @@ insert into public.inventory_items(id, property_id, name, category, qty_on_hand,
   (pg_temp.id('c4'), pg_temp.id('b2'), 'Zz S137 Other Towel', 'linen', 0, 1, 2, true); -- another house
 insert into public.guests(id, property_id, name, tier) values (pg_temp.id('d1'), pg_temp.id('b1'), 'Zz Mira Returning', 'returning'), (pg_temp.id('d2'), pg_temp.id('b1'), 'Zz Nico First', null);
 insert into public.guest_profile_details(guest_id, property_id, display_name, stay_preferences, vip)
-  values (pg_temp.id('d1'), pg_temp.id('b1'), 'Mira R', E'Extra pillow, AC at 24C\ncall 0917 123 4567', true);
+  values (pg_temp.id('d1'), pg_temp.id('b1'), 'Mira R', E'Request: Extra pillow, AC at 24C\n2026-10-15: Request: call 0917 123 4567', true);
 insert into public.airbnb_reservations(id, property_id, confirmation_code, status, guest_id, guest_name, checkin_date, checkout_date) values
   (pg_temp.id('e1'), pg_temp.id('b1'), 'ZZS137A', 'completed', pg_temp.id('d1'), 'Zz Mira Returning', date '2026-10-12', date '2026-10-15'),
   (pg_temp.id('e2'), pg_temp.id('b1'), 'ZZS137B', 'confirmed', pg_temp.id('d1'), 'Zz Mira Returning', public.manila_today() + 1, public.manila_today() + 3),

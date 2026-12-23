@@ -46,7 +46,7 @@ select ok((public.guest_booking_status_v1(repeat('a1', 32))->>'hold_expires_at')
 select is((public.guest_booking_status_v1(repeat('a1', 32))->>'has_receipt')::boolean, false, 'has_receipt is false when no receipt is on file');
 
 select is((select array_agg(k order by k) from jsonb_object_keys(public.guest_booking_status_v1(repeat('a1', 32))) k),
-  array['booking_id','checkin_date','checkout_date','deposit_amount','has_receipt','hold_expires_at','hold_status','pax','ref','server_now','status','total_amount']::text[],
+  array['booking_id','checkin_date','checkout_date','deposit_amount','has_receipt','hold_expires_at','hold_status','pax','ref','security_deposit_paid','server_now','status','total_amount']::text[],
   'the answer carries exactly the allowed keys: no name, phone, e-mail, address, door code or receipt path');
 
 select is((public.guest_booking_status_v1(repeat('b2', 32))->>'ref'), 'E8200002', 'a second token returns its own booking, not A');
