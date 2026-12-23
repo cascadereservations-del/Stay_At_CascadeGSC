@@ -5,7 +5,7 @@ import { longStayLine } from '../_shared/cascade-core/inquiry.ts';
 import { CAPTION_MAX, guestFollowUp, hostDoLine, overpaymentLines, priorUseLines, verdictLine, verdictOf, type Lang, type PriorUse } from './followup.ts';
 import { readReceipt, recordReceiptCandidate, sha256Hex, type ReceiptRead } from '../_shared/receipt-ocr.ts'; // phase 2: moved from this file
 import { storePayer } from './payer.ts';
-import { mailHost, receiptMail } from '../_shared/host-mail.ts';
+import { fileName, type HostFile, mailHost, receiptMail } from '../_shared/host-mail.ts';
 import {
   buildReceiptObjectPath,
   validateReceiptUpload,
@@ -96,7 +96,7 @@ Deno.serve(async (request) => {
   // carries what was read plus [Confirm]/[Decline] taps (telegram-expense bk_ok/bk_no -> a definer RPC
   // that maps the tapper's Telegram id to a staff profile). The dashboard link stays beside them (C1).
   const notify = produceEvidence(db, claim.bookingId, claim.nonce, bytes, request.headers.get('content-type') ?? '', objectPath)
-    .then((ev) => Promise.all([notifyFinance(db, claim.bookingId, objectPath, ev), emailHost(db, claim.bookingId, ev)])).catch((e) => console.error('[upload-booking-receipt] finance card failed:', String(e)));
+    .then((ev) => Promise.all([notifyFinance(db, claim.bookingId, objectPath, ev), emailHost(db, claim.bookingId, ev, { mime: request.headers.get('content-type') ?? '', bytes })])).catch((e) => console.error('[upload-booking-receipt] finance card failed:', String(e)));
   if (edge?.waitUntil) edge.waitUntil(notify); else await notify;
 
   return response({ ok: true });
@@ -136,15 +136,16 @@ export async function lookupPriorUse(db: any, propertyId: string | null, booking
 
 /** The host inbox gets the same facts as the Finance card (23 Dec 2026). Never throws, so it cannot cost Finance the card. */
 // deno-lint-ignore no-explicit-any
-export async function emailHost(db: any, bookingId: string, ev: Evidence): Promise<boolean> {
+export async function emailHost(db: any, bookingId: string, ev: Evidence, file?: Omit<HostFile, 'name'>): Promise<boolean> {
   try {
     const { data: b } = await db.from('booking_inquiries').select('property_id,guest_name,checkin_date,checkout_date,deposit_amount,total_amount').eq('id', bookingId).maybeSingle();
     if (!b) return false;
     const expected = Number(b.deposit_amount) > 0 ? Number(b.deposit_amount) : Number(b.total_amount), r = ev.read;
     const reused = (await lookupPriorUse(db, b.property_id == null ? null : String(b.property_id), bookingId, ev)).length > 0;
-    return await mailHost(db, receiptMail({ bookingId, guest: b.guest_name, checkin: String(b.checkin_date), checkout: String(b.checkout_date), expected,
+    const mail = receiptMail({ bookingId, guest: b.guest_name, checkin: String(b.checkin_date), checkout: String(b.checkout_date), expected,
       read: r?.amount ?? null, reference: r?.reference ?? null, channel: r?.channel ?? null, reused,
-      verdict: verdictLine(verdictOf(r, expected), r?.amount ?? null, expected, Number(b.total_amount)) }), 'upload-booking-receipt');
+      verdict: verdictLine(verdictOf(r, expected), r?.amount ?? null, expected, Number(b.total_amount)) });
+    return await mailHost(db, { ...mail, files: file ? [{ name: fileName('Receipt', b.guest_name, file.mime), ...file }] : [] }, 'upload-booking-receipt');
   } catch (e) { console.error('[upload-booking-receipt] host mail', String(e).slice(0, 120)); return false; }
 }
 

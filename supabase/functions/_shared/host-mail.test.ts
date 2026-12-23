@@ -1,5 +1,5 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { arrivalMail, mailHost, receiptMail, type ReceiptFacts } from './host-mail.ts';
+import { arrivalMail, fileName, mailHost, MAX_ATTACH, packed, receiptMail, type ReceiptFacts } from './host-mail.ts';
 
 const ID = '7c41a9e2-1111-4111-8111-111111111111';
 const base: ReceiptFacts = { bookingId: ID, guest: 'Ana\nCruz', checkin: '2027-01-03', checkout: '2027-01-06', expected: 5073, read: 5073, reference: '100234', channel: 'GCash', verdict: '⚖️ Amount matches', reused: false };
@@ -33,5 +33,24 @@ Deno.test('mailHost: first host address, never throws, a relay refusal is false'
     globalThis.fetch = (() => Promise.resolve(new Response('{"result":"error"}'))) as typeof fetch; assertEquals(await mailHost(db, receiptMail(base), 't'), false);
     globalThis.fetch = (() => Promise.reject(new Error('down'))) as typeof fetch; assertEquals(await mailHost(db, receiptMail(base), 't'), false);
     assertEquals(await mailHost(db, null, 't'), false);
+  } finally { globalThis.fetch = real; console.error = err; Deno.env.delete('EMAIL_RELAY_URL'); Deno.env.delete('EMAIL_RELAY_TOKEN'); }
+});
+Deno.test('files: safe names, the originals byte for byte, and a line for a file that does not fit', () => {
+  assertEquals(fileName('ID', 'Ana\n"Cruz" <x>/../é', 'image/jpeg; q=1'), 'ID - Ana Cruz x..é.jpg');
+  assertEquals(fileName('Receipt', null, 'application/pdf'), 'Receipt.pdf');
+  const bytes = new Uint8Array(70_000).map((_, i) => i % 251), p = packed({ subject: 's', message: 'm', files: [{ name: 'a.jpg', mime: 'image/jpeg', bytes }, { name: 'big.png', mime: 'image/png', bytes: new Uint8Array(MAX_ATTACH) }] });
+  assertEquals(p.attachments.length, 1); assertEquals(Uint8Array.from(atob(p.attachments[0].b64), (c) => c.charCodeAt(0)), bytes);
+  assertEquals(p.message, 'm\n\nAttached: the original.\n\nToo large to attach, please open in the app: big.png.');
+});
+Deno.test('mailHost with files: hostMail with no address in it; an older relay still gets the plain mail', async () => {
+  const real = globalThis.fetch, err = console.error, sent: Array<Record<string, unknown>> = []; console.error = () => {};
+  const db = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { value: 'host@example.com' } }) }) }) }) };
+  const mail = { ...receiptMail(base), files: [{ name: 'Receipt.jpg', mime: 'image/jpeg', bytes: new Uint8Array([1, 2, 3]) }] };
+  Deno.env.set('EMAIL_RELAY_URL', 'https://relay.test'); Deno.env.set('EMAIL_RELAY_TOKEN', 't');
+  try {
+    let known = true;
+    globalThis.fetch = ((_u: string, i: RequestInit) => { const b = JSON.parse(String(i.body)); sent.push(b); return Promise.resolve(new Response(b.action === 'hostMail' && !known ? '{"result":"error","message":"unknown_action"}' : '{"result":"success"}')); }) as typeof fetch;
+    assertEquals(await mailHost(db, mail, 't'), true); assertEquals([sent.length, sent[0].action, sent[0].guest_email], [1, 'hostMail', undefined]);
+    known = false; assertEquals(await mailHost(db, mail, 't'), true); assertEquals([sent[2].action, sent[2].attachments], ['guestMessage', undefined]);
   } finally { globalThis.fetch = real; console.error = err; Deno.env.delete('EMAIL_RELAY_URL'); Deno.env.delete('EMAIL_RELAY_TOKEN'); }
 });

@@ -12,7 +12,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { hashGuestAccessToken } from '../_shared/guest-access-token.ts';
 import { withObservability } from '../_shared/observability.ts';
 import { opsCard, savePeople, type Context } from './intake.ts';
-import { arrivalMail, mailHost } from '../_shared/host-mail.ts';
+import { arrivalMail, fileName, mailHost } from '../_shared/host-mail.ts';
 import { MAX_BODY_BYTES, parseSubmission, TOKEN_RE } from './validate.ts';
 
 const BUCKET = 'guest-id-photos';
@@ -61,17 +61,25 @@ Deno.serve(withObservability({ functionName: 'guest-intake', route: 'guest' }, a
   if (!ctx.can_save) return json({ error: 'cannot_save' }, 409);
   const parsed = await parseSubmission(form);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.error === 'photo_too_large' ? 413 : 400);
+  const kept: Array<{ path: string; bytes: Uint8Array; mime: string }> = []; // the photos now in storage, in order, for the host mail
   const results = await savePeople({
     rpc: (fn, args) => db.rpc(fn, args),
-    upload: async (path, bytes, mime) => (await db.storage.from(BUCKET).upload(path, bytes, { contentType: mime, upsert: false })).error?.message ?? null,
-    remove: async (path) => { await db.storage.from(BUCKET).remove([path]); },
+    upload: async (path, bytes, mime) => {
+      const bad = (await db.storage.from(BUCKET).upload(path, bytes, { contentType: mime, upsert: false })).error?.message ?? null;
+      if (!bad) kept.push({ path, bytes, mime });
+      return bad;
+    },
+    remove: async (path) => { const i = kept.findIndex((k) => k.path === path); if (i >= 0) kept.splice(i, 1); await db.storage.from(BUCKET).remove([path]); },
     uuid: () => crypto.randomUUID(),
   }, tokenHash, ctx as Context, parsed.people);
   const card = opsCard(ctx as Context, results);
   if (card) await tgOps(card);
   // 23 Dec 2026: the host inbox too, after the reply so the guest never waits on the relay.
   const c = ctx as Context;
-  const mail = mailHost(db, arrivalMail({ ref: c.ref, guest: c.guest_name, checkin: c.checkin_date, checkout: c.checkout_date, people: results }), 'guest-intake');
+  const facts = arrivalMail({ ref: c.ref, guest: c.guest_name, checkin: c.checkin_date, checkout: c.checkout_date, people: results });
+  const owners = results.filter((r) => r.photo); // same order as kept: one saved photo per person
+  const files = kept.length === owners.length ? kept.map((k, i) => ({ name: fileName('ID', owners[i].name, k.mime), mime: k.mime, bytes: k.bytes })) : [];
+  const mail = mailHost(db, facts && { ...facts, files }, 'guest-intake');
   const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
   if (edge?.waitUntil) edge.waitUntil(mail); else await mail;
   return json({ ok: true, results });
