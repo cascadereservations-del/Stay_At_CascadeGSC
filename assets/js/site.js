@@ -5,6 +5,7 @@ const SB = 'https://qkgfhsdppslwunarczeq.supabase.co', ANON = 'sb_publishable_JF
 const MSG = 'https://www.messenger.com/t/699640026568720' /* the short m.me address fails for some guests */, EMAIL = 'cascadereservations@gmail.com';
 const RULE = { deposit: 800, longNights: 28, holdDays: 5, maxGuests: 3 }; /* deposit: the rate card's own figure wins when it sends one */
 /* What the same nights were seen to cost on Airbnb, for the "you save about" line. It is an estimate, so it hides itself after `days`. */
+const RATING = { score: 4.97, count: 70, seen: '2026-12-23' }; /* the last figure seen on Airbnb; the live one replaces it */
 const AIRBNB = { night: 1840, weekFactor: 0.9214, seen: '2026-12-23', days: 60 };
 const CCS = [['+63', 'PH'], ['+1', 'US'], ['+61', 'AU'], ['+65', 'SG'], ['+44', 'UK'], ['+971', 'AE'], ['+60', 'MY'], ['+62', 'ID'], ['+852', 'HK'], ['+86', 'CN'], ['+91', 'IN'], ['+81', 'JP'], ['+82', 'KR'], ['+66', 'TH'], ['+966', 'SA'], ['+974', 'QA'], ['+49', 'DE'], ['+33', 'FR']];
 const MON_L = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -17,6 +18,53 @@ const span = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
 const fmt = (s) => !/^\d{4}-/.test(s || '') ? '' : MON_L[+s.slice(5, 7) - 1].slice(0, 3) + ' ' + +s.slice(8);
 const wd = (s) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][utc(s).getUTCDay()];
 const peso = (v) => '₱' + Number(v).toLocaleString('en-PH');
+/* The greeting on the first page. One line, chosen from today's occasion, the weather in General Santos, or the hour.
+   Native Filipino protocol: one "po", short, never pushy. To add a day: one row in DAYS, [from, to, icon, words, effect]. */
+const ICON = {
+  parol: 'M12 3.500l2.200 5 5.300.500-4 3.600 1.200 5.200L12 15l-4.700 2.800 1.200-5.200-4-3.600 5.300-.500zM8.500 18.500l-1 3M15.500 18.500l1 3',
+  spark: 'M12 3v5M12 16v5M3 12h5M16 12h5M6 6l2.800 2.800M15.200 15.200L18 18M18 6l-2.800 2.800M8.800 15.200L6 18',
+  heart: 'M12 20S4 15.200 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15.200 12 20 12 20z',
+  sun: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M18.400 5.600L17 7M7 17l-1.400 1.400',
+  moon: 'M20 14.500A8.300 8.300 0 0 1 9.500 4a8.300 8.300 0 1 0 10.500 10.500z',
+  cup: 'M5 9.500h11v5a4.500 4.500 0 0 1-4.500 4.500h-2A4.500 4.500 0 0 1 5 14.500zM16 11h1.300a2.300 2.300 0 0 1 0 4.600H16M8.500 3.500c-1 1.200 1 2 0 3.200M12.500 3.500c-1 1.200 1 2 0 3.200',
+  rain: 'M7 14.500a4 4 0 0 1 .400-8 5 5 0 0 1 9.400 1.200A3.500 3.500 0 0 1 17 14.500M8.500 17l-1 3M12.500 17l-1 3M16.500 17l-1 3',
+  cloud: 'M7 18a4.500 4.500 0 0 1 .400-9 5.500 5.500 0 0 1 10.400 1.300A3.900 3.900 0 0 1 17.500 18z',
+  bowl: 'M3.500 11.500h17a8.500 8.500 0 0 1-5 7.500h-7a8.500 8.500 0 0 1-5-7.500zM9 4.500c-1 1.200 1 2 0 3.500M13 4.500c-1 1.200 1 2 0 3.500',
+  candle: 'M9 21v-9h6v9zM12 12v-2M12 10c-1.700-1.200-1.700-3 0-5.500 1.700 2.500 1.700 4.300 0 5.500z',
+  fish: 'M3 12c3-5 9-6 13-1.500L21 7v10l-5-3.500C12 18 6 17 3 12zM7.500 11.500h.100',
+};
+const DAYS = [
+  ['12-24', '12-25', 'parol', 'Maligayang Pasko po.', 'lights'],
+  ['12-31', '01-02', 'spark', 'Masaganang Bagong Taon po.', 'lights'],
+  ['02-14', '02-14', 'heart', 'Maligayang Araw ng mga Puso.', ''],
+  ['02-27', '02-27', 'spark', 'Maligayang Kalilangan, GenSan.', ''],
+  ['06-12', '06-12', 'sun', 'Maligayang Araw ng Kalayaan.', ''],
+  ['09-01', '09-05', 'fish', 'Tuna Festival na po sa GenSan.', ''],
+  ['11-01', '11-02', 'candle', 'Ingat po sa biyahe ngayong Undas.', ''],
+];
+/* d is Manila time held in a UTC date; wx is { k: 'rain' | 'hot' | 'grey' | 'fair' | '' } */
+function helloNow(d, wx) {
+  const y = d.getUTCFullYear(), h = d.getUTCHours(), day = d.getUTCDate(), dow = d.getUTCDay(), md = d.toISOString().slice(5, 10), k = (wx && wx.k) || '', pick = (...a) => a[(day + h) % a.length], say = (i, t, f) => ({ i, t, f: f || '' });
+  const on = DAYS.find(([a, b]) => (a <= b ? md >= a && md <= b : md >= a || md <= b)); if (on) return say(on[2], on[3], on[4]);
+  /* Easter Sunday, Gregorian */
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, e = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30, l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - e - (c % 4)) % 7, m = Math.floor((a + 11 * e + 22 * l) / 451), q = e + l - 7 * m + 114;
+  const toEaster = Math.round((Date.UTC(y, Math.floor(q / 31) - 1, (q % 31) + 1) - Date.UTC(y, d.getUTCMonth(), day)) / 864e5);
+  if (toEaster === 0) return say('sun', 'Maligayang Pasko ng Pagkabuhay.'); if (toEaster > 0 && toEaster < 4) return say('candle', 'Mapayapang Semana Santa po.');
+  if (md.startsWith('05') && dow === 0 && day > 7 && day < 15) return say('heart', 'Para kay Nanay ang araw na ito.');
+  if (md.startsWith('06') && dow === 0 && day > 14 && day < 22) return say('heart', 'Para kay Tatay ang araw na ito.');
+  if (md >= '12-16' && md <= '12-23') { if (h >= 3 && h < 9) return say('parol', 'Simbang Gabi? Kape po muna.', 'lights'); if (h >= 17 || h % 2) return say('parol', pick('Malapit na po ang Pasko.', 'Paskong-Pasko na po.'), 'lights'); }
+  const f = md >= '12-01' && md <= '12-30' ? 'lights' : '';
+  if (k === 'rain') return h >= 18 || h < 4 ? say('rain', 'Maulan sa GenSan. Masarap matulog.', 'rain') : say('rain', 'Umuulan po sa GenSan. Kape muna.', 'rain');
+  if (k === 'hot' && h >= 10 && h < 17) return say('sun', 'Mainit po sa labas. Malamig dito.', f);
+  if (h < 4 || h >= 22) return say('moon', 'Gising pa po kayo? Pahinga na.', f);
+  if (h < 6) return say('cup', 'Ang aga po ninyo. Kape muna?', f);
+  if (h < 11) return say(...pick(['cup', 'Magandang umaga. Kape po muna?', f], ['sun', 'Magandang umaga. Dahan-dahan lang.', f]));
+  if (h < 13) return say('bowl', 'Tanghali na po. Kumain na kayo?', f);
+  if (h < 18) return k === 'grey' ? say('cloud', 'Makulimlim po. Masarap umidlip.', f) : say(...pick(['sun', 'Magandang hapon. Idlip po muna?', f], ['cup', 'Magandang hapon. Merienda na po.', f]));
+  return say(...pick(['moon', 'Magandang gabi. Pahinga na po.', f], ['moon', 'Kumusta po ang araw ninyo?', f]));
+}
+/* Microsoft Clarity. Empty = switched off and the guest is never asked. Loads only after the guest says yes; answers are kept on this phone. */
+const CLARITY = '';
 const track = (n, p) => { try { if (window.CascadeAnalytics) window.CascadeAnalytics.track(n, p || {}); } catch (e) { /* never blocks a booking */ } };
 const store = (kind, key, v) => { try { const S = window[kind]; if (v === undefined) return JSON.parse(S.getItem(key)); if (v === null) S.removeItem(key); else S.setItem(key, JSON.stringify(v)); } catch (e) { /* private mode */ } return null; };
 /* One request helper: a timeout, and an error that says whether the server answered. */
@@ -49,7 +97,7 @@ const KEEP = ['tab', 'step', 'view', 'ci', 'co', 'guests', 'name', 'cc', 'phone'
 class Site extends window.DCLogic {
 constructor() {
   super();
-  this.state = { tab: 'home', step: 1, view: today().slice(0, 7), ci: '', co: '', guests: 2, name: '', cc: '+63', phone: '', email: '', mates: ['', ''], co2: false, pay: 'g', dep: 0, hold: null, posted: null, done: null, tel: '+639918538269',
+  this.state = { tab: 'home', step: 1, view: today().slice(0, 7), ci: '', co: '', guests: 2, name: '', cc: '+63', phone: '', email: '', mates: ['', ''], co2: false, pay: 'g', dep: 0, hold: null, posted: null, done: null,
     shot: 0, place: 0, story: 0, copied: '', zoom: false, q: false, big: false, rec: null, busy: '', err: {}, note: '', back: false, q1: null, qErr: 0, blocked: [], cal: '' };
   this.seen = {}; this.got = {};
 }
@@ -57,14 +105,79 @@ constructor() {
 pic(src, on, k) { const want = this.phone === (k === 4); if (on && want) this.seen[src] = 1; return this.seen[src] ? src : null; }
 ready() {
   const mq = matchMedia('(max-width:760px)'); mq.addEventListener('change', () => { this.phone = mq.matches; this.render(); });
-  let z = null;
-  document.addEventListener('touchstart', (e) => { const p = e.touches[0]; z = e.touches.length === 1 && p.clientX > 24 && e.target.closest('.card') ? [p.clientX, p.clientY] : null; }, { passive: true });
-  document.addEventListener('touchend', (e) => { const p = e.changedTouches[0]; if (z && this.onSwipe) this.onSwipe(p.clientX - z[0], p.clientY - z[1]); z = null; }, { passive: true });
+  this.gestures(); this.nudge(); this.consent();
+  window.addEventListener('resize', () => this.fit()); if (document.fonts) document.fonts.ready.then(() => { this.fonts = 1; this.fit(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (this.state.big) this.setState({ big: false }); else if (this.state.q) this.setState({ q: false }); else if (this.state.zoom) this.setState({ zoom: false }); } });
   window.addEventListener('popstate', () => this.route());
-  this.route(true); this.loadCal(); this.quote(); this.contact();
+  this.route(true); this.loadCal(); this.quote(); this.facts(); this.weather();
   const later = () => { ['studio-evening', 'rest', 'porch', 'soluna', 'lamps'].forEach((n) => { new Image().src = 'assets/images/site/' + n + (this.phone && n !== 'soluna' ? '-m' : '') + '.webp'; }); };
   if (document.readyState === 'complete') setTimeout(later, 1200); else window.addEventListener('load', () => setTimeout(later, 1200));
+}
+/* ---------- visitor analytics, only with a yes ---------- */
+consent() { if (!CLARITY) return; const v = store('localStorage', 'cascade.analytics'); if (v === null || v === undefined) setTimeout(() => this.setState({ ask: true }), 2500); else if (v) this.clarity(); }
+choose(v) { store('localStorage', 'cascade.analytics', v); this.setState({ ask: false }); if (v) this.clarity(); this.nudge(); }
+clarity() {
+  if (window.clarity) return; const c = window.clarity = function () { (c.q = c.q || []).push(arguments); };
+  c('consentv2', { ad_Storage: 'denied', analytics_Storage: 'granted' });
+  const el = document.createElement('script'); el.async = true; el.src = 'https://www.clarity.ms/tag/' + CLARITY; document.head.appendChild(el);
+}
+/* ---------- one swipe path through the whole site: home, studio photos, rest, stories, places, reserve ---------- */
+flow(d) {
+  const s = this.state; if (s.q || s.zoom || s.big) return;
+  const path = [['home', 1], ['studio', this.cnt[0], 'shot'], ['rest', 1], ['reviews', this.cnt[1], 'story'], ['nearby', this.cnt[2], 'place'], ['reserve', 1]];
+  let t = path.findIndex((x) => x[0] === s.tab), i = (path[t][2] ? s[path[t][2]] : 0) + d;
+  if (i < 0 || i >= path[t][1]) { t += d; if (!path[t]) return; i = d > 0 ? 0 : path[t][1] - 1; }
+  this.setState({ tab: path[t][0], ...(path[t][2] ? { [path[t][2]]: i } : {}), ...(path[t][0] === 'reserve' && s.done ? this.fresh() : {}) });
+}
+/* listens on the page, so a swipe that starts on words, dots or the menu counts too; the outer 20 px belong to the phone's own Back gesture */
+gestures() {
+  let z = null;
+  const ok = (e, x) => x > 20 && x < innerWidth - 20 && !e.target.closest('.qs, .qsb, .qf, .ask, input, select, textarea');
+  const end = (x, y) => {
+    if (!z) return; const dx = x - z.x, dy = y - z.y, fast = Math.abs(dx) / Math.max(1, Date.now() - z.t) > .35, card = z.card; z = null;
+    if (Math.abs(dx) < (fast ? 24 : 44) || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+    this.learned(); this.swiped = Date.now();
+    if (!card) this.flow(dx < 0 ? 1 : -1); else if (this.onSwipe) this.onSwipe(dx, dy);
+  };
+  const from = (e, p) => { z = ok(e, p.clientX) ? { x: p.clientX, y: p.clientY, t: Date.now(), card: !!e.target.closest('.card') } : null; };
+  document.addEventListener('touchstart', (e) => { if (e.touches.length === 1) from(e, e.touches[0]); else z = null; }, { passive: true });
+  document.addEventListener('touchend', (e) => end(e.changedTouches[0].clientX, e.changedTouches[0].clientY), { passive: true });
+  document.addEventListener('touchcancel', () => { z = null; }, { passive: true });
+  document.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' && e.button === 0) { from(e, e); if (z && z.card) z = null; } });
+  document.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') end(e.clientX, e.clientY); });
+}
+/* a quiet hint on the first page: comes after 10 seconds, stays until the guest moves on, never returns after a swipe */
+learned() { this.knows = true; store('sessionStorage', 'cascade.swipe', 1); clearTimeout(this.nt); if (this.state.hint) this.setState({ hint: false }); }
+nudge() {
+  clearTimeout(this.nt); if (this.state.hint) this.setState({ hint: false });
+  if (this.state.tab !== 'home' || this.knows || store('sessionStorage', 'cascade.swipe') || !matchMedia('(pointer:coarse)').matches) return;
+  this.nt = setTimeout(() => { const s = this.state; if (s.q || s.ask) return this.nudge(); this.setState({ hint: true }); }, 10000);
+}
+/* ---------- the layout keeper: after every change it measures the words, buttons and menus on the screen. When two of them come too close,
+   it steps up one level (site.css, html[data-fit]): 1 = greeting on one row, 2 to 6 = smaller words, from 4 = no line under the title. ---------- */
+fit() {
+  const R = document.documentElement, ch = document.querySelector('.ch'), s = this.state; if (!ch || s.q || s.zoom || s.big) return;
+  const W = ch.clientWidth, H = ch.clientHeight, key = [s.tab, s.shot, s.place, s.story, s.step, W, H, this.said, this.fonts || 0, !!s.ci, !!s.co].join('|'); if (this.fitK === key) return; this.fitK = key;
+  /* layout boxes, so an entrance animation in progress does not count */
+  const box = (e) => { let l = 0, t = 0; for (let n = e; n && n !== ch; n = n.offsetParent) { l += n.offsetLeft; t += n.offsetTop; } const o = { l, t, r: l + e.offsetWidth, b: t + e.offsetHeight, e };
+    if (e.matches('.tx>*, .res>*, .foot p')) { const g = document.createRange(); g.selectNodeContents(e); const a = g.getBoundingClientRect(), b = e.getBoundingClientRect(); if (a.width) { o.l = l + a.left - b.left; o.r = o.l + a.width; } } /* the words, not the empty space beside them */
+    return o; };
+  const GAP = 8, home = s.tab === 'home', groups = () => {
+    const g = ['header.bar>*', '.lock>*', '.tx>*', '.big>*', '.res>*', '.foot>*:not(.nop), .foot .strip, .foot .rnd', '.abn', '.card', '.fnav'].map((q) => [...ch.querySelectorAll(q)].filter((e) => e.offsetWidth && e.offsetHeight).map(box));
+    if (home && W <= 760) g.push([{ l: 0, r: W, t: H - 110, b: H - 84 }]); /* the row kept for "Swipe to see more" */
+    const lock = ch.querySelector('.lock'); if (lock) g.push([{ l: 0, r: W, t: W <= 760 ? box(lock).b + 24 : H * .82, b: H }]); /* on a phone: the mug and its steam */
+    return g;
+  };
+  const bad = () => {
+    const g = groups(), all = g.flat();
+    let n = 0; if (all.some((a) => a.e && (a.b > H || (a.e.matches('.lock>h1, .tx>*, .big>*, .res>*') && a.e.scrollWidth > a.e.clientWidth + 2)))) n += 5;
+    if ([...ch.querySelectorAll('.lock h1 span, .lock .g span')].some((e) => e.offsetWidth > W - (e.closest('.g') ? 88 : 20))) n += 5;
+    g.forEach((a, i) => g.slice(i + 1).forEach((b) => a.forEach((p) => b.forEach((q) => { if (p.l < q.r && q.l < p.r && p.t < q.b + GAP && q.t < p.b + GAP) n++; }))));
+    return n;
+  };
+  const set = (n) => { if (n) R.dataset.fit = n; else delete R.dataset.fit; }; let best = 0, least = 1e9;
+  for (let n = 0; n <= 6 && least; n++) { set(n); const b = bad(); if (b < least) { least = b; best = n; } }
+  set(best);
 }
 /* ---------- addresses: the phone's Back button moves one screen back ---------- */
 hash() { const s = this.state; return s.q ? 'questions' : s.tab === 'reserve' ? (['', 'reserve', 'details', 'payment', 'pay', 'thank-you'][s.step]) : s.tab === 'nearby' ? 'discover' : s.tab === 'home' ? '' : s.tab; }
@@ -87,9 +200,11 @@ route(first) {
 }
 fresh() { return { ci: '', co: '', step: 1, hold: null, posted: null, done: null, rec: null, back: false, dep: 0, q1: null, err: {}, note: '' }; }
 after() {
+  this.fit();
   const s = this.state, k = s.tab + s.step + (s.rec ? 'r' : '') + s.q;
   if (this.was !== undefined && this.was !== k && (s.tab === 'reserve' || s.q)) { const h = document.querySelector(s.q ? '.qs h2' : '.card h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } const c = document.querySelector('.card'); if (c) c.scrollTop = 0; }
-  this.was = k;
+  if (this.wasT !== undefined && this.wasT !== s.tab && !this.knows) this.nudge();
+  this.wasT = s.tab; this.was = k;
   if (s.tab === 'reserve' && s.step >= 2 && !this.qrs) this.qrs = ['gcash', 'unionbank'].map((n) => { const i = new Image(); i.src = 'assets/images/qr-' + n + '.png'; return i; });
 }
 /* ---------- open dates and price ---------- */
@@ -97,8 +212,24 @@ async loadCal() {
   try { const b = await api.blocked(); const s = this.state; this.setState({ blocked: b, cal: 'ok' }); if (!s.ci) this.openMonth(); if (s.ci && s.co && !this.done1() && !this.free(s.ci, s.co)) this.setState({ ci: '', co: '', step: 1, q1: null, note: 'Those dates have just been taken. Please choose new ones.' }); }
   catch (e) { this.setState({ cal: 'fail' }); }
 }
-/* the one on-ground contact, kept in the app's settings */
-async contact() { try { const d = await call(SB + '/rest/v1/app_settings?select=key,value&key=in.(onground_name,onground_phone)', { headers: { apikey: ANON, Authorization: 'Bearer ' + ANON } }); (d || []).forEach((x) => { const v = String(x.value || '').replace(/\D/g, ''); if (x.key === 'onground_phone' && v.length >= 10) this.setState({ tel: '+63' + v.replace(/^(63|0)/, '') }); }); } catch (e) { /* the number in the page stays */ } }
+/* today's weather in General Santos, from our own weather service; without it the greeting goes by the clock */
+async weather() {
+  const c = store('sessionStorage', 'cascade.wx.v2'); if (c && Date.now() - c.t < 9e5) return this.setState({ wx: c });
+  const late = setTimeout(() => { if (!this.state.wx) this.setState({ wx: { k: '' } }); }, 1500);
+  let w = { k: '' };
+  try {
+    const n = ((await call(SB + '/functions/v1/weather-proxy', { headers: { apikey: ANON, Authorization: 'Bearer ' + ANON } }, 6000)) || {}).current || {}, code = Number(n.code ?? NaN), d = String(n.description || '');
+    const wet = Number.isNaN(code) ? /rain|shower|drizzle|storm/i.test(d) : (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95, grey = Number.isNaN(code) ? /cloud|overcast/i.test(d) : code === 3;
+    w = { k: wet ? 'rain' : Number(n.temp) >= 32 ? 'hot' : grey ? 'grey' : 'fair' }; store('sessionStorage', 'cascade.wx.v2', { ...w, t: Date.now() });
+  } catch (e) { /* the clock is enough */ }
+  clearTimeout(late); this.setState({ wx: w });
+}
+/* the Airbnb rating (kept in the database) and the lowest nightly rate (from the rate card); without an answer the page shows RATING and no price */
+async facts() {
+  const H = { headers: { apikey: ANON, Authorization: 'Bearer ' + ANON } };
+  call(SB + '/rest/v1/app_settings?select=value&key=eq.airbnb_rating', H).then((d) => { let v = d && d[0] && d[0].value; if (typeof v === 'string') v = JSON.parse(v); if (v && v.score >= 1 && v.score <= 5 && Number.isInteger(v.count) && v.count > 0) this.setState({ rating: { score: v.score, count: v.count } }); }).catch(() => {});
+  call(SB + '/functions/v1/rate-card', H).then((d) => { const b = d && d.card && Number(d.card.base); if (b > 0) this.setState({ base: b }); }).catch(() => {});
+}
 done1() { const s = this.state; return !!(s.done || this.holdLive()); }
 isBooked(d) { return this.state.blocked.some((e) => d >= e[0] && d < e[1]); }
 free(a, b) { for (let d = a; d < b; d = addDays(d, 1)) if (this.isBooked(d)) return false; return true; }
@@ -210,7 +341,7 @@ const size = (t) => { const n = Math.max(...t.split('\n').map((x) => x.length));
 const STORY = [
 { p: SHOTS[5], g: 'You arrive.', t: '“Check-in was\na breeze.”', u: 'A guest from Illinois, October 2025', pl: { x: '40%', b: '17%', mb: '146px' }, v: 'bc', mv: 'b' },
 { p: SHOTS[4], g: 'You look around.', t: '“…the tidiest place\nwe’ve stayed.”', u: 'Shasha, November 2026', pl: { r: '64px', b: '17%', al: 'right', w: '720px', mb: '146px' }, v: 'br', mv: 'b' },
-{ p: RES[5], g: 'You stay in.', t: '“It was so cozy, comfortable, and relaxing that we didn’t even bother going out…”', u: 'Sandra Nicole, November 2026', pl: { x: '64px', y: '17%', w: '34%', my: '92px' }, v: 'l', mv: 't' },
+{ p: RES[5], g: 'You stay in.', t: '“It was so cozy, comfortable, and relaxing that we didn’t even bother going out…”', u: 'Sandra Nicole, November 2026', pl: { x: '64px', y: '17%', w: '34%', my: '116px' }, v: 'l', mv: 't' },
 { p: RES[2], g: 'You notice the little things.', t: '“…there’s free coffee and chocolate.”', u: 'Bianca, November 2026', pl: { x: '64px', b: '13%', w: '1240px', c: 'ink', mb: '236px', mc: 'ink' }, v: 'ink', mv: 'ink' },
 { p: LINEN, g: 'You wake up slowly.', t: '“…it was beyond hotel quality.”', u: 'Carissa, July 2026', pl: { x: '64px', b: '14%', w: '900px', c: 'ink', mb: '146px', mc: 'ink' }, v: 'ink', mv: 'ink' },
 { p: HOME, g: 'And you come back.', t: '“Our home away from home in Gensan.”', u: 'A returning guest, November 2026', pl: { x: '64px', y: '17%', w: '46%', mb: '146px' }, v: 'l', mv: 'b' }
@@ -222,7 +353,7 @@ const COR = s.tab === 'reserve' ? 'linear-gradient(transparent,transparent)' : `
 const VM = { sun: `radial-gradient(90% 32% at 50% 30%, rgba(${DK},.52), rgba(${DK},.32) 55%, rgba(${DK},0)), ${TOPM}, linear-gradient(to top, rgba(${DK},.4), rgba(${DK},0) 20%)`, bs: `linear-gradient(to top, rgba(${DK},.86), rgba(${DK},.74) 28%, rgba(${DK},.42) 44%, rgba(${DK},0) 64%), ${TOPM}`, t: `linear-gradient(to bottom, rgba(${DK},.78), rgba(${DK},.58) 36%, rgba(${DK},0) 62%), linear-gradient(to top, rgba(${DK},.62), rgba(${DK},0) 24%)`, b: `linear-gradient(to top, rgba(${DK},.86), rgba(${DK},.66) 40%, rgba(${DK},0) 66%), ${TOPM}`, ink: `linear-gradient(to top, rgba(${LT},.92), rgba(${LT},.78) 40%, rgba(${LT},0) 60%), ${TOPM}`, off: `linear-gradient(to top, rgba(${DK},.62), rgba(${DK},.42) 20%, rgba(${DK},0) 36%), ${TOPM}` };
 const veilOf = (d, m) => `position:absolute;inset:0;pointer-events:none;--vd:${TOP}, ${VD[d]}${d === 'ink' ? '' : ', ' + BOT};--vm:${VM[m]}`;
 const hr = new Date(Date.now() + 288e5).getUTCHours(); /* clock in General Santos */
-const greet = hr < 4 || hr >= 18 ? 'Magandang gabi.' : hr < 11 ? 'Magandang umaga.' : hr < 13 ? 'Magandang tanghali.' : 'Magandang hapon.';
+const hi = helloNow(new Date(Date.now() + 288e5), s.wx); this.said = hi.t;
 const WORDS = {
 studio: { g: 'Tuloy po kayo.', lang: 'tl', t: 'A beautiful space,\nall to yourself.', u: '', pl: { r: '64px', y: '25%', al: 'right', w: '640px', my: '92px', mfs: '12.8cqi' }, v: 'rs', mv: 't', fs: 'clamp(52px,5.4cqi,90px)' },
 rest: { g: '', lang: 'en', t: 'slow\nmorning\nrituals', u: 'Dark curtains, cool air, and linens pressed for you.', pl: { x: '64px', y: '15%', my: '92px' }, v: 'l', mv: 't' },
@@ -234,8 +365,8 @@ const flip = (TABS.indexOf(s.tab) * 7 + s.story) % 2 === 0;
 /* two slots per tab, so one photo melts into the next */
 const SETS = { home: [[SUN], 0], studio: [SHOTS, s.shot], rest: [[REST], 0], reviews: [STORY.map((x) => x.p), s.story], nearby: [PLACES.map((x) => [...x.slice(0, 4), x[0]]), s.place], reserve: [[1, 2, 3, 4, 5].map((k) => RES[k]), Math.min(5, s.step) - 1] };
 const photos = TABS.flatMap((t) => { const [list, i] = SETS[t]; return [0, 1].flatMap((slot) => { const me = i % 2 === slot, x = list[me ? i : Math.max(0, i - 1)], on = me && t === s.tab; return [[0, 'ph desk'], [4, 'ph fone']].map(([k, cls]) => ({ cls: cls + (on ? ' on' : ''), src: this.pic(B + x[k] + X, on, k), alt: on ? x[1] : '', hide: on ? 'false' : 'true', style: 'object-position:' + x[2] + ';opacity:' + (on ? 1 : 0) })); }); });
-const go = {}, is = {}, cur = {};
-TABS.forEach((t) => { go[t] = () => this.setState({ tab: t, q: false, zoom: false, big: false, story: 0, ...(t === 'reserve' && s.done ? this.fresh() : {}) }); is[t] = s.tab === t; cur[t] = s.tab === t ? 'page' : 'false'; });
+const go = {}, is = {}, cur = {}; this.cnt = [SHOTS.length, STORY.length, PLACES.length];
+TABS.forEach((t) => { go[t] = () => this.setState({ tab: t, q: false, zoom: false, big: false, shot: 0, story: 0, place: 0, ...(t === 'reserve' && s.done ? this.fresh() : {}) }); is[t] = s.tab === t; cur[t] = s.tab === t ? 'page' : 'false'; });
 const nt = TABS[Math.min(5, TABS.indexOf(s.tab) + 1)];
 const booked = (d) => this.isBooked(d), free = (a, b) => this.free(a, b), t0 = today();
 const picking = !!s.ci && !s.co, ready = !!s.ci && !!s.co, m0 = s.view + '-01', len = new Date(Date.UTC(+s.view.slice(0, 4), +s.view.slice(5), 0)).getUTCDate(), lead = (utc(m0).getUTCDay() + 6) % 7, name = MON_L[+s.view.slice(5) - 1] + ' ' + s.view.slice(0, 4);
@@ -259,18 +390,22 @@ const up = Q1 && T.find((x) => x[0] > n && x[0] - n <= 2 && x[0] < RULE.longNigh
 const v5 = this.valid(s), E = s.err, held = this.holdLive(), dn = s.done || {};
 const sum = 'Hi Cascade Hideaway, ' + (ready ? 'I’d love to stay from ' + fmt(s.ci) + ' to ' + fmt(s.co) + ' for ' + s.guests + (s.guests === 1 ? ' guest' : ' guests') + '.' : 'I have a question about staying with you.');
 return {
-greet, photos, go, is, cur, P: { n: pl[3], t: pl[4], d: pl[5] }, plA: s.place % 2 === 0, plB: s.place % 2 === 1, cats: ['Eat', 'Sea', 'Hills'].map((t, k) => ({ t, on: Math.floor(s.place / 4) === k, pick: () => this.setState({ place: k * 4 }) })), dthumbs: [0, 1, 2, 3].map((n) => { const k = Math.floor(s.place / 4) * 4 + n; return { label: PLACES[k][3], on: k === s.place, pick: () => { if (k !== s.place) this.setState({ place: k }); }, style: 'background-image:url(' + B + 't/' + PLACES[k][0] + X + ')' }; }), caption: sh[3],
+greet: hi.t.split(/(?<=[.?]) /)[0], greet2: hi.t.split(/(?<=[.?]) /).slice(1).join(' '), gIc: ICON[hi.i], gC: s.wx ? 'g on' : 'g', fxR: hi.f === 'rain', fxL: hi.f === 'lights', photos, go, is, cur, P: { n: pl[3], t: pl[4], d: pl[5] }, plA: s.place % 2 === 0, plB: s.place % 2 === 1, cats: ['Eat', 'Sea', 'Hills'].map((t, k) => ({ t, on: Math.floor(s.place / 4) === k, pick: () => this.setState({ place: k * 4 }) })), dthumbs: [0, 1, 2, 3].map((n) => { const k = Math.floor(s.place / 4) * 4 + n; return { label: PLACES[k][3], on: k === s.place, pick: () => { if (k !== s.place) this.setState({ place: k }); }, style: 'background-image:url(' + B + 't/' + PLACES[k][0] + X + ')' }; }), caption: sh[3],
 stage: s.zoom ? 'stage zoom' : 'stage', look: s.zoom ? 'look in' : s.tab === 'studio' ? 'look' : 'look no',  zoomed: s.zoom, zoomLabel: s.zoom ? 'Zoom out' : 'Zoom in and look around', plus: s.zoom ? 'M6.5 9.5h6' : 'M6.5 9.5h6M9.5 6.5v6', zoom: () => this.setState({ zoom: !s.zoom }),
 thumbs: SHOTS.map((x, k) => ({ label: x[3], on: k === s.shot, pick: () => this.setState({ shot: k }), style: 'background-image:url(' + B + 't/' + x[4] + X + ')' })),
 move: (e) => { const el = e.currentTarget, b = el.getBoundingClientRect(); el.style.setProperty('--mx', (((e.clientX - b.left) / b.width) * 2 - 1).toFixed(3)); el.style.setProperty('--my', (((e.clientY - b.top) / b.height) * 2 - 1).toFixed(3)); },
-down: (e) => { this.x0 = e.clientX; }, upp: (e) => { const dx = e.clientX - (this.x0 ?? e.clientX); if (s.tab === 'home') { if (dx < -40) go.studio(); } else if (s.tab === 'rest') { if (dx < -40) go.reviews(); else if (dx > 40) this.setState({ tab: 'studio', shot: 5 }); } else if (s.tab === 'studio' && !s.zoom && s.shot === 5 && dx < -40) go.rest(); else if (s.tab === 'nearby') { if (Math.abs(dx) > 40) this.setState({ place: (s.place + (dx < 0 ? 1 : 11)) % 12 }); } else if (s.tab === 'reviews') { if (dx > 40 && s.story === 0) go.rest(); else if (Math.abs(dx) > 40) this.setState({ story: Math.min(5, Math.max(0, s.story + (dx < 0 ? 1 : -1))) }); else this.setState({ story: Math.min(5, s.story + 1) }); } else if (s.zoom) { if (Math.abs(dx) < 8) this.setState({ zoom: false }); } else if (Math.abs(dx) > 40) this.setState({ shot: (s.shot + (dx < 0 ? 1 : 5)) % 6 }); else this.setState({ zoom: true }); },
-segs: STORY.map((x, k) => ({ cls: 'seg' + (k < s.story ? ' dn' : ''), on: k === s.story, label: x.g + ' ' + x.u, pick: () => this.setState({ story: k }) })), prevS: () => this.setState({ story: Math.max(0, s.story - 1) }), nextS: () => s.story < 5 ? this.setState({ story: s.story + 1 }) : go.nearby(),
+down: (e) => { this.x0 = [e.clientX, e.clientY]; }, upp: (e) => { const a = this.x0; this.x0 = null; if (!a || Math.hypot(e.clientX - a[0], e.clientY - a[1]) > 10 || Date.now() - (this.swiped || 0) < 350) return; /* a tap */ if (s.tab === 'studio') this.setState({ zoom: !s.zoom }); else if (s.tab === 'reviews') this.flow(1); },
+hintOn: !!s.hint, hintT: 'Swipe to see more',
+qImg: s.q || this.qSeen ? (this.qSeen = 'assets/images/site/coffee-m.webp') : null, openD: () => { track('questions_to_dates'); go.reserve(); }, askQ: () => track('questions_to_messenger'),
+ask1: !!s.ask, askY: () => this.choose(1), askN: () => this.choose(0),
+segs: STORY.map((x, k) => ({ cls: 'seg' + (k < s.story ? ' dn' : ''), on: k === s.story, label: x.g + ' ' + x.u, pick: () => this.setState({ story: k }) })), prevS: () => this.setState({ story: Math.max(0, s.story - 1) }), nextS: () => this.flow(1),
 pager: s.tab === 'studio' || s.tab === 'rest' ? [...SHOTS.map((x, k) => ({ label: x[3], on: s.tab === 'studio' && k === s.shot, pick: () => this.setState({ tab: 'studio', shot: k }) })), { label: 'Rest', on: s.tab === 'rest', pick: () => this.setState({ tab: 'rest' }) }] : s.tab === 'reviews' ? STORY.map((x, k) => ({ label: x.g + ' ' + x.u, on: k === s.story, pick: () => this.setState({ story: k }) })) : [0, 1, 2, 3].map((n) => { const k = Math.floor(s.place / 4) * 4 + n; return { label: PLACES[k][3], on: k === s.place, pick: () => this.setState({ place: k }) }; }),
+rateT: ((x) => Number(x.score).toFixed(2) + ' from ' + x.count + ' Airbnb reviews')(s.rating || RATING), fromT: s.base ? 'From ₱' + Number(s.base).toLocaleString('en-PH') + ' a night. Longer stays cost less.' : '',
 barsC: W && W.mv === 'ink' ? 'bars fone dk' : 'bars fone', inkL: W && W.v === 'ink' ? 'ink' : '', curS: s.tab === 'studio' || s.tab === 'rest' ? 'page' : 'false',
 q: s.q, qB: s.q ? 'qsb on' : 'qsb', qC: s.q ? 'panel qs on' : 'panel qs', qShut: !s.q, help: () => this.setState({ q: !s.q }), showNext: s.tab !== 'reserve', nextName: NAMES[nt], nextTab: go[nt],
 resTitle: s.step === 4 && s.back ? 'Welcome back.' : s.step === 4 ? 'Almost yours.' : s.step === 5 ? 'We can’t wait\nto host you.' : s.step === 6 ? 'Almost\nhome.' : ready ? (n <= 7 ? ['', 'One night', 'Two nights', 'Three nights', 'Four nights', 'Five nights', 'Six nights', 'A whole week'][n] : n + ' nights') + ' to breathe.' : 'A night?\nA week?\nA month?',
 resSub: s.step === 4 ? (away >= RULE.holdDays ? 'Dates often fill early.' : 'We’re getting things ready for you.') : s.step === 5 ? 'We’ll leave the light on.' : s.step === 6 ? 'A few details, and the rest is ours to prepare.' : long ? 'For a month or longer, we’ll set it up with you personally.' : up ? (up[0] - n === 1 ? 'Linger one more night' : 'Linger two more nights') + ' and enjoy ' + up[1] + '% off every night.' : pct ? 'You’re enjoying ' + pct + '% off every night.' : n === 1 ? 'Linger a second night and enjoy 5% off both.' : 'The longer you linger, the gentler the rate.',
-s1: s.step === 1, s2: s.step === 2, s3: s.step === 3, s4: s.step === 4, s5: s.step === 5, tel: 'tel:' + s.tel, nm: s.name, ph: s.phone, em: s.email, cc: s.cc, ccs: CCS.map((c) => ({ v: c[0], t: c[1] + ' ' + c[0], on: c[0] === s.cc })), setN: (e) => this.setState({ name: e.target.value, err: { ...E, name: '' } }), setE: (e) => this.setState({ email: e.target.value, err: { ...E, email: '' } }), setC: (e) => this.setState({ cc: e.target.value }),
+s1: s.step === 1, s2: s.step === 2, s3: s.step === 3, s4: s.step === 4, s5: s.step === 5, nm: s.name, ph: s.phone, em: s.email, cc: s.cc, ccs: CCS.map((c) => ({ v: c[0], t: c[1] + ' ' + c[0], on: c[0] === s.cc })), setN: (e) => this.setState({ name: e.target.value, err: { ...E, name: '' } }), setE: (e) => this.setState({ email: e.target.value, err: { ...E, email: '' } }), setC: (e) => this.setState({ cc: e.target.value }),
 setP: (e) => { let v = e.target.value, c = s.cc; const hit = v.trim()[0] === '+' && CCS.map((x) => x[0]).filter((x) => v.trim().startsWith(x)).sort((a, b) => b.length - a.length)[0]; if (hit) { c = hit; v = v.trim().slice(hit.length).trim(); } this.setState({ phone: v, cc: c, err: { ...E, phone: '' } }); }, eN: E.name, eP: E.phone, eE: E.email, bN: !!E.name, bP: !!E.phone, bE: !!E.email,
 calNote: s.cal === 'fail' ? 'We could not load the calendar just now. We will check your dates before we confirm.' : '',
 toOne: () => this.setState({ step: 1, note: '' }), toTwo: () => { if (long) window.open(MSG + '?text=' + encodeURIComponent(sum), '_blank', 'noopener'); else if (ready && s.qErr) this.quote(); else if (Q1) this.setState({ step: 2, note: '' }); },
@@ -290,7 +425,7 @@ ways: [['g', 'GCash', 'QR or app'], ['b', 'Bank transfer', 'Any bank app']].map(
 goT: bank ? 'Pay by bank' : 'Pay with GCash', s4T: s.rec ? 'All set to send?' : s.back ? 'Welcome back.' : 'Ready when you are.', noRec: !s.rec, hasRec: !!s.rec, way2: bank ? 'UnionBank' : 'GCash', noRecT: () => document.getElementById('rcf').click(), sendRec: () => this.send(), sendL: s.busy === 'send' ? 'Sending…' : 'Send my receipt', busy: !!s.busy, recUrl: s.rec && s.rec.url, recPdf: !!s.rec && !s.rec.url, ownT: away >= RULE.holdDays ? 'Dates often fill early.' : 'Your dates are yours once we confirm.', scanT: s.rec ? 'Check that the amount and date can be read.' : bank ? 'Scan with any bank app.' : 'Scan with GCash.', saveT: s.rec ? 'Check that the amount and date can be read.' : bank ? 'Save the code, then scan it in your bank app.' : 'Save the code, then upload it in GCash’s QR scanner.', openT: s.copied === 'n' ? 'Copied' : 'Copy number', amtT: s.copied === 'a' ? 'Copied' : 'Copy amount', copyAmt: () => this.copy(String(due), 'a'), acT: bank ? '1094 2361 1134' : '0956 011 5744', acD: 'Marifel Suzanne Boncales', again: () => this.copy(bank ? '109423611134' : '09560115744', 'n'), save: () => this.saveQr(), addRec: () => document.getElementById('rcf').click(),
 pay: () => this.pay(), otherWay: () => this.setState(s.rec ? { rec: null, note: '' } : { step: 3, note: '', back: false }), qrG: !bank, qrU: bank, qrErr: (e) => { const i = e.currentTarget, k = +(i.dataset.n || 0); if (k > 2) return; i.dataset.n = k + 1; setTimeout(() => { i.src = i.src.split('?')[0] + '?r=' + (k + 1); }, 1500 * (k + 1)); }, note: s.step === 1 ? '' : s.note, noteM: !!s.note && s.step > 2, ask: MSG + '?text=' + encodeURIComponent(sum),
 hello: MSG + '?text=' + encodeURIComponent('Hi Cascade Hideaway, I’ve just booked ' + (ready ? fmt(s.ci) + ' to ' + fmt(s.co) : 'a stay') + (dn.ref ? '. My booking is ' + dn.ref : '') + '.'), refB: dn.ref ? 'Booking ' + dn.ref.replace(/^DIR-/, '') : 'Your booking', sentT: peso(dn.due || 0) + ' sent', nextT: dn.up === false ? 'Your request is with your host. Please send your receipt to us on Messenger, so we can match it to your stay.' : 'Your receipt is with your host, and we’re beginning to prepare for your stay. When you have a quiet moment, please keep a valid ID ready for each guest.', stUrl: /^https:\/\/cascadereservations-del\.github\.io\/Stay_At_CascadeGSC\/stay\.html#t=/.test(dn.url || '') ? dn.url : null, later: !withDep,
-bigQr: !!s.big && s.step === 4, swipe: this.onSwipe = (x, y) => { if (s.big || Math.abs(x) < 56 || Math.abs(x) < Math.abs(y) * 1.6) return; if (s.step === 1) this.month(x < 0 ? 1 : -1); else if (x > 0) { if (s.busy) return; if (s.step === 4 && s.rec) this.setState({ rec: null }); else if (s.step > 1 && s.step < 5) this.setState({ step: s.step - 1 }); } }, zoomQr: () => this.setState({ big: !s.big }), zoomA: 'Enlarge the ' + (bank ? 'UnionBank' : 'GCash') + ' QR code',
+bigQr: !!s.big && s.step === 4, swipe: this.onSwipe = (x, y) => { if (s.big || Math.abs(x) < 56 || Math.abs(x) < Math.abs(y) * 1.6) return; if (s.step === 1) { if (x > 0 && s.view <= today().slice(0, 7)) this.flow(-1); else this.month(x < 0 ? 1 : -1); } else if (x > 0) { if (s.busy) return; if (s.step === 4 && s.rec) this.setState({ rec: null }); else if (s.step > 1 && s.step < 5) this.setState({ step: s.step - 1 }); } }, zoomQr: () => this.setState({ big: !s.big }), zoomA: 'Enlarge the ' + (bank ? 'UnionBank' : 'GCash') + ' QR code',
 saves: sv >= 200, svT: peso(sv), svL: withDep ? 'Stay ' + peso(total) + ', about ' + peso(bnb) + ' on Airbnb' : Math.floor((bnb - total) / bnb * 100) + '% less than about ' + peso(bnb) + ' on Airbnb', totL: withDep ? 'Total with deposit' : 'Total today', saveBig: 'You save about ' + peso(sv),
 sideQ: s.step === 2 ? '“The hosts took great care of me…”' : s.step === 3 ? '“Always easy to communicate with…”' : '“They are accommodating…”', sideW: s.step === 2 ? 'Von, July 2026' : s.step === 3 ? 'Bianca, November 2026' : 'Dale Anwen, October 2026', stay: ready ? fmt(s.ci) + ' to ' + fmt(s.co) : 'Dates',
 notReady: !ready || (!long && !Q1 && !s.qErr), ctaText: long ? 'Arrange this stay with us' : ready && s.qErr ? 'Check the price again' : ready && !Q1 ? 'Checking the price…' : ready ? 'Continue with these dates' : 'Choose your dates',

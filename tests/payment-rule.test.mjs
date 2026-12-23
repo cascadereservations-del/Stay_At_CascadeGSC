@@ -34,18 +34,19 @@ test('the FAQ answers on payment and cancellation equal their JSON-LD twins word
   const faq = blocks.find((b) => b['@type'] === 'FAQPage');
   assert.ok(faq, 'FAQPage JSON-LD');
   const section = plain(index.slice(index.indexOf('class="faq-section"'), index.indexOf('</section>', index.indexOf('class="faq-section"'))));
-  for (const q of ['How do I confirm my booking?', 'What is the cancellation policy?']) {
+  for (const q of ['Can I cancel?', 'How can I pay?', 'When do I pay the deposit, and when do I get it back?', 'Do longer stays cost less?', 'When do I get my refund?']) {
     const item = faq.mainEntity.find((x) => x.name === q);
     assert.ok(item, `JSON-LD has "${q}"`);
     const answer = item.acceptedAnswer.text.replace(/\s+/g, ' ').trim();
     assert.ok(section.includes(q), `the FAQ shows "${q}"`);
     assert.ok(section.includes(answer), `the on-page answer to "${q}" differs from its JSON-LD twin`);
   }
-  const cancel = faq.mainEntity.find((x) => x.name === 'What is the cancellation policy?').acceptedAnswer.text;
-  assert.match(cancel, /Free cancellation until 5 days before check-in/);
-  assert.match(cancel, /we keep 50% of the stay/);
-  assert.match(cancel, /within 3 business days/);
-  const confirm = faq.mainEntity.find((x) => x.name === 'How do I confirm my booking?').acceptedAnswer.text;
+  const cancel = faq.mainEntity.find((x) => x.name === 'Can I cancel?').acceptedAnswer.text;
+  assert.match(cancel, /Until 5 days before check-in: free cancellation/);
+  assert.match(cancel, /you get back half of your stay and your full deposit/); /* the same 50% rule as booking-terms.html */
+  assert.match(plain(terms), /50%/);
+  assert.match(faq.mainEntity.find((x) => x.name === 'When do I get my refund?').acceptedAnswer.text, /within 3 business days/);
+  const confirm = ['How can I pay?', 'Do longer stays cost less?'].map((q) => faq.mainEntity.find((x) => x.name === q).acceptedAnswer.text).join(' ');
   assert.match(confirm, /paid in full to confirm/);
   assert.match(confirm, /Stays of 28 nights or more are arranged with the host/);
 });
