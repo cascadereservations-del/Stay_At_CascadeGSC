@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "release_id": "missing_report_nudge_20270201",
+  "phase": "backfill",
+  "source": {
+    "branch": "release/missing-report-3.10.1 (main after 3.10.0 + Stay_At_CascadeGSC #149 claude/missing-report-nudge-db, merged locally by Release-3.10.1.ps1)",
+    "commit": "b500cce973ccd118a7affed8711096fa4417e327"
+  },
+  "migrations": [
+    "20270201000000_missing_report_nudge.sql"
+  ],
+  "migration_sha256": {
+    "20270201000000_missing_report_nudge.sql": "81fe284937a5d8b8950e94c7b7ca4dc4ea0ce5c3f53ffb955a52747e7eee86ef"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/PLACEHOLDER-restamped-at-apply",
+    "verified_at": "2026-12-23T00:00:00.000Z",
+    "production_rule": "Missing cleaning report nudge (Staff 3.10.1, owner's words Dec 23 2026: \"Staff should be notified on the app and gently nudge to send the reports\"), one reviewed PR in its own transaction with its ledger row: #149 adds s_missing_reports_v1 (no client grant), staff_reports_missing_v1 (authenticated only), the table staff_missing_report_nudges (RLS on, no policy, service_role only) and staff_missing_report_nudges_due_v1 / _claim_v1 / _release_v1 / _sent_v1 (service_role only). New objects only: nothing existing changes.",
+    "notes": "restore_point and verified_at are placeholders: Release-3.10.1.ps1 restamps them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs) and pushes the stamped copy to release/missing-report-3.10.1 as the record. The migration carries no begin/commit (the runner wraps it with its ledger row); its rollback file has its own begin/commit. #149 has no pgTAP suite: the rehearsal runs missing_report_nudge_rehearsal.sql (next to the script) on the copy. Phase backfill, not expand: the release validator's expand rule refuses the words delete from, and staff_missing_report_nudge_release_v1 deletes its own unsent claim row inside the new table."
+  },
+  "forward_verification": [
+    {
+      "name": "missing_list_no_client_grant",
+      "query": "select to_regprocedure('public.s_missing_reports_v1(timestamptz)') is not null and not has_function_privilege('anon', 'public.s_missing_reports_v1(timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.s_missing_reports_v1(timestamptz)', 'execute') and not has_function_privilege('service_role', 'public.s_missing_reports_v1(timestamptz)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "staff_reports_missing_authenticated_only",
+      "query": "select to_regprocedure('public.staff_reports_missing_v1()') is not null and has_function_privilege('authenticated', 'public.staff_reports_missing_v1()', 'execute') and not has_function_privilege('anon', 'public.staff_reports_missing_v1()', 'execute') and not has_function_privilege('service_role', 'public.staff_reports_missing_v1()', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "nudges_table_rls_service_role_only",
+      "query": "select coalesce((select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.staff_missing_report_nudges')), false) and not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'staff_missing_report_nudges') and has_table_privilege('service_role', 'public.staff_missing_report_nudges', 'select') and has_table_privilege('service_role', 'public.staff_missing_report_nudges', 'insert') and has_table_privilege('service_role', 'public.staff_missing_report_nudges', 'update') and has_table_privilege('service_role', 'public.staff_missing_report_nudges', 'delete') and not has_table_privilege('anon', 'public.staff_missing_report_nudges', 'select, insert, update, delete, truncate, references, trigger') and not has_table_privilege('authenticated', 'public.staff_missing_report_nudges', 'select, insert, update, delete, truncate, references, trigger')",
+      "expect": true
+    },
+    {
+      "name": "nudge_functions_service_role_only",
+      "query": "select bool_and(to_regprocedure(f) is not null and has_function_privilege('service_role', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute')) from unnest(array['public.staff_missing_report_nudges_due_v1(timestamptz)', 'public.staff_missing_report_nudge_claim_v1(date,smallint,uuid)', 'public.staff_missing_report_nudge_release_v1(date,smallint,uuid)', 'public.staff_missing_report_nudge_sent_v1(date,smallint,uuid)']) as t(f)",
+      "expect": true
+    },
+    {
+      "name": "missing_reads_run",
+      "query": "select (select count(*) from public.s_missing_reports_v1(now())) >= 0 and (select count(*) from public.staff_missing_report_nudges_due_v1(now())) >= 0",
+      "expect": true
+    },
+    {
+      "name": "r6b_3_10_0_still_in_place",
+      "query": "select to_regprocedure('public.staff_problem_report_v1(uuid,text,boolean,text,text)') is not null and to_regprocedure('public.r6b_pay_line_stay_v1(uuid,jsonb)') is not null",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270201_missing_report_nudge.sql (own begin/commit) drops only the new objects (the five functions and the push ledger table); nothing else changed, so nothing is restored. Staff 3.10.1 then falls back to what 3.10.0 showed, and the release-expired-holds drain skips the missing nudges (42883 / PGRST202 is read as not there yet).",
+    "steps": [
+      {
+        "name": "revert_app_and_function_first",
+        "action": "optional: revert Cascade-Staff #60 and redeploy release-expired-holds from the sol commit before #150; both keep working without the SQL, so the database can also be rolled back alone"
+      },
+      {
+        "name": "revert_release",
+        "action": "run supabase/rollbacks/20270201_missing_report_nudge.sql with run-sql-on-host.sh; delete the ledger row 20270201000000 only if the migration is to be applied again later"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "function_ships_after_apply",
+      "required_state": "release-expired-holds v5 calls staff_missing_report_nudges_due_v1 and the claim, release and sent calls: it deploys only after this apply (Release-3.10.1.ps1 order APPLY, DEPLOY, GOLIVE); before it, the drain is inert."
+    },
+    {
+      "name": "app_feature_detects",
+      "required_state": "Staff 3.10.0 calls no new function. Staff 3.10.1 reads staff_reports_missing_v1 and, when the read is missing or refused, keeps the 3.10.0 meter reminder row."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": ""
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "3.10.0 is not live (the ledger row 20270129000400, report-problem, #130, #131 and Cascade-Staff #55 merged, the app served as 3.10.0 / cs-shell-v145 or later)",
+    "any object this migration creates already exists before the apply (PRECHECKS.sql)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "missing_report_nudge_rehearsal.sql has not passed in full on the rehearsal copy",
+    "the Cascade CI checks are red on #149"
+  ],
+  "risks": [
+    "Every active cleaner of the house gets at most two pushes per check-out with no report (4:00 pm on the check-out day, 8:00 am the next day), 8:00 am to 7:59 pm Manila only; the first hourly run after DEPLOY (in those hours) sends each cleaner one push that covers every check-out of the last 7 days still without a report.",
+    "s_missing_reports_v1 reads dates only: no guest name leaves the database through it."
+  ]
+}
