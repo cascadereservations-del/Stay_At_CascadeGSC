@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "release_id": "r7_direct_booking_20270131_old_limits",
+  "phase": "expand",
+  "source": {
+    "branch": "release/r7-direct-booking",
+    "commit": "44acc0af616b308ab4a7e12971d9a5aa8b29104b"
+  },
+  "migrations": [
+    "20270131000100_notes_are_not_items.sql",
+    "20270131000200_direct_booking_people_deposit.sql"
+  ],
+  "migration_sha256": {
+    "20270131000100_notes_are_not_items.sql": "69ef93bcbe4ac0c7988b566a6e8c91139a139818f630c8e4cee67654c2239e13",
+    "20270131000200_direct_booking_people_deposit.sql": "274ba4f1dec5e8851f64b1f6f17e0a3889628c98836be5f4686ccb8f781d50f7"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Lloyd, 23 Dec 2026 12:26: prepare the first fix release after the second app audit. Notes stay notes, and a direct booking keeps its people and its deposit. No table or policy changes; nothing already stored is deleted.",
+    "notes": "restore_point and verified_at are placeholders: Release-R7.ps1 restamps them with a fresh backup at apply time. Each migration carries no begin/commit; each rollback carries its own."
+  },
+  "forward_verification": [
+    {
+      "name": "notes_prep_memory_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '358475a019a1b178d839e3baff2838a8' from pg_proc where oid = 'public.guest_prep_memory_v1(uuid,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "notes_plain_note_gives_nothing",
+      "query": "select count(*) = 0 from public.guest_request_items_v1('Booker is not staying, thread 1, will wait')",
+      "expect": true
+    },
+    {
+      "name": "notes_request_gives_items",
+      "query": "select array_agg(label order by o) = array['extra pillow','baby cot'] from public.guest_request_items_v1('2026-12-20: Request: extra pillow, baby cot')",
+      "expect": true
+    },
+    {
+      "name": "notes_helper_is_internal",
+      "query": "select not has_function_privilege('authenticated', 'public.guest_request_items_v1(text)', 'execute') and not has_function_privilege('anon', 'public.guest_request_items_v1(text)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "dbp_first_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'ccf997d1ab7f15d23dd9e25adb70b9a0' from pg_proc where oid = 'public.booking_payment_first_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_status_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'ff3e419d1e0f34b8b5105744fde518de' from pg_proc where oid = 'public.guest_booking_status_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_supersede_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'db30ae642d8b888e1df698b79df5ddc7' from pg_proc where oid = 'public.supersede_pending_direct_requests_v1(uuid,text,text,date,date)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_resolve_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '42e685a38f578e76651a464e44c77a62' from pg_proc where oid = 'public.intake_resolve_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_context_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '82f3ae4c09c25358c74ebd032bb416da' from pg_proc where oid = 'public.intake_guest_context_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_mine_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'a966f5149b50bee604b2a5851a256259' from pg_proc where oid = 'public.staff_pay_my_requests_v1()'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "dbp_people_is_service_only",
+      "query": "select has_function_privilege('service_role', 'public.set_direct_stay_people_v1(uuid,text[])', 'execute') and not has_function_privilege('authenticated', 'public.set_direct_stay_people_v1(uuid,text[])', 'execute') and not has_function_privilege('anon', 'public.set_direct_stay_people_v1(uuid,text[])', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "dbp_evidence_tables_stay_closed",
+      "query": "select has_function_privilege('service_role', 'public.telegram_receipt_check_v1(uuid)', 'execute') and not has_table_privilege('service_role', 'public.payment_evidence_comparisons', 'select')",
+      "expect": true
+    },
+    {
+      "name": "dbp_order_sheet_reads_the_list",
+      "query": "select has_table_privilege('service_role', 'public.inventory_shopping_list', 'select')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time after the edge functions are back on their earlier versions.",
+    "steps": [
+      {
+        "name": "revert_direct_booking_people_deposit_20270131",
+        "action": "apply supabase/rollbacks/20270131_direct_booking_people_deposit.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      },
+      {
+        "name": "revert_notes_are_not_items_20270131",
+        "action": "apply supabase/rollbacks/20270131_notes_are_not_items.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "order_of_release",
+      "required_state": "These migrations first, then the edge functions, then the booking site and the guest guide. Staff 3.10.0 comes after."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed on a local copy built from the migrations: apply, apply again, rollback, apply. The old booking site and the old functions keep taking bookings and receipts on the new database. Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suites have not all passed on this commit"
+  ],
+  "risks": [
+    "An older plain note such as \"extra pillow\" that was never marked Request no longer shows as an item to prepare. It still shows on the guest's card; mark the note Request in Guests > Notes to put it on the list.",
+    "A direct booking confirmed before this migration keeps its payments as they are: check past receipts that were exactly 800 above the stay and add the deposit by hand where it is missing.",
+    "Guests who booked before this migration have no names on the stay; who is staying falls back to the saved companions, as today."
+  ]
+}

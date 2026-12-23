@@ -1,0 +1,23 @@
+Staff 3.10.0 (release/r6b-3.10.0, Release-R6b.ps1) after this release and after Staff 3.9.4: what still fits and what must change first
+=========================================================================================================================================
+Checked Dec 23 on a copy of the database with this release applied. Release-R6b.ps1 as it stands STOPS in step 0 (nothing changed), on purpose.
+
+Still fits, nothing to do
+  - #130 (20270129000400): applies on top of this release, its 7 forward checks pass, its md5 guards still match, 12 of its 13 suites pass on the
+    copy (the 13th, midstay_clean_task, needs real pgTAP and could not run there with or without this release). It touches none of this
+    release's functions. Its number is lower than this release's numbers; the apply goes by the ledger row, so that is fine.
+  - #130 merges cleanly into main and #131 into the sol branch after this release.
+
+Must change before it runs
+  1. #131: merge codex/cascade-waves-0-1-sol into it once this release is out (its script stops when supabase/functions/_shared changed since). Then
+     re-pin its head.
+  2. #55: merge Cascade-Staff main (3.9.4, 70452ea) into it. Conflicts today: app.js, lib.js, package.json, styles.css and the tests that pin the version.
+     Then take in #58 (the audit's app fixes): it adds no further conflict.
+  3. The shell number. 3.9.4 went live as cs-shell-v144 and #55 still says cs-shell-v144. It must be cs-shell-v145 (sw.js, app.js PC_SHELL, the test
+     pins), or phones keep the old screens. In the script: $ShellLive 'cs-shell-v144', $ShellTo 'cs-shell-v145', $ShellRollback 'cs-shell-v146'.
+  4. In Release-R6b.ps1: $AppLiveOk '3.9.4', $StaffMainPinned the main head then, and the new heads of #131 and #55. README and the rollback words
+     that say 3.9.3 become 3.9.4.
+  5. App texts that go with this release's limits (left out when it ran with -KeepOldLimits): the early check-in choices start at 9:00 AM (lib.js
+     FT_picks shows 11:00 AM today), a new booking takes 1 to 3 guests (record/R_record.js takes 1 to 4), and the help texts that say 9 AM is PHP 300
+     or 4 guests.
+  #56 (3.11.0) builds on #55, so its shell number moves up by one as well (cs-shell-v146).
