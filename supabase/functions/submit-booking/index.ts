@@ -1,4 +1,6 @@
-// submit-booking v19 (stay_times_fees_20270117): optional arrive_time / leave_time ("HH:00") for early check-in / late check-out,
+// submit-booking v20: companions and deposit_included come as fields; replace_token releases the request the guest is changing; the
+// acknowledgement e-mail carries the guest's private page; a refusal never names another guest.
+// v19 (stay_times_fees_20270117): optional arrive_time / leave_time ("HH:00") for early check-in / late check-out,
 // checked against the window (stay_time_quote_v1) and stored on the request; the fee is added to the amount due to confirm.
 // total_amount stays the stay alone: the confirm hook writes the fee lines, which bring the total up to stay + fee.
 // v18 (s78: hourly cap per hashed caller; calendar hold written first, 23P01 answered as dates_unavailable)
@@ -12,7 +14,7 @@
 // v11.2: calendar hold on submit. v11.1: plain-text finance summary. v11: receipt to Finance.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { issueReceiptUploadToken } from '../_shared/receipt-security.ts';
+import { issueReceiptUploadToken, verifyReceiptUploadToken } from '../_shared/receipt-security.ts';
 import { normalizeEmail, normalizePhilippinePhone } from '../_shared/guest-identity.ts';
 import { mintStatusToken } from '../_shared/guest-access-token.ts';
 // v13 (session 26, 2026-09-16, Telegram plan §1/§5): Finance card opens with the shared header
@@ -25,6 +27,7 @@ import { guestContext, guestContextLines } from '../_shared/cascade-core/tools.t
 import { isLongStay, loadCard, nightsRefusal, serverAmounts } from '../_shared/cascade-core/pricing.ts';
 import { checkGuestPick, loadStayWindow, stayTimeFee, type StayTimeFee } from '../_shared/cascade-core/stay-times.ts';
 import { callerHash, clientIp } from './caller.ts'; // v18 (s78, TASKS #21): the hourly cap per caller
+import { cleanCompanions, cleanPhone, requestNotes } from './request.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -73,12 +76,13 @@ Deno.serve(async (req) => {
   catch { return json({ error: 'invalid_json' }, 400); }
 
   const guestName    = String(body.guest_name   ?? '').trim();
-  const guestPhone   = String(body.guest_phone  ?? '').trim();
+  const guestPhone   = cleanPhone(String(body.guest_phone ?? '').trim());
   const guestEmail   = String(body.guest_email  ?? '').trim() || null;
   const checkinStr   = String(body.checkin_date ?? '').trim();
   const checkoutStr  = String(body.checkout_date ?? '').trim();
   const pax          = Math.max(1, Number(body.pax ?? 1));
-  const notes        = String(body.notes ?? '').trim() || null;
+  const companions   = cleanCompanions(body.companions, guestName);
+  const notes        = requestNotes(String(body.notes ?? '').trim() || null, companions, body.deposit_included === true);
   const contactType  = String(body.contact_type ?? 'phone').trim();
 
   const clientTotal   = Number(body.total_amount   ?? 0);
@@ -110,7 +114,7 @@ Deno.serve(async (req) => {
 
   const { data: settings } = await db
     .from('app_settings').select('key, value')
-    .in('key', ['min_nights', 'max_nights']);
+    .in('key', ['min_nights', 'max_nights', 'booking_policy']);
   const setting = (k: string, fb: number) =>
     Number((settings ?? []).find(s => s.key === k)?.value ?? fb);
   const minNights  = setting('min_nights',  1);
@@ -121,6 +125,10 @@ Deno.serve(async (req) => {
   // first 28 nights) and the Finance card opens with a long-stay line (financeCard / longStayLine in inquiry.ts). The site stops these before payment.
   const refusal = nightsRefusal(nights, minNights, maxNights);
   if (refusal) return json(refusal, 400);
+
+  // The host's own maximum, only when it is stored in booking_policy; with none stored nothing is refused.
+  const maxGuests = Number((settings ?? []).find(s => s.key === 'booking_policy')?.value?.max_guests);
+  if (maxGuests > 0 && pax > maxGuests) return json({ error: 'too_many_guests', max_guests: maxGuests }, 400);
 
   // v18 (s78, TASKS #21): at most 10 requests an hour from one caller, counted before anything is written. Only an HMAC
   // of the address is stored (booking_submit_attempts). Messenger requests all come from the Concierge's Edge Function,
@@ -148,6 +156,20 @@ Deno.serve(async (req) => {
   // SPEC-30 (D-233, D-239): a guest who changed dates releases their OWN earlier unpaid request first (same phone
   // and e-mail, no receipt, last 24 h) - and only when the new dates are then free, so moving onto somebody else's
   // dates changes nothing and the 409 below answers as before. A failure here only means today's behaviour.
+  // v20: a guest who changed their phone or e-mail no longer matches that request, so the site also sends its receipt token
+  // (signed by us, held only by that guest's browser) and the request it names is released under its own phone and e-mail.
+  const receiptUploadSecret = Deno.env.get('BOOKING_RECEIPT_UPLOAD_SECRET');
+  const replaced = receiptUploadSecret && typeof body.replace_token === 'string'
+    ? await verifyReceiptUploadToken(body.replace_token, receiptUploadSecret, 0) : null; // 0: an ended hold may still be let go
+  if (replaced) {
+    const { data: old } = await db.from('booking_inquiries').select('guest_phone, guest_email').eq('id', replaced.bookingId).maybeSingle();
+    if (old && (old.guest_phone !== guestPhone || (old.guest_email ?? null) !== guestEmail)) {
+      const { error } = await db.rpc('supersede_pending_direct_requests_v1', {
+        p_property_id: PROPERTY_ID, p_email: old.guest_email, p_phone: old.guest_phone, p_checkin: checkinStr, p_checkout: checkoutStr,
+      });
+      if (error) console.warn('[submit-booking] releasing the replaced request failed (non-fatal):', error.message);
+    }
+  }
   const { data: sup, error: supErr } = await db.rpc('supersede_pending_direct_requests_v1', {
     p_property_id: PROPERTY_ID, p_email: guestEmail, p_phone: guestPhone, p_checkin: checkinStr, p_checkout: checkoutStr,
   });
@@ -158,7 +180,7 @@ Deno.serve(async (req) => {
     .rpc('check_availability', { p_checkin: checkinStr, p_checkout: checkoutStr, p_property_id: PROPERTY_ID });
   if (availErr) return json({ error: 'availability_check_failed' }, 500);
   if (!avail.available)
-    return json({ error: 'dates_unavailable', conflicts: avail.conflicts }, 409);
+    return json({ error: 'dates_unavailable', conflicts: [] }, 409); // avail.conflicts names the other guest
 
   // v19: the picks against the window, before anything is written. A pick that no longer fits (another stay now leaves on the
   // arrival day or arrives on the leaving day, or past the cap) is answered like dates_unavailable, so the site can offer the house time.
@@ -236,9 +258,10 @@ Deno.serve(async (req) => {
   // SPEC-42 s6: the capability link for the booking status page. Only its hash is stored; a failure only means no link.
   const statusToken = await mintStatusToken(db.from('guest_access_tokens'), { propertyId: PROPERTY_ID, bookingId: inquiry.id, checkoutDate: checkoutStr }).catch(() => null);
 
+  const statusUrl = statusToken ? STATUS_PAGE + statusToken : null;
+
   const inquiryId = inquiry.id;
   const ref = inquiry.id.slice(0, 8).toUpperCase();
-  const receiptUploadSecret = Deno.env.get('BOOKING_RECEIPT_UPLOAD_SECRET');
   // v14 (session 26, hold-before-pay, D-160 #1): an advance booking is a 24 h HOLD created before
   // the guest pays, so the receipt token lives as long as the hold. A request without a hold keeps 15 min.
   // D-162: a hold is offered only 5+ days out (the free-cancellation line) and only when the site asked
@@ -364,12 +387,21 @@ Deno.serve(async (req) => {
         receipt_url:  receiptSignedUrl ?? '',
         notes:        notes ?? '',
         contact_type: contactType,
+        status_url:   statusUrl ?? '',
       }),
       signal: AbortSignal.timeout(20_000),
     }).catch((e) => { console.error('[submit-booking] email relay failed:', String(e)); });
   }
 
+  // The people staying with the booker, on the stay itself. The booking stands without them.
+  async function savePeople(): Promise<void> {
+    if (!companions.length) return;
+    const { error } = await db.rpc('set_direct_stay_people_v1', { p_booking_id: inquiryId, p_names: companions });
+    if (error) console.error('[submit-booking] set_direct_stay_people_v1 failed (non-fatal):', error.message);
+  }
+
   async function background(): Promise<void> {
+    await savePeople();
     // Module C removes service-signed decision links. The future Admin queue
     // invokes approve-booking only from a named AAL2 Finance/Admin session.
     let receiptSignedUrl: string | null = null;
@@ -396,7 +428,7 @@ Deno.serve(async (req) => {
     receipt_upload_expires_at: receiptUploadToken ? new Date(receiptUploadExpiresAt).toISOString() : null,
     hold: isHold,
     hold_expires_at: holdExpiresAt,
-    status_url:     statusToken ? STATUS_PAGE + statusToken : null,
+    status_url:     statusUrl,
     long_stay:      isLongStay(nights),
     message:        isLongStay(nights)
       ? 'Booking request received. This is a stay of 28 nights or more, so our host will message you to arrange the payment.'
