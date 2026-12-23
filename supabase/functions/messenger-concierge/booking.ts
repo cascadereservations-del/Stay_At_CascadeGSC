@@ -314,13 +314,13 @@ export function parsePax(text: string): number | null {
   const n = /^\d+$/.test(m[1]) ? +m[1] : words[m[1].toLowerCase()];
   return n >= 1 ? n : null;
 }
-/** D-222: the stated capacity (facts: up to 3 adults, or 3 adults + 1 child, or 2 adults + 2 children) - more than 4
+/** D-222: the stated capacity (facts, booking site and house rules: up to 3 guests, children included) - more than 3
  *  people, or 4+ adults said outright. One rule for flow start, the guest step and the offer. */
 export function overCapacity(text: string, p: number): boolean {
   const a = /\b(\d{1,2}|four|five|six|apat|lima|anim|upat)\s*(?:po\s*)?adults?\b/i.exec(text);
   const words: Record<string, number> = { four: 4, five: 5, six: 6, apat: 4, lima: 5, anim: 6, upat: 4 };
   const adults = a ? (/^\d+$/.test(a[1]) ? +a[1] : words[a[1].toLowerCase()]) : 0;
-  return p > 4 || adults >= 4;
+  return p > 3 || adults >= 4;
 }
 /** SPEC-14 (D-184): the name for the reservation - the message minus phone and e-mail, title-cased.
  *  Courtesy words and slot answers are not names, so "yes po" and "skip" never become one. */

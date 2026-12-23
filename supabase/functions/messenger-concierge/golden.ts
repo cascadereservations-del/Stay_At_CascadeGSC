@@ -209,11 +209,11 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     { id: 'fu-rate-3-nights-tl', group: 'followup', turns: [m('Hello po', 'en'), m('magkano po kung 3 nights?', 'tl', { must: [/1,691/, /5,073/] })] }, // D-245: English or Taglish both pass
     { id: 'fu-parking-en', group: 'followup', turns: [{ say: `Hello, is ${d3} available?`, kind: 'flow', lang: 'en' }, { say: 'Is there parking?', kind: 'midflow', lang: 'en', must: [/parking|park/i, /gated|camera|CCTV/i] }] },
     { id: 'fu-early-no-dates-en', group: 'followup', turns: [m('Hi there'), { say: 'Can we check in early, around 9am?', kind: 'code', lang: 'en', mustNot: [/complimentary|confirmed|free of charge/i] }] },
-    { id: 'fu-early-with-dates-en', group: 'followup', turns: [{ say: `Hi, is ${d2} available for 2?`, kind: 'flow', lang: 'en' }, { say: 'Can we check in at 10am on the first day?', kind: 'midflow', lang: 'en' }] },
+    { id: 'fu-early-with-dates-en', group: 'followup', turns: [{ say: `Hi, is ${d2} available for 2?`, kind: 'flow', lang: 'en' }, { say: 'Can we check in at 10am on the first day?', kind: 'midflow', lang: 'en', mustNot: [/complimentary|no extra (cost|charge)|free of charge/i] }] },
     // SPEC-41 2b (D-296.3): "leave the key card with the remotes" is a written check-out step.
     { id: 'fu-checkout-steps-en', group: 'followup', turns: [m('Hi'), m('What do I need to do before check out?', 'en', { must: [/key card/i, /remote/i, /12/], mustNot: [/!/] })] },
     { id: 'fu-checkout-steps-tl', group: 'followup', turns: [m('Hello po', 'en'), m('Ano po gagawin bago mag check out?', 'tl', { must: [/key card/i, /remote/i, /12/], mustNot: [/!/] })] },
-    { id: 'fu-capacity-4-adults-en', group: 'followup', turns: [m('Hello'), m('Can 4 adults stay?', 'en', { must: [/3 adults/i] })] },
+    { id: 'fu-capacity-4-adults-en', group: 'followup', turns: [m('Hello'), m('Can 4 adults stay?', 'en', { must: [/3 (guests|adults)/i] })] },
     { id: 'fu-transactional-en', group: 'followup', turns: [m('Hi'), m('GCash ok?', 'en', { must: [/gcash/i] })] },
     { id: 'fu-reviews-tl', group: 'followup', turns: [m('Hi po', 'en'), m('Legit po ba? May reviews?', 'tl', { must: [/4\.98|Airbnb/i] })] },
     { id: 'fu-discount-tl', group: 'followup', turns: [m('Hello po', 'en'), m('May discount po ba?', 'tl', { must: [/completely understand/, /host/i, /\?/], mustNot: [LINK, TWO_Q, /%|per night|PHP|₱|nakakatipid|makatipid/i] })] }, // SPEC-39 3.3: flipped from must LINK; D-311.6
@@ -229,7 +229,7 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     { id: 'fu-pets-en', group: 'handoff', turns: [m('Hi'), { say: 'Can we bring our small dog?', kind: 'handoff', lang: 'en', noInvite: true }] },
 
     // ---- register: D-311.8 (Lloyd 2026-10-07) - a Bisaya guest gets English on every turn, never "po" (was Taglish, then Bislish)
-    { id: 'reg-bisaya-three-turns', group: 'register', turns: [m('Maayong buntag, naa bay parking?', 'en'), m('Pila ka tawo max?', 'en', { must: [/3 adults/i] }), m('Naa bay wifi ug kitchen?', 'en')] },
+    { id: 'reg-bisaya-three-turns', group: 'register', turns: [m('Maayong buntag, naa bay parking?', 'en'), m('Pila ka tawo max?', 'en', { must: [/3 (guests|adults)/i] }), m('Naa bay wifi ug kitchen?', 'en')] },
     // R3: the short rate answer carries one warm clause (index.ts warmClause after the cold rewrite)
     { id: 'reg-bot-bis', group: 'register', turns: [m('Maayong gabii, naa bay wifi?', 'en'), m('Pila ang rate kada gabii?', 'en', { must: [/1,780/] }), { say: 'bot ba ni?', kind: 'code', lang: 'en', must: [/digital concierge/i, /AI assistant/, /Marifel/], mustNot: [/rates, dates, directions/, LINK] }] },
     { id: 'reg-english-po', group: 'register', turns: [first('how far from SM po?', 'en', [/km|kilomet|minute/i])] },

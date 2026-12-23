@@ -20,7 +20,8 @@ import { heartbeat } from '../_shared/heartbeat.ts';
 import { cronSecretMatches } from '../_shared/cron-auth.ts';
 import { autoKeyboard } from '../_shared/cascade-core/format.ts';
 import { fbSendText, setFlowStep, threadForBooking } from '../_shared/cascade-core/messenger.ts';
-import { SUBJECT, channelFor, chunks, declineReason, doorCodeCard, messageCards, render, type BuiltinKey, type Channel, type Key } from './templates.ts';
+import { depositPaid, hideStayLink, mintStayLink } from './stay.ts';
+import { SUBJECT, channelFor, chunks, declineReason, doorCodeCard, messageCards, render, type BuiltinKey, type Channel, type Fields, type Key } from './templates.ts';
 import { channelForTemplate, fetchDue, needsComplaintCheck, remindOutcome, templateIdOf, templateSubject, templateText, templateTexts, type Due, type Tpl, type TplTexts } from './controls.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -110,7 +111,7 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
           if (!dry) { const dt = await threadForBooking(db, d.booking_id); if (dt) await setFlowStep(db, dt, d.booking_id, 'cancelled'); }
           results.push({ ref, key: lockKey, status: 'no_message_for_duplicate' }); continue;
         }
-        const fields = { ...b, ...reviews, ...house, onground_name: contact.name, onground_phone: contact.phone,
+        const fields: Fields = { ...b, ...reviews, ...house, security_deposit_paid: await depositPaid(db, d.booking_id), onground_name: contact.name, onground_phone: contact.phone,
           reason_code: declineReason(body.reason_code), receipt_sent: body.receipt_sent === true };
 
         // Message 3 (D-174, fraud design section 4): never sent, never a PIN. One card to Finance with Show as text only;
@@ -158,6 +159,9 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
         const { error: lockErr } = await db.from('guest_message_log').insert({ booking_id: d.booking_id, message_key: key, channel: plan.channel, status: 'failed', detail: 'started' });
         if (lockErr) { results.push({ ref, key, status: lockErr.code === '23505' ? 'already_taken' : 'lock_failed: ' + lockErr.message }); continue; }
 
+        // Message 1 carries the guest's private booking page (names and IDs). Made only now, when it is really going out: never on a dry run, a reminder or a hold.
+        if (key === 'confirmation' && plan.channel !== 'card_only') fields.stay_link = await mintStayLink(db, b.id, b.checkout_date);
+
         let channel = plan.channel, err: string | null = null;
         const subject = templateSubject(key, tx, key.startsWith('tpl:') ? '' : SUBJECT[key as BuiltinKey]);
         if (channel === 'messenger') {
@@ -166,8 +170,9 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
           if (!sent) { err = 'messenger send failed'; if (b.guest_email && (!tx || tx.email !== null)) { channel = 'email'; err = null; } }
         }
         if (channel === 'email') err = await relay(b, ref, subject, textFor('email'));
-        const text = textFor(channel) || `(no text: ${tx?.problem ?? 'empty'})`;
         const status = channel === 'card_only' ? 'skipped' : err ? 'failed' : 'sent';
+        // The guest's private link stays on the card only when the host still has to send the message by hand.
+        const full = textFor(channel) || `(no text: ${tx?.problem ?? 'empty'})`, text = status === 'sent' ? hideStayLink(full) : full;
         await db.from('guest_message_log').update({ channel, status, detail: remind ? 'reminder' : hostHolds ? 'host handling' : hold ? 'open complaint' : problem ? problem.slice(0, 120) : err ?? (plan.humanAgent && channel === 'messenger' ? 'human_agent' : null) })
           .eq('booking_id', d.booking_id).eq('message_key', key);
         // The booking is confirmed whatever the channel: the Messenger flow leaves the payment steps (was notifyMessengerBookingConfirmed's job).
@@ -185,8 +190,10 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
         const cards = messageCards({ key, ref, name: b.guest_name, checkin: b.checkin_date, checkout: b.checkout_date, outcome, status, hold,
           phone: b.guest_phone, email: b.guest_email, psid: t?.psid, text, hostHolds, label });
         // A text that holds {door_pin} / {wifi_password} gets Show as text only (no Revise), like the door-code card: no model rewrites the filled password.
-        await tgSend(cards.ops, OPS_CHAT, tx?.showOnly ? SHOW_ONLY : autoKeyboard(cards.ops));
-        if (cards.finance) await tgSend(cards.finance, FINANCE_CHAT); // amounts and the GCash number live here only (Lloyd 2026-10-02)
+        // The same for a private link still to be sent by hand; OPS never sees the link itself.
+        const linked = hideStayLink(text) !== text;
+        await tgSend(cards.finance ? hideStayLink(cards.ops) : cards.ops, OPS_CHAT, tx?.showOnly || (linked && !cards.finance) ? SHOW_ONLY : autoKeyboard(cards.ops));
+        if (cards.finance) await tgSend(cards.finance, FINANCE_CHAT, linked ? SHOW_ONLY : autoKeyboard(cards.finance)); // amounts and the GCash number live here only (Lloyd 2026-10-02)
         results.push({ ref, key, channel, status, mode: d.mode });
       } catch (e) {
         console.error('guest-messages row', ref, lockKey, String(e));

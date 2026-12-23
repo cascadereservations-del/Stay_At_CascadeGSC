@@ -234,7 +234,9 @@ async function detailsStays(db: any, today: string, chains: Chain[]): Promise<De
   const continued = new Set(chains.map((c) => c.next_uid)); // the guest of a chain already arrived with its first booking
   const stays = ((rows ?? []) as any[]).filter((r) => !continued.has(String(r.uid)));
   const linked = stays.map((r) => r.linked_reservation_id).filter(Boolean);
-  const directIds = stays.map((r) => String(r.uid)).filter((u) => u.startsWith('direct:')).map((u) => u.slice(7));
+  // a direct stay is 'direct:<booking>' while it is a request and 'cascade-direct-<booking>' once confirmed; only the first was matched
+  const directId = (uid: unknown) => /^(?:direct:|cascade-direct-)(.+)$/.exec(String(uid))?.[1] ?? '';
+  const directIds = stays.map((r) => directId(r.uid)).filter(Boolean);
   const [air, dir] = await Promise.all([
     linked.length ? db.from('airbnb_reservations').select('id,guest_id,guest_name,confirmation_code').in('id', linked) : { data: [] },
     directIds.length ? db.from('booking_inquiries').select('id,guest_id,guest_name').in('id', directIds) : { data: [] },
@@ -242,7 +244,7 @@ async function detailsStays(db: any, today: string, chains: Chain[]): Promise<De
   const byAir = new Map(((air.data ?? []) as any[]).map((r) => [r.id, r])), byDir = new Map(((dir.data ?? []) as any[]).map((r) => [r.id, r]));
   const found: DetailsStay[] = [];
   for (const r of stays) {
-    const a = byAir.get(r.linked_reservation_id), d = byDir.get(String(r.uid).slice(7));
+    const a = byAir.get(r.linked_reservation_id), d = byDir.get(directId(r.uid));
     const x = a ?? d;
     if (!x?.guest_id) continue;
     found.push({ guestId: x.guest_id, guest: String(x.guest_name ?? r.guest_name ?? '').trim() || 'Guest', checkin: String(r.checkin_date), code: a?.confirmation_code ?? null, source: a ? 'airbnb' : 'direct' });

@@ -13,11 +13,11 @@ export const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
 const titleCase = (s: string) => s.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_m, a, b) => a + b.toUpperCase());
 
-/** A person's name, or null. Letters, spaces, . ' - only; 4+ digits in a row (an ID number) rejects it; all-caps or all-lower becomes Title Case. */
+/** A person's name, or null. Letters, spaces, . ' - only (a phone's curly apostrophe becomes '); 4+ digits in a row (an ID number) rejects it; all-caps or all-lower becomes Title Case. */
 export function cleanName(v: unknown): string | null {
   const raw = String(v ?? '');
   if (/\d{4,}/.test(raw)) return null;
-  const s = raw.replace(/[^\p{L}\s.'-]/gu, '').replace(/\s+/g, ' ').trim();
+  const s = raw.replace(/[‘’ʼ]/g, "'").replace(/[^\p{L}\s.'-]/gu, '').replace(/\s+/g, ' ').trim();
   if (s.length < 2 || s.length > 80 || !/\p{L}{2}/u.test(s)) return null;
   return s === s.toUpperCase() || s === s.toLowerCase() ? titleCase(s) : s;
 }

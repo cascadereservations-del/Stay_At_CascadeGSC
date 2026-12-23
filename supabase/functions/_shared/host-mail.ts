@@ -1,8 +1,11 @@
 // Host e-mail for receipts and arrival details (Lloyd, 23 Dec 2026). Before this both went to Telegram only, so the host inbox held the
 // booking request and nothing after it. Same relay and address as the urgent guest alerts (messenger-concierge urgentAlert).
-// Never in the mail: a receipt or ID image, a link that opens one without signing in, a phone, or an ID type or number. The images stay in
-// private storage (privacy.html) and the mail links to the dashboard, which asks for a sign-in.
-export type HostMail = { subject: string; message: string };
+// Lloyd, 23 Dec 2026 08:52: the mail also carries the original receipt or ID photos as attachments, for the host's records. They go only to the
+// host address that the relay itself holds (action hostMail), never to an address from a payload. Still never in the text: a link that opens
+// an image without signing in, a phone, or an ID type or number. When a guest asks to remove an ID, the mail copy must be deleted too (privacy.html).
+export type HostFile = { name: string; mime: string; bytes: Uint8Array };
+export type HostMail = { subject: string; message: string; files?: HostFile[] };
+export const MAX_ATTACH = 17 * 1024 * 1024; // all files of one mail: Gmail stops at 25 MB after encoding
 export const APP = 'https://cascadereservations-del.github.io/cascade-admin-dashboard/#/bookings/direct';
 const FALLBACK = 'cascadereservations@gmail.com';
 const peso = (n: number) => `₱${n.toLocaleString('en-PH')}`;
@@ -38,17 +41,47 @@ export function arrivalMail(f: ArrivalFacts): HostMail | null {
       `${guest} sent ${ids ? `${ids} ID photo${ids === 1 ? '' : 's'}` : 'guest names, with no ID photos yet'} before arrival.`,
       [`Stay: ${day(f.checkin)} to ${day(f.checkout)}`, ...saved.map((p) => `${one(p.name)}: ${p.photo ? 'ID photo received' : 'name only, no photo in this message'}`)].join('\n'),
       ...(missed.length ? [`Not saved: ${missed.map((p) => one(p.name)).join(', ')}. The guest was asked to send again.`] : []),
-      'The photos are kept private in the Cascade app, under Companions.',
+      'The photos are also in the Cascade app, under Companions.',
       `Booking ${f.ref}`,
     ].join('\n\n'),
   };
 }
 
-/** Sends to the first host address. Never throws: a missed e-mail must not cost the guest their receipt or ID. */
+const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif', 'application/pdf': 'pdf' };
+/** "Receipt, Ana Cruz.jpg": letters, digits, spaces, dots and dashes only. */
+export function fileName(kind: string, who: string | null, mime: string): string {
+  const name = one(who).replace(/[^\p{L}\p{N} .-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return `${kind}${name ? ` - ${name}` : ''}.${EXT[mime.split(';')[0].trim().toLowerCase()] ?? 'bin'}`;
+}
+function b64(bytes: Uint8Array): string {
+  let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+/** The mail as the relay wants it: files that fit, and a line for those that do not. */
+export function packed(mail: HostMail): { message: string; attachments: Array<{ name: string; mime: string; b64: string }> } {
+  const attachments: Array<{ name: string; mime: string; b64: string }> = [], left: string[] = []; let used = 0;
+  for (const f of mail.files ?? []) {
+    if (used + f.bytes.length > MAX_ATTACH) { left.push(f.name); continue; }
+    used += f.bytes.length; attachments.push({ name: f.name, mime: f.mime.split(';')[0].trim() || 'application/octet-stream', b64: b64(f.bytes) });
+  }
+  const n = attachments.length, lines = [...(n ? [`Attached: ${n === 1 ? 'the original' : `${n} originals`}.`] : []), ...(left.length ? [`Too large to attach, please open in the app: ${left.join(', ')}.`] : [])];
+  return { message: [mail.message, ...lines].join('\n\n'), attachments };
+}
+
+/** With files: the relay's hostMail action, which mails the host inbox only. If the relay is older or refuses, the plain mail still goes. Sends to the first host address. Never throws: a missed e-mail must not cost the guest their receipt or ID. */
 // deno-lint-ignore no-explicit-any
 export async function mailHost(db: any, mail: HostMail | null, tag: string): Promise<boolean> {
   const url = Deno.env.get('EMAIL_RELAY_URL'), token = Deno.env.get('EMAIL_RELAY_TOKEN');
   if (!mail || !url || !token) return false;
+  if (mail.files?.length) {
+    try {
+      const p = packed(mail);
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(90_000),
+        body: JSON.stringify({ action: 'hostMail', token, subject: mail.subject, message: p.message, attachments: p.attachments }) });
+      if (r.ok && /"result"\s*:\s*"success"/.test(await r.text())) return true;
+      console.error(`[${tag}] host mail with files refused`, r.status);
+    } catch (e) { console.error(`[${tag}] host mail with files failed`, String(e).slice(0, 120)); }
+  }
   try {
     const { data } = await db.from('app_settings').select('value').eq('key', 'email_recipients').maybeSingle();
     const to = String(data?.value ?? '').split(',')[0].trim() || FALLBACK;

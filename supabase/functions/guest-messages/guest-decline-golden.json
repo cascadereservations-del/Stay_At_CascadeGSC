@@ -21,13 +21,13 @@
       "reason_code": "dates",
       "receipt_sent": true,
       "channel": "email",
-      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We are sorry: Fri, Dec 4 to Mon, Dec 7 are no longer available, so we could not confirm this request.\n\nIf you already sent a payment, please reply to this e-mail with the GCash name and number it came from, and we will return it in full.\n\nWe would still love to host you. Please reply to this e-mail with other dates that suit you, or see what is open at https://tinyurl.com/Stay-at-Cascade, and we will gladly check them for you.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
+      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We are sorry: Fri, Dec 4 to Mon, Dec 7 are no longer available, so we could not confirm this request.\n\nIf you already sent a payment, please reply to this e-mail with the GCash or bank account name and number it came from, and we will return it in full.\n\nWe would still love to host you. Please reply to this e-mail with other dates that suit you, or see what is open at https://tinyurl.com/Stay-at-Cascade, and we will gladly check them for you.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
     },
     {
       "reason_code": "dates",
       "receipt_sent": true,
       "channel": "messenger",
-      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We are sorry: Fri, Dec 4 to Mon, Dec 7 are no longer available, so we could not confirm this request.\n\nIf you already sent a payment, please reply here in the chat with the GCash name and number it came from, and we will return it in full.\n\nWe would still love to host you. Please reply here in the chat with other dates that suit you, or see what is open at https://tinyurl.com/Stay-at-Cascade, and we will gladly check them for you.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
+      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We are sorry: Fri, Dec 4 to Mon, Dec 7 are no longer available, so we could not confirm this request.\n\nIf you already sent a payment, please reply here in the chat with the GCash or bank account name and number it came from, and we will return it in full.\n\nWe would still love to host you. Please reply here in the chat with other dates that suit you, or see what is open at https://tinyurl.com/Stay-at-Cascade, and we will gladly check them for you.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
     },
     {
       "reason_code": "payment",
@@ -45,13 +45,13 @@
       "reason_code": "payment",
       "receipt_sent": true,
       "channel": "email",
-      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We could not find the payment for Fri, Dec 4 to Mon, Dec 7 in our account, so we could not confirm this request.\n\nIf the payment did leave your account, please reply to this e-mail with the GCash name and number it came from. We will trace it and return it in full.\n\nOnce that is sorted, we would be glad to hold the dates for you again if they are still open.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
+      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We could not find the payment for Fri, Dec 4 to Mon, Dec 7 in our account, so we could not confirm this request.\n\nIf the payment did leave your account, please reply to this e-mail with the GCash or bank account name and number it came from. We will trace it and return it in full.\n\nOnce that is sorted, we would be glad to hold the dates for you again if they are still open.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
     },
     {
       "reason_code": "payment",
       "receipt_sent": true,
       "channel": "messenger",
-      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We could not find the payment for Fri, Dec 4 to Mon, Dec 7 in our account, so we could not confirm this request.\n\nIf the payment did leave your account, please reply here in the chat with the GCash name and number it came from. We will trace it and return it in full.\n\nOnce that is sorted, we would be glad to hold the dates for you again if they are still open.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
+      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We could not find the payment for Fri, Dec 4 to Mon, Dec 7 in our account, so we could not confirm this request.\n\nIf the payment did leave your account, please reply here in the chat with the GCash or bank account name and number it came from. We will trace it and return it in full.\n\nOnce that is sorted, we would be glad to hold the dates for you again if they are still open.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
     },
     {
       "reason_code": "guest_cancel",
@@ -69,13 +69,13 @@
       "reason_code": "guest_cancel",
       "receipt_sent": true,
       "channel": "email",
-      "text": "Hello Ben,\n\nAs you asked, we have cancelled your request for Fri, Dec 4 to Mon, Dec 7. Nothing more is needed from you.\n\nIf you already sent a payment, please reply to this e-mail with the GCash name and number it came from, and we will return it in full.\n\nYou are welcome any time. When new dates come up, reply to this e-mail or visit https://tinyurl.com/Stay-at-Cascade.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
+      "text": "Hello Ben,\n\nAs you asked, we have cancelled your request for Fri, Dec 4 to Mon, Dec 7. Nothing more is needed from you.\n\nIf you already sent a payment, please reply to this e-mail with the GCash or bank account name and number it came from, and we will return it in full.\n\nYou are welcome any time. When new dates come up, reply to this e-mail or visit https://tinyurl.com/Stay-at-Cascade.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
     },
     {
       "reason_code": "guest_cancel",
       "receipt_sent": true,
       "channel": "messenger",
-      "text": "Hello Ben,\n\nAs you asked, we have cancelled your request for Fri, Dec 4 to Mon, Dec 7. Nothing more is needed from you.\n\nIf you already sent a payment, please reply here in the chat with the GCash name and number it came from, and we will return it in full.\n\nYou are welcome any time. When new dates come up, reply here in the chat or visit https://tinyurl.com/Stay-at-Cascade.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
+      "text": "Hello Ben,\n\nAs you asked, we have cancelled your request for Fri, Dec 4 to Mon, Dec 7. Nothing more is needed from you.\n\nIf you already sent a payment, please reply here in the chat with the GCash or bank account name and number it came from, and we will return it in full.\n\nYou are welcome any time. When new dates come up, reply here in the chat or visit https://tinyurl.com/Stay-at-Cascade.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
     },
     {
       "reason_code": "other",
@@ -93,13 +93,13 @@
       "reason_code": "other",
       "receipt_sent": true,
       "channel": "email",
-      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We are sorry, we could not confirm your request for Fri, Dec 4 to Mon, Dec 7.\n\nIf you already sent a payment, please reply to this e-mail with the GCash name and number it came from, and we will return it in full.\n\nWe would still love to host you. Please reply to this e-mail with other dates that suit you, or see what is open at https://tinyurl.com/Stay-at-Cascade, and we will gladly check them for you.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
+      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We are sorry, we could not confirm your request for Fri, Dec 4 to Mon, Dec 7.\n\nIf you already sent a payment, please reply to this e-mail with the GCash or bank account name and number it came from, and we will return it in full.\n\nWe would still love to host you. Please reply to this e-mail with other dates that suit you, or see what is open at https://tinyurl.com/Stay-at-Cascade, and we will gladly check them for you.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
     },
     {
       "reason_code": "other",
       "receipt_sent": true,
       "channel": "messenger",
-      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We are sorry, we could not confirm your request for Fri, Dec 4 to Mon, Dec 7.\n\nIf you already sent a payment, please reply here in the chat with the GCash name and number it came from, and we will return it in full.\n\nWe would still love to host you. Please reply here in the chat with other dates that suit you, or see what is open at https://tinyurl.com/Stay-at-Cascade, and we will gladly check them for you.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
+      "text": "Hello Ben,\n\nThank you for choosing Cascade Hideaway. We are sorry, we could not confirm your request for Fri, Dec 4 to Mon, Dec 7.\n\nIf you already sent a payment, please reply here in the chat with the GCash or bank account name and number it came from, and we will return it in full.\n\nWe would still love to host you. Please reply here in the chat with other dates that suit you, or see what is open at https://tinyurl.com/Stay-at-Cascade, and we will gladly check them for you.\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿"
     }
   ]
 }

@@ -54,7 +54,7 @@ Deno.test('held: carries the stored due figure exactly once and no other peso fi
 Deno.test('declineLine: dup is no message, other is Cassy\'s; guests carries the capacity disclosure', () => {
   assertEquals(declineLine('dup', view(), 'en'), null);
   assertEquals(declineLine('other', view(), 'en'), null);
-  assertStringIncludes(declineLine('guests', view({ pax: 5 }), 'en')!, 'most comfortable for up to 3 adults');
+  assertStringIncludes(declineLine('guests', view({ pax: 5 }), 'en')!, 'most comfortable for up to 3 guests');
   assertStringIncludes(declineLine('guests', view({ pax: 5 }), 'en')!, 'party of 5');
   assert(!declineLine('guests', view({ pax: null }), 'en')!.includes('party of'));
   assert(!/\bpo\b/i.test(declineLine('taken', view(), 'bis')!));

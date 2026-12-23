@@ -46,14 +46,14 @@ const ADDRESS_RE = /\b(block|blk\.?)\s*\d+|\blot\s*\d+/i;
  *  the deposit, hourly early check-in fees and the listed fares. Anything else was invented. */
 export function allowedPesos(card: RateCard = SEED_CARD): Set<number> {
   const base = card.base, ok = new Set<number>([base, 1000, SECURITY_DEPOSIT_PHP, 120, 180, 10, 50]);
-  for (let h = 1; h <= 6; h++) ok.add(100 * h);
+  for (let h = 1; h <= 9; h++) ok.add(100 * h); // 5 AM is 9 hours before 2:00 PM
   const add = (total: number, n: number, rate: number) => {
     const fee = Math.ceil(total * card.deposit_pct / 100);
     for (const v of [total, n * base, n * (base - rate), base * n - total, fee, total - fee]) ok.add(v);
     // A stay quoted together with an early check-in is ONE figure the guest reads:
-    // a PHP 3,382 stay arriving at 10 AM is PHP 3,582. Both halves are already
+    // a PHP 3,382 stay arriving at 10 AM is PHP 3,782. Both halves are already
     // allowed on their own, so R9 was flagging the honest sum as invented.
-    for (let h = 1; h <= 6; h++) ok.add(total + 100 * h);
+    for (let h = 1; h <= 9; h++) ok.add(total + 100 * h);
   };
   for (let n = 1; n <= 60; n++) {
     const rate = tierRate(card, n);

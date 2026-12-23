@@ -33,7 +33,7 @@ import type { InquiryView } from '../_shared/cascade-core/inquiry.ts';
 const IQ_ID = '00a49c5e-1111-4222-8333-444455556666';
 const iqView = { id: IQ_ID, ref: '00A49C5E', guest_name: 'Ana Cruz', guest_email: 'ana@example.com', guest_phone: '0917', checkin_date: '2026-11-30', checkout_date: '2026-12-04', nights: 4, pax: 2,
   total_amount: 12400, deposit_amount: 6200, notes: null, submitted_at: '2026-10-04T14:40:00Z', status: 'pending', has_receipt: false, hold_expires_at: null, held_by: null, held_at: null, conflict: false } as InquiryView;
-const GOOD = 'Ana, early check-in is welcome from 12 noon when no guest checks out that day, and our host will confirm it once your request is settled.';
+const GOOD = 'Ana, early check-in is welcome when no guest checks out that day, and our host will confirm it once your request is settled.';
 
 Deno.test('inquiry draft card: a clean draft has Send, Draft again and Discard', () => {
   const c = inquiryDraftCard({ view: iqView, purpose: 'reply', pid: 'p1-0000-4000-8000-000000000001', d: { text: GOOD, gate: [], source: 'concierge', channel: 'Messenger', lastMessage: 'pwede po early check-in?' } });
@@ -56,9 +56,9 @@ Deno.test('inquiry draft card: a gate failure after the rewrite gives a card wit
 });
 
 Deno.test('routeDraft: OPS plus money is a Finance copy with ops_ok false; OPS without money is sendable; Finance always is', () => {
-  assertEquals(routeDraft('ops', 'The early check-in is ₱100 per hour before noon.'), { ops_ok: false, toFinance: true });
+  assertEquals(routeDraft('ops', 'The early check-in is ₱100 per hour before 2:00 PM.'), { ops_ok: false, toFinance: true });
   assertEquals(routeDraft('ops', GOOD), { ops_ok: true, toFinance: false });
-  assertEquals(routeDraft('finance', 'The early check-in is ₱100 per hour before noon.'), { ops_ok: true, toFinance: false });
+  assertEquals(routeDraft('finance', 'The early check-in is ₱100 per hour before 2:00 PM.'), { ops_ok: true, toFinance: false });
 });
 
 Deno.test('declineInstruction forbids quoting the reason, and a model that echoes it is caught by the gate', () => {
