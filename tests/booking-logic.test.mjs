@@ -13,12 +13,12 @@ function make(over = {}, o = {}) {
   const window = { DCLogic: class { setState(s) { Object.assign(this.state, s); } }, localStorage: mem('l:'), sessionStorage: mem('s:') };
   const reply = (b, status = 200) => ({ ok: status < 300, status, json: async () => b });
   const fetch = async (u, i) => {
-    if (/availability/.test(u)) { net.read++; return reply(o.blocked || []); }
+    if (/availability/.test(u)) { net.read++; const c = (o.cal || []).shift(); if (c === 'net') throw new Error('offline'); if (c === 'cut') return { ok: true, status: 200, json: async () => { throw new Error('cut'); } }; if (c) return reply({ error: 'x' }, c); return reply(o.blocked || []); }
     if (/submit-booking/.test(u)) { const b = JSON.parse(i.body); net.book.push(b); const f = (o.failBook || []).shift(); if (f) return reply({ error: f }, 409); return reply({ ok: true, inquiry_id: 'id' + net.book.length, ref: 'R' + net.book.length, hold: !!b.hold, hold_expires_at: b.hold ? new Date(Date.now() + 864e5).toISOString() : null, receipt_upload_token: 'tok' + net.book.length, status_url: '' }); }
     if (/upload-booking-receipt/.test(u)) { net.receipt.push(i.headers.Authorization); return o.upload ? reply({ error: o.upload[1] }, o.upload[0]) : reply({ ok: true }); }
     throw new Error('unexpected ' + u);
   };
-  const Site = vm.runInNewContext('(() => {' + js.slice(0, js.indexOf('const site = new Site()')) + '; return Site; })()', { window, fetch, AbortController, setTimeout, clearTimeout, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} }, console });
+  const Site = vm.runInNewContext('(() => {' + js.slice(0, js.indexOf('const site = new Site()')) + '; return Site; })()', { window, fetch, AbortController, setTimeout: (f, n) => setTimeout(f, n > 9000 ? n : n / 100), clearTimeout, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} }, console });
   const site = new Site(); Object.assign(site.state, { tab: 'reserve', step: 3, ci: day(20), co: day(22), guests: 1, name: 'Ana Cruz', phone: '9175550101', q1: { total: 3382 } }, over);
   return { site, s: site.state, net, saved: () => JSON.parse(kept['l:cascade.hold.v2'] ?? 'null') };
 }
@@ -40,6 +40,18 @@ test('companions and the deposit travel as fields and stay in the note', async (
 test('close dates: the calendar is read again before the QR code; taken dates are told before anything is paid', async () => {
   const near = { ci: day(3), co: day(4) }, a = make(near); await a.site.pay(); assert.equal(a.s.step, 4); assert.equal(a.net.read, 1); assert.equal(a.net.book.length, 0);
   const b = make(near, { blocked: [{ checkin_date: day(3), checkout_date: day(4) }] }); await b.site.pay(); assert.equal(b.s.step, 1); assert.equal(b.s.note, 'Those dates have just been taken. Please choose new ones.'); assert.equal(b.net.book.length, 0);
+});
+
+test('close dates that cannot be checked: no QR code, and the guest can tap again', async () => {
+  for (const c of ['net', 'cut', 500]) { const { site, s, net } = make({ ci: day(3), co: day(4) }, { cal: [c] }); await site.pay(); assert.equal(s.step, 3, c); assert.equal(s.busy, ''); assert.match(s.note, /could not check your dates just now\. Nothing was charged/); assert.equal(net.book.length, 0); await site.pay(); assert.equal(s.step, 4); }
+});
+
+test('the calendar is tried three times; an answer that is cut off counts as a failure, never as all dates free', async () => {
+  const taken = [{ checkin_date: day(5), checkout_date: day(7) }], a = make({ ci: '', co: '', step: 1, view: day(5).slice(0, 7) }, { cal: ['net', 'cut'], blocked: taken }); await a.site.loadCal();
+  assert.equal(a.net.read, 3); assert.equal(a.s.cal, 'ok'); assert.ok(a.site.isBooked(day(5)));
+  const b = make({ ci: '', co: '', step: 1 }, { cal: ['cut', 500, 'net'], blocked: taken }); await b.site.loadCal(); assert.equal(b.net.read, 3); assert.equal(b.s.cal, 'fail');
+  await b.site.loadCal(); assert.equal(b.s.cal, 'ok'); assert.ok(b.site.isBooked(day(5)));
+  const c = make({ ci: '', co: '', step: 1 }); await Promise.all([c.site.loadCal(), c.site.loadCal()]); assert.equal(c.net.read, 1, 'one load at a time');
 });
 
 test('dates taken after the guest chose a receipt: the receipt stays, and the words say what to do about the money', async () => {
