@@ -38,7 +38,7 @@ function setup(o: { views?: InquiryView[]; confirm?: (a: any) => any; rows?: Rec
       if (fn === CONFIRM_RPC && o.rpcThrows) throw new Error('fetch failed');
       if (fn === CONFIRM_RPC && o.rpcError) return { data: null, error: o.rpcError };
       if (fn === CONFIRM_RPC) return { data: o.confirm ? o.confirm(args) : { ok: true, outcome: 'confirmed', booking_ref: '00A49C5E', guest_name: 'Ana Cruz', checkin: '2026-11-30', checkout: '2026-12-04' } };
-      return { data: null };
+      return { data: rows[fn] ?? null };
     },
   };
   const io = { db, thread: async () => null, fbSend: async () => true, relay: async () => true, token: async () => null, now: () => NOW } as SendIO;
@@ -239,8 +239,7 @@ Deno.test('a lost answer never claims nothing was confirmed; a missing RPC does'
 
 Deno.test('receipt Confirm: the one-tap RPC with the comparison id, the read reference and amount, Messenger method; caption edited; OPS line', async () => {
   const { d, r } = setup({ rows: {
-    payment_evidence_comparisons: { booking_id: ID, evidence_candidate_ids: [CAND] },
-    payment_evidence_candidates: { normalized_amount: '6200.00', normalized_reference: REF },
+    telegram_receipt_check_v1: { booking_id: ID, amount: '6200.00', reference: REF },
     booking_inquiries: { notes: 'via Messenger (psid 1)' },
   } });
   const tap = { id: 'cb2', data: `bk_ok:${CMP}`, from: { id: 907000001, first_name: 'Lloyd' }, message: { chat: { id: Number(FIN) }, message_id: 777, caption: '🧾 receipt 00A49C5E', reply_markup: { inline_keyboard: [] } } };
@@ -257,8 +256,7 @@ Deno.test('receipt Confirm: the one-tap RPC with the comparison id, the read ref
 
 Deno.test('receipt Confirm: a site request pays by QR; a text card (long caption) is edited as text; a refusal keeps the buttons', async () => {
   const { d, r } = setup({ confirm: () => ({ ok: false, outcome: 'not_linked' }), rows: {
-    payment_evidence_comparisons: { booking_id: ID, evidence_candidate_ids: [CAND] },
-    payment_evidence_candidates: { normalized_amount: 6200, normalized_reference: null },
+    telegram_receipt_check_v1: { booking_id: ID, amount: 6200, reference: null },
     booking_inquiries: { notes: null },
   } });
   const rm = { inline_keyboard: [[{ text: '✅ Confirm booking', callback_data: `bk_ok:${CMP}` }]] };
@@ -271,7 +269,7 @@ Deno.test('receipt Confirm: a site request pays by QR; a text card (long caption
 });
 
 Deno.test('receipt Confirm: a replay (already_processed) posts no second OPS line; a lost answer keeps the buttons', async () => {
-  const rows = { payment_evidence_comparisons: { booking_id: ID, evidence_candidate_ids: [CAND] }, payment_evidence_candidates: { normalized_amount: 6200, normalized_reference: REF }, booking_inquiries: { notes: null } };
+  const rows = { telegram_receipt_check_v1: { booking_id: ID, amount: 6200, reference: REF }, booking_inquiries: { notes: null } };
   const tap = { id: 'cb5', from: { id: 5, first_name: 'Joy' }, message: { chat: { id: Number(FIN) }, message_id: 780, caption: 'c', reply_markup: { inline_keyboard: [[{ text: 'k', callback_data: `bk_ok:${CMP}` }]] } } };
   const again = setup({ rows, confirm: () => ({ ok: true, outcome: 'confirmed', already_processed: true }) });
   await onReceiptConfirm(again.d, tap, CMP);
@@ -284,7 +282,7 @@ Deno.test('receipt Confirm: a replay (already_processed) posts no second OPS lin
 });
 
 Deno.test('receipt Confirm: a new tap gets a new key (a refused tap never pins its outcome); the same tap redelivered reuses its key', async () => {
-  const rows = { payment_evidence_comparisons: { booking_id: ID, evidence_candidate_ids: [CAND] }, payment_evidence_candidates: { normalized_amount: 6200, normalized_reference: REF }, booking_inquiries: { notes: null } };
+  const rows = { telegram_receipt_check_v1: { booking_id: ID, amount: 6200, reference: REF }, booking_inquiries: { notes: null } };
   let n = 0;
   const { d, r } = setup({ rows, confirm: () => (++n === 1 ? { ok: false, outcome: 'conflict' } : { ok: true, outcome: 'confirmed' }) });
   const tap = (id: string) => ({ id, from: { id: 5, first_name: 'Joy' }, message: { chat: { id: Number(FIN) }, message_id: 781, caption: 'c' } });
@@ -298,7 +296,7 @@ Deno.test('receipt Confirm: a new tap gets a new key (a refused tap never pins i
 });
 
 Deno.test('receipt Confirm: a comparison that is gone confirms nothing and calls no RPC', async () => {
-  const { d, r } = setup();
+  const { d, r } = setup({ rows: { payment_evidence_comparisons: { booking_id: ID } } }); // the closed table is not read
   await onReceiptConfirm(d, { id: 'cb4', from: { id: 5, first_name: 'Joy' }, message: { chat: { id: Number(FIN) }, message_id: 779, caption: 'c' } }, CMP);
   assertEquals(r.rpcs.filter((x) => x.fn === CONFIRM_RPC), []);
   assertStringIncludes(r.captions[0].text, 'nothing was confirmed');

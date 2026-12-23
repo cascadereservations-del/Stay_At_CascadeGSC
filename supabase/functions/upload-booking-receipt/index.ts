@@ -54,6 +54,8 @@ Deno.serve(async (request) => {
     .eq('id', claim.bookingId)
     .maybeSingle();
   if (bookingError || !booking) return response({ error: 'invalid_upload_token' }, 401);
+  // A request the host declined, or whose hold was released: a receipt would only tell the guest that a stay is being prepared.
+  if (booking.status === 'cancelled' || booking.status === 'expired') return response({ error: 'booking_closed' }, 410);
 
   const validation = validateReceiptUpload({
     filename: request.headers.get('x-receipt-filename') ?? '',
@@ -62,7 +64,7 @@ Deno.serve(async (request) => {
     contentLength: bytes.byteLength,
     existingReceiptPath: booking.receipt_image_path,
   });
-  if (!validation.ok) return response({ error: validation.error }, validation.error === 'file_too_large' ? 413 : 400);
+  if (!validation.ok) return response({ error: validation.error }, validation.error === 'file_too_large' ? 413 : validation.error === 'receipt_already_uploaded' ? 409 : 400);
 
   const objectPath = buildReceiptObjectPath(claim.bookingId, claim.nonce, validation.extension);
   const { error: uploadError } = await db.storage.from(BUCKET).upload(objectPath, bytes, {

@@ -3,7 +3,7 @@
 // check (check-in date + booking-name initial, stay on today), then the urgent host card; a stranger gets two tries, an
 // ordinary card and the phone route, and no second verification for 24 h.
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { DEFAULT_CONTACT } from '../_shared/cascade-core/contact.ts';
+import { accessVerify, priorityUnmatched, priorityVerified } from './persona.ts';
 import { postbackText, priorityAnswer, priorityEntry, stayIsCurrent } from './priority.ts';
 
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
@@ -39,11 +39,12 @@ Deno.test('current stay: in-house or arriving today, the name matched', () => {
   assertEquals(stayIsCurrent(null, now), false);
 });
 
+const PHONE = '+63 917 111 2222', SETTINGS = [{ key: 'onground_name', value: 'Mia' }, { key: 'onground_phone', value: PHONE }];
 // deno-lint-ignore no-explicit-any
 function fakeDb(row: any, verify: any) {
   const writes: Array<{ table: string; op: string; v: any }> = [], rpcs: any[] = [];
   const q = (table: string): any => new Proxy({}, { get(_t, k) {
-    if (k === 'then') return (res: (x: unknown) => void) => res({ data: [], error: null });
+    if (k === 'then') return (res: (x: unknown) => void) => res({ data: table === 'app_settings' ? SETTINGS : [], error: null });
     if (k === 'maybeSingle' || k === 'single') return () => Promise.resolve({ data: table === 'concierge_threads' ? row : null, error: null });
     if (k === 'upsert' || k === 'insert' || k === 'update') return (v: any) => { writes.push({ table, op: String(k), v }); return q(table); };
     return () => q(table);
@@ -75,7 +76,7 @@ Deno.test('verified and staying now: one priority card (urgent), the thanks by n
   assertEquals(r.handoffs.length, 1);
   assertEquals(r.handoffs[0].detail.risk, 'priority');
   assertEquals(/^Thank you, Allyssa\. Your host has been told/.test(r.reply), true);
-  assertEquals(r.reply.includes(DEFAULT_CONTACT.phone), true);
+  assertEquals(r.reply.includes(PHONE), true);
 });
 
 Deno.test('the guide link carries the check, so a verified guest types nothing', async () => {
@@ -90,7 +91,7 @@ Deno.test('a stay that ended, or a wrong name: one more try, then an ordinary ca
   assertEquals(first.handoffs.length, 0);
   const second = await turn({ message: { mid: 'm3', text: 'Sept 26, Ben' } }, askedTurn(2), wrong);
   assertEquals(second.handoffs.map((h) => h.detail.risk), ['uncertain']);
-  assertEquals(/Your message is with your host/.test(second.reply) && second.reply.includes(DEFAULT_CONTACT.phone), true);
+  assertEquals(/Your message is with your host/.test(second.reply) && second.reply.includes(PHONE), true);
   assertEquals(second.saved.history.at(-1).route, { priority: 'unmatched' });
 });
 
@@ -158,4 +159,12 @@ Deno.test('a tap on the button enters priority help in the guest register, not t
 Deno.test('a guest at the residence now is staying (no booking pitch); a past or prospective guest is not', () => {
   for (const t of ["I'm staying here right now until Sunday, is there parking?", 'andito na po kami', 'ako po yong nag rerent nung airbnb now']) assertEquals(isStayingNow(t), true, t);
   for (const t of ['is there parking?', 'I stayed here last year', 'We rented here last year, how much now?', 'can we stay 3 nights?']) assertEquals(isStayingNow(t), false, t);
+});
+
+Deno.test('no on-ground phone set: the phone sentence is left out and the rest of each message stands', () => {
+  const none = { name: '', phone: '' }, set = { name: 'Mia', phone: PHONE };
+  for (const l of ['en', 'tl', 'bis'] as const) for (const f of [(c: typeof set) => accessVerify(l, c), (c: typeof set) => priorityVerified('Ana', l, c), (c: typeof set) => priorityUnmatched(l, c)]) {
+    const bare = f(none), whole = f(set);
+    assertEquals(whole.includes(PHONE) && whole.startsWith(bare) && bare.length > 60 && !/on-ground|call or text/.test(bare), true, bare);
+  }
 });

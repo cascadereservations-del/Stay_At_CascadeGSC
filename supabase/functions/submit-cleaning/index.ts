@@ -874,13 +874,22 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         }))
         .catch((e) => { console.warn('report facts skipped:', String(e).slice(0, 120)); return null; });
       // A slow read never holds up the report: after 3 s the e-mail goes without the facts.
-      const factsOrNull = Promise.race([factsWork, new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
-      const gasWork = factsOrNull.then((verified) => fetch(GAS_URL, {
+      // Dec 23: the facts are awaited HERE, before the response, so the Apps Script request leaves while this request is
+      // still open, exactly as before the report email upgrade. From Dec 19 the request was started only after the facts
+      // resolved inside a background promise; the Dec 19 and Dec 21 turnovers then never reached Apps Script (no log row,
+      // no e-mail, no Finance alert) while the resend tool, which sends at once, got through.
+      let factsTimer: ReturnType<typeof setTimeout> | undefined;
+      const verified = await Promise.race([
+        factsWork,
+        new Promise<null>((r) => { factsTimer = setTimeout(() => r(null), 3000); }),
+      ]);
+      if (factsTimer !== undefined) clearTimeout(factsTimer);
+      const gasWork = fetch(GAS_URL, {
         method:  'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body:    JSON.stringify({ ...operationalPayload, verified }),
         signal:  AbortSignal.timeout(gasTimeoutMs(t0)),
-      })).then(async (res) => {
+      }).then(async (res) => {
         const bodyText = await res.text().catch(() => '');
         const { failed, reason } = evaluateGasResponse(res.ok, res.status, bodyText);
         if (!failed) {

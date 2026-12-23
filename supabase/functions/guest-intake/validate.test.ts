@@ -36,6 +36,7 @@ Deno.test('parity: the form reads a name and a photo exactly as the Telegram int
 
 Deno.test('names: no ID-number-like digits, no markup, Title Case for all caps', () => {
   assertEquals(cleanName('MARIA SANTOS'), 'Maria Santos');
+  assertEquals(cleanName('Zoë Peña-O’Brien'), "Zoë Peña-O'Brien"); // an iPhone types the curly one
   assertEquals(cleanName('Passport 12345678'), null);
   assertEquals(cleanName('<script>x</script>'), 'Scriptxscript');
   assertEquals(cleanName(''), null);
