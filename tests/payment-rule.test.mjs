@@ -61,7 +61,7 @@ test('the old rule is gone from guest-facing text and from the page logic', () =
 });
 
 test('hold-first from 5 days out, pay-first under 5, and a hold counts only while the server says so', () => {
-  assert.match(js, /if \(m\.away < RULE\.holdDays \|\| this\.holdLive\(\)\)/);
+  assert.match(js, /if \(m\.away < RULE\.holdDays \|\| \(live && this\.told\(s\.hold\)\)\)/);
   assert.match(js, /holdLive\(\) \{[^}]*new Date\(h\.until\) > new Date\(\)/);
   assert.match(js, /d\.hold !== false && d\.hold_expires_at/);
 });
