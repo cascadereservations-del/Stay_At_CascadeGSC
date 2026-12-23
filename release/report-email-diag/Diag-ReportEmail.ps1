@@ -21,7 +21,9 @@ param(
   [string]$SupabaseCli = 'supabase@3.6.0',
   # The web app deployment the report release pointed at version 20 (Dec 19 09:52), the same /exec as the checklist SCRIPT_URL.
   [string]$GasExec = 'https://script.google.com/macros/s/AKfycbxNPXXbihH0kO0_dRETzcNeqXTH0xV1B_PxnCln6D7p5CK53W-smpVmoI59ZcqTt3L8/exec',
-  [switch]$Resend
+  [switch]$Resend,
+  # The day (Manila) whose turnover -Resend replays. Dec 19 was resent on Dec 21; Dec 21 is the open one.
+  [string]$Day = '2026-12-21'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -109,12 +111,12 @@ try {
 # ---- 4. -Resend only: replay the Dec 19 report through resend-cleaning-report and show Apps Script's answer -------------
 if ($Resend) {
   Say ''
-  Say '== 4. Resend the Dec 19 report (one e-mail to cascadereservations@gmail.com, marked resent)'
+  Say ('== 4. Resend the ' + $Day + ' report (one e-mail to cascadereservations@gmail.com, marked resent)')
   $ids = @()
   foreach ($l in $dbOut) {
-    if ($l -match '^SESSION \| 2026-12-19 ' -and $l -match 'NO_APPS_SCRIPT_ANSWER' -and $l -notmatch 'mid_stay' -and $l -match '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$') { $ids += $Matches[1] }
+    if ($l -match ('^SESSION \| ' + [regex]::Escape($Day) + ' ') -and $l -match 'NO_APPS_SCRIPT_ANSWER' -and $l -notmatch 'mid_stay' -and $l -match '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$') { $ids += $Matches[1] }
   }
-  if ($ids.Count -ne 1) { Say ('   STOPPED: expected exactly one Dec 19 turnover with no Apps Script answer, found ' + $ids.Count + '. Nothing was sent.') }
+  if ($ids.Count -ne 1) { Say ('   STOPPED: expected exactly one ' + $Day + ' turnover with no Apps Script answer, found ' + $ids.Count + '. Nothing was sent.') }
   else {
     $sid = $ids[0]
     Say ('   session ' + $sid)
