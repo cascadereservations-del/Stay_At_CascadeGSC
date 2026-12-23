@@ -5,7 +5,11 @@
  * Trigger: syncAirbnbEmails(). Hourly until the signed function is proven, then every 5 minutes: the script changes that one trigger itself.
  * First run: back-fills 180 days. Subsequent: 1-day lookback (idempotent).
  *
- * Version: 2.4.0
+ * Version: 2.5.0
+ *   Review e-mails ("Ana left a 5-star review!") are sent as { email_type: 'review' } with the subject only (no body), so the rating on the
+ *   booking site counts up by itself. Needs airbnb-email-sync v16.
+ *
+ * 2.4.0
  *   Every request is signed (airbnb-email-sync v14 refuses unsigned requests). Needs Script Property AIRBNB_SYNC_SECRET = the Supabase
  *   function secret of the same name. Never write the value in this file.
  *   selfTestSignature() sends a signed EMPTY list, so it writes nothing. Only the new function answers { signed: true }.
@@ -115,7 +119,7 @@ function aesHandledText_(handled) {
 
 /** A subject the parsers handle. Such an e-mail is remembered only after the function accepts it, so one that does not parse is read again. */
 function aesIsSyncSubject_(subject) {
-  return [AES_SUBJECT.PAYOUT, AES_SUBJECT.BOOKING, AES_SUBJECT.CANCELLATION, AES_MSG.SUBJECT].some(re => re.test(subject));
+  return [AES_SUBJECT.PAYOUT, AES_SUBJECT.BOOKING, AES_SUBJECT.CANCELLATION, AES_SUBJECT.REVIEW, AES_MSG.SUBJECT].some(re => re.test(subject));
 }
 
 function runSync_(daysOverride) {
@@ -127,7 +131,7 @@ function runSync_(daysOverride) {
     ? AES_CONFIG.SEARCH_DAYS_INITIAL
     : AES_CONFIG.SEARCH_DAYS_SUBSEQUENT);
 
-  Logger.log(`AirbnbEmailSync v2.4.0 (signed): newer_than:${days}d (firstRun=${firstRun})`);
+  Logger.log(`AirbnbEmailSync v2.5.0 (signed): newer_than:${days}d (firstRun=${firstRun})`);
 
   let   saved   = props.getProperty(AES_CONFIG.HANDLED_KEY) || '{}';
   const handled = aesReadHandled_(saved, Math.floor(Date.now() / 1000));
@@ -148,7 +152,7 @@ function runSync_(daysOverride) {
   Logger.log(`Found ${threads.length} threads. Processing in batches of ${AES_CONFIG.THREAD_BATCH}...`);
 
   const totals = { inserted: 0, skipped: 0, errors: [] };
-  const counts = { booking: 0, payout: 0, cancellation: 0, message: 0, skipped: 0, errors: 0, known: 0 };
+  const counts = { booking: 0, payout: 0, cancellation: 0, message: 0, review: 0, skipped: 0, errors: 0, known: 0 };
   let   batchNum = 0;
 
   // Process THREAD_BATCH threads at a time — parse + POST + discard before next batch
@@ -202,7 +206,7 @@ function runSync_(daysOverride) {
 
   Logger.log(
     `Done. Types: booking=${counts.booking} payout=${counts.payout} ` +
-    `cancellation=${counts.cancellation} message=${counts.message} skipped=${counts.skipped} alreadyHandled=${counts.known} parseErrors=${counts.errors}`
+    `cancellation=${counts.cancellation} message=${counts.message} review=${counts.review} skipped=${counts.skipped} alreadyHandled=${counts.known} parseErrors=${counts.errors}`
   );
   Logger.log(
     `EF totals: inserted=${totals.inserted} skipped=${totals.skipped} ` +
@@ -280,12 +284,15 @@ const AES_SUBJECT = {
   PAYOUT:       /We sent a payout of/i,
   BOOKING:      /Reservation confirmed/i,
   CANCELLATION: /^Canceled: Reservation/i,
+  REVIEW:       /\bleft an? [1-5]-star review\b/i,
 };
 
 // ─── Message classifier ───────────────────────────────────────────────────────
 
 function parseMessage_(msg) {
   const subject = msg.getSubject();
+  if (AES_SUBJECT.REVIEW.test(subject))
+    return { gmail_message_id: msg.getId(), email_type: 'review', email_date: msg.getDate().toISOString(), subject: subject.replace(/^.*?\b(left an? [1-5]-star review)\b.*$/i, '$1') }; // no guest name
   // Normalize CRLF → LF so all regexes work consistently
   const body    = msg.getPlainBody().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const date    = msg.getDate();   // JS Date object

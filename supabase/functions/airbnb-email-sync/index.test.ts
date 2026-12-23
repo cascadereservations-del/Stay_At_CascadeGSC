@@ -172,3 +172,15 @@ Deno.test('no times in the mail: no stay-times call; a failed stay-times call st
     (c) => c.url.includes('/rpc/airbnb_stay_times_set_v1') ? reply({ code: 'XX000', message: 'invented failure' }, 500) : undefined);
   assertEquals([bad.status, bad.body.inserted, released(bad.calls), telegrams(bad.calls)], [200, 1, 0, 2]);
 });
+
+// v16: a published review counts up the rating on the booking site and leaves nothing else behind.
+Deno.test('a review e-mail writes only the rating: no e-mail log row, no Telegram; a second copy changes nothing; a failed write is reported', async () => {
+  const REVIEW = { ...base, email_type: 'review', email_date: '2026-12-24T01:00:00.000Z', subject: 'left a 5-star review' };
+  const r = await signed([REVIEW]), puts = r.calls.filter((c) => c.method === 'POST');
+  assertEquals([r.body.inserted, puts.length, telegrams(r.calls)], [1, 1, 0]);
+  assert(puts[0].url.includes('/rest/v1/app_settings'));
+  const saved = JSON.parse(puts[0].body ?? '{}'); assertEquals([saved.key, saved.value.score, saved.value.count], ['airbnb_rating', 4.97, 71]);
+  const again = await signed([REVIEW], (c) => c.method === 'GET' ? reply([{ value: saved.value }]) : undefined);
+  assertEquals([again.body.inserted, again.body.skipped, again.calls.filter((c) => c.method === 'POST').length], [0, 1, 0]);
+  assertEquals((await signed([REVIEW], failing('POST', 'app_settings'))).body.errors.length, 1);
+});
