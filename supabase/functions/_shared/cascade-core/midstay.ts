@@ -40,6 +40,6 @@ If you won't be around during the cleaning, we recommend securing any valuables 
 
 Please let us know what works best for you. We're always just a message away, and we hope you enjoy the rest of your stay. 💚
 
-The Cascade Team
+Marifel & The Cascade Team
 Hotel Comfort. Home Warmth. 🌿`;
 }

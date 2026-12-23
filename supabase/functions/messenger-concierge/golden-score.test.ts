@@ -94,7 +94,7 @@ Deno.test('SPEC-32 s7: rule E fails a turn whose effect is missing, however righ
   assertEquals(scoreReply({ ...base, effects: [/"handoff"[^}]*cancellation/], effectsText: '[]' }).E?.startsWith('effect missing'), true);
 });
 Deno.test('D-286 R1: a first greeting paragraph that names Cassy is skipped, however long; the answer is the next paragraph', () => {
-  const greet = `Hi Ben, thank you for reaching out to Cascade Hideaway. I'm Cassy, the home's digital concierge, here with our host and our team.`;
+  const greet = `Hi Ben, thank you for reaching out to Cascade Hideaway. I'm Cassy, the home's digital concierge, here with Marifel and our team.`;
   assertEquals(scoreReply(base({ guest: 'How much for a month-long stay?', firstTurn: true, reply: `${greet}\n\nFor 28 nights the direct rate is PHP 1,335 a night, PHP 37,380 for the stay.` })).R1, null);
   assertEquals(scoreReply(base({ guest: 'How much for a month-long stay?', firstTurn: true, reply: `${greet}\n\nWhich dates would you like?` })).R1 !== null, true);
 });
@@ -102,7 +102,7 @@ Deno.test('D-286: the nine s63 cases (month, deposit, party x en/tl/bis) catch t
   const cs = goldenCases(new Date('2026-10-01T00:00:00Z')).filter((c) => c.id.startsWith('s63-'));
   assertEquals(cs.length, 9);
   const month = cs.find((c) => c.id === 's63-month-en')!.turns[0], dep = cs.find((c) => c.id === 's63-deposit-en')!.turns[1];
-  const greet = `Hi Ben, thank you for reaching out to Cascade Hideaway. I'm Cassy, the home's digital concierge, here with our host and our team.`;
+  const greet = `Hi Ben, thank you for reaching out to Cascade Hideaway. I'm Cassy, the home's digital concierge, here with Marifel and our team.`;
   const live = `${greet} For a month-long stay, Ben, the direct rate is PHP 1,335 per night, PHP 37,380 for 28 nights.`; // s138: quoting a total for 28+ nights is now the fault
   assertEquals(rules({ guest: month.say, firstTurn: true, reply: live, must: month.must, mustNot: month.mustNot }).includes('X'), true);
   assertEquals(rules({ guest: month.say, firstTurn: true, reply: `${greet}\n\nA month-long stay is arranged personally by our host, who will message you here with the details.\n\nCassy, Cascade Concierge`, must: month.must, mustNot: month.mustNot }).includes('X'), false);

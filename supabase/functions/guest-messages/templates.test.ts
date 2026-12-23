@@ -116,12 +116,13 @@ Deno.test('message 3 is a Finance card: the PIN slot stays literal, no digit run
   assertEquals(SUBJECT.door_code, ''); // never e-mailed
 });
 
-Deno.test('mid_stay text is pinned byte for byte (cascade-core/midstay.ts; no staff name since Dec 2026)', async () => {
+Deno.test('mid_stay text is byte-identical to the pre-D-451 text (moved to cascade-core/midstay.ts)', async () => {
   const sha = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const f = (name: string) => ({ ...ben, guest_name: name });
-  assertEquals(await sha(render('mid_stay', f('Ben Cruz'), 'messenger')), '2481d88fe4fc22891147d9418bb21c98b7d984d7f4c81c38f0a7b278da7440a5');
-  assertEquals(await sha(render('mid_stay', f(''), 'messenger')), '5468578490010c7635d178b667bdf80f5b0403c6f14add014526516ef88e5a8d');
-  assertEquals(await sha(render('mid_stay', f('Dina'), 'email')), 'c3a3e558764f2fabe27efcbd09247478d87ae2848d74b0ec4b91c5c5a1ba2572');
+  // hashes of render('mid_stay', ...) taken from the v23 template before the move
+  assertEquals(await sha(render('mid_stay', f('Ben Cruz'), 'messenger')), '208782288295c211e6a608adb18c686fc27c3758a2ab69591d957df89815af89');
+  assertEquals(await sha(render('mid_stay', f(''), 'messenger')), '0bb3bff044beefb893f49ece11c9b738e1a8993170e2e777fcf80087b6da0565');
+  assertEquals(await sha(render('mid_stay', f('Dina'), 'email')), 'fe86af0a2fb96305950be53af28a05e88ea25ea25582e461fe32e4350dee24ee');
 });
 
 Deno.test('messages 4, 5.1, 5.2 open with the first name and carry the relay subjects', () => {
@@ -330,7 +331,7 @@ Deno.test('facts in the messages: both ways to pay, one shared car space, the PI
   assert(m1.includes('Free for one car, on the shared roadside in front of the unit') && m1.includes('normally one day before your arrival'), m1);
   assert(!/last 4 digits/.test(m3), m3);
   for (const step of ['trash in the bins', 'lights and AC', 'key card', 'close the door']) assert(m5.includes(step), step);
-  for (const k of KEYS) { const t = render(k, long, 'email'); assert(!/at least 24 hours/.test(t), k); assert(!/Marifel|Honey|Lloyd/.test(t.replace('account name Cascades, Marifel Suzanne Boncales', '')), k); }
+  for (const k of KEYS) { const t = render(k, long, 'email'); assert(!/at least 24 hours/.test(t), k); assert(!/Honey|Lloyd/.test(t.replace('account name Cascades, Marifel Suzanne Boncales', '')), k); }
 });
 
 Deno.test('depositPaid: the whole deposit, not voided; anything else or a failed read is false', async () => {

@@ -209,7 +209,7 @@ Deno.test('SPEC-39 D-300.1: the flow first reply of a new conversation is signed
   assertEquals(later.reply.includes('Cassy, Cascade Concierge'), false);
   // "are you a bot?" as the very first message is the initial message, so it is signed too (D-300.1, no exception)
   const bot = await turn(null, { text: 'are you a bot?' }, []);
-  assertEquals([/our host and the team/.test(bot.reply), bot.reply.endsWith('Cassy, Cascade Concierge')], [true, true]);
+  assertEquals([/Marifel/.test(bot.reply), bot.reply.endsWith('Cassy, Cascade Concierge')], [true, true]);
   assertEquals((await turn(null, { text: 'are you a bot?' })).reply.includes('Cascade Concierge'), false);
 });
 

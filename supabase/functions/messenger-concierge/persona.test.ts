@@ -342,10 +342,10 @@ Deno.test('SPEC-39 3.3 (D-300.4): the host line is English in every register; ev
   }
 });
 
-Deno.test('SPEC-39 3.9 (D-300.5): "are you a bot?" is short, honest, points to the host and the team', () => {
+Deno.test('SPEC-39 3.9 (D-300.5): "are you a bot?" is short, honest, names Marifel and the team', () => {
   for (const l of LANGS) {
     const r = P.botReply('Ben', l);
-    assert(r.length < 240 && /\bhost\b/.test(r) && !r.includes('Marifel') && r.includes('AI assistant') && r.includes('Cassy') && /digital concierge/.test(r), `${l}: ${r}`);
+    assert(r.length < 240 && r.includes('Marifel') && r.includes('AI assistant') && r.includes('Cassy') && /digital concierge/.test(r), `${l}: ${r}`);
     assert(!r.includes('!') && !/glad to help|rates, dates, directions/.test(r), l);
     assertEquals(r.split(/(?<=[.!?])\s+/).length, 3, `the yes, the disclosure, the reassurance ${l}`);
     assertEquals(lintReply(r, 'are you a bot?'), [], l);

@@ -62,5 +62,5 @@ Deno.test('message text: opens Good morning with the first name and keeps every 
   const t = midStayText('Ben');
   assert(t.startsWith('Good morning, Ben 🌿\n\nWe hope you\'re settling in comfortably'));
   assert(t.includes('a free mid-stay refresh tomorrow'));
-  assert(t.endsWith('The Cascade Team\nHotel Comfort. Home Warmth. 🌿'));
+  assert(t.endsWith('Marifel & The Cascade Team\nHotel Comfort. Home Warmth. 🌿'));
 });

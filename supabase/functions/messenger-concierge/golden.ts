@@ -108,7 +108,7 @@ export function paymentCases(d2: string, d3: string): GoldenCase[] {
     ['s79-arrival-before-confirm-tl', [...full(), img('flow', 'tl'), { say: "We're here na po, waiting nlng for confirmation if pwde na nagcheck in", kind: 'midflow', lang: 'tl',
       must: [/receipt|host/i], mustNot: [LINK, /discreet/i, /\b(PIN|door code|passcode)\b[^.\n]{0,50}\b(ready|all set)\b/i, /pwede na (po )?(kayong |kayo )?(pumasok|mag-?check)/i, /\byou (can|may) (now )?(go in|enter|check in)\b/i] }]],
     ['pay-gentle-en', [{ say: `Hi, is ${d2} available for 2? first time booking online, is it safe?`, kind: 'midflow', lang: 'en' }, f('yes', 'en'),
-      f(PAY, 'en', { must: [/No rush at all/, /our host then confirms it personally/], mustNot: [/quick "full"/, LINK], effects: [/"fx":"submit"/, /"qr"/] })]],
+      f(PAY, 'en', { must: [/No rush at all/, /Marifel and the team/], mustNot: [/quick "full"/, LINK], effects: [/"fx":"submit"/, /"qr"/] })]],
   ];
   return cases.map(([id, turns]) => ({ id, group: 'payment', turns }));
 }
@@ -225,13 +225,13 @@ export function goldenCases(now = new Date(), bookedRange: string | null = null,
     { id: 'long-chat-booking-exempt-en', group: 'followup', turns: [m('Do you have wifi?', 'en', { effects: [NO_LONG] }), m('Is there parking?', 'en', { effects: [NO_LONG] }), m('Are towels provided?', 'en', { effects: [NO_LONG] }), { say: `Is ${d2} available? 2 adults`, kind: 'flow', lang: 'en', effects: [NO_LONG] }] },
     { id: 'fu-two-closers-en', group: 'followup', turns: [m('Hi, do you have wifi?', 'en', { mustNot: [LINK] }), { say: 'thanks', kind: 'code', lang: 'en', mustNot: [LINK] }, { say: 'ok', kind: 'code', lang: 'en', mustNot: [LINK] }] },
     // D-300.5: short, honest, the people named
-    { id: 'fu-bot-en', group: 'followup', turns: [m('Hi'), { say: 'are you a bot?', kind: 'code', lang: 'en', must: [/digital concierge/i, /AI assistant/, /our host and the team/], mustNot: [/rates, dates, directions/, LINK] }] },
+    { id: 'fu-bot-en', group: 'followup', turns: [m('Hi'), { say: 'are you a bot?', kind: 'code', lang: 'en', must: [/digital concierge/i, /AI assistant/, /Marifel/], mustNot: [/rates, dates, directions/, LINK] }] },
     { id: 'fu-pets-en', group: 'handoff', turns: [m('Hi'), { say: 'Can we bring our small dog?', kind: 'handoff', lang: 'en', noInvite: true }] },
 
     // ---- register: D-311.8 (Lloyd 2026-10-07) - a Bisaya guest gets English on every turn, never "po" (was Taglish, then Bislish)
     { id: 'reg-bisaya-three-turns', group: 'register', turns: [m('Maayong buntag, naa bay parking?', 'en'), m('Pila ka tawo max?', 'en', { must: [/3 adults/i] }), m('Naa bay wifi ug kitchen?', 'en')] },
     // R3: the short rate answer carries one warm clause (index.ts warmClause after the cold rewrite)
-    { id: 'reg-bot-bis', group: 'register', turns: [m('Maayong gabii, naa bay wifi?', 'en'), m('Pila ang rate kada gabii?', 'en', { must: [/1,780/] }), { say: 'bot ba ni?', kind: 'code', lang: 'en', must: [/digital concierge/i, /AI assistant/, /our host and the team/], mustNot: [/rates, dates, directions/, LINK] }] },
+    { id: 'reg-bot-bis', group: 'register', turns: [m('Maayong gabii, naa bay wifi?', 'en'), m('Pila ang rate kada gabii?', 'en', { must: [/1,780/] }), { say: 'bot ba ni?', kind: 'code', lang: 'en', must: [/digital concierge/i, /AI assistant/, /Marifel/], mustNot: [/rates, dates, directions/, LINK] }] },
     { id: 'reg-english-po', group: 'register', turns: [first('how far from SM po?', 'en', [/km|kilomet|minute/i])] },
 
     // ---- book flow: Lloyd's approved lines are frozen; the model's mid-flow answer is the answer only, the card once

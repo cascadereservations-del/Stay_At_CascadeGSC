@@ -115,7 +115,7 @@ If there's anything we can prepare for you before your arrival, or if you need a
 We're excited to welcome you soon and hope you have a relaxing stay at Cascade Hideaway.
 
 With warm regards,
-The Cascade Team
+Marifel & The Cascade Team
 Hotel Comfort. Home Warmth. 🌿`;
 }
 
@@ -149,7 +149,7 @@ If you have any questions or requests before your arrival, we're always just a m
 Thank you once again for choosing Cascade Hideaway. We look forward to hosting you soon.
 
 Warm regards,
-The Cascade Team
+Marifel & The Cascade Team
 Hotel Comfort. Home Warmth. 🌿`;
 }
 
@@ -178,7 +178,7 @@ For non-urgent concerns, you may message us anytime, and we'll respond as soon a
 
 It's a pleasure to host you. We wish you a smooth and safe journey to General Santos City, and a truly relaxing stay here at Cascade Hideaway.
 
-The Cascade Team
+Marifel & The Cascade Team
 Hotel Comfort. Home Warmth. 🌿`;
 }
 
@@ -200,7 +200,7 @@ Once you've checked out, a quick message as you set off would be much appreciate
 It has been a privilege to host you. ☺️
 
 Warmest regards,
-The Cascade Team 🌿`;
+Marifel & The Cascade Team 🌿`;
 }
 
 /** Message 5.2: a blank review URL drops its bullet; with none left the list and its lead-in go. */
@@ -221,7 +221,7 @@ ${links.length ? `\nWherever is easiest for you:\n${links.join('\n')}\n` : ''}
 We look forward to welcoming you back. You'll always have a home at Cascade.
 
 Warm regards,
-The Cascade Team 💚`;
+Marifel & The Cascade Team 💚`;
 }
 
 /** The four reasons that send a message; 'duplicate' sends nothing (the SQL never posts it), anything else reads as 'other'. */

@@ -58,9 +58,9 @@ const DEP_DAYS = DEPOSIT_RETURN_BUSINESS_DAYS;
 export function botReply(name: string | null, lang: Lang = 'en'): string {
   const n = first(name), c = n ? `, ${n}` : '';
   return by(lang, {
-    en: `Yes${c}. I'm Cassy, Cascade's digital concierge, an AI assistant. Every conversation here is seen by our host and the team, and they're on top of it whenever you'd like a person.`,
-    tl: `Opo${c}. Ako si Cassy, ang digital concierge ng Cascade, isang AI assistant. Lahat ng conversation dito ay nababasa ng host at ng team namin, and they're on top of it kapag gusto ninyong makausap ang isang tao.`,
-    bis: `Oo${c}. Ako si Cassy, ang digital concierge sa Cascade, usa ka AI assistant. Tanan nga conversation diri nakita sa among host ug sa team, ug naa ra sila kung gusto mo makig-istorya og tawo.`,
+    en: `Yes${c}. I'm Cassy, Cascade's digital concierge, an AI assistant. Every conversation here is seen by Marifel and the team, and they're on top of it whenever you'd like a person.`,
+    tl: `Opo${c}. Ako si Cassy, ang digital concierge ng Cascade, isang AI assistant. Lahat ng conversation dito ay nababasa ni Marifel at ng team, and they're on top of it kapag gusto ninyong makausap ang isang tao.`,
+    bis: `Oo${c}. Ako si Cassy, ang digital concierge sa Cascade, usa ka AI assistant. Tanan nga conversation diri nakita ni Marifel ug sa team, ug naa ra sila kung gusto mo makig-istorya og tawo.`,
   });
 }
 /** D-299.10 (Lloyd 2026-10-05): no longer said - the initial message is signed instead (SIGNATURE). Kept because telegram-cassy
@@ -414,9 +414,9 @@ export function payNudge(p: PayFacts, tone: Tone, lang?: Lang): string {
       tl: `Screenshot lang po ng receipt dito, at iko-confirm namin agad.`,
       bis: `Screenshot ra sa receipt diri, ug i-confirm dayon namo.` })
     : tone === 'gentle' ? by(L, {
-      en: `A screenshot of the receipt here is all we need; our host then confirms it personally, and we take care of the rest.`,
-      tl: `Screenshot lang po ng receipt dito; ang host mismo ang magko-confirm, and we take care of the rest.`,
-      bis: `Screenshot ra sa receipt diri; ang among host mismo ang mo-confirm, ug amo nang atimanon ang uban.` })
+      en: `A screenshot of the receipt here is all we need; Marifel and the team then confirm it personally, and we take care of the rest.`,
+      tl: `Screenshot lang po ng receipt dito; si Marifel at ang team mismo ang magko-confirm, and we take care of the rest.`,
+      bis: `Screenshot ra sa receipt diri; si Marifel ug ang team mismo ang mo-confirm, ug amo nang atimanon ang uban.` })
     : by(L, {
       en: `Once done, a screenshot of the receipt here is all we need, and we'll confirm right away. 🌿`,
       tl: `Once done, screenshot lang po ng receipt dito, and iko-confirm na namin ang stay ninyo. Excited na rin kaming i-welcome kayo. 🌿`,
