@@ -52,6 +52,7 @@ test('the privacy notice names kinds of providers, not our systems, and still te
   const p = await readFile(new URL('../privacy.html', import.meta.url), 'utf8'), body = p.slice(p.indexOf('<main'));
   assert.doesNotMatch(body, /supabase|n8n|openrouter|gemini|telegram|google (?:drive|calendar)|github|apps script|page-scoped|bucket|database/i);
   assert.match(body, /read the amount and reference on your payment receipt/); assert.match(body, /Data Privacy Act of 2012/); assert.match(body, /National Privacy Commission/); assert.match(body, /delete my data/);
+  assert.match(body, /The host also gets a copy of each one in our private booking email/); assert.match(body, /We delete the host's email copy by hand/);
 });
 
 test('every direct communication route has a non-empty, full-domain destination', () => {
