@@ -28,6 +28,13 @@ create function pg_temp.as_service() returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('role', 'service_role')::text, true), set_config('role', 'service_role', true);
 $$;
 
+-- A rehearsal runs this suite on a restored copy of production (Dec 23 2026: a real report on a fixture's check-out date took the fixture's fee under the one-fee-per-stay
+-- rule, and a real stay ending on a fixture's date became that line's stay). Before the fixtures, make the copy's own rows inert, inside this transaction (rolled back):
+-- real stays cancelled, real check-out reports marked mid-stay (so none is a second report for a fixture's stay), real open pay requests cancelled. A fresh test database has none.
+update public.calendar_events set status = 'cancelled' where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and status <> 'cancelled' and coalesce(uid, '') not like 'zz-%';
+update public.cleaning_sessions set cleaning_type = 'mid_stay' where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and coalesce(cleaning_type, 'turnover') in ('turnover', 'checkout') and coalesce(submission_id, '') not like 'zz-%';
+update public.staff_pay_requests set status = 'cancelled', cancelled_at = now() where status in ('requested', 'paying') and coalesce(idempotency_key, '') not like 'zz-%';
+
 insert into auth.users(id, email) values
   ('d8300000-0000-4000-8000-0000000000a1', 'zz-honey2@example.com'), ('d8300000-0000-4000-8000-0000000000a3', 'zz-admin2@example.com'),
   ('d8300000-0000-4000-8000-0000000000a4', 'zz-finance2@example.com'), ('d8300000-0000-4000-8000-0000000000a5', 'zz-owner2@example.com'),

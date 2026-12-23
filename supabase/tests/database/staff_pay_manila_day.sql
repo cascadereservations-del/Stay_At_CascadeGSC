@@ -24,6 +24,13 @@ select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']
   'both stay security definer with an empty search_path');
 
 -- fixtures -----------------------------------------------------------------------------------------------------------------
+-- A rehearsal runs this suite on a restored copy of production (Dec 23 2026: a real report on a fixture's check-out date took the fixture's fee under the one-fee-per-stay
+-- rule, and a real stay ending on a fixture's date became that line's stay). Before the fixtures, make the copy's own rows inert, inside this transaction (rolled back):
+-- real stays cancelled, real check-out reports marked mid-stay (so none is a second report for a fixture's stay), real open pay requests cancelled. A fresh test database has none.
+update public.calendar_events set status = 'cancelled' where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and status <> 'cancelled' and coalesce(uid, '') not like 'zz-%';
+update public.cleaning_sessions set cleaning_type = 'mid_stay' where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and coalesce(cleaning_type, 'turnover') in ('turnover', 'checkout') and coalesce(submission_id, '') not like 'zz-%';
+update public.staff_pay_requests set status = 'cancelled', cancelled_at = now() where status in ('requested', 'paying') and coalesce(idempotency_key, '') not like 'zz-%';
+
 insert into public.properties(id, name, is_active) values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'Cascade Hideaway', true) on conflict (id) do nothing;
 insert into public.cleaner_rate_schedule(property_id, effective_from, regular_rate, general_rate, note)
 select '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', date '1900-01-01', 250, 250, 'zz baseline'

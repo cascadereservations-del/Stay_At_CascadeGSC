@@ -16,6 +16,13 @@ create function pg_temp.as_user(p_uid uuid) returns void language sql as $$
 $$;
 
 -- fixtures: payee Zzhoney (a1), another cleaner (a2), admin (a3); checkouts D1..D3 owed, D4 already reported, D5 outside the window
+-- A rehearsal runs this suite on a restored copy of production (Dec 23 2026: a real report on a fixture's check-out date took the fixture's fee under the one-fee-per-stay
+-- rule, and a real stay ending on a fixture's date became that line's stay). Before the fixtures, make the copy's own rows inert, inside this transaction (rolled back):
+-- real stays cancelled, real check-out reports marked mid-stay (so none is a second report for a fixture's stay), real open pay requests cancelled. A fresh test database has none.
+update public.calendar_events set status = 'cancelled' where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and status <> 'cancelled' and coalesce(uid, '') not like 'zz-%';
+update public.cleaning_sessions set cleaning_type = 'mid_stay' where property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and coalesce(cleaning_type, 'turnover') in ('turnover', 'checkout') and coalesce(submission_id, '') not like 'zz-%';
+update public.staff_pay_requests set status = 'cancelled', cancelled_at = now() where status in ('requested', 'paying') and coalesce(idempotency_key, '') not like 'zz-%';
+
 insert into auth.users(id, email) values
   ('c9400000-0000-4000-8000-0000000000a1', 'zz-s94-honey@example.com'), ('c9400000-0000-4000-8000-0000000000a2', 'zz-s94-other@example.com'),
   ('c9400000-0000-4000-8000-0000000000a3', 'zz-s94-admin@example.com');
