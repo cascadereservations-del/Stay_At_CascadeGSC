@@ -75,7 +75,6 @@ $RelDir    = 'release/r6b-3.10.0'
 $DbPrs = @(
   @{ N = 130; Branch = 'claude/r6b-problem-pay-lines'; Head = '34b7cfe88124ecd6203c04b50af03300f8ae8bd4'; Mig = '20270129000400_r6b_problem_pay_lines.sql'; Sha = 'a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93'; Rb = 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql'; RbNote = 'own begin/commit; puts back the go-live 1 pay bodies, drops staff_problem_report_v1 and r6b_pay_line_stay_v1; work orders already saved stay';
      Files = @('supabase/migrations/20270129000400_r6b_problem_pay_lines.sql', 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql', 'supabase/tests/database/r6b_problem_pay_lines.sql',
-       # run 3: 12 suites set the restored copy's own rows aside before their fixtures (run 2's rehearsal failed 11 checks on real rows)
        'supabase/tests/database/canonical_booking_decision.sql', 'supabase/tests/database/direct_booking_transition.sql', 'supabase/tests/database/s135_pay_extras_fix.sql',
        'supabase/tests/database/s81_staff_pay_push.sql', 'supabase/tests/database/s82_staff_31.sql', 'supabase/tests/database/s82_staff_31_fix.sql', 'supabase/tests/database/s84_pay_cancel.sql',
        'supabase/tests/database/s94_pay_ahead.sql', 'supabase/tests/database/s99_staff_pay_ahead.sql', 'supabase/tests/database/staff_pay_manila_day.sql', 'supabase/tests/database/staff_pay_requests.sql') },
