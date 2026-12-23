@@ -91,7 +91,7 @@ select is((select count(*)::int from public.staff_photo_rotation_v1(array[
     'e9100000-0000-4000-8000-0000000000e1/11111111-0000-4000-8000-000000000001.jpg',
     'e9100000-0000-4000-8000-0000000000e2/11111111-0000-4000-8000-0000000000ff.jpg',
     'e9100000-0000-4000-8000-0000000000e4/11111111-0000-4000-8000-000000000004.jpg',
-    'no/such/path.jpg'])), 1, 'cleaner: only the viewable (primary, in-house) path comes back; the companion, the other guest and the unknown path are absent');
+    'no/such/path.jpg'])), 2, 'cleaner: the in-house guest''s and the companion''s paths come back (owner, 23 Dec 2026); the other guest and the unknown path are absent');
 select is((select rotation from public.staff_photo_rotation_v1(array['e9100000-0000-4000-8000-0000000000e1/11111111-0000-4000-8000-000000000001.jpg'])), 90::smallint,
   'cleaner: reads the rotation of the viewable path');
 select is((select count(*)::int from public.staff_photo_rotation_v1(null)), 0, 'cleaner: a null list is empty');
