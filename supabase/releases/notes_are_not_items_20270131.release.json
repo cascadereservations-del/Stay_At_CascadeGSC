@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/notes-not-items",
-    "commit": "0000000000000000000000000000000000000000"
+    "commit": "d1e9d14fe85118f09670df22161c9f188ad74e50"
   },
   "migrations": [
     "20270131000100_notes_are_not_items.sql"
