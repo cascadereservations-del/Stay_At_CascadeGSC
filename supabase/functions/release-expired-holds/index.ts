@@ -9,7 +9,7 @@
 // s89: also drains staff_payout_change_notices each run (payout-notices.ts): Finance Telegram + the person's own push.
 // s99 (D-348): then report-reminders.ts: the push that asks for the cleaning report on a turnover paid ahead.
 // v5 (missing_report_nudge, Dec 23): then the same drain for a check-out with no cleaning report at all (staff_missing_report_nudges_due_v1): every active
-// cleaner gets one gentle push at 4:00 pm on the check-out day and one at 9:00 am the next day, then only the Today card stays. Inert until the SQL is applied.
+// cleaner gets one gentle push at 4:00 pm on the check-out day and one at 8:00 am the next day (the first run after quiet hours), then only the Today card stays. Inert until the SQL is applied.
 // v4 (s74 G8): needs x-cascade-cron-secret (the cron sends it from Vault); it was open to any POST. Fails closed when CASCADE_CRON_SHARED_SECRET is unset.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
