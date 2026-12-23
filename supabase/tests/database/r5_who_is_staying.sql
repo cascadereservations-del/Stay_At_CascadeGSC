@@ -99,7 +99,7 @@ select pg_temp.as_user(pg_temp.id('02'));
 insert into _t values ('idobj', to_jsonb(public.staff_can_view_guest_id_object_v1('zzr5w/rita.jpg')));
 insert into _t values ('idobj_old', to_jsonb(public.staff_can_view_guest_id_object_v1('zzr5w/booker.jpg')));
 reset role;
-select ok((select v = 'true'::jsonb from _t where k = 'idobj') and (select v = 'false'::jsonb from _t where k = 'idobj_old'), 'storage: a cleaner may open the lead''s ID, no longer the booker''s');
+select ok((select v = 'true'::jsonb from _t where k = 'idobj') and (select v = 'true'::jsonb from _t where k = 'idobj_old'), 'storage: a cleaner may open the lead''s ID and the booker''s (everyone on the stay since 20270131)');
 
 -- review fix: staff may set a lead only on the current or next stay and only while none is set; owner/admin always
 select pg_temp.as_user(pg_temp.id('02'));

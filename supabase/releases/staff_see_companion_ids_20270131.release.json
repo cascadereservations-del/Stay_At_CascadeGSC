@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "release_id": "staff_see_companion_ids_20270131",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/staff-see-companion-ids",
+    "commit": "0000000000000000000000000000000000000000"
+  },
+  "migrations": [
+    "20270131000000_staff_see_companion_ids.sql"
+  ],
+  "migration_sha256": {
+    "20270131000000_staff_see_companion_ids.sql": "27a07ce3454798dd6641bc5cde62546067a65aa7de69cc087f463c3039c8dacf"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Owner, 23 Dec 2026 08:52: staff see the companions' ID photos too, as the Cascade app lists them. One helper replaced behind an md5 guard, one new read function. No table, row or policy text changes; receipts are not touched.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suites staff_see_companion_ids (16) and r5_who_is_staying (56)."
+  },
+  "forward_verification": [
+    {
+      "name": "companion_ids_helper_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'fef0bf53cbe8c0d29cd2d9d3df82978e' from pg_proc where oid = 'public.staff_can_view_guest_id_object_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "companion_ids_authenticated_only",
+      "query": "select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef and p.proconfig @> array['search_path=\"\"']) and count(*) = 2 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_stay_id_photos_v1', 'staff_can_view_guest_id_object_v1')",
+      "expect": true
+    },
+    {
+      "name": "companion_ids_policy_uses_helper",
+      "query": "select exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname = 'guest id photos staff current read' and cmd = 'SELECT' and qual ~ 'staff_can_view_guest_id_object_v1')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270131_staff_see_companion_ids.sql puts the main-guest-only helper back and drops staff_stay_id_photos_v1. The app then draws the Guest ID card as before.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270131_staff_see_companion_ids.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "app_feature_detects",
+      "required_state": "Cascade-Staff 3.9.4 shows the companions' photos when staff_stay_id_photos_v1 answers and keeps the 3.9.3 card when it does not; either side can ship first."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: CI database job on this branch (full chain plus pgTAP). Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suites staff_see_companion_ids (16/16) and r5_who_is_staying (56/56) have not passed on this commit"
+  ],
+  "risks": [
+    "The people list of a guest can hold a companion from an earlier stay; staff then see that person's ID too while this guest is in the house or arriving next. It is the same list the app shows under Who is staying."
+  ]
+}
