@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "release_id": "guest_limits_in_settings_20270131",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/guest-limits-setting",
+    "commit": "44acc0af616b308ab4a7e12971d9a5aa8b29104b"
+  },
+  "migrations": [
+    "20270131000300_guest_limits_in_settings.sql"
+  ],
+  "migration_sha256": {
+    "20270131000300_guest_limits_in_settings.sql": "134adfedbd6ed00812e8aa993a87d40a0efbbe353b89d48e8e90e1f01b0e1cd2"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Lloyd priced a 9 AM check-in at PHP 500, and the booking site and house rules say up to 3 guests. Two keys in app_settings booking_policy; no function, table or right changes.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). pgTAP suite guest_limits_in_settings (6)."
+  },
+  "forward_verification": [
+    {
+      "name": "limits_early_hours",
+      "query": "select (public._booking_policy_v1() ->> 'early_max_hours')::int = 5",
+      "expect": true
+    },
+    {
+      "name": "limits_max_guests",
+      "query": "select (public._booking_policy_v1() ->> 'max_guests')::int = 3",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time. Takes the two keys out again when they still hold the value this migration gave them.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270131_guest_limits_in_settings.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed on a local copy built from the migrations: apply, apply again, rollback (settings row back to its first value), apply. Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suite guest_limits_in_settings (6/6) has not passed on this commit"
+  ],
+  "risks": [
+    "Droppable on its own: without it a direct guest may ask for 12 noon at the earliest and the booking function accepts up to 4 guests."
+  ]
+}
