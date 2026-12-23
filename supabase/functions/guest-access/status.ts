@@ -15,6 +15,8 @@ export type StatusFacts = {
   has_receipt: boolean;
   hold_status: string | null;
   hold_expires_at: string | null;
+  /** true once the deposit is recorded; absent until guest_booking_status_v1 returns it */
+  security_deposit_paid?: unknown;
 };
 
 export type StatusState = 'held' | 'under_review' | 'awaiting_payment' | 'confirmed' | 'released' | 'cancelled';
@@ -76,6 +78,7 @@ export function statusView(f: StatusFacts, nowMs: number) {
       reservation_payment: fee,
       balance_due_date: dayBefore(f.checkin_date),
       security_deposit: SECURITY_DEPOSIT,
+      ...(typeof f.security_deposit_paid === 'boolean' ? { security_deposit_paid: f.security_deposit_paid } : {}),
     },
     timeline: closed ? null : [
       { key: 'requested', done: true },

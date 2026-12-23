@@ -57,6 +57,12 @@ Deno.test('confirmed: the money carries total and reservation payment only (the 
   assertEquals(Object.keys(v.money!).sort(), ['balance_due_date', 'reservation_payment', 'security_deposit', 'total']);
 });
 
+Deno.test('the deposit is told as paid or not paid only when the database says so', () => {
+  const paid = (v?: unknown) => statusView({ ...base, status: 'confirmed', security_deposit_paid: v }, NOW)!.money!;
+  assertEquals(paid(true).security_deposit_paid, true); assertEquals(paid(false).security_deposit_paid, false);
+  for (const v of [undefined, null, 'yes']) assertEquals('security_deposit_paid' in paid(v), false);
+});
+
 Deno.test('cancelled and released show no money and no timeline', () => {
   for (const f of [{ ...base, status: 'cancelled' }, { ...base, status: 'expired' }, held({ hold_expires_at: '2026-10-05T00:00:00Z' })]) {
     const v = statusView(f, NOW)!;

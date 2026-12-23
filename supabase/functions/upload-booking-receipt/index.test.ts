@@ -197,3 +197,15 @@ Deno.test('emailHost sends the receipt facts to the host and never throws', asyn
     equal(await emailHost({ from() { throw new Error('db down'); } }, BOOKING_ID, ev()), false, 'a database error is swallowed');
   } finally { globalThis.fetch = realFetch; Deno.env.delete('EMAIL_RELAY_URL'); Deno.env.delete('EMAIL_RELAY_TOKEN'); }
 });
+
+const handler = await Deno.readTextFile(new URL('./index.ts', import.meta.url));
+
+Deno.test('a declined or released request refuses the receipt before anything is stored', () => {
+  const closed = handler.indexOf("booking.status === 'cancelled' || booking.status === 'expired') return response({ error: 'booking_closed' }, 410)");
+  expect(closed > 0 && closed < handler.indexOf('.upload(objectPath'), 'closed is checked before the upload');
+});
+
+Deno.test('a receipt that is already in answers 409 both times, which the pages read as received', () => {
+  expect(handler.includes("validation.error === 'receipt_already_uploaded' ? 409 : 400"), 'the second try is a 409');
+  expect(handler.includes("return response({ error: 'receipt_already_uploaded' }, 409)"), 'the race is a 409');
+});
