@@ -269,15 +269,14 @@ export async function onReceiptConfirm(d: Deps, cq: any, cmpId: string): Promise
   const body = String(cq.message?.caption ?? cq.message?.text ?? '');
   const put = (line: string, keep: boolean) => (isCaption ? d.editCaption : d.edit)(chatId, mid, `${body}\n\n${line}`, keep ? cq.message?.reply_markup : undefined);
   if (!isUuid(cmpId)) { await put('⚠️ That button is not valid. Nothing changed.', false); return; }
-  const { data: cmp } = await d.db.from('payment_evidence_comparisons').select('booking_id,evidence_candidate_ids').eq('id', cmpId).maybeSingle();
+  // An RPC: the evidence tables are closed to service_role, so a direct read always came back empty and every tap said "no longer on file".
+  const { data: cmp } = await d.db.rpc('telegram_receipt_check_v1', { p_comparison_id: cmpId });
   if (!cmp?.booking_id) { await put(`⚠️ That receipt check is no longer on file, so nothing was confirmed. Confirm it from the Inquiries page in the admin.`, false); return; }
-  const cid = (cmp.evidence_candidate_ids ?? [])[0];
-  const { data: cand } = cid ? await d.db.from('payment_evidence_candidates').select('normalized_amount,normalized_reference').eq('id', cid).maybeSingle() : { data: null };
   const { data: bk } = await d.db.from('booking_inquiries').select('notes').eq('id', cmp.booking_id).maybeSingle();
-  const method = receiptMethod(bk?.notes), ref = cand?.normalized_reference ?? null;
+  const method = receiptMethod(bk?.notes), ref = cmp.reference ?? null;
   const { r, said } = await callConfirm(d, {
     p_telegram_user_id: cq.from?.id ?? null, p_booking_id: cmp.booking_id, p_method: method, p_reference: ref,
-    p_amount: cand?.normalized_amount != null ? Number(cand.normalized_amount) : null, p_note: null, p_comparison_id: cmpId,
+    p_amount: cmp.amount != null ? Number(cmp.amount) : null, p_note: null, p_comparison_id: cmpId,
     // A key per tap (the callback query id; Telegram redelivers the same tap with the same id), so a refused tap - dates taken,
     // a hold in the way - never pins its outcome on this card for later taps (Fable SQL-lane audit, s76).
     p_idempotency_key: `tg-receipt:${cmpId}:${String(cq.id ?? 'tap').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60)}`,

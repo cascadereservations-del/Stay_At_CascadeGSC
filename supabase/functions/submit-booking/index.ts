@@ -393,9 +393,10 @@ Deno.serve(async (req) => {
     }).catch((e) => { console.error('[submit-booking] email relay failed:', String(e)); });
   }
 
-  // The people staying with the booker, on the stay itself. The booking stands without them.
+  // The people staying with the booker, on the stay itself. Someone who says they come alone is saved alone, so a companion of an earlier
+  // visit is not assumed. The booking stands without this.
   async function savePeople(): Promise<void> {
-    if (!companions.length) return;
+    if (!companions.length && !(pax === 1 && Array.isArray(body.companions))) return;
     const { error } = await db.rpc('set_direct_stay_people_v1', { p_booking_id: inquiryId, p_names: companions });
     if (error) console.error('[submit-booking] set_direct_stay_people_v1 failed (non-fatal):', error.message);
   }
