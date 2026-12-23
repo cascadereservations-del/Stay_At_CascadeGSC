@@ -9,12 +9,12 @@ const PNG = { name: 'my receipt.png', mimeType: 'image/png', buffer: Buffer.from
 const TOKEN = 'https://cascadereservations-del.github.io/Stay_At_CascadeGSC/stay.html#t=' + 'A'.repeat(43);
 
 async function open(page, o = {}) {
-  const net = { book: [], receipt: [], failBook: o.failBook || [], failReceipt: o.failReceipt || 0, quoteFails: o.quoteFails || 0, errors: [] };
+  const net = { book: [], receipt: [], failBook: o.failBook || [], failReceipt: o.failReceipt || 0, quoteFails: o.quoteFails || 0, calFails: o.calFails || 0, errors: [] };
   page.on('pageerror', (e) => net.errors.push(String(e)));
   await page.route(/supabase\.co|fonts\.g/, async (route) => {
     const u = route.request().url(), json = (b, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify(b) });
     if (route.request().method() === 'OPTIONS') return json({});
-    if (/availability/.test(u)) return o.calFails ? json({ error: 'x' }, 500) : json(o.blocked || [{ checkin_date: iso(20), checkout_date: iso(23) }]);
+    if (/availability/.test(u)) return net.calFails > 0 && net.calFails-- ? json({ error: 'x' }, 500) : json(o.blocked || [{ checkin_date: iso(20), checkout_date: iso(23) }]);
     if (/rate-card$/.test(u)) return o.noRate ? json({ error: 'x' }, 500) : json({ card: { base: 1780, tiers: [] }, security_deposit: 800 });
     if (/rate-card/.test(u)) {
       if (net.quoteFails > 0) { net.quoteFails--; return json({ error: 'x' }, 500); }
@@ -126,9 +126,23 @@ test.describe('booking', () => {
     await expect(cta(page)).toHaveText('Arrange this stay with us'); await expect(page.locator('.card .tot b')).toHaveText('');
   });
 
-  test('a price that will not load can be asked for again; a calendar that will not load says so', async ({ page }) => {
-    await open(page, { quoteFails: 3, calFails: true }); await page.goto('/#reserve'); await expect(page.locator('.card')).toContainText('We could not load the calendar just now');
+  test('a price that will not load can be asked for again', async ({ page }) => {
+    await open(page, { quoteFails: 3 }); await page.goto('/#reserve');
     await pick(page, 11); await pick(page, 14); await expect(cta(page)).toHaveText('Check the price again', { timeout: 10000 }); await cta(page).click(); await expect(cta(page)).toHaveText('Continue with these dates');
+  });
+
+  test('a calendar that will not load: no day can be picked until Try again brings it in', async ({ page }) => {
+    await open(page, { calFails: 3, url: '/#reserve' }); await expect(page.locator('.card')).toContainText('checking which dates are open'); await expect(page.locator('.day:not([disabled])')).toHaveCount(0);
+    await expect(cta(page)).toHaveText('Try again', { timeout: 12000 }); await expect(page.locator('.card .nt2')).toContainText('We could not load the open dates just now.'); await expect(cta(page)).toBeInViewport();
+    await expect(page.locator('.day:not([disabled])')).toHaveCount(0); await expect(page.locator('.day[aria-label*="available"]')).toHaveCount(0);
+    await cta(page).click(); await expect(cta(page)).toHaveText('Choose your dates'); await expect(page.locator('.card .nt2')).toHaveCount(0); await pick(page, 11); await pick(page, 14); await expect(cta(page)).toHaveText('Continue with these dates');
+  });
+
+  test('a calendar that will not load is asked for again when the phone is back online or Reserve is opened', async ({ page }) => {
+    const net = await open(page, { calFails: 3, url: '/#reserve' }); await expect(cta(page)).toHaveText('Try again', { timeout: 12000 });
+    await page.evaluate(() => window.dispatchEvent(new Event('online'))); await expect(cta(page)).toHaveText('Choose your dates');
+    net.calFails = 3; await page.goto('about:blank'); await page.goto('/#home'); await expect.poll(() => net.calFails, { timeout: 12000 }).toBe(0); await page.waitForTimeout(500);
+    await page.evaluate(() => { location.hash = '#reserve'; }); await expect(cta(page)).toHaveText('Choose your dates'); await expect(page.locator('.day:not([disabled])').first()).toBeVisible();
   });
 
   test('booked nights cannot be chosen, and a stay cannot cross them', async ({ page }) => {
