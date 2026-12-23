@@ -22,6 +22,8 @@ begin
     insert into st_env values (false);
   end if;
 end $stub$;
+-- This suite tests the shipped defaults, so the two keys 20270131000300 sets are taken out first (rolled back at the end).
+update public.app_settings set value = value - 'early_max_hours' - 'max_guests' where key = 'booking_policy';
 insert into public.app_settings(key, value) values ('house_times', '{"check_in": "14:00", "check_out": "12:00"}'::jsonb)
   on conflict (key) do update set value = excluded.value;
 insert into public.app_settings(key, value) values ('airbnb_prep_nights', '0'::jsonb) on conflict (key) do update set value = excluded.value;
