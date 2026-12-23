@@ -1,6 +1,6 @@
 -- staying_switches_20270202: names_set, lead_set and off on staff_stay_people_v1, box on staff_stay_id_photos_v1. Synthetic rows (the r5 who-is-staying house); everything rolls back.
 begin;
-select plan(19);
+select plan(21);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -77,6 +77,9 @@ select public.set_stay_lead_v1('zz-r5w-cur', pg_temp.id('c1'));
 insert into _t values ('l1', public.staff_stay_people_v1('zz-r5w-cur'));
 select pg_temp.set_names('Zz Mark Booker, Zz Kid', 'zz-sw-6');
 insert into _t values ('l2', public.staff_stay_people_v1('zz-r5w-cur'));
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t values ('l4', public.staff_stay_people_v1('zz-r5w-cur'));
+select pg_temp.as_user(pg_temp.id('01'));
 select pg_temp.set_names('Zz Mark Booker, Zz Kid, Zz Rita Lead', 'zz-sw-7');
 insert into _t values ('l3', public.staff_stay_people_v1('zz-r5w-cur')), ('ph_admin', public.staff_stay_id_photos_v1('zz-r5w-cur'));
 reset role;
@@ -95,12 +98,14 @@ select is((select jsonb_array_length(v -> 'people') from _t where k = 'p4'), 1, 
 select is((select v ->> 'err' from _t where k = 'far'), '42501', 'a cleaner is still refused for a later stay');
 select is((select v ->> 'lead_set' from _t where k = 'p4'), 'false', 'nobody chose a lead');
 select is((select v ->> 'lead_set' from _t where k = 'l1'), 'true', 'a chosen lead');
+select is((select v ->> 'lead_locked' from _t where k = 'l2'), 'false', 'an admin may always change it');
+select is((select v ->> 'lead_locked' from _t where k = 'l4'), 'true', 'a cleaner may not, also while that lead is switched off');
 select is((select v ->> 'lead_set' from _t where k = 'l2'), 'false', 'the chosen lead switched off does not lead');
 select is(pg_temp.lead('l2'), 'Zz Mark Booker', 'the booker leads meanwhile');
 select is(pg_temp.lead('l3'), 'Zz Rita Lead', 'back on, the chosen lead leads again');
 select is((select x -> 'box' ->> 'src' from _t, jsonb_array_elements(v -> 'photos') x where k = 'ph' and x ->> 'name' = 'Zz Rita Lead'), 'vision', 'the photo says where the face is');
 select is((select x -> 'box' from _t, jsonb_array_elements(v -> 'photos') x where k = 'ph' and x ->> 'name' = 'Zz Mark Booker'), 'null'::jsonb, 'null when it was not looked at yet');
-select is((select v -> 'photos' from _t where k = 'ph_admin'), (select v -> 'photos' from _t where k = 'ph'), 'the cleaner and the admin read the same list');
+select is((select jsonb_agg(x order by x ->> 'path') from _t, jsonb_array_elements(v -> 'photos') x where k = 'ph_admin'), (select jsonb_agg(x order by x ->> 'path') from _t, jsonb_array_elements(v -> 'photos') x where k = 'ph'), 'the cleaner and the admin read the same photos (the main guest''s comes first)');
 
 select * from finish();
 rollback;

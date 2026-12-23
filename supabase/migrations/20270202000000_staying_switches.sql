@@ -3,6 +3,7 @@
 --
 --   staff_stay_people_v1(text)     + names_set  true once a person has said who is staying (names saved, or someone switched off); false = nobody has said, so the app counts the booker in
 --                                  + lead_set   true when a person chose the lead guest and that lead is staying; false = the lead is only the first name on the list
+--                                  + lead_locked  true when this caller may not change the lead (staff, while someone chose one)
 --                                  + off        the people switched off for this stay {companion_id, name, age_group, has_id}, so one tap brings them back and nobody is typed twice.
 --                                               Same callers and the same name rule as people: owner/admin any stay; cleaner/supplies only the current or next stay, names through staff_redact_v1
 --   staff_stay_id_photos_v1(text)  + box        guest_companions.id_face_box, the face rectangle id-face-locate already stores for every ID photo (null = not looked at yet). The app frames the
@@ -15,11 +16,12 @@ declare r record; v_def text; v_md5 text;
 begin
   -- one row a function: its known body, its body after, and the one edit (anchor, new text)
   for r in select * from (values
-    ('public.staff_stay_people_v1(text)', '32666b49c902e315598d4304744ee50d', 'dd8b71aeedf6c5a9f94391df596bd4ce',
+    ('public.staff_stay_people_v1(text)', '32666b49c902e315598d4304744ee50d', 'a118a932a24cceb28f3c028852e26a40',
 $a$    'count', v_st.guest_count, 'version', coalesce(v_st.version, 0),$a$,
 $b$    'count', v_st.guest_count, 'version', coalesce(v_st.version, 0),
     'names_set', v_st.names is not null or cardinality(coalesce(v_st.left_out, '{}'::uuid[])) > 0,
     'lead_set', v_st.lead_companion_id is not null and not (v_st.lead_companion_id = any (coalesce(v_st.left_out, '{}'::uuid[]))),
+    'lead_locked', v_st.lead_companion_id is not null and not v_manage, -- set_stay_lead_v1 lets staff choose a lead only while nobody did
     'off', (select coalesce(jsonb_agg(jsonb_build_object('companion_id', c.id, 'name', case when v_manage then btrim(c.name) else public.staff_redact_v1(btrim(c.name)) end,
                                                          'age_group', c.age_group, 'has_id', c.id_photo_path is not null) order by c.created_at, c.id), '[]'::jsonb)
               from public.guest_companions c

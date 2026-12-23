@@ -10,7 +10,7 @@
     "20270202000000_staying_switches.sql"
   ],
   "migration_sha256": {
-    "20270202000000_staying_switches.sql": "e5a83da5457236a6636bf538159956c748441a4db73f606f845790eb15784363"
+    "20270202000000_staying_switches.sql": "899d5386c05d78cdd479aa4414f82bc7543306d08240c4db2fc09e0e0294479d"
   },
   "backup": {
     "required": true,
@@ -18,12 +18,12 @@
     "restore_point": "PLACEHOLDER",
     "verified_at": "PLACEHOLDER",
     "production_rule": "Owner, 23 Dec 2026: an easier way to change who is staying, the main booker told apart from companions, and the companions' photos in the staff app. Two read functions gain keys behind an md5 guard. No table, row, policy or grant changes; no guest photo is copied or made.",
-    "notes": "restore_point, verified_at and source.commit are placeholders: stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suites staying_switches (19), staff_see_companion_ids (16), audit_dec22_fixes and r5_who_is_staying."
+    "notes": "restore_point, verified_at and source.commit are placeholders: stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suites staying_switches (21), staff_see_companion_ids (16), audit_dec22_fixes and r5_who_is_staying."
   },
   "forward_verification": [
     {
       "name": "staying_switches_people_is_new",
-      "query": "select md5(replace(prosrc, chr(13), '')) = 'dd8b71aeedf6c5a9f94391df596bd4ce' from pg_proc where oid = 'public.staff_stay_people_v1(text)'::regprocedure",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'a118a932a24cceb28f3c028852e26a40' from pg_proc where oid = 'public.staff_stay_people_v1(text)'::regprocedure",
       "expect": true
     },
     {
@@ -50,7 +50,7 @@
   "feature_flags": [
     {
       "name": "app_feature_detects",
-      "required_state": "Cascade-Staff 3.11.0 reads the new keys and works without them; older apps ignore them. Either side can ship first; apply this one first so the first open is right."
+      "required_state": "Cascade-Staff 3.11.0 reads the new keys and works without them; older apps ignore them. Apply this one first: without off, a person switched off is not listed again when the screen is opened next."
     }
   ],
   "compatibility": {

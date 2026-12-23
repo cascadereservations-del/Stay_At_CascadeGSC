@@ -5,10 +5,11 @@ declare r record; v_def text; v_md5 text;
 begin
   -- one row a function: its known body, its body after, and the one edit (anchor, new text)
   for r in select * from (values
-    ('public.staff_stay_people_v1(text)', 'dd8b71aeedf6c5a9f94391df596bd4ce', '32666b49c902e315598d4304744ee50d',
+    ('public.staff_stay_people_v1(text)', 'a118a932a24cceb28f3c028852e26a40', '32666b49c902e315598d4304744ee50d',
 $a$    'count', v_st.guest_count, 'version', coalesce(v_st.version, 0),
     'names_set', v_st.names is not null or cardinality(coalesce(v_st.left_out, '{}'::uuid[])) > 0,
     'lead_set', v_st.lead_companion_id is not null and not (v_st.lead_companion_id = any (coalesce(v_st.left_out, '{}'::uuid[]))),
+    'lead_locked', v_st.lead_companion_id is not null and not v_manage, -- set_stay_lead_v1 lets staff choose a lead only while nobody did
     'off', (select coalesce(jsonb_agg(jsonb_build_object('companion_id', c.id, 'name', case when v_manage then btrim(c.name) else public.staff_redact_v1(btrim(c.name)) end,
                                                          'age_group', c.age_group, 'has_id', c.id_photo_path is not null) order by c.created_at, c.id), '[]'::jsonb)
               from public.guest_companions c
