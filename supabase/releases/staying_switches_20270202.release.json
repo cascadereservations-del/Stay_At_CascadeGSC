@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/staying-switches",
-    "commit": "PLACEHOLDER"
+    "commit": "b47d1a1cf74fc59b9e8d2ee804a51845464ed2c7"
   },
   "migrations": [
     "20270202000000_staying_switches.sql"
