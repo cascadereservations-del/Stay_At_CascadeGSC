@@ -2,7 +2,9 @@ HANDOFF: round 6 set B, go-live 2 (Staff 3.10.0), production release
 =====================================================================
 
 When
-  Only after go-live 1 (Staff 3.9.3, live since Dec 23 03:10 Manila) is checked on the owner's phone. Step 0 also checks that go-live 1 is in place
+  Only after go-live 1 (Staff 3.9.3, live since Dec 23 03:10 Manila; 3.9.4 since 09:47) is checked on the owner's phone, and after the
+  first fix release (release/r7-direct-booking): step 0 stops when its ledger rows 20270131000100 and 0200 are missing, and warns when it
+  ran with -KeepOldLimits (3.10.0 offers early check-in from 9:00 AM and takes 1 to 3 guests). Step 0 also checks that go-live 1 is in place
   and stops if it is not.
 
 What it runs
@@ -19,8 +21,8 @@ What it runs
     #131 claude/r6b-report-problem-fn  a08d31c2  report-problem   NEW, verify_jwt ON. No new secret (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID,
          already set, are checked by name). Files: supabase/functions/report-problem/index.ts, problem.ts, problem.test.ts,
          .github/workflows/cascade-ci.yml (the deno test line), docs/architecture/edge-auth-manifest.json (the report-problem entry).
-  App, Cascade-Staff #55 claude/staff-3.10.0-merges d8a78338 -> main: Staff 3.10.0, service worker cs-shell-v144 (live now 3.9.3 /
-    cs-shell-v143 at c1c6ea40). The 13 approved merges, the KPIs screen without its notes, Report a problem through report-problem.
+  App, Cascade-Staff #55 claude/staff-3.10.0-merges 5f54d923 -> main: Staff 3.10.0, service worker cs-shell-v145 (live now 3.9.4 /
+    cs-shell-v144 at 70452ea0). The 13 approved merges, the KPIs screen without its notes, Report a problem through report-problem.
   Next to the script (all needed): PRECHECKS.sql (read-only, 12 rows: 9 stops including the md5 guards of #130, then 3 information rows),
   ACL-REPLAY.sql (read-only, the same file as rounds 5 and 6: production's grants for the rehearsal copy), render-gate.mjs (the render gate,
   Playwright), r6b_server_20270129.release.json (the release contract: one migration with its sha256, 7 forward checks).
@@ -45,7 +47,7 @@ GitHub account (fix from the go-live 1 run, where pushes got 403 after the gh lo
 
 Order of the steps: 0 (read-only), then APPLY, DEPLOY, GOLIVE
   0  Read-only: tools, the GitHub account pin, Alfred over ssh, go-live 1 in place (the merges of #124 #120 #122 #126 #129 on main and of
-     #118 #123 #127 #128 #114 #121 #125 on the sol branch; Cascade-Staff main 3.9.3 / cs-shell-v143 at c1c6ea40, or main moved but #55 holds
+     #118 #123 #127 #128 #114 #121 #125 on the sol branch; Cascade-Staff main 3.9.4 / cs-shell-v144 at 70452ea0, or main moved but #55 holds
      every commit of it; the ledger has go-live 1's five rows), every PR head, base, files, merge state and CI (all green), #130 merged LOCALLY
      onto main and #131 onto the sol branch, each in a private worktree (nothing pushed; a conflict stops here), the contract (sha256 of the
      migration, 7 forward checks, the rollback file, the 13 pgTAP suites present), the database state, PRECHECKS.sql, every enabled staff
@@ -57,7 +59,7 @@ Order of the steps: 0 (read-only), then APPLY, DEPLOY, GOLIVE
      d301_pay_rates_tasks 101, midstay_clean_task 36, s81_staff_pay_push 92, s82_staff_31 101, s82_staff_31_fix 48, admin_read_models_v1 22,
      guest_message_reads 12; production is only read), restore point stamped into the contract, verify-only pre-state, then APPLY.
   2  DEPLOY.
-  3  GOLIVE (waits up to 15 minutes for GitHub Pages to serve 3.10.0 / cs-shell-v144).
+  3  GOLIVE (waits up to 15 minutes for GitHub Pages to serve 3.10.0 / cs-shell-v145).
   Then the read-only checks after GOLIVE, the summary, the phone checks and the rollback, saved as SUMMARY-and-ROLLBACK.txt in the run
   folder (%TEMP%\cascade-release-r6b-3.10.0\<time>).
 
@@ -93,12 +95,12 @@ Confirm words, in order, and what each one changes
   1. APPLY    Production database: the migration 20270129000400 in ONE transaction with its ledger row, then the 7 forward checks. The two
               pay bodies are guarded by md5 (PRECHECKS rows 7 and 8 show the same guards before anything runs: staff_pay_admin_list_v1
               ae47d0544e8a342ee7cbda9e298d530a, staff_pay_history_v1 85404cd944ad8430f59f6f2f79d1a116). No existing row changes. Staff
-              3.9.3 keeps working. Then GitHub: the stamped contract is pushed to release/r6b-3.10.0 as the record ("Record: r6b server
+              3.9.4 keeps working. Then GitHub: the stamped contract is pushed to release/r6b-3.10.0 as the record ("Record: r6b server
               release applied ..."), then #130 is merged into main pinned to its reviewed head (the merge runs the booking site Pages
               workflow; no page changes).
   2. DEPLOY   Production: report-problem (new, verify_jwt on) from the local merge of #131, drift-checked. Then GitHub: #131 merged into
               codex/cascade-waves-0-1-sol (pinned head) and the function checked again against the merged sol head and its verify_jwt.
-  3. GOLIVE   GitHub: #55 marked ready and merged into Cascade-Staff main; GitHub Pages then serves Staff 3.10.0 / cs-shell-v144.
+  3. GOLIVE   GitHub: #55 marked ready and merged into Cascade-Staff main; GitHub Pages then serves Staff 3.10.0 / cs-shell-v145.
   Any other answer stops the script with nothing changed at that step. Draft PRs are marked ready just before their merge.
 
 Re-runs (fix from the go-live 1 run)
@@ -141,8 +143,8 @@ Phone checks after GOLIVE (Lloyd; reload once, close and reopen the app if the o
 Rollback (each part on its own; to undo everything go in this order). The summary prints every line with the exact merge commits and the
 paths of the run's worktrees.
   1. Staff app: in a worktree of Cascade-Staff main, git revert -m 1 <#55 merge> (reverts every file #55 changed; list them with
-     git diff --stat <merge>^1 <merge>), then set the shell to cs-shell-v145 (sw.js CACHE_NAME, app.js PC_SHELL and the test pins that
-     name the shell), npm test, commit, push to main (Staff 3.9.3 again).
+     git diff --stat <merge>^1 <merge>), then set the shell to cs-shell-v146 (sw.js CACHE_NAME, app.js PC_SHELL and the test pins that
+     name the shell), npm test, commit, push to main (Staff 3.9.4 again).
   2. Function: npx.cmd --yes supabase@3.6.0 functions delete report-problem --project-ref qkgfhsdppslwunarczeq
      (the 3.10.0 app, if still live, then copies the problem and opens the team group, as before).
   3. Sol branch: git revert -m 1 <#131 merge> on codex/cascade-waves-0-1-sol: removes supabase/functions/report-problem/index.ts,

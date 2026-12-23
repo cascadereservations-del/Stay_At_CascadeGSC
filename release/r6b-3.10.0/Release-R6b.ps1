@@ -1,8 +1,8 @@
 # Release-R6b.ps1
-# Production release of round 6 set B (go-live 2 of "Build both", Dec 22 2026): Staff 3.10.0 (cs-shell-v144) with the 13 approved merges, the KPIs
+# Production release of round 6 set B (go-live 2 of "Build both", Dec 22 2026): Staff 3.10.0 (cs-shell-v145) with the 13 approved merges, the KPIs
 # screen without its notes, Report a problem that reaches Needs you and the team Telegram group, and pay lines that say what they pay.
 # One database migration (release contract r6b_server_20270129, next to this script), one new edge function (report-problem), the Staff app.
-# Windows PowerShell 5.1. Runs only after go-live 1 (Staff 3.9.3) is live and the owner's phone checks of 3.9.3 are done.
+# Windows PowerShell 5.1. Runs only after go-live 1 (Staff 3.9.3, now 3.9.4) is live, the owner's phone checks are done and the first fix release (r7) is out.
 #
 # Run (by the laptop Claude Code session, from its own checkout of the GitHub branch release/r6b-3.10.0):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File "<checkout>\release\r6b-3.10.0\Release-R6b.ps1"
@@ -14,10 +14,10 @@
 #   Stay_At_CascadeGSC #130 claude/r6b-problem-pay-lines -> main: 20270129000400_r6b_problem_pay_lines.sql (staff_problem_report_v1, r6b_pay_line_stay_v1,
 #     staff_pay_admin_list_v1 and staff_pay_history_v1 re-created over the go-live 1 bodies)
 #   Stay_At_CascadeGSC #131 claude/r6b-report-problem-fn -> codex/cascade-waves-0-1-sol: report-problem (new, verify_jwt ON; no new secret)
-#   Cascade-Staff #55 claude/staff-3.10.0-merges -> main: Staff 3.10.0, cs-shell-v144 (GitHub Pages)
+#   Cascade-Staff #55 claude/staff-3.10.0-merges -> main: Staff 3.10.0, cs-shell-v145 (GitHub Pages)
 #
 # Steps (stops at the first failure):
-#   0. Read-only: tools, the GitHub account pin, go-live 1 in place (Cascade-Staff main 3.9.3 / cs-shell-v143, or held by #55; Stay_At main and the sol
+#   0. Read-only: tools, the GitHub account pin, go-live 1 in place (Cascade-Staff main 3.9.4 / cs-shell-v144, or held by #55; Stay_At main and the sol
 #      branch hold the go-live 1 merges; the ledger has its five rows), every PR head, base, files, merge state and CI, the DB PR and the function PR
 #      merged LOCALLY in a private worktree each, the release contract and the migration hash, the database state, PRECHECKS.sql (the md5 guards of
 #      #130), every staff account's role and registered name, the full Staff test run (npm test, browser tests included) in a private worktree of
@@ -28,7 +28,7 @@
 #      contract pushed to release/r6b-3.10.0 as the record, then #130 merged into main.
 #   2. report-problem deployed from the local merge of #131 (verify_jwt on), drift-checked, then #131 merged into the sol     [types DEPLOY]
 #      branch and the function checked again against the merged head.
-#   3. Cascade-Staff #55 merged into main; wait up to 15 minutes for GitHub Pages to serve 3.10.0 / cs-shell-v144.          [types GOLIVE]
+#   3. Cascade-Staff #55 merged into main; wait up to 15 minutes for GitHub Pages to serve 3.10.0 / cs-shell-v145.          [types GOLIVE]
 # Ends with the read-only checks after go-live, the phone checks and the exact rollback (also saved in the run folder as SUMMARY-and-ROLLBACK.txt).
 #
 # Every step that changes production or GitHub says what it will do and waits for a typed word. Re-running after a stop is safe: an applied
@@ -71,9 +71,9 @@ $StaffRepoName = 'Cascade-Staff'   # the repo was renamed from cascade-staff; cl
 $SolBranch = 'codex/cascade-waves-0-1-sol'
 $RelBranch = 'release/r6b-3.10.0'
 $RelDir    = 'release/r6b-3.10.0'
-# The database PR (the apply and merge order). Head = #130 after main (go-live 1) was merged into it, Dec 23; CI green.
+# The database PR (the apply and merge order). Head = #130 after main (3.9.4) was merged into it, Dec 23; CI green.
 $DbPrs = @(
-  @{ N = 130; Branch = 'claude/r6b-problem-pay-lines'; Head = 'f8f55b5194ea93a212fdbff7f983232e07ef5d0a'; Mig = '20270129000400_r6b_problem_pay_lines.sql'; Sha = 'a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93'; Rb = 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql'; RbNote = 'own begin/commit; puts back the go-live 1 pay bodies, drops staff_problem_report_v1 and r6b_pay_line_stay_v1; work orders already saved stay';
+  @{ N = 130; Branch = 'claude/r6b-problem-pay-lines'; Head = 'e1eefe013910ab965b2715bd01fee90eaa36d34d'; Mig = '20270129000400_r6b_problem_pay_lines.sql'; Sha = 'a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93'; Rb = 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql'; RbNote = 'own begin/commit; puts back the go-live 1 pay bodies, drops staff_problem_report_v1 and r6b_pay_line_stay_v1; work orders already saved stay';
      Files = @('supabase/migrations/20270129000400_r6b_problem_pay_lines.sql', 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql', 'supabase/tests/database/r6b_problem_pay_lines.sql') })
 # pgTAP on the rehearsal copy: #130's own suite and the pay and task suites it touches (file, plan).
 $RehearsalSuites = @(@('r6b_problem_pay_lines', 30), @('r6_pay_history', 14), @('r6_report_photos', 26), @('one_fee_per_stay', 21), @('s135_pay_extras_fix', 21),
@@ -85,6 +85,8 @@ $ContractId   = 'r6b_server_20270129'
 $ForwardCount = 7
 $Versions   = @('20270129000400')
 $R6Versions = @('20270128000700', '20270129000000', '20270129000100', '20270129000200', '20270129000300')
+# The first fix release of the Dec 23 audit (release/r7-direct-booking) goes first; 0300 is its guest limits (left out with -KeepOldLimits).
+$R7Versions = @('20270131000100', '20270131000200'); $R7Limits = '20270131000300'
 $R5Versions = @('20270128000000', '20270128000100', '20270128000200', '20270128000300', '20270128000400', '20270128000500', '20270128000600')
 # The md5 of the pay reads: before (go-live 1, live now) and after this release.
 $Md5AdminBefore = 'ae47d0544e8a342ee7cbda9e298d530a'; $Md5AdminAfter = '7a919ad3b98c3a3b1d00e9ee92ca4870'
@@ -100,9 +102,9 @@ $AclShapes = @(
   ('^alter default privileges revoke all on (tables|sequences|functions|types|schemas) from public, anon, authenticated, service_role;$'))
 $PrecheckRows = 12
 $RecSubj = 'Record: r6b server release applied'
-# The function PR. Head = #131 after the sol branch (go-live 1) was merged into it, Dec 23; CI green.
+# The function PR. Head = #131 after the sol branch (host mail, rating counter) was merged into it, Dec 23; CI green.
 $FnPrs = @(
-  @{ N = 131; Branch = 'claude/r6b-report-problem-fn'; Head = 'a08d31c289069c5174cdb2dfb2fde81bdfb8c35a'; Fns = @('report-problem');
+  @{ N = 131; Branch = 'claude/r6b-report-problem-fn'; Head = '91e2e93394796d0306892852b453cc28dcd33325'; Fns = @('report-problem');
      Files = @('.github/workflows/cascade-ci.yml', 'docs/architecture/edge-auth-manifest.json', 'supabase/functions/report-problem/index.ts', 'supabase/functions/report-problem/problem.test.ts', 'supabase/functions/report-problem/problem.ts') })
 $Fns = @(@{ Name = 'report-problem'; New = $true; Jwt = $true })
 $FnSecretsNeeded = @('TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID')   # report-problem posts to the team OPS group (as submit-cleaning); nothing new
@@ -112,10 +114,10 @@ $GoLive1Db = @(@{ N = 124; M = 'b1e453562143448f62fa7f8c402d4bb4318d79be' }, @{ 
 $GoLive1Fn = @(@{ N = 118; M = '7870b0abdb64e66909043f2ecebc839d8fcfa359' }, @{ N = 123; M = 'b8b8a1ff961005e85c9944b2b3ac301eac5e7a1b' }, @{ N = 127; M = 'aa25a81fb95106f0a8ff240b68ff95ed6152432d' },
                @{ N = 128; M = 'eb30fcd09f467e9d6274ba2042d373dd759b320d' }, @{ N = 114; M = '69ec00fda128bc0ba05333f7f30e764e0df4cd5c' }, @{ N = 121; M = '6ca11ea4c38346b7c01000c08b6959cc0e3a9bfc' },
                @{ N = 125; M = '24b3319d831e91d19d64e527a67049bfa0db3a75' })
-# The Staff app. Head = #55 after main (3.9.3) was merged into it, Dec 23 (node --test: only the 16 known cloud-only failures).
-$Pr55 = 55; $Pr55Branch = 'claude/staff-3.10.0-merges'; $Pr55Head = 'd8a78338b060deb95de923b77fed5d1c98322f8f'
-$StaffMainPinned = 'c1c6ea408dcee75e395a589cdf85a33e52399ab1'
-$AppLiveOk = '3.9.3'; $ShellLive = 'cs-shell-v143'; $AppTo = '3.10.0'; $ShellTo = 'cs-shell-v144'; $ShellRollback = 'cs-shell-v145'
+# The Staff app. Head = #55 after main (3.9.4) and Staff #58 (the audit's app fixes) were merged into it, Dec 23 (node --test: only the 16 known cloud-only failures).
+$Pr55 = 55; $Pr55Branch = 'claude/staff-3.10.0-merges'; $Pr55Head = '5f54d9235aa53808f2415ab53be4e458a54678b6'
+$StaffMainPinned = '70452ea7c0090045b3fe7de35a07c10cc544117a'
+$AppLiveOk = '3.9.4'; $ShellLive = 'cs-shell-v144'; $AppTo = '3.10.0'; $ShellTo = 'cs-shell-v145'; $ShellRollback = 'cs-shell-v146'
 $AppMarkers = @('function PB_sheet(', 'function PB_copy(', "'payex', 'help', 'bookings', 'mreview', 'mops'")
 $BoardUrl = 'https://claude.ai/artifact/TWeWwxzTdrz1Edd84iEZLj'
 
@@ -379,6 +381,7 @@ function Get-DbState {
   $inV = "('" + ($Versions -join "', '") + "')"
   $inR6 = "('" + ($R6Versions -join "', '") + "')"
   $inR5 = "('" + ($R5Versions -join "', '") + "')"
+  $inR7 = "('" + ($R7Versions -join "', '") + "')"
   $sql = @"
 \pset format unaligned
 \pset tuples_only on
@@ -387,6 +390,8 @@ select 'LEDGER=' || (select count(*) from supabase_migrations.schema_migrations 
 select 'APPLIED=' || coalesce((select string_agg(version, ',' order by version) from supabase_migrations.schema_migrations where version in $inV), 'none');
 select 'R6=' || (select count(*) from supabase_migrations.schema_migrations where version in $inR6)::text;
 select 'R5=' || (select count(*) from supabase_migrations.schema_migrations where version in $inR5)::text;
+select 'R7=' || (select count(*) from supabase_migrations.schema_migrations where version in $inR7)::text;
+select 'R7L=' || (select count(*) from supabase_migrations.schema_migrations where version = '$R7Limits')::text;
 select 'PROB=' || (to_regprocedure('public.staff_problem_report_v1(uuid,text,boolean,text,text)') is not null)::text;
 select 'STAY=' || (to_regprocedure('public.r6b_pay_line_stay_v1(uuid,jsonb)') is not null)::text;
 select 'ADMIN=' || coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.staff_pay_admin_list_v1()')), 'missing');
@@ -395,8 +400,8 @@ rollback;
 "@
   $r = Invoke-ProdSql 'db-state' $sql
   $st = @{}
-  $keys = @('LEDGER', 'APPLIED', 'R6', 'R5', 'PROB', 'STAY', 'ADMIN', 'HIST')
-  foreach ($l in @($r.Out)) { if (([string]$l) -match '^(LEDGER|APPLIED|R6|R5|PROB|STAY|ADMIN|HIST)=(.*)$') { $st[$Matches[1]] = $Matches[2] } }
+  $keys = @('LEDGER', 'APPLIED', 'R6', 'R5', 'R7', 'R7L', 'PROB', 'STAY', 'ADMIN', 'HIST')
+  foreach ($l in @($r.Out)) { if (([string]$l) -match '^(LEDGER|APPLIED|R6|R5|R7|R7L|PROB|STAY|ADMIN|HIST)=(.*)$') { $st[$Matches[1]] = $Matches[2] } }
   foreach ($k in $keys) { if (-not $st.ContainsKey($k)) { Stop-Here ('The database state read did not return ' + $k + '.') } }
   return $st
 }
@@ -838,6 +843,8 @@ $db = Get-DbState
 $MigN = $DbPrs.Count
 Info ('database: r6b ledger rows ' + $db['LEDGER'] + ' of ' + $MigN + ' (' + $db['APPLIED'] + '), go-live 1 rows ' + $db['R6'] + ' of 5, round 5 rows ' + $db['R5'] + ' of 7, staff_problem_report_v1 ' + $db['PROB'] + ', r6b_pay_line_stay_v1 ' + $db['STAY'] + ', admin list md5 ' + $db['ADMIN'] + ', history md5 ' + $db['HIST'])
 if ($db['R6'] -ne '5') { Stop-Here ('Go-live 1 is not complete in the ledger (' + $db['R6'] + ' of 5 rows). Set B builds on it. Nothing was changed.') }
+if ($db['R7'] -ne '2') { Stop-Here ('The first fix release (release/r7-direct-booking) is not in the ledger (' + $db['R7'] + ' of 2 rows). Staff 3.10.0 goes after it. Nothing was changed.') }
+if ($db['R7L'] -ne '1') { Warn 'The first fix release ran with -KeepOldLimits: Staff 3.10.0 offers early check-in from 9:00 AM and takes 1 to 3 guests, which the booking settings do not say yet. Tell the owner before GOLIVE.' }
 $Applied = $false
 if ($db['LEDGER'] -eq [string]$MigN) {
   if ($db['PROB'] -ne 'true' -or $db['STAY'] -ne 'true' -or $db['ADMIN'] -ne $Md5AdminAfter -or $db['HIST'] -ne $Md5HistAfter) { Stop-Here 'The ledger has the r6b row but the set B functions are not all in place: rolled back by hand? Check by hand.' }
