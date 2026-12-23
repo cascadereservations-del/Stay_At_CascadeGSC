@@ -1,4 +1,6 @@
-// airbnb-email-sync v15
+// airbnb-email-sync v16
+//
+// v16: a review e-mail ("Ana left a 5-star review!") adds one review to app_settings.airbnb_rating, which the booking site shows.
 //
 // v15 (stay_times_fees_20270117): the check-in / check-out times the confirmation mail states ("2:00 PM") go onto the stay's calendar row
 // (airbnb_stay_times_set_v1, found by its dates; times staff saved are kept). No fee: Airbnb collects any early / late charge. A failed or
@@ -58,6 +60,7 @@ import { dmRange } from '../messenger-concierge/booking.ts';
 import { maskMoney } from '../_shared/ops-money.ts'; // D-306: OPS never shows booking money, guest-history free text included
 import { MAX_BODY_BYTES, readCapped, verifySignature } from './auth.ts';
 import { payoutByStay } from './payout-split.ts';
+import { addReview, type Rating } from './rating.ts'; // the rating on the booking site, one review e-mail at a time
 import { handleMessage, logRow, type MessageEvent } from './message.ts'; // session 72: guest-message e-mails -> one /guest review card in OPS
 import { parseAirbnbTime } from '../_shared/cascade-core/stay-times.ts';
 import { tierBadge } from './tier.ts'; // SPEC-46: vip | regular | returning
@@ -124,7 +127,7 @@ Deno.serve(withObservability({ functionName: 'airbnb-email-sync', route: 'ops' }
 // ── Types ──────────────────────────────────────────────────────────────────
 interface EmailEvent {
   gmail_message_id:  string;
-  email_type:        'booking'|'payout'|'cancellation'|'message';
+  email_type:        'booking'|'payout'|'cancellation'|'message'|'review';
   email_date:        string;
   subject:           string;
   guest_name?:       string;
@@ -180,6 +183,17 @@ async function refreshGuestStats(supabase: LegacyDatabaseClient, guestId: string
   }
 }
 
+/** A published review: only the count and the stars are kept (public setting airbnb_rating); no name, no text, no e-mail log row. */
+async function handleReview(supabase: LegacyDatabaseClient, event: EmailEvent): Promise<boolean> {
+  const { data, error } = await supabase.from('app_settings').select('value').eq('key', 'airbnb_rating').maybeSingle();
+  if (error) throw new Error(`rating read: ${error.message}`);
+  const next = addReview((data?.value ?? null) as Rating | null, event.subject, event.email_date);
+  if (!next) return false;
+  const { error: writeErr } = await supabase.from('app_settings').upsert({ key: 'airbnb_rating', value: next }, { onConflict: 'key' });
+  if (writeErr) throw new Error(`rating write: ${writeErr.message}`);
+  return true;
+}
+
 // A write that failed before any card or alert went out, and that is safe to run again (the reservation is upserted on confirmation_code; income rows
 // are unique on external_ref + source). processEvent releases the e-mail's log row for these only, so the next run retries it.
 // Any other failure keeps the row: re-running after a Telegram send could post a card twice.
@@ -191,6 +205,7 @@ async function processEvent(
   event: EmailEvent,
   results: { inserted: number; skipped: number; errors: string[] }
 ): Promise<void> {
+  if (event.email_type === 'review') { if (await handleReview(supabase, event)) results.inserted++; else results.skipped++; return; }
   // Session 72: a message event logs only who it names (first name, code); the counts are added after it is read. The raw text is never stored (a masked copy goes to airbnb_guest_messages).
   const row = event.email_type === 'message' ? logRow(event as MessageEvent, PROPERTY_ID) : {
     property_id:      PROPERTY_ID,
