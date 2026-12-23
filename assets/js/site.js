@@ -165,7 +165,7 @@ fit() {
   const GAP = 8, home = s.tab === 'home', groups = () => {
     const g = ['header.bar>*', '.lock>*', '.tx>*', '.big>*', '.res>*', '.foot>*:not(.nop), .foot .strip, .foot .rnd', '.abn', '.card', '.fnav'].map((q) => [...ch.querySelectorAll(q)].filter((e) => e.offsetWidth && e.offsetHeight).map(box));
     if (home && W <= 760) g.push([{ l: 0, r: W, t: H - 110, b: H - 84 }]); /* the row kept for "Swipe to see more" */
-    const lock = ch.querySelector('.lock'); if (lock) g.push([{ l: 0, r: W, t: W <= 760 ? box(lock).b + GAP : H * .82, b: H }]); /* on a phone: the mug and its steam */
+    const lock = ch.querySelector('.lock'); if (lock) g.push([{ l: 0, r: W, t: W <= 760 ? box(lock).b + 24 : H * .82, b: H }]); /* on a phone: the mug and its steam */
     return g;
   };
   const bad = () => {

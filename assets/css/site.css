@@ -154,6 +154,7 @@ html[data-fit] .lock .g .g2,html[data-fit="4"] .lock .u,html[data-fit="5"] .lock
 .ch{min-height:340px}
 @media (max-height:430px) and (min-width:761px){.ch .tx{top:max(var(--y),84px)}}
 @media (max-height:430px){.ch .lock h1{font-size:min(calc(17cqi*var(--k)),17vh)}.ch .tx .t{font-size:min(calc(var(--fs)*var(--k)),7.500vh)}.ch .tx .u{margin-top:8px}.ch .tx .g{margin-bottom:2px;font-size:20px}.ch .tx .t{line-height:.94}.ch .res{display:none}.ch .big h1{font-size:min(calc(7.200cqi*var(--k)),13vh)}.ch .res h1{font-size:min(calc(6.200cqi*var(--k)),12vh)!important}.ch .dplace h2{font-size:30px!important}}
+@container (max-width:760px){html[data-fit] .ch .lock .u{margin-top:8px}html[data-fit] .ch .lock{top:62px}}
 /* the title: even spaces above and below "rest" */
 .ch .lock .b{margin-top:-.145em!important;margin-bottom:.065em!important}
 .faq-answer .nh{margin:14px 0 2px;font-size:15px;font-weight:600;color:#6B4A25}
