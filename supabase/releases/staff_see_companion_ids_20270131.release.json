@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/staff-see-companion-ids",
-    "commit": "0000000000000000000000000000000000000000"
+    "commit": "d66efa1544b1c9a3afcea8e69f3efb404925b735"
   },
   "migrations": [
     "20270131000000_staff_see_companion_ids.sql"
