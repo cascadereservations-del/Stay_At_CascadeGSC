@@ -183,3 +183,17 @@ Deno.test('prior-use check is skipped (no rpc) when the booking has no property_
     equal(out.length, 0, 'empty');
   } finally { console.warn = realWarn; }
 });
+
+Deno.test('emailHost sends the receipt facts to the host and never throws', async () => {
+  const { emailHost } = await loadIndex();
+  const realFetch = globalThis.fetch, sent: string[] = [];
+  Deno.env.set('EMAIL_RELAY_URL', 'https://relay.test'); Deno.env.set('EMAIL_RELAY_TOKEN', 't');
+  globalThis.fetch = ((_u: string, init: RequestInit) => { sent.push(String(init.body)); return Promise.resolve(new Response('{"result":"success"}')); }) as typeof fetch;
+  try {
+    equal(await emailHost(fakeDb({ data: PRIOR, error: null }, []), BOOKING_ID, ev()), true, 'sent');
+    equal(sent.length, 1, 'one mail');
+    expect(sent[0].includes('sent a payment receipt') && sent[0].includes('already used on another booking'), 'facts and warning');
+    expect(!/storage|signedUrl/.test(sent[0]), 'no image link');
+    equal(await emailHost({ from() { throw new Error('db down'); } }, BOOKING_ID, ev()), false, 'a database error is swallowed');
+  } finally { globalThis.fetch = realFetch; Deno.env.delete('EMAIL_RELAY_URL'); Deno.env.delete('EMAIL_RELAY_TOKEN'); }
+});
