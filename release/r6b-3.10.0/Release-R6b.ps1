@@ -71,9 +71,9 @@ $StaffRepoName = 'Cascade-Staff'   # the repo was renamed from cascade-staff; cl
 $SolBranch = 'codex/cascade-waves-0-1-sol'
 $RelBranch = 'release/r6b-3.10.0'
 $RelDir    = 'release/r6b-3.10.0'
-# The database PR (the apply and merge order). Head = #130 after main (3.9.4) was merged into it, Dec 23; CI green.
+# The database PR (the apply and merge order). Head = #130 after main (3.9.4, release 7, #148) was merged into it, Dec 23; CI green.
 $DbPrs = @(
-  @{ N = 130; Branch = 'claude/r6b-problem-pay-lines'; Head = 'e1eefe013910ab965b2715bd01fee90eaa36d34d'; Mig = '20270129000400_r6b_problem_pay_lines.sql'; Sha = 'a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93'; Rb = 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql'; RbNote = 'own begin/commit; puts back the go-live 1 pay bodies, drops staff_problem_report_v1 and r6b_pay_line_stay_v1; work orders already saved stay';
+  @{ N = 130; Branch = 'claude/r6b-problem-pay-lines'; Head = '6d9fbef08b1c2476a222db3fb968e0057323fd80'; Mig = '20270129000400_r6b_problem_pay_lines.sql'; Sha = 'a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93'; Rb = 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql'; RbNote = 'own begin/commit; puts back the go-live 1 pay bodies, drops staff_problem_report_v1 and r6b_pay_line_stay_v1; work orders already saved stay';
      Files = @('supabase/migrations/20270129000400_r6b_problem_pay_lines.sql', 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql', 'supabase/tests/database/r6b_problem_pay_lines.sql') })
 # pgTAP on the rehearsal copy: #130's own suite and the pay and task suites it touches (file, plan).
 $RehearsalSuites = @(@('r6b_problem_pay_lines', 30), @('r6_pay_history', 14), @('r6_report_photos', 26), @('one_fee_per_stay', 21), @('s135_pay_extras_fix', 21),
@@ -102,9 +102,9 @@ $AclShapes = @(
   ('^alter default privileges revoke all on (tables|sequences|functions|types|schemas) from public, anon, authenticated, service_role;$'))
 $PrecheckRows = 12
 $RecSubj = 'Record: r6b server release applied'
-# The function PR. Head = #131 after the sol branch (host mail, rating counter) was merged into it, Dec 23; CI green.
+# The function PR. Head = #131 after the sol branch (release 7, report email fix #138, sol 22c22e74) was merged into it, Dec 23; CI green.
 $FnPrs = @(
-  @{ N = 131; Branch = 'claude/r6b-report-problem-fn'; Head = '91e2e93394796d0306892852b453cc28dcd33325'; Fns = @('report-problem');
+  @{ N = 131; Branch = 'claude/r6b-report-problem-fn'; Head = 'f8da9ef3beb30ed96604ef881e5c7977ffa12054'; Fns = @('report-problem');
      Files = @('.github/workflows/cascade-ci.yml', 'docs/architecture/edge-auth-manifest.json', 'supabase/functions/report-problem/index.ts', 'supabase/functions/report-problem/problem.test.ts', 'supabase/functions/report-problem/problem.ts') })
 $Fns = @(@{ Name = 'report-problem'; New = $true; Jwt = $true })
 $FnSecretsNeeded = @('TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID')   # report-problem posts to the team OPS group (as submit-cleaning); nothing new
@@ -114,8 +114,8 @@ $GoLive1Db = @(@{ N = 124; M = 'b1e453562143448f62fa7f8c402d4bb4318d79be' }, @{ 
 $GoLive1Fn = @(@{ N = 118; M = '7870b0abdb64e66909043f2ecebc839d8fcfa359' }, @{ N = 123; M = 'b8b8a1ff961005e85c9944b2b3ac301eac5e7a1b' }, @{ N = 127; M = 'aa25a81fb95106f0a8ff240b68ff95ed6152432d' },
                @{ N = 128; M = 'eb30fcd09f467e9d6274ba2042d373dd759b320d' }, @{ N = 114; M = '69ec00fda128bc0ba05333f7f30e764e0df4cd5c' }, @{ N = 121; M = '6ca11ea4c38346b7c01000c08b6959cc0e3a9bfc' },
                @{ N = 125; M = '24b3319d831e91d19d64e527a67049bfa0db3a75' })
-# The Staff app. Head = #55 after main (3.9.4) and Staff #58 (the audit's app fixes) were merged into it, Dec 23 (node --test: only the 16 known cloud-only failures).
-$Pr55 = 55; $Pr55Branch = 'claude/staff-3.10.0-merges'; $Pr55Head = '5f54d9235aa53808f2415ab53be4e458a54678b6'
+# The Staff app. Head = #55 after main (3.9.4), Staff #58 (audit fixes) and #59 (report sent only on ok:true) were merged into it, Dec 23 (node --test: only the 16 known cloud-only failures).
+$Pr55 = 55; $Pr55Branch = 'claude/staff-3.10.0-merges'; $Pr55Head = 'e87fdb0b5ca027ede9f05ec86b499ee4f0c511c2'
 $StaffMainPinned = '70452ea7c0090045b3fe7de35a07c10cc544117a'
 $AppLiveOk = '3.9.4'; $ShellLive = 'cs-shell-v144'; $AppTo = '3.10.0'; $ShellTo = 'cs-shell-v145'; $ShellRollback = 'cs-shell-v146'
 $AppMarkers = @('function PB_sheet(', 'function PB_copy(', "'payex', 'help', 'bookings', 'mreview', 'mops'")

@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "release/r6b-3.10.0 (main after go-live 1 + Stay_At_CascadeGSC #130 claude/r6b-problem-pay-lines, merged locally by Release-R6b.ps1)",
-    "commit": "e1eefe013910ab965b2715bd01fee90eaa36d34d"
+    "commit": "6d9fbef08b1c2476a222db3fb968e0057323fd80"
   },
   "migrations": [
     "20270129000400_r6b_problem_pay_lines.sql"

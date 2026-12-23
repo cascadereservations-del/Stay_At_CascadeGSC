@@ -21,7 +21,7 @@ What it runs
     #131 claude/r6b-report-problem-fn  a08d31c2  report-problem   NEW, verify_jwt ON. No new secret (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID,
          already set, are checked by name). Files: supabase/functions/report-problem/index.ts, problem.ts, problem.test.ts,
          .github/workflows/cascade-ci.yml (the deno test line), docs/architecture/edge-auth-manifest.json (the report-problem entry).
-  App, Cascade-Staff #55 claude/staff-3.10.0-merges 5f54d923 -> main: Staff 3.10.0, service worker cs-shell-v145 (live now 3.9.4 /
+  App, Cascade-Staff #55 claude/staff-3.10.0-merges e87fdb0b -> main: Staff 3.10.0, service worker cs-shell-v145 (live now 3.9.4 /
     cs-shell-v144 at 70452ea0). The 13 approved merges, the KPIs screen without its notes, Report a problem through report-problem.
   Next to the script (all needed): PRECHECKS.sql (read-only, 12 rows: 9 stops including the md5 guards of #130, then 3 information rows),
   ACL-REPLAY.sql (read-only, the same file as rounds 5 and 6: production's grants for the rehearsal copy), render-gate.mjs (the render gate,
