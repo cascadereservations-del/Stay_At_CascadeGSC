@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "release_id": "staying_switches_20270202",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/staying-switches",
+    "commit": "b47d1a1cf74fc59b9e8d2ee804a51845464ed2c7"
+  },
+  "migrations": [
+    "20270202000000_staying_switches.sql"
+  ],
+  "migration_sha256": {
+    "20270202000000_staying_switches.sql": "5230be682110435500d796172df12bc56cca8bea1441db01450350eece2f5b16"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Owner, 23 Dec 2026: an easier way to change who is staying, the main booker told apart from companions, and the companions' photos in the staff app. Two read functions gain keys behind an md5 guard. No table, row, policy or grant changes; no guest photo is copied or made.",
+    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. Rehearse with the pgTAP suites staying_switches.sql (21) and s119_staying.sql (86): both pass on a copy restored without grants. staff_see_companion_ids, r5_who_is_staying, s120_guest_count, s129_staying_companions and audit_dec22_fixes check grants or storage buckets that a copy does not carry, so they stop a rehearsal; CI runs them."
+  },
+  "forward_verification": [
+    {
+      "name": "staying_switches_people_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'a118a932a24cceb28f3c028852e26a40' from pg_proc where oid = 'public.staff_stay_people_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "staying_switches_id_photos_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '9a5914b9a8f6ba66ba3dbfd2b4e13bfb' from pg_proc where oid = 'public.staff_stay_id_photos_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "staying_switches_authenticated_only",
+      "query": "select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef and p.proconfig @> array['search_path=\"\"']) and count(*) = 2 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_stay_people_v1', 'staff_stay_id_photos_v1')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270202_staying_switches.sql takes the new keys away. The app then draws initials for companions and shows who booked without saying they are not staying.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270202_staying_switches.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "app_feature_detects",
+      "required_state": "Cascade-Staff 3.11.0 reads the new keys and works without them; older apps ignore them. Apply this one first: without off, a person switched off is not listed again when the screen is opened next."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: CI database job on this branch (full chain plus pgTAP). Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit, or the rehearsal's 3 forward checks do not pass"
+  ],
+  "risks": [
+    "Staff read the names of people switched off for the current or next stay, so they can switch them back on. They already read the same people while those are on."
+  ]
+}
