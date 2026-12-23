@@ -7,16 +7,16 @@
 // Nothing leaves the machine: the app runs on demo.js (no Supabase client, no network, no storage), the service worker is blocked and every
 // request outside the local port is aborted.
 //
-// demo.js does not answer staff_pay_history_v1, and its staff_pay_admin_list_v1 lines carry no stay dates. The gate wraps the demo client and
-// answers those two with made-up rows ("Demo" names only), so Pay and expenses shows what each line pays for (board R6MPayFor). The app itself
-// is not changed.
+// The gate shows the app's own ?demo, nothing added: demo.js answers staff_pay_history_v1 and staff_pay_admin_list_v1 itself (run 3; run 2's
+// gate answered those two with its own rows, which hid a demo row the app drew as "?u=undefined").
 //
 // CHECKS (a failure stops the release; exit 3):
 //   - no screen of any role shows a real person's name: the registered names read from production by Release-R6b.ps1 (--names, one per
 //     line) and the household names the app must never type in. The demo shows only made-up names, so a real name on a demo screen is a
 //     name typed into the app;
-//   - no screen shows the word "laundry" (the role is "supplies"; the weather advice "bring in the laundry before the rain" is about clothes
-//     and is not counted);
+//   - no screen shows the word "laundry" (the role is "supplies"; the rain advice no longer says it either);
+//   - no screen shows "undefined", "NaN", "null", "Invalid Date" or "[object Object]" as text, and no link on it carries one (run 2: finance
+//     Pay and expenses showed "Paid in undefined 0" and the gate passed it);
 //   - the tab bar has exactly 5 tabs for owner, admin and finance (cleaner 4 and supplies 2, the app's own tab rule, CS.tabKeys);
 //   - on the owner and admin Today, Unit status is not above Coming up;
 //   - the old addresses land on their new homes: owner and admin #manage -> #money, #manage/inquiries -> #bookings, #manage/money ->
@@ -80,45 +80,6 @@ const server = http.createServer((rq, rs) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = 'http://127.0.0.1:' + server.address().port + '/';
 
-// The two pay reads, answered with made-up rows that carry the set B line keys (transport, receipt_path, checkin_date, checkout_date).
-// Runs in the page before any script (addInitScript).
-function r6bFixtures() {
-  const now = Date.now();
-  const at = (days, hh, mm) => { const d = new Date(now); d.setUTCDate(d.getUTCDate() + days); d.setUTCHours(hh - 8, mm, 0, 0); return d.toISOString(); }; // hh:mm Manila
-  const day = (days) => at(days, 12, 0).slice(0, 10);
-  const MGR = ['owner', 'admin', 'finance'];
-  const lines = [
-    { kind: 'clean', date: day(-1), type: 'turnover', description: 'Turnover clean', amount: 500, transport: 75, checkin_date: day(-4), checkout_date: day(-1) },
-    { kind: 'clean', date: day(-2), type: 'mid_stay', description: 'Mid-stay clean', amount: 500, transport: 0, checkin_date: null, checkout_date: null },
-    { kind: 'claim', date: day(-1), description: 'Demo: dish soap and sponges', amount: 75, receipt_path: 'demo/receipt.jpg' }];
-  const reqOpen = { id: 'demo-req-1', ref: 'PR-DEMO-1', status: 'requested', payee_name: 'Demo Cleaner', total: 1150, created_at: at(0, 9, 40), paying_by_name: null, paying_by_user_id: null, paying_at: null,
-    sent_said_at: null, paid_at: null, paid_by_name: null, has_proof: false, bank_reference: null, proof_path: null, has_qr: true, lines };
-  const reqPaid = { id: 'demo-req-2', ref: 'PR-DEMO-2', status: 'paid', payee_name: 'Demo Cleaner', total: 500, created_at: at(-6, 15, 10), paying_by_name: 'Demo Admin', paying_by_user_id: null, paying_at: at(-6, 18, 0),
-    sent_said_at: at(-6, 18, 5), paid_at: at(-6, 18, 6), paid_by_name: 'Demo Admin', has_proof: true, bank_reference: 'DEMO-0001', proof_path: 'demo/proof.jpg', has_qr: true,
-    lines: [{ kind: 'clean', date: day(-7), type: 'turnover', description: 'Turnover clean', amount: 500, transport: 0, checkin_date: day(-9), checkout_date: day(-7) }] };
-  const answers = {
-    staff_pay_history_v1: (a, role) => MGR.includes(role) ? { ok: true, month: String(a.p_month || day(0)).slice(0, 7) + '-01', requests: [reqPaid], open: [reqOpen] } : { ok: false, reason: 'not_authorized' },
-    staff_pay_admin_list_v1: (a, role) => MGR.includes(role) ? { ok: true, requests: [reqOpen, reqPaid],
-      unrequested: [{ payee_user_id: '00000000-0000-4000-8000-000000000101', payee_name: 'Demo Supplies', staff_name: 'Demo Supplies', total: 250, sessions: [{ id: 'demo-s9', date: day(-2), type: 'supplies', base: 250, transport: 0 }], claims: [] }] } : { ok: false, error: 'forbidden' },
-  };
-  let held;
-  Object.defineProperty(window, 'CSDemo', { configurable: true, get() { return held; }, set(v) {
-    if (v && typeof v.client === 'function' && !v.__r6bgate) {
-      const make = v.client;
-      v.client = function (role) {
-        const c = make.apply(this, arguments), rpc = c && c.rpc;
-        if (typeof rpc === 'function') c.rpc = function (name, a) {
-          if (Object.prototype.hasOwnProperty.call(answers, name)) return Promise.resolve({ data: answers[name](a || {}, role), error: null });
-          return rpc.call(this, name, a);
-        };
-        return c;
-      };
-      v.__r6bgate = true;
-    }
-    held = v;
-  } });
-}
-
 // Screens. kind: 'route' (open the hash), or a tap after the hash: 'guest', 'guest-edit', 'problem', 'seg'. land: the hash the address must end on.
 // mustHome: the role must land on Today. landNotManage: the role must not stay on a retired Manage address.
 const S = (name, hash, board, extra) => Object.assign({ name, hash, board, kind: 'route' }, extra || {});
@@ -154,15 +115,14 @@ const PLAN = {
 };
 const TABS = { owner: 5, admin: 5, finance: 5, cleaner: 4, supplies: 2 };
 const OLD = [/after the next update/i, /not part of the demo/i];
-const LAUNDRY_OK = /bring in the laundry before the rain/i;
 
 const b = await core.chromium.launch({ executablePath: exe, headless: true });
+const JUNK = /\b(undefined|NaN|null)\b|Invalid Date|\[object Object\]/;
 const list = [], notes = [], bad = [], missing = [];
 let failed = 0;
 async function openCtx(role) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
   await ctx.route('**/*', (r) => (r.request().url().startsWith(base) ? r.continue() : r.abort()));
-  await ctx.addInitScript(r6bFixtures);
   const page = await ctx.newPage();
   const errs = []; page.on('pageerror', (e) => errs.push(String(e && e.message || e).slice(0, 160)));
   return { ctx, page, errs };
@@ -176,7 +136,8 @@ const readPage = (page) => page.evaluate(() => {
   const house = v ? [...v.querySelectorAll('.A_label')].filter((x) => x.textContent.trim() === 'House').length : 0;
   return { hash: location.hash, view: v ? v.id : '', all: document.body.innerText, house,
     tabs: tb && !tb.hidden ? tb.querySelectorAll('a.tab').length : -1, order,
-    footer: (document.body.innerText.match(/v3\.\d+\.\d+/) || [''])[0], text: (v || document.body).innerText.slice(0, 4000) };
+    footer: (document.body.innerText.match(/v3\.\d+\.\d+/) || [''])[0], text: (v || document.body).innerText.slice(0, 4000),
+    junkLinks: [...document.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')).filter((h) => /undefined|NaN|null|\[object/.test(h)).slice(0, 3) };
 });
 const settle = (page, ms) => page.waitForTimeout(ms || 1500);
 try {
@@ -218,8 +179,11 @@ try {
         if (sc.name === 'today' && st.footer) notes.push(role + ' footer: ' + st.footer);
         // checks
         const lines = st.all.split('\n');
-        const lh = lines.filter((l) => /laundry/i.test(l) && !LAUNDRY_OK.test(l)).slice(0, 3);
+        const lh = lines.filter((l) => /laundry/i.test(l)).slice(0, 3);
         if (lh.length) bad.push(role + ' ' + sc.name + ': shows the word "laundry": ' + lh.map((l) => '"' + l.trim().slice(0, 80) + '"').join(', '));
+        const jt = lines.filter((l) => JUNK.test(l)).slice(0, 3);
+        if (jt.length) bad.push(role + ' ' + sc.name + ': shows a broken value: ' + jt.map((l) => '"' + l.trim().slice(0, 80) + '"').join(', '));
+        if (st.junkLinks.length) bad.push(role + ' ' + sc.name + ': a link carries a broken value: ' + st.junkLinks.map((h) => '"' + h.slice(0, 80) + '"').join(', '));
         const nh = []; for (const re of nameRes) { const l = lines.find((x) => re.test(x)); if (l) nh.push('"' + l.trim().slice(0, 80) + '"'); }
         if (nh.length) bad.push(role + ' ' + sc.name + ': shows a real person\'s name (names on demo screens are typed into the app): ' + [...new Set(nh)].slice(0, 3).join(', '));
         if (sc.kind === 'route' && st.tabs >= 0 && st.tabs !== TABS[role]) bad.push(role + ' ' + sc.name + ': the tab bar has ' + st.tabs + ' tabs, expected ' + TABS[role]);
@@ -240,11 +204,11 @@ try {
   }
 } finally { await b.close(); server.close(); }
 const w = Math.max(...list.map((x) => basename(x.file).length), 10);
-const txt = ['RENDER GATE Staff 3.10.0 (PR #55 worktree, ?demo, 390x844, the two pay reads answered with made-up rows)', 'Boards (round 6 canvas, set B; R6Merges is the overview): ' + BOARD, 'Folder: ' + OUT, '',
+const txt = ['RENDER GATE Staff 3.10.0 (PR #55 worktree, ?demo, 390x844)', 'Boards (round 6 canvas, set B; R6Merges is the overview): ' + BOARD, 'Folder: ' + OUT, '',
   'Screenshot' + ' '.repeat(w - 8) + 'Board', ...list.map((x) => '  ' + basename(x.file).padEnd(w + 2) + x.board), '',
   'MISSING (open by hand in ?demo and compare):', ...(missing.length ? missing.map((n) => '  ' + n) : ['  none']), '',
   'Notes:', ...(notes.length ? notes.map((n) => '  ' + n) : ['  none']), '',
-  'Checks failed (real names, "laundry", tab count, Unit status above Coming up, old addresses, staff routes land on Today):', ...(bad.length ? bad.map((n) => '  ' + n) : ['  none'])].join('\n');
+  'Checks failed (real names, "laundry", undefined/NaN/null, tab count, Unit status above Coming up, old addresses, staff routes land on Today):', ...(bad.length ? bad.map((n) => '  ' + n) : ['  none'])].join('\n');
 writeFileSync(join(OUT, 'RENDER-GATE.txt'), txt + '\n');
 console.log(txt);
 console.log('RENDER-GATE-RESULT screens=' + list.length + ' failed=' + failed + ' missing=' + missing.length + ' checks_failed=' + bad.length + ' names_checked=' + nameRes.length);

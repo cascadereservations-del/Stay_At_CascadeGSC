@@ -73,15 +73,19 @@ $RelBranch = 'release/r6b-3.10.0'
 $RelDir    = 'release/r6b-3.10.0'
 # The database PR (the apply and merge order). Head = #130 after main (3.9.4, release 7, #148) was merged into it, Dec 23; CI green.
 $DbPrs = @(
-  @{ N = 130; Branch = 'claude/r6b-problem-pay-lines'; Head = '6d9fbef08b1c2476a222db3fb968e0057323fd80'; Mig = '20270129000400_r6b_problem_pay_lines.sql'; Sha = 'a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93'; Rb = 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql'; RbNote = 'own begin/commit; puts back the go-live 1 pay bodies, drops staff_problem_report_v1 and r6b_pay_line_stay_v1; work orders already saved stay';
-     Files = @('supabase/migrations/20270129000400_r6b_problem_pay_lines.sql', 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql', 'supabase/tests/database/r6b_problem_pay_lines.sql') },
+  @{ N = 130; Branch = 'claude/r6b-problem-pay-lines'; Head = '34b7cfe88124ecd6203c04b50af03300f8ae8bd4'; Mig = '20270129000400_r6b_problem_pay_lines.sql'; Sha = 'a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93'; Rb = 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql'; RbNote = 'own begin/commit; puts back the go-live 1 pay bodies, drops staff_problem_report_v1 and r6b_pay_line_stay_v1; work orders already saved stay';
+     Files = @('supabase/migrations/20270129000400_r6b_problem_pay_lines.sql', 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql', 'supabase/tests/database/r6b_problem_pay_lines.sql',
+       # run 3: 12 suites set the restored copy's own rows aside before their fixtures (run 2's rehearsal failed 11 checks on real rows)
+       'supabase/tests/database/canonical_booking_decision.sql', 'supabase/tests/database/direct_booking_transition.sql', 'supabase/tests/database/s135_pay_extras_fix.sql',
+       'supabase/tests/database/s81_staff_pay_push.sql', 'supabase/tests/database/s82_staff_31.sql', 'supabase/tests/database/s82_staff_31_fix.sql', 'supabase/tests/database/s84_pay_cancel.sql',
+       'supabase/tests/database/s94_pay_ahead.sql', 'supabase/tests/database/s99_staff_pay_ahead.sql', 'supabase/tests/database/staff_pay_manila_day.sql', 'supabase/tests/database/staff_pay_requests.sql') },
   # The missing cleaning report notice (owner, Dec 23: "Staff should be notified on the app and gently nudge to send the reports"). New objects only.
   @{ N = 149; Branch = 'claude/missing-report-nudge-db'; Head = '0999daf4f3c88dc97b42c8508306e7de482ce28e'; Mig = '20270201000000_missing_report_nudge.sql'; Sha = '19aed38b4918fc40d1c104eb471f0972d0d978cad14c562d8747b22c4d6a3f90'; Rb = 'supabase/rollbacks/20270201_missing_report_nudge.sql'; RbNote = 'own begin/commit; drops its new functions and the push ledger table, nothing else changed';
      Files = @('supabase/migrations/20270201000000_missing_report_nudge.sql', 'supabase/rollbacks/20270201_missing_report_nudge.sql') })
 # pgTAP on the rehearsal copy: #130's own suite and the pay and task suites it touches (file, plan).
 $RehearsalSuites = @(@('r6b_problem_pay_lines', 30), @('r6_pay_history', 14), @('r6_report_photos', 26), @('one_fee_per_stay', 21), @('s135_pay_extras_fix', 21),
   @('s94_pay_ahead', 52), @('d301_pay_rates_tasks', 101), @('midstay_clean_task', 36), @('s81_staff_pay_push', 92), @('s82_staff_31', 101), @('s82_staff_31_fix', 48),
-  @('admin_read_models_v1', 22), @('guest_message_reads', 12))
+  @('admin_read_models_v1', 22), @('guest_message_reads', 12), @('s84_pay_cancel', 10), @('s99_staff_pay_ahead', 85), @('staff_pay_manila_day', 8), @('staff_pay_requests', 70))
 $ContractName = 'r6b_server_20270129.release.json'
 $ContractRel  = 'supabase/releases/' + $ContractName
 $ContractId   = 'r6b_server_20270129'
@@ -122,7 +126,7 @@ $GoLive1Fn = @(@{ N = 118; M = '7870b0abdb64e66909043f2ecebc839d8fcfa359' }, @{ 
                @{ N = 128; M = 'eb30fcd09f467e9d6274ba2042d373dd759b320d' }, @{ N = 114; M = '69ec00fda128bc0ba05333f7f30e764e0df4cd5c' }, @{ N = 121; M = '6ca11ea4c38346b7c01000c08b6959cc0e3a9bfc' },
                @{ N = 125; M = '24b3319d831e91d19d64e527a67049bfa0db3a75' })
 # The Staff app. Head = #55 after main (3.9.4), Staff #58 (audit fixes), #59 (report sent only on ok:true), the laptop's Dec 23 findings and #60's missing-report notice (no 3.10.1 bump) were merged into it, Dec 23 (node --test: only the 16 known cloud-only failures).
-$Pr55 = 55; $Pr55Branch = 'claude/staff-3.10.0-merges'; $Pr55Head = '7a17fd33a77263b8fc2c7bb6453ff7e9ed59850e'
+$Pr55 = 55; $Pr55Branch = 'claude/staff-3.10.0-merges'; $Pr55Head = '9b074c8a017b85773e7f7ad7379c51e0e1183ebf'
 $StaffMainPinned = '70452ea7c0090045b3fe7de35a07c10cc544117a'
 $AppLiveOk = '3.9.4'; $ShellLive = 'cs-shell-v144'; $AppTo = '3.10.0'; $ShellTo = 'cs-shell-v145'; $ShellRollback = 'cs-shell-v146'
 $AppMarkers = @('function PB_sheet(', 'function PB_copy(', "'payex', 'help', 'bookings', 'mreview', 'mops'")
@@ -749,7 +753,7 @@ foreach ($d in $DbOpen) {
   if ((Assert-PrChecks $pp ('Stay_At_CascadeGSC #' + $d.N)) -eq 'none') { Stop-Here ('Stay_At_CascadeGSC #' + $d.N + ' shows no CI checks; Cascade CI should have run on it.') }
   if ([string]$pp.mergeable -eq 'CONFLICTING') { Stop-Here ('Stay_At_CascadeGSC #' + $d.N + ' has merge conflicts with main.') }
   $pf = Get-PrFiles $SiteSlug $d.N
-  if (($pf -join ',') -ne ((@($d.Files) | Sort-Object) -join ',')) { Stop-Here ('#' + $d.N + ' changes other files than its own three: ' + ($pf -join ', ') + '. Check it first.') }
+  if (($pf -join ',') -ne ((@($d.Files) | Sort-Object) -join ',')) { Stop-Here ('#' + $d.N + ' changes other files than its own: ' + ($pf -join ', ') + '. Check it first.') }
   Ok ('#' + $d.N + ' open at the reviewed head ' + $d.Head.Substring(0, 8) + ', base main, CI green, only its ' + $pf.Count + ' files')
 }
 foreach ($d in $DbMerged) { Ok ('#' + $d.N + ' already merged') }
@@ -919,7 +923,7 @@ if (-not $Done55) {
   $ShotDir = Join-Path $RunDir 'render-gate'
   if ($HaveBrowser) {
     Info 'RENDER GATE: owner, admin, finance, cleaner and supplies at 390x844 in ?demo, one full-page PNG per screen (list with boards in RENDER-GATE.txt)'
-    Info '  stops on: a real person''s name on a demo screen, the word "laundry", a tab bar that is not 5 tabs (owner/admin/finance;'
+    Info '  stops on: a real person''s name on a demo screen, the word "laundry", undefined/NaN/null on a screen or in a link, a tab bar that is not 5 tabs (owner/admin/finance;'
     Info '  cleaner 4, supplies 2), Unit status above Coming up on Today, an old address (#manage, #manage/inquiries, #manage/money,'
     Info '  #manage/ops, #templates) not landing on its new home, a cleaner or supplies screen it does not have not landing on Today'
     Write-Utf8 $NamesFile ((@($script:RegNames) -join "`n") + "`n")

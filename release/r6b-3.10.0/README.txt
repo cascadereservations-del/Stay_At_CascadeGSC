@@ -24,7 +24,7 @@ What it runs
     #131 claude/r6b-report-problem-fn  a08d31c2  report-problem   NEW, verify_jwt ON. No new secret (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID,
          already set, are checked by name). Files: supabase/functions/report-problem/index.ts, problem.ts, problem.test.ts,
          .github/workflows/cascade-ci.yml (the deno test line), docs/architecture/edge-auth-manifest.json (the report-problem entry).
-  App, Cascade-Staff #55 claude/staff-3.10.0-merges 7a17fd33 -> main: Staff 3.10.0, service worker cs-shell-v145 (live now 3.9.4 /
+  App, Cascade-Staff #55 claude/staff-3.10.0-merges 9b074c8a -> main: Staff 3.10.0, service worker cs-shell-v145 (live now 3.9.4 /
     cs-shell-v144 at 70452ea0). The 13 approved merges, the KPIs screen without its notes, Report a problem through report-problem.
   Next to the script (all needed): PRECHECKS.sql (read-only, 13 rows: 9 stops including the md5 guards of #130, then 4 information rows; row 13
   lists the check-outs of the last 7 days with no cleaning report, which the missing-report notice will name),
@@ -54,7 +54,7 @@ Order of the steps: 0 (read-only), then APPLY, DEPLOY, GOLIVE
      #118 #123 #127 #128 #114 #121 #125 on the sol branch; Cascade-Staff main 3.9.4 / cs-shell-v144 at 70452ea0, or main moved but #55 holds
      every commit of it; the ledger has go-live 1's five rows), every PR head, base, files, merge state and CI (all green), #130 merged LOCALLY
      onto main and #131 onto the sol branch, each in a private worktree (nothing pushed; a conflict stops here), the contract (sha256 of the
-     migration, 7 forward checks, the rollback file, the 13 pgTAP suites present), the database state, PRECHECKS.sql, every enabled staff
+     migration, 7 forward checks, the rollback file, the 17 pgTAP suites present), the database state, PRECHECKS.sql, every enabled staff
      account's role and registered name, the FULL Staff test run (npm test with the Playwright browser tests; 0 failures expected) in a
      private worktree of #55, then the RENDER GATE, then report-problem (live or not, verify_jwt, drift) and the secret names.
      Step 0 ends with the steps still to do and the line  CONFIRM-ORDER: <words>  (see "Re-runs" below).
@@ -80,12 +80,12 @@ RENDER GATE (step 0; the Dec 19 lesson: the live layout did not match the mockup
     cleaner: #home (R6MCleaner), Report a problem opened from Today (R6MProblem), #calendar/house (R6MCalendar, notes to read, no Edit),
       #kpis, #more, and #reports and #payrates, which must land on Today
     supplies: #home (R6MSupplies), #stock, and #reports, #payrates, #kpis and #more, which must land on Today
-  demo.js does not answer staff_pay_history_v1 and its pay lines carry no stay dates, so the gate answers the two pay reads with made-up
-  rows (Demo names only). The app is not changed.
+  The gate shows the app's own ?demo with nothing added (run 3: demo.js answers the two pay reads itself; run 2's gate answered them with
+  its own rows, which hid a broken demo row).
   It STOPS the release (exit 3, nothing changed) when: a screen of any role shows a real person's name (the registered names step 0 read
   from production, and the household names the Staff tests already forbid in the code; the demo shows only made-up names, so a real name
-  on a demo screen is a name typed into the app), the word "laundry" appears (the weather advice "bring in the laundry before the rain" is
-  about clothes and is not counted), the tab bar does not have exactly 5 tabs for owner, admin or finance (cleaner 4 and supplies 2: the
+  on a demo screen is a name typed into the app), the word "laundry" appears (the rain tip no longer says it), "undefined", "NaN", "null",
+  "Invalid Date" or "[object Object]" shows as text or in a link (run 2: "Paid in undefined 0" passed), the tab bar does not have exactly 5 tabs for owner, admin or finance (cleaner 4 and supplies 2: the
   app's own tab rule), Today shows Unit status above Coming up, an old address does not land on its new home (owner and admin: #manage ->
   #money, #manage/inquiries -> #bookings, #manage/money -> #money/review, #manage/ops -> #money/ops, #templates -> #reply/templates;
   finance never stays on a retired Manage address), or a cleaner or supplies account sent to a screen it does not have does not land on Today.
