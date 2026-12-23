@@ -200,7 +200,7 @@ Deno.test('the REQUIRED disclosures are carried whatever the wording', () => {
     assert(P.stayCard(card, lang).includes('₱800 refundable security deposit') && P.stayCard(card, lang).includes('within 3 business days after check-out'), `card deposit ${lang}`);
     for (const t of TONES) assert(/₱800 (refundable )?(security )?deposit/.test(P.payNudge(PAYF, t, lang)) && P.payNudge(PAYF, t, lang).includes('full ₱3,382'), `payNudge ${t} ${lang}`);
   }
-  assert(/3 adults, or 2 adults with 2 (children|kids)/.test(CAPACITY.en + CAPACITY.tl + CAPACITY.bis));
+  for (const l of ['en', 'tl', 'bis'] as const) assert(/up to 3 guests, (children included|kasama na ang mga bata|apil na ang mga bata)/.test(CAPACITY[l]), l);
 });
 
 Deno.test('the details are asked in one message, and the name is used once when known', () => {

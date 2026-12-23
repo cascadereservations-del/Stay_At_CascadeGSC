@@ -135,7 +135,7 @@ Deno.test('D-311.4: a follow-up "How do I book?" gets the two ways and the link,
 // ---- 5. the dates said open once -------------------------------------------------------------------------------------------
 // Example: voice.ts dedupeAvailability (code rule) + golden first-avail-and-amenity-en.
 Deno.test('D-311.5: "Oct 21 to 23 is open" from the model drops the flow\'s own availability line, never a different range', async () => {
-  const flowPart = "Oct 21 to 23 is available, and we'd be delighted to welcome you.\n\nHow many of you will be staying? The home is most comfortable for up to 3 adults, or 2 adults with 2 children.";
+  const flowPart = "Oct 21 to 23 is available, and we'd be delighted to welcome you.\n\nHow many of you will be staying? The home is most comfortable for up to 3 guests, children included.";
   assertEquals(dedupeAvailability('Yes, Ben, Oct 21 to 23 is open and we\'d be glad to host you.', flowPart), flowPart.split('\n\n')[1]);
   assertEquals(dedupeAvailability('The home has fiber Wi-Fi.', flowPart), flowPart);
   assertEquals(dedupeAvailability('Yes, Oct 24 to 26 is open too.', flowPart), flowPart);

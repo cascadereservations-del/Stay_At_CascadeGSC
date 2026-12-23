@@ -43,9 +43,9 @@ export function addressName(name: string | null | undefined): string | null {
 
 /** REQUIRED: the capacity, said before any booking commitment (D-222). */
 export const CAPACITY: Record<Lang, string> = {
-  en: 'The home is most comfortable for up to 3 adults, or 2 adults with 2 children.',
-  tl: 'Most comfortable ang home for up to 3 adults, or 2 adults with 2 kids.',
-  bis: 'Most comfortable ang home for up to 3 adults, or 2 adults with 2 kids.',
+  en: 'The home is most comfortable for up to 3 guests, children included.',
+  tl: 'Most comfortable ang home for up to 3 guests, kasama na ang mga bata.',
+  bis: 'Most comfortable ang home for up to 3 guests, apil na ang mga bata.',
 };
 /** s138 (D-430): the refundable security deposit, said the one way everywhere: the amount and the return window come from pricing.ts. */
 const DEP = `₱${SECURITY_DEPOSIT_PHP}`;
