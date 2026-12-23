@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "release_id": "notes_are_not_items_20270131",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/notes-not-items",
+    "commit": "d1e9d14fe85118f09670df22161c9f188ad74e50"
+  },
+  "migrations": [
+    "20270131000100_notes_are_not_items.sql"
+  ],
+  "migration_sha256": {
+    "20270131000100_notes_are_not_items.sql": "69ef93bcbe4ac0c7988b566a6e8c91139a139818f630c8e4cee67654c2239e13"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Lloyd, 23 Dec 2026 10:49 (screenshot of Today): booking notes showed as things to prepare. One read function patched behind an md5 guard, one new internal helper. No table, row or policy changes.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suites notes_are_not_items (17) and s137_ready_checklist (121)."
+  },
+  "forward_verification": [
+    {
+      "name": "notes_prep_memory_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '358475a019a1b178d839e3baff2838a8' from pg_proc where oid = 'public.guest_prep_memory_v1(uuid,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "notes_plain_note_gives_nothing",
+      "query": "select count(*) = 0 from public.guest_request_items_v1('Booker is not staying, thread 1; will wait')",
+      "expect": true
+    },
+    {
+      "name": "notes_request_gives_items",
+      "query": "select array_agg(label order by o) = array['extra pillow','baby cot'] from public.guest_request_items_v1('2026-12-20: Request: extra pillow, baby cot')",
+      "expect": true
+    },
+    {
+      "name": "notes_helper_is_internal",
+      "query": "select not has_function_privilege('authenticated', 'public.guest_request_items_v1(text)', 'execute') and not has_function_privilege('anon', 'public.guest_request_items_v1(text)', 'execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270131_notes_are_not_items.sql puts the earlier body back and drops the helper. The app reads the same answer shape either way.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270131_notes_are_not_items.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_app_change_needed",
+      "required_state": "Staff 3.9.3 and later show the corrected list on the next open; no app release is needed."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed on a local copy built from the migrations: apply, apply again, rollback (same function fingerprint as before), apply. CI database job on this branch runs the full chain and pgTAP. Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suites notes_are_not_items (17/17) and s137_ready_checklist (121/121) have not passed on this commit"
+  ],
+  "risks": [
+    "An older plain note such as \"extra pillow\" that was never marked Request no longer shows as an item to prepare. It still shows on the guest's card; mark the note Request in Guests > Notes to put it on the list."
+  ]
+}
