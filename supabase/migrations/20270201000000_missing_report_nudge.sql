@@ -100,7 +100,9 @@ $$;
 create or replace function public.staff_missing_report_nudge_release_v1(p_checkout_date date, p_stage smallint, p_user_id uuid)
 returns void
 language sql volatile security definer set search_path = '' as $$
-  delete from public.staff_missing_report_nudges where checkout_date = p_checkout_date and stage = p_stage and user_id = p_user_id and sent_at is null;
+  -- a push that failed: the claim is made stale (not deleted, so the expand-phase release check passes), and the next run takes it again (due_v1 and claim_v1 treat
+  -- an unsent claim older than an hour as free)
+  update public.staff_missing_report_nudges set claimed_at = '-infinity' where checkout_date = p_checkout_date and stage = p_stage and user_id = p_user_id and sent_at is null;
 $$;
 create or replace function public.staff_missing_report_nudge_sent_v1(p_checkout_date date, p_stage smallint, p_user_id uuid)
 returns void
