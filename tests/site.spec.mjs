@@ -15,6 +15,7 @@ async function open(page, o = {}) {
     const u = route.request().url(), json = (b, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, body: JSON.stringify(b) });
     if (route.request().method() === 'OPTIONS') return json({});
     if (/availability/.test(u)) return o.calFails ? json({ error: 'x' }, 500) : json(o.blocked || [{ checkin_date: iso(20), checkout_date: iso(23) }]);
+    if (/rate-card$/.test(u)) return o.noRate ? json({ error: 'x' }, 500) : json({ card: { base: 1780, tiers: [] }, security_deposit: 800 });
     if (/rate-card/.test(u)) {
       if (net.quoteFails > 0) { net.quoteFails--; return json({ error: 'x' }, 500); }
       const q = new URL(u).searchParams, n = Math.round((Date.parse(q.get('checkout')) - Date.parse(q.get('checkin'))) / DAY), pct = Math.max(0, ...TIERS.filter((t) => n >= t[0]).map((t) => t[1])), rate = Math.round(1780 * (1 - pct / 100));
@@ -26,7 +27,7 @@ async function open(page, o = {}) {
       return json({ ok: true, inquiry_id: '7c41a9e2-0000-4000-8000-000000000000', ref: 'DIR-7C41A9E2', hold: !!body.hold, hold_expires_at: body.hold ? new Date(Date.now() + DAY).toISOString() : null, receipt_upload_token: 'tok', status_url: TOKEN });
     }
     if (/upload-booking-receipt/.test(u)) { net.receipt.push(route.request().headers()); if (net.failReceipt > 0) { net.failReceipt--; return route.abort(); } return json({ ok: true }); }
-    if (/app_settings/.test(u)) return json([{ key: 'onground_phone', value: '0917 555 0000' }]);
+    if (/app_settings/.test(u)) return json(o.rating ? [{ value: o.rating }] : []);
     return route.abort();
   });
   await page.goto(o.url || '/'); await page.waitForFunction(() => document.documentElement.classList.contains('on'));
@@ -154,10 +155,20 @@ test.describe('the page', () => {
     await page.goBack(); await expect(page.getByRole('heading', { name: 'Wander a little.' })).toBeVisible(); expect(net.errors).toEqual([]);
   });
 
-  test('Questions opens, closes with Escape, and the call button uses the number from the app', async ({ page }) => {
+  test('Questions opens, closes with Escape, and shows no phone number', async ({ page }) => {
     await open(page); await page.getByRole('button', { name: 'Questions' }).first().click(); await expect(page.getByRole('heading', { name: 'How can we help you?' })).toBeVisible();
-    await expect(page.locator('[data-contact="tel"]')).toHaveAttribute('href', 'tel:+639175550000'); await page.getByText('If your plans change').click(); await expect(page.locator('.qg[open]')).toContainText('Until 5 days before check-in: free cancellation'); await page.getByText('Your arrival').click(); await expect(page.locator('.qg[open]')).toHaveCount(1);
+    await expect(page.locator('a[href^="tel:"]')).toHaveCount(0); await expect(page.locator('.qs').getByRole('link', { name: 'Facebook' })).toBeVisible(); await page.getByText('If your plans change').click(); await expect(page.locator('.qg[open]')).toContainText('Until 5 days before check-in: free cancellation'); await page.getByText('Your arrival').click(); await expect(page.locator('.qg[open]')).toHaveCount(1);
     await page.keyboard.press('Escape'); await expect(page.getByRole('heading', { name: 'How can we help you?' })).toBeHidden();
+  });
+
+  test('the Airbnb rating and the lowest nightly rate come from the database; without it the last known rating shows and no price', async ({ page }) => {
+    await open(page, { url: '/#questions', rating: { score: 4.98, count: 83 } }); await expect(page.locator('.qhero')).toContainText('4.98 from 83 Airbnb reviews'); await expect(page.locator('.qhero')).toContainText('From ₱1,780 a night');
+    await page.unrouteAll(); await open(page, { url: '/?2#questions', rating: { score: 'x', count: -1 }, noRate: true }); await expect(page.locator('.qhero')).toContainText('4.97 from 70 Airbnb reviews'); await expect(page.locator('.qhero')).not.toContainText('₱');
+  });
+
+  test('Around you lists the distance and the travel time for each place', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 }); await open(page, { url: '/#questions' }); await page.getByText('Around you').click(); const rows = page.locator('.qg[open] .near li'); await expect(rows).toHaveCount(15);
+    await expect(rows.filter({ hasText: 'SM City' })).toContainText('4.1 km 15 min'); expect(await rows.evaluateAll((e) => e.every((x) => x.scrollWidth <= x.clientWidth && x.lastElementChild.textContent.trim()))).toBe(true);
   });
 
   test('Questions leads to the calendar or to Messenger', async ({ page }) => {
@@ -208,12 +219,29 @@ test.describe('the page', () => {
     await receipt(page); await expect(page.getByText('Maraming salamat po.')).toBeVisible(); await expect.poll(wide).toBe(0);
   });
 
-  for (const [w, h] of [[320, 568], [375, 667], [390, 844], [1280, 640], [1440, 900]]) test(`${w}x${h}: the greeting has one sentence a row, clear of the menu and the title`, async ({ page }) => {
+  /* the layout keeper (fit in site.js): on every screen, page and photo, no words, button or menu may touch another */
+  for (const [w, h] of [[280, 653], [320, 480], [320, 568], [360, 640], [375, 667], [390, 664], [390, 844], [430, 932], [600, 960], [667, 375], [768, 1024], [820, 1180], [932, 430], [1024, 600], [1280, 560], [1280, 720], [1440, 900], [1920, 1080]]) test(`${w}x${h}: nothing overlaps on any page or photo`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h }); await page.emulateMedia({ reducedMotion: 'reduce' }); await page.clock.setFixedTime(new Date('2027-07-08T06:20:00Z')); /* 2:20 PM in GenSan */
-    await page.addInitScript(() => sessionStorage.setItem('cascade.wx.v2', JSON.stringify({ k: 'rain', t: Date.now() }))); await open(page);
-    const box = (q) => page.locator(q).boundingBox(), g = await box('.lock .g span'), ic = await box('.lock .g svg'), t = await box('.lock h1'), menu = await page.locator('header.bar button:visible, header.bar nav:visible').evaluateAll((e) => Math.max(...e.map((x) => x.getBoundingClientRect().bottom)));
-    expect(await page.locator('.lock .g').innerText()).toBe('Umuulan po sa GenSan.\nKape muna.'); expect(g.y).toBeGreaterThanOrEqual(menu - 8); expect(g.y + g.height).toBeLessThanOrEqual(t.y + 14);
-    expect(ic.x).toBeGreaterThan(g.x + g.width); expect(ic.x + ic.width).toBeLessThanOrEqual(w); expect(Math.abs(g.x + g.width / 2 - w / 2)).toBeLessThan(1.5);
+    await page.addInitScript(() => sessionStorage.setItem('cascade.wx.v2', JSON.stringify({ k: 'rain', t: Date.now() }))); await open(page); const bad = [];
+    const look = () => page.evaluate(() => {
+      const q = (s) => [...document.querySelectorAll(s)].filter((e) => e.offsetWidth && e.offsetHeight), name = (e) => (e.className || e.tagName) + ' "' + e.textContent.trim().slice(0, 20) + '"', out = [];
+      const box = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, n: name(e) }; }, words = (e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, n: name(e) }; };
+      const g = [[...q('header.bar>button').map(words), ...q('header.bar>nav').map(box)], [...q('.lock .g>span').map(box), ...q('.lock h1, .lock .u').map(box)], q('.tx>*').map(words), q('.big>*').map(words), q('.res>h1, .res>.sub').map(words), [...q('.foot p, .foot h2').map(words), ...q('.foot .bars i, .foot .strip, .foot .rnd').map(box)], q('.abn').map(words), q('.card').map(box), q('.fnav').map(box)];
+      g.forEach((a, i) => { a.forEach((p) => { if (p.l < -1 || p.r > innerWidth + 1 || p.t < -1 || p.b > innerHeight + 1) out.push('outside: ' + p.n); }); g.slice(i + 1).forEach((b) => a.forEach((p) => b.forEach((c) => { if (p.l < c.r - 1 && c.l < p.r - 1 && p.t < c.b - 1 && c.t < p.b - 1) out.push(p.n + ' on ' + c.n); }))); });
+      return out;
+    });
+    for (const t of ['', 'studio', 'rest', 'reviews', 'discover', 'reserve']) {
+      await page.evaluate((x) => { location.hash = x; }, t); await page.waitForTimeout(60); const pick = page.locator('.foot .bars button:visible, .foot .strip .th:visible, .foot .seg:visible'), n = t === 'reserve' ? 0 : await pick.count();
+      for (let i = 0; i < Math.max(1, n); i++) { if (n) { await pick.nth(i).evaluate((e) => e.click()); await page.waitForTimeout(25); } bad.push(...(await look()).map((x) => `${t || 'home'} ${i}: ${x}`)); }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  test('the greeting: two rows with the picture on the right when there is room, one row when the screen is cramped', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' }); await page.clock.setFixedTime(new Date('2027-07-08T06:20:00Z')); await page.addInitScript(() => sessionStorage.setItem('cascade.wx.v2', JSON.stringify({ k: 'rain', t: Date.now() })));
+    const words = page.locator('.lock .g'), box = (q) => page.locator(q).boundingBox(); await page.setViewportSize({ width: 390, height: 844 }); await open(page); expect(await words.innerText()).toBe('Umuulan po sa GenSan.\nKape muna.');
+    const g = await box('.lock .g span'), ic = await box('.lock .g svg'), t = await box('.lock h1'); expect(ic.x).toBeGreaterThan(g.x + g.width); expect(ic.x + ic.width).toBeLessThanOrEqual(390); expect(Math.abs(g.x + g.width / 2 - 195)).toBeLessThan(1.5); expect(t.y - g.y - g.height).toBeLessThan(14);
+    await page.setViewportSize({ width: 375, height: 600 }); await expect.poll(() => words.innerText()).toBe('Umuulan po sa GenSan.'); await page.setViewportSize({ width: 390, height: 844 }); await expect.poll(() => words.innerText()).toBe('Umuulan po sa GenSan.\nKape muna.');
   });
 
   test('no serious accessibility problems on the booking steps', async ({ page }) => {

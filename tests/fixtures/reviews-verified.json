@@ -2,9 +2,10 @@
   "source": "Airbnb listing 1523827999359515793, read logged out 2026-11-24 (docs/guest-stories/refresh/reviews-source-2026-11-24.md)",
   "rating": {
     "score": 4.97,
-    "count": 64,
+    "count": 70,
     "fiveStarPct": 97,
-    "verifiedOn": "2026-11-24"
+    "verifiedOn": "2026-12-23",
+    "source": "Airbnb listing card (Lloyd, 23 Dec 2026): 4.97, 70 reviews. Matches 64 on 24 Nov plus 6 review e-mails since, all five stars."
   },
   "note": "Relative dates are counted from 2026-11-24 (= 2026-11). Text is copied as shown; '...' marks text left out of the source note. name = how the page attributes the guest (Airbnb shows only a place for two reviewers).",
   "reviews": [

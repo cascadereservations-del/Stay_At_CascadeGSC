@@ -5,6 +5,7 @@ const SB = 'https://qkgfhsdppslwunarczeq.supabase.co', ANON = 'sb_publishable_JF
 const MSG = 'https://www.messenger.com/t/699640026568720' /* the short m.me address fails for some guests */, EMAIL = 'cascadereservations@gmail.com';
 const RULE = { deposit: 800, longNights: 28, holdDays: 5, maxGuests: 3 }; /* deposit: the rate card's own figure wins when it sends one */
 /* What the same nights were seen to cost on Airbnb, for the "you save about" line. It is an estimate, so it hides itself after `days`. */
+const RATING = { score: 4.97, count: 70, seen: '2026-12-23' }; /* the last figure seen on Airbnb; the live one replaces it */
 const AIRBNB = { night: 1840, weekFactor: 0.9214, seen: '2026-12-23', days: 60 };
 const CCS = [['+63', 'PH'], ['+1', 'US'], ['+61', 'AU'], ['+65', 'SG'], ['+44', 'UK'], ['+971', 'AE'], ['+60', 'MY'], ['+62', 'ID'], ['+852', 'HK'], ['+86', 'CN'], ['+91', 'IN'], ['+81', 'JP'], ['+82', 'KR'], ['+66', 'TH'], ['+966', 'SA'], ['+974', 'QA'], ['+49', 'DE'], ['+33', 'FR']];
 const MON_L = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -96,7 +97,7 @@ const KEEP = ['tab', 'step', 'view', 'ci', 'co', 'guests', 'name', 'cc', 'phone'
 class Site extends window.DCLogic {
 constructor() {
   super();
-  this.state = { tab: 'home', step: 1, view: today().slice(0, 7), ci: '', co: '', guests: 2, name: '', cc: '+63', phone: '', email: '', mates: ['', ''], co2: false, pay: 'g', dep: 0, hold: null, posted: null, done: null, tel: '+639918538269',
+  this.state = { tab: 'home', step: 1, view: today().slice(0, 7), ci: '', co: '', guests: 2, name: '', cc: '+63', phone: '', email: '', mates: ['', ''], co2: false, pay: 'g', dep: 0, hold: null, posted: null, done: null,
     shot: 0, place: 0, story: 0, copied: '', zoom: false, q: false, big: false, rec: null, busy: '', err: {}, note: '', back: false, q1: null, qErr: 0, blocked: [], cal: '' };
   this.seen = {}; this.got = {};
 }
@@ -105,9 +106,10 @@ pic(src, on, k) { const want = this.phone === (k === 4); if (on && want) this.se
 ready() {
   const mq = matchMedia('(max-width:760px)'); mq.addEventListener('change', () => { this.phone = mq.matches; this.render(); });
   this.gestures(); this.nudge(); this.consent();
+  window.addEventListener('resize', () => this.fit()); if (document.fonts) document.fonts.ready.then(() => { this.fonts = 1; this.fit(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (this.state.big) this.setState({ big: false }); else if (this.state.q) this.setState({ q: false }); else if (this.state.zoom) this.setState({ zoom: false }); } });
   window.addEventListener('popstate', () => this.route());
-  this.route(true); this.loadCal(); this.quote(); this.contact(); this.weather();
+  this.route(true); this.loadCal(); this.quote(); this.facts(); this.weather();
   const later = () => { ['studio-evening', 'rest', 'porch', 'soluna', 'lamps'].forEach((n) => { new Image().src = 'assets/images/site/' + n + (this.phone && n !== 'soluna' ? '-m' : '') + '.webp'; }); };
   if (document.readyState === 'complete') setTimeout(later, 1200); else window.addEventListener('load', () => setTimeout(later, 1200));
 }
@@ -151,6 +153,32 @@ nudge() {
   if (this.state.tab !== 'home' || this.knows || store('sessionStorage', 'cascade.swipe') || !matchMedia('(pointer:coarse)').matches) return;
   this.nt = setTimeout(() => { const s = this.state; if (s.q || s.ask) return this.nudge(); this.setState({ hint: true }); }, 10000);
 }
+/* ---------- the layout keeper: after every change it measures the words, buttons and menus on the screen. When two of them come too close,
+   it steps up one level (site.css, html[data-fit]): 1 = greeting on one row, 2 to 6 = smaller words, from 4 = no line under the title. ---------- */
+fit() {
+  const R = document.documentElement, ch = document.querySelector('.ch'), s = this.state; if (!ch || s.q || s.zoom || s.big) return;
+  const W = ch.clientWidth, H = ch.clientHeight, key = [s.tab, s.shot, s.place, s.story, s.step, W, H, this.said, this.fonts || 0, !!s.ci, !!s.co].join('|'); if (this.fitK === key) return; this.fitK = key;
+  /* layout boxes, so an entrance animation in progress does not count */
+  const box = (e) => { let l = 0, t = 0; for (let n = e; n && n !== ch; n = n.offsetParent) { l += n.offsetLeft; t += n.offsetTop; } const o = { l, t, r: l + e.offsetWidth, b: t + e.offsetHeight, e };
+    if (e.matches('.tx>*, .res>*, .foot p')) { const g = document.createRange(); g.selectNodeContents(e); const a = g.getBoundingClientRect(), b = e.getBoundingClientRect(); if (a.width) { o.l = l + a.left - b.left; o.r = o.l + a.width; } } /* the words, not the empty space beside them */
+    return o; };
+  const GAP = 8, home = s.tab === 'home', groups = () => {
+    const g = ['header.bar>*', '.lock>*', '.tx>*', '.big>*', '.res>*', '.foot>*:not(.nop), .foot .strip, .foot .rnd', '.abn', '.card', '.fnav'].map((q) => [...ch.querySelectorAll(q)].filter((e) => e.offsetWidth && e.offsetHeight).map(box));
+    if (home && W <= 760) g.push([{ l: 0, r: W, t: H - 110, b: H - 84 }]); /* the row kept for "Swipe to see more" */
+    const lock = ch.querySelector('.lock'); if (lock) g.push([{ l: 0, r: W, t: W <= 760 ? box(lock).b + GAP : H * .82, b: H }]); /* on a phone: the mug and its steam */
+    return g;
+  };
+  const bad = () => {
+    const g = groups(), all = g.flat();
+    let n = 0; if (all.some((a) => a.e && (a.b > H || (a.e.matches('.lock>h1, .tx>*, .big>*, .res>*') && a.e.scrollWidth > a.e.clientWidth + 2)))) n += 5;
+    if ([...ch.querySelectorAll('.lock h1 span, .lock .g span')].some((e) => e.offsetWidth > W - (e.closest('.g') ? 88 : 20))) n += 5;
+    g.forEach((a, i) => g.slice(i + 1).forEach((b) => a.forEach((p) => b.forEach((q) => { if (p.l < q.r && q.l < p.r && p.t < q.b + GAP && q.t < p.b + GAP) n++; }))));
+    return n;
+  };
+  const set = (n) => { if (n) R.dataset.fit = n; else delete R.dataset.fit; }; let best = 0, least = 1e9;
+  for (let n = 0; n <= 6 && least; n++) { set(n); const b = bad(); if (b < least) { least = b; best = n; } }
+  set(best);
+}
 /* ---------- addresses: the phone's Back button moves one screen back ---------- */
 hash() { const s = this.state; return s.q ? 'questions' : s.tab === 'reserve' ? (['', 'reserve', 'details', 'payment', 'pay', 'thank-you'][s.step]) : s.tab === 'nearby' ? 'discover' : s.tab === 'home' ? '' : s.tab; }
 onState() {
@@ -172,6 +200,7 @@ route(first) {
 }
 fresh() { return { ci: '', co: '', step: 1, hold: null, posted: null, done: null, rec: null, back: false, dep: 0, q1: null, err: {}, note: '' }; }
 after() {
+  this.fit();
   const s = this.state, k = s.tab + s.step + (s.rec ? 'r' : '') + s.q;
   if (this.was !== undefined && this.was !== k && (s.tab === 'reserve' || s.q)) { const h = document.querySelector(s.q ? '.qs h2' : '.card h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } const c = document.querySelector('.card'); if (c) c.scrollTop = 0; }
   if (this.wasT !== undefined && this.wasT !== s.tab && !this.knows) this.nudge();
@@ -195,8 +224,12 @@ async weather() {
   } catch (e) { /* the clock is enough */ }
   clearTimeout(late); this.setState({ wx: w });
 }
-/* the one on-ground contact, kept in the app's settings */
-async contact() { try { const d = await call(SB + '/rest/v1/app_settings?select=key,value&key=in.(onground_name,onground_phone)', { headers: { apikey: ANON, Authorization: 'Bearer ' + ANON } }); (d || []).forEach((x) => { const v = String(x.value || '').replace(/\D/g, ''); if (x.key === 'onground_phone' && v.length >= 10) this.setState({ tel: '+63' + v.replace(/^(63|0)/, '') }); }); } catch (e) { /* the number in the page stays */ } }
+/* the Airbnb rating (kept in the database) and the lowest nightly rate (from the rate card); without an answer the page shows RATING and no price */
+async facts() {
+  const H = { headers: { apikey: ANON, Authorization: 'Bearer ' + ANON } };
+  call(SB + '/rest/v1/app_settings?select=value&key=eq.airbnb_rating', H).then((d) => { let v = d && d[0] && d[0].value; if (typeof v === 'string') v = JSON.parse(v); if (v && v.score >= 1 && v.score <= 5 && Number.isInteger(v.count) && v.count > 0) this.setState({ rating: { score: v.score, count: v.count } }); }).catch(() => {});
+  call(SB + '/functions/v1/rate-card', H).then((d) => { const b = d && d.card && Number(d.card.base); if (b > 0) this.setState({ base: b }); }).catch(() => {});
+}
 done1() { const s = this.state; return !!(s.done || this.holdLive()); }
 isBooked(d) { return this.state.blocked.some((e) => d >= e[0] && d < e[1]); }
 free(a, b) { for (let d = a; d < b; d = addDays(d, 1)) if (this.isBooked(d)) return false; return true; }
@@ -308,7 +341,7 @@ const size = (t) => { const n = Math.max(...t.split('\n').map((x) => x.length));
 const STORY = [
 { p: SHOTS[5], g: 'You arrive.', t: '“Check-in was\na breeze.”', u: 'A guest from Illinois, October 2025', pl: { x: '40%', b: '17%', mb: '146px' }, v: 'bc', mv: 'b' },
 { p: SHOTS[4], g: 'You look around.', t: '“…the tidiest place\nwe’ve stayed.”', u: 'Shasha, November 2026', pl: { r: '64px', b: '17%', al: 'right', w: '720px', mb: '146px' }, v: 'br', mv: 'b' },
-{ p: RES[5], g: 'You stay in.', t: '“It was so cozy, comfortable, and relaxing that we didn’t even bother going out…”', u: 'Sandra Nicole, November 2026', pl: { x: '64px', y: '17%', w: '34%', my: '92px' }, v: 'l', mv: 't' },
+{ p: RES[5], g: 'You stay in.', t: '“It was so cozy, comfortable, and relaxing that we didn’t even bother going out…”', u: 'Sandra Nicole, November 2026', pl: { x: '64px', y: '17%', w: '34%', my: '116px' }, v: 'l', mv: 't' },
 { p: RES[2], g: 'You notice the little things.', t: '“…there’s free coffee and chocolate.”', u: 'Bianca, November 2026', pl: { x: '64px', b: '13%', w: '1240px', c: 'ink', mb: '236px', mc: 'ink' }, v: 'ink', mv: 'ink' },
 { p: LINEN, g: 'You wake up slowly.', t: '“…it was beyond hotel quality.”', u: 'Carissa, July 2026', pl: { x: '64px', b: '14%', w: '900px', c: 'ink', mb: '146px', mc: 'ink' }, v: 'ink', mv: 'ink' },
 { p: HOME, g: 'And you come back.', t: '“Our home away from home in Gensan.”', u: 'A returning guest, November 2026', pl: { x: '64px', y: '17%', w: '46%', mb: '146px' }, v: 'l', mv: 'b' }
@@ -320,7 +353,7 @@ const COR = s.tab === 'reserve' ? 'linear-gradient(transparent,transparent)' : `
 const VM = { sun: `radial-gradient(90% 32% at 50% 30%, rgba(${DK},.52), rgba(${DK},.32) 55%, rgba(${DK},0)), ${TOPM}, linear-gradient(to top, rgba(${DK},.4), rgba(${DK},0) 20%)`, bs: `linear-gradient(to top, rgba(${DK},.86), rgba(${DK},.74) 28%, rgba(${DK},.42) 44%, rgba(${DK},0) 64%), ${TOPM}`, t: `linear-gradient(to bottom, rgba(${DK},.78), rgba(${DK},.58) 36%, rgba(${DK},0) 62%), linear-gradient(to top, rgba(${DK},.62), rgba(${DK},0) 24%)`, b: `linear-gradient(to top, rgba(${DK},.86), rgba(${DK},.66) 40%, rgba(${DK},0) 66%), ${TOPM}`, ink: `linear-gradient(to top, rgba(${LT},.92), rgba(${LT},.78) 40%, rgba(${LT},0) 60%), ${TOPM}`, off: `linear-gradient(to top, rgba(${DK},.62), rgba(${DK},.42) 20%, rgba(${DK},0) 36%), ${TOPM}` };
 const veilOf = (d, m) => `position:absolute;inset:0;pointer-events:none;--vd:${TOP}, ${VD[d]}${d === 'ink' ? '' : ', ' + BOT};--vm:${VM[m]}`;
 const hr = new Date(Date.now() + 288e5).getUTCHours(); /* clock in General Santos */
-const hi = helloNow(new Date(Date.now() + 288e5), s.wx);
+const hi = helloNow(new Date(Date.now() + 288e5), s.wx); this.said = hi.t;
 const WORDS = {
 studio: { g: 'Tuloy po kayo.', lang: 'tl', t: 'A beautiful space,\nall to yourself.', u: '', pl: { r: '64px', y: '25%', al: 'right', w: '640px', my: '92px', mfs: '12.8cqi' }, v: 'rs', mv: 't', fs: 'clamp(52px,5.4cqi,90px)' },
 rest: { g: '', lang: 'en', t: 'slow\nmorning\nrituals', u: 'Dark curtains, cool air, and linens pressed for you.', pl: { x: '64px', y: '15%', my: '92px' }, v: 'l', mv: 't' },
@@ -357,7 +390,7 @@ const up = Q1 && T.find((x) => x[0] > n && x[0] - n <= 2 && x[0] < RULE.longNigh
 const v5 = this.valid(s), E = s.err, held = this.holdLive(), dn = s.done || {};
 const sum = 'Hi Cascade Hideaway, ' + (ready ? 'I’d love to stay from ' + fmt(s.ci) + ' to ' + fmt(s.co) + ' for ' + s.guests + (s.guests === 1 ? ' guest' : ' guests') + '.' : 'I have a question about staying with you.');
 return {
-greet: hi.t.replace(/([.?]) /g, '$1\n'), gIc: ICON[hi.i], gC: s.wx ? 'g on' : 'g', fxR: hi.f === 'rain', fxL: hi.f === 'lights', photos, go, is, cur, P: { n: pl[3], t: pl[4], d: pl[5] }, plA: s.place % 2 === 0, plB: s.place % 2 === 1, cats: ['Eat', 'Sea', 'Hills'].map((t, k) => ({ t, on: Math.floor(s.place / 4) === k, pick: () => this.setState({ place: k * 4 }) })), dthumbs: [0, 1, 2, 3].map((n) => { const k = Math.floor(s.place / 4) * 4 + n; return { label: PLACES[k][3], on: k === s.place, pick: () => { if (k !== s.place) this.setState({ place: k }); }, style: 'background-image:url(' + B + 't/' + PLACES[k][0] + X + ')' }; }), caption: sh[3],
+greet: hi.t.split(/(?<=[.?]) /)[0], greet2: hi.t.split(/(?<=[.?]) /).slice(1).join(' '), gIc: ICON[hi.i], gC: s.wx ? 'g on' : 'g', fxR: hi.f === 'rain', fxL: hi.f === 'lights', photos, go, is, cur, P: { n: pl[3], t: pl[4], d: pl[5] }, plA: s.place % 2 === 0, plB: s.place % 2 === 1, cats: ['Eat', 'Sea', 'Hills'].map((t, k) => ({ t, on: Math.floor(s.place / 4) === k, pick: () => this.setState({ place: k * 4 }) })), dthumbs: [0, 1, 2, 3].map((n) => { const k = Math.floor(s.place / 4) * 4 + n; return { label: PLACES[k][3], on: k === s.place, pick: () => { if (k !== s.place) this.setState({ place: k }); }, style: 'background-image:url(' + B + 't/' + PLACES[k][0] + X + ')' }; }), caption: sh[3],
 stage: s.zoom ? 'stage zoom' : 'stage', look: s.zoom ? 'look in' : s.tab === 'studio' ? 'look' : 'look no',  zoomed: s.zoom, zoomLabel: s.zoom ? 'Zoom out' : 'Zoom in and look around', plus: s.zoom ? 'M6.5 9.5h6' : 'M6.5 9.5h6M9.5 6.5v6', zoom: () => this.setState({ zoom: !s.zoom }),
 thumbs: SHOTS.map((x, k) => ({ label: x[3], on: k === s.shot, pick: () => this.setState({ shot: k }), style: 'background-image:url(' + B + 't/' + x[4] + X + ')' })),
 move: (e) => { const el = e.currentTarget, b = el.getBoundingClientRect(); el.style.setProperty('--mx', (((e.clientX - b.left) / b.width) * 2 - 1).toFixed(3)); el.style.setProperty('--my', (((e.clientY - b.top) / b.height) * 2 - 1).toFixed(3)); },
@@ -367,11 +400,12 @@ qImg: s.q || this.qSeen ? (this.qSeen = 'assets/images/site/coffee-m.webp') : nu
 ask1: !!s.ask, askY: () => this.choose(1), askN: () => this.choose(0),
 segs: STORY.map((x, k) => ({ cls: 'seg' + (k < s.story ? ' dn' : ''), on: k === s.story, label: x.g + ' ' + x.u, pick: () => this.setState({ story: k }) })), prevS: () => this.setState({ story: Math.max(0, s.story - 1) }), nextS: () => this.flow(1),
 pager: s.tab === 'studio' || s.tab === 'rest' ? [...SHOTS.map((x, k) => ({ label: x[3], on: s.tab === 'studio' && k === s.shot, pick: () => this.setState({ tab: 'studio', shot: k }) })), { label: 'Rest', on: s.tab === 'rest', pick: () => this.setState({ tab: 'rest' }) }] : s.tab === 'reviews' ? STORY.map((x, k) => ({ label: x.g + ' ' + x.u, on: k === s.story, pick: () => this.setState({ story: k }) })) : [0, 1, 2, 3].map((n) => { const k = Math.floor(s.place / 4) * 4 + n; return { label: PLACES[k][3], on: k === s.place, pick: () => this.setState({ place: k }) }; }),
+rateT: ((x) => Number(x.score).toFixed(2) + ' from ' + x.count + ' Airbnb reviews')(s.rating || RATING), fromT: s.base ? 'From ₱' + Number(s.base).toLocaleString('en-PH') + ' a night. Longer stays cost less.' : '',
 barsC: W && W.mv === 'ink' ? 'bars fone dk' : 'bars fone', inkL: W && W.v === 'ink' ? 'ink' : '', curS: s.tab === 'studio' || s.tab === 'rest' ? 'page' : 'false',
 q: s.q, qB: s.q ? 'qsb on' : 'qsb', qC: s.q ? 'panel qs on' : 'panel qs', qShut: !s.q, help: () => this.setState({ q: !s.q }), showNext: s.tab !== 'reserve', nextName: NAMES[nt], nextTab: go[nt],
 resTitle: s.step === 4 && s.back ? 'Welcome back.' : s.step === 4 ? 'Almost yours.' : s.step === 5 ? 'We can’t wait\nto host you.' : s.step === 6 ? 'Almost\nhome.' : ready ? (n <= 7 ? ['', 'One night', 'Two nights', 'Three nights', 'Four nights', 'Five nights', 'Six nights', 'A whole week'][n] : n + ' nights') + ' to breathe.' : 'A night?\nA week?\nA month?',
 resSub: s.step === 4 ? (away >= RULE.holdDays ? 'Dates often fill early.' : 'We’re getting things ready for you.') : s.step === 5 ? 'We’ll leave the light on.' : s.step === 6 ? 'A few details, and the rest is ours to prepare.' : long ? 'For a month or longer, we’ll set it up with you personally.' : up ? (up[0] - n === 1 ? 'Linger one more night' : 'Linger two more nights') + ' and enjoy ' + up[1] + '% off every night.' : pct ? 'You’re enjoying ' + pct + '% off every night.' : n === 1 ? 'Linger a second night and enjoy 5% off both.' : 'The longer you linger, the gentler the rate.',
-s1: s.step === 1, s2: s.step === 2, s3: s.step === 3, s4: s.step === 4, s5: s.step === 5, tel: 'tel:' + s.tel, nm: s.name, ph: s.phone, em: s.email, cc: s.cc, ccs: CCS.map((c) => ({ v: c[0], t: c[1] + ' ' + c[0], on: c[0] === s.cc })), setN: (e) => this.setState({ name: e.target.value, err: { ...E, name: '' } }), setE: (e) => this.setState({ email: e.target.value, err: { ...E, email: '' } }), setC: (e) => this.setState({ cc: e.target.value }),
+s1: s.step === 1, s2: s.step === 2, s3: s.step === 3, s4: s.step === 4, s5: s.step === 5, nm: s.name, ph: s.phone, em: s.email, cc: s.cc, ccs: CCS.map((c) => ({ v: c[0], t: c[1] + ' ' + c[0], on: c[0] === s.cc })), setN: (e) => this.setState({ name: e.target.value, err: { ...E, name: '' } }), setE: (e) => this.setState({ email: e.target.value, err: { ...E, email: '' } }), setC: (e) => this.setState({ cc: e.target.value }),
 setP: (e) => { let v = e.target.value, c = s.cc; const hit = v.trim()[0] === '+' && CCS.map((x) => x[0]).filter((x) => v.trim().startsWith(x)).sort((a, b) => b.length - a.length)[0]; if (hit) { c = hit; v = v.trim().slice(hit.length).trim(); } this.setState({ phone: v, cc: c, err: { ...E, phone: '' } }); }, eN: E.name, eP: E.phone, eE: E.email, bN: !!E.name, bP: !!E.phone, bE: !!E.email,
 calNote: s.cal === 'fail' ? 'We could not load the calendar just now. We will check your dates before we confirm.' : '',
 toOne: () => this.setState({ step: 1, note: '' }), toTwo: () => { if (long) window.open(MSG + '?text=' + encodeURIComponent(sum), '_blank', 'noopener'); else if (ready && s.qErr) this.quote(); else if (Q1) this.setState({ step: 2, note: '' }); },

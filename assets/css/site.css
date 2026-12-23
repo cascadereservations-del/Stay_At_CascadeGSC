@@ -141,12 +141,30 @@ a.tl2{text-decoration:none}.cta:disabled{cursor:default}
 #app>.pre{position:absolute;inset:0;padding:12vh 24px;color:#F8F2E8;font:17px/1.6 system-ui,sans-serif;overflow:auto}html.js .pre{opacity:0}
 input#rcf{position:absolute;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
 @media (max-width:760px){.qs{right:12px;left:12px;top:auto;bottom:12px;translate:0 0;width:auto;max-height:calc(100% - 78px)}}
+/* 23 Dec 2026: the layout keeper (fit in site.js) sets data-fit when words, buttons or menus come too close */
+html{--k:1}html[data-fit="2"]{--k:.92}html[data-fit="3"]{--k:.84}html[data-fit="4"]{--k:.76}html[data-fit="5"]{--k:.66}html[data-fit="6"]{--k:.44}
+html[data-fit] .lock .g .g2,html[data-fit="4"] .lock .u,html[data-fit="5"] .lock .u,html[data-fit="6"] :is(.lock .u,.tx .g,.bs,.res .sub),html[data-fit="4"] .res .sub,html[data-fit="5"] .res .sub{display:none}
+.ch .lock h1{font-size:calc(clamp(60px,8.800cqi,164px)*var(--k))}.ch .tx .t{font-size:calc(var(--fs)*var(--k))}.ch .big h1{font-size:calc(clamp(62px,7.200cqi,120px)*var(--k))}
+.ch .res h1{font-size:calc(clamp(58px,6.200cqi,100px)*var(--k))!important}.ch .dplace h2{font-size:calc(clamp(34px,3.300cqi,52px)*var(--k))!important}
+@container (max-width:760px){.ch .lock h1{font-size:calc(19.800cqi*var(--k))}.ch .tx .t{font-size:calc(var(--mfs)*var(--k))}.ch .big h1{font-size:calc(14.400cqi*var(--k))}}
+/* small tablets, folded phones, phones held sideways */
+@container (min-width:761px) and (max-width:920px){.ch .res{display:none}.ch .bar{padding:26px 24px!important}.ch .bar .tab{width:82px}.ch .bar .lite{padding:0 18px!important}}
+@container (max-width:340px){.ch .fnav .tab{font-size:15px}}
+@container (max-width:319px){.ch .bar{padding:10px 6px 0 14px!important}.ch .bar>button:first-child{font-size:15px!important;letter-spacing:.06em!important}.ch .bar .nv{font-size:15px;padding:0 8px}}
+.ch{min-height:340px}
+@media (max-height:430px) and (min-width:761px){.ch .tx{top:max(var(--y),84px)}}
+@media (max-height:430px){.ch .lock h1{font-size:min(calc(17cqi*var(--k)),17vh)}.ch .tx .t{font-size:min(calc(var(--fs)*var(--k)),7.500vh)}.ch .tx .u{margin-top:8px}.ch .tx .g{margin-bottom:2px;font-size:20px}.ch .tx .t{line-height:.94}.ch .res{display:none}.ch .big h1{font-size:min(calc(7.200cqi*var(--k)),13vh)}.ch .res h1{font-size:min(calc(6.200cqi*var(--k)),12vh)!important}.ch .dplace h2{font-size:30px!important}}
+/* the title: even spaces above and below "rest" */
+.ch .lock .b{margin-top:-.145em!important;margin-bottom:.065em!important}
+.faq-answer .nh{margin:14px 0 2px;font-size:15px;font-weight:600;color:#6B4A25}
+.faq-answer .near{margin:0}.faq-answer .near li{display:grid;grid-template-columns:minmax(0,1fr) auto 104px;gap:10px;align-items:baseline;margin:0;padding:8px 0;border-top:1px solid rgba(74,55,47,.13)}
+.faq-answer .near li::before{display:none}.near i{font-style:normal;font-size:15px;color:#5F4A3E}.near b{text-align:right;font-variant-numeric:tabular-nums}
 /* 23 Dec 2026: greeting, steam, rain, lights */
 .ch .lock{display:flex;flex-direction:column;align-items:center;top:92px;height:calc(74% - 184px);translate:none}
 .lock .u{margin-bottom:auto}
 .lock>*{flex:none}
-@media (max-width:760px) and (max-height:700px){.ch .lock h1{font-size:17.200cqi}.ch .lock .u{margin-top:6px}}
-.lock .g{min-height:1.2em;margin-top:auto;white-space:pre;animation:none;opacity:0}
+.lock .g{min-height:1.2em;margin-top:auto;white-space:nowrap;margin-bottom:.2em;animation:none;opacity:0}
+.lock .g .g2{display:block;font-style:inherit}.lock .g .g2:empty{display:none}
 .lock .g.on{opacity:1;animation:rise 1.2s backwards}
 .lock .g span{position:relative;display:inline-block}
 .lock .g svg{position:absolute;left:calc(100% + .45em);top:50%;margin-top:-.52em;width:1.05em;height:1.05em;color:#FFE1AE;filter:drop-shadow(0 0 7px rgba(255,205,120,.75))}

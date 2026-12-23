@@ -28,11 +28,30 @@ test('public HTML does not use unsupported luxury superlatives', () => {
   assert.doesNotMatch(html, /world-class|pinnacle of luxury|bespoke|iconic destinations|elevated stays/i);
 });
 
-test('guest contact is Messenger plus a call button; no WhatsApp links and the retired number is gone', () => {
-  // Lloyd's brief: Messenger first, then call (tel from the one CONTACT object, fallback Honey +63 991 853 8269). Ms Jary's 09618056979 is retired.
-  assert.doesNotMatch(html, /wa\.me|web\.whatsapp\.com|api\.whatsapp\.com|639618056979|0961 ?805 ?6979/);
-  assert.match(html, /data-contact="tel" href="\{\{ tel \}\}"/);
-  assert.match(js, /tel: '\+639918538269'/);
+test('guests reach us on Messenger, Facebook and email: no phone number and no WhatsApp on any public page', async () => {
+  // Lloyd, 23 Dec 2026: no mobile numbers in public, they bring spam. Guests get the number in their own messages.
+  for (const f of ['index.html', 'stay.html', 'booking-terms.html', 'privacy.html', '404.html', 'assets/js/site.js', 'assets/js/analytics.js']) {
+    const x = (await readFile(new URL('../' + f, import.meta.url), 'utf8')).replace(/0956 ?011 ?5744/g, ''); /* the GCash account, shown only in the payment step */
+    assert.doesNotMatch(x, /href="tel:|'tel:|"telephone"|wa\.me|whatsapp\.com|(?:\+63|\b0)\s?9\d{2}[ -]?\d{3}[ -]?\d{4}/, f);
+  }
+  assert.match(html, /https:\/\/www\.facebook\.com\/profile\.php\?id=61578158229299" target="_blank"/);
+});
+
+test('the deposit is never the price a search engine can quote, and the page never offers free early check-in', async () => {
+  const terms = await readFile(new URL('../booking-terms.html', import.meta.url), 'utf8'), out = html.replace(/<section class="\{\{ panelC \}\}"[^>]*data-nosnippet[\s\S]*?<\/section>/, '');
+  assert.notEqual(out, html); assert.doesNotMatch(out, /₱\s?800|&#x20B1;800/); assert.doesNotMatch(terms.replace(/<span data-nosnippet>[^<]*<\/span>/g, ''), /(?:₱|&#x20B1;)\s?800/);
+  assert.match(html, /"priceRange": "From ₱[\d,]+ a night/); assert.doesNotMatch(html + js, /free from 12 noon|12 noon is free|[Ee]arly check-in/);
+});
+
+test('the sitemap lists the public pages (it was emptied by mistake once)', async () => {
+  const map = await readFile(new URL('../sitemap.xml', import.meta.url), 'utf8');
+  for (const f of ['', 'booking-terms.html', 'privacy.html']) assert.ok(map.includes(`<loc>https://cascadereservations-del.github.io/Stay_At_CascadeGSC/${f}</loc>`), f || 'home');
+});
+
+test('the privacy notice names kinds of providers, not our systems, and still tells guests about automated tools and their rights', async () => {
+  const p = await readFile(new URL('../privacy.html', import.meta.url), 'utf8'), body = p.slice(p.indexOf('<main'));
+  assert.doesNotMatch(body, /supabase|n8n|openrouter|gemini|telegram|google (?:drive|calendar)|github|apps script|page-scoped|bucket|database/i);
+  assert.match(body, /read the amount and reference on your payment receipt/); assert.match(body, /Data Privacy Act of 2012/); assert.match(body, /National Privacy Commission/); assert.match(body, /delete my data/);
 });
 
 test('every direct communication route has a non-empty, full-domain destination', () => {
@@ -79,7 +98,7 @@ test('SEO: no self-serving aggregateRating, FAQPage equals the visible FAQ word 
 test('words outside the booking steps show no price or percentage (they change); the cancellation share is the one exception', () => {
   const tpl = html.slice(html.indexOf('<template id="tpl">'), html.indexOf('</template>')), booking = /<section class="\{\{ panelC \}\}"[\s\S]*?<\/section>/;
   assert.match(tpl, booking);
-  const text = (html.slice(html.indexOf('<div class="pre">'), html.indexOf('<template')) + tpl.replace(booking, '')).replace(/<[^>]+>/g, ' ').replace(/we keep 50% of the stay/g, '').replace(/₱800, fully refundable/g, '');
+  const text = (html.slice(html.indexOf('<div class="pre">'), html.indexOf('<template')) + tpl.replace(booking, '')).replace(/<[^>]+>/g, ' ').replace(/we keep 50% of the stay/g, '');
   assert.doesNotMatch(text, /₱\s?\d|\b\d{1,3}\s?%/);
 });
 
@@ -95,7 +114,7 @@ test('every guest quote is an exact piece of a real five-star review, with the r
     const hit = reviews.filter((r) => r.month === month && r.stars === 5 && norm(r.text).includes(norm(quote)) && (who === 'A returning guest' ? reviews.filter((x) => x.name === r.name).length > 1 : r.name === who));
     assert.ok(hit.length, `not in the dated reviews: "${quote}" by ${by}`);
   }
-  assert.ok(html.includes(`${rating.score} from ${rating.count} Airbnb reviews`));
+  assert.ok(js.includes(`const RATING = { score: ${rating.score}, count: ${rating.count}, seen: '${rating.verifiedOn}' }`)); assert.doesNotMatch(html, /\d Airbnb reviews/);
 });
 
 test('the Airbnb comparison is an estimate that hides itself when it is old', () => {
