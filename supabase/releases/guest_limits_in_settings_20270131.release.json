@@ -42,7 +42,12 @@
       }
     ]
   },
-  "feature_flags": [],
+  "feature_flags": [
+    {
+      "name": "order_of_release",
+      "required_state": "After 20270131000200. No code change is needed for it: the functions read the settings row."
+    }
+  ],
   "compatibility": {
     "mode": "additive",
     "old_reader": true,
