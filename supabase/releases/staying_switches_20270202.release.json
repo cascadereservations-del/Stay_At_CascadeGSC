@@ -18,7 +18,7 @@
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
     "verified_at": "2026-12-21T03:28:21.285Z",
     "production_rule": "Owner, 23 Dec 2026: an easier way to change who is staying, the main booker told apart from companions, and the companions' photos in the staff app. Two read functions gain keys behind an md5 guard. No table, row, policy or grant changes; no guest photo is copied or made.",
-    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suites staying_switches (21), staff_see_companion_ids (16), audit_dec22_fixes and r5_who_is_staying."
+    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. Rehearse with the pgTAP suites staying_switches.sql (21) and s119_staying.sql (86): both pass on a copy restored without grants. staff_see_companion_ids, r5_who_is_staying, s120_guest_count, s129_staying_companions and audit_dec22_fixes check grants or storage buckets that a copy does not carry, so they stop a rehearsal; CI runs them."
   },
   "forward_verification": [
     {
