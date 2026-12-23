@@ -158,6 +158,7 @@ Deno.test('Bisaya register: a Bisaya guest gets English (D-311.8); the Bislish l
     assertEquals(promise.startsWith('For your peace of mind:'), true, l);
     assertEquals(promise.includes('Cascades, registered'), true, 'both names, never just the QR one: ' + l);
     assertEquals(promise.includes('Marifel Suzanne Boncales'), true, l);
+    assertEquals(/by GCash or by UnionBank transfer/.test(promise), true, 'both ways to pay are genuine (site: GCash or UnionBank): ' + l);
     if (l === 'bis') assertEquals(/\b(po|opo)\b/i.test(promise), false, 'no Tagalog po in Bisaya');
     // It must stay OUT of paymentReply: merged in, the reply breaks the 700-character too_long cap.
     const reply = paymentReply({ ...base, lang: l, step: 'await_receipt', ref: 'DIR-1', deposit: 3382, total: 3382, hold: true, hold_expires_at: '2026-09-18T02:00:00Z' }, 'Ben', 'https://x', now);
@@ -247,15 +248,22 @@ ${line}
 
 We'd be glad to welcome you.`);
 
-  assertEquals(earlyFeeFor('Can we check in at 10am on the first day?'), 200);
-  assertEquals(earlyFeeFor('Can we check in early, around 9am?'), 300); // facts.ts: "9 AM would be PHP 300 total"
-  assertEquals(earlyFeeFor('check in 11:30 am po?'), 100);
+  assertEquals(earlyFeeFor('Can we check in at 10am on the first day?'), 400);
+  assertEquals(earlyFeeFor('Can we check in early, around 9am?'), 500); // facts.ts: "9 AM would be PHP 500 total" (owner, Dec 2026: counted from 2:00 PM)
+  assertEquals(earlyFeeFor('check in 11:30 am po?'), 300);
   assertEquals(earlyFeeFor('Is there parking?'), null);
-  const r1 = `Ben, we can arrange for an early check-in at 10 AM on October 27. There's a fee of PHP 100 per hour for arrivals before noon, so that would be PHP 400 for a 10 AM check-in.`;
-  assertEquals(fixEarlyFee(r1, 'Can we check in at 10am on the first day?'), r1.replace('PHP 400', 'PHP 200'));
-  const r2 = 'Early check-in before noon is PHP 100 per hour, so arriving at 10 AM would be PHP 400 total. The PHP 1,000 deposit is settled at check-in.';
-  assertEquals(fixEarlyFee(r2, 'Can we check in at 10am?'), r2.replace('PHP 400', 'PHP 200'));
+  const r1 = `Ben, we can arrange for an early check-in at 10 AM on October 27. There's a fee of PHP 100 per hour for arrivals before 2:00 PM, so that would be PHP 200 for a 10 AM check-in.`;
+  assertEquals(fixEarlyFee(r1, 'Can we check in at 10am on the first day?'), r1.replace('PHP 200', 'PHP 400'));
+  const r2 = 'Early check-in before 2:00 PM is PHP 100 per hour, so arriving at 10 AM would be PHP 200 total. The PHP 1,000 deposit is settled at check-in.';
+  assertEquals(fixEarlyFee(r2, 'Can we check in at 10am?'), r2.replace('PHP 200', 'PHP 400'));
   assertEquals(fixEarlyFee(r2, 'Is there wifi?'), r2);
+  // The regression this rule had: a correct PHP 500 for 9 AM was rewritten to PHP 300. An old PHP 300 is now the wrong one.
+  const r3 = 'A 9 AM check-in would be PHP 500, once our host confirms it.';
+  assertEquals(fixEarlyFee(r3, 'Can we check in early, around 9am?'), r3);
+  assertEquals(fixEarlyFee(r3.replace('500', '300'), 'Can we check in early, around 9am?'), r3);
+  assertEquals(fixEarlyFee(r3.replace('500', '900'), 'Can we check in at 5am?'), r3.replace('500', '900')); // the earliest hour counted
+  const r4 = 'The PHP 800 refundable deposit is due by the day before check-in.';
+  assertEquals(fixEarlyFee(r4, 'Can we check in at 9am?'), r4); // the deposit is never read as a fee
 });
 
 
