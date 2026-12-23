@@ -111,7 +111,7 @@ set local role service_role;
 -- 37-38 attach a photo
 select is((public.intake_save_guest_companion_v1(repeat('a1', 32), 'Zz Intake Guest', null, current_setting('cascade.cid') || '/2c1c2c1c-0000-4000-8000-000000000001.jpg', null) ->> 'unchanged')::boolean, false, 'a photo whose object exists attaches');
 select is((public.intake_guest_context_v1(repeat('a1', 32)) -> 'people' -> 0 ->> 'has_id')::boolean, true, 'the context now shows that person has an ID, without the path');
-select is((select array_agg(k order by k) from jsonb_object_keys(public.intake_guest_context_v1(repeat('a1', 32)) -> 'people' -> 0) k), array['has_id','id_type','name']::text[], 'a person in the context carries a name, an ID type and has_id, never a row id or path');
+select is((select array_agg(k order by k) from jsonb_object_keys(public.intake_guest_context_v1(repeat('a1', 32)) -> 'people' -> 0) k), array['has_id','id_type','name','saved']::text[], 'a person in the context carries a name, an ID type, has_id and saved, never a row id or path');
 
 reset role;
 -- 39-45 what was written, and with what provenance
