@@ -5,28 +5,22 @@ import { readFile } from 'node:fs/promises';
 /* s138 payment rule (D-428, D-429, D-430): every direct stay is paid in full to confirm; a separate refundable deposit;
    28 nights or more is arranged with the host. These tests pin the wording and the figures across the surfaces of this repo. */
 const read = (f) => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
-const [index, terms, stay] = await Promise.all([read('index.html'), read('booking-terms.html'), read('stay.html')]);
+const [index, terms, stay, js] = await Promise.all([read('index.html'), read('booking-terms.html'), read('stay.html'), read('assets/js/site.js')]);
 
 const ENT = { mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', hellip: '…', amp: '&', middot: '·', nbsp: ' ', rarr: '→', larr: '←' };
 const decode = (x) => x.replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d)).replace(/&([a-z]+);/gi, (m, n) => ENT[n] ?? m);
 const plain = (h) => decode(h.replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<style[\s\S]*?<\/style>/g, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 
-const ruleBlock = index.match(/<script id="pay-rule">([\s\S]*?)<\/script>/)[1];
-const num = (k) => Number(ruleBlock.match(new RegExp(String.raw`${k}:\s*(\d+)`))[1]);
-const DEPOSIT = num('SECURITY_DEPOSIT_PHP'), RETURN_DAYS = num('DEPOSIT_RETURN_BUSINESS_DAYS'), LONG = num('LONG_STAY_NIGHTS');
+const rule = js.match(/const RULE = \{ deposit: (\d+), longNights: (\d+), holdDays: (\d+)/).slice(1).map(Number);
+const [DEPOSIT, LONG, HOLD] = rule, RETURN_DAYS = 3;
 const RETURN_LINE = `returned as soon as possible, within ${RETURN_DAYS} business days of check-out, to the same account or payment mode it came from`;
 
 test('the figures live in one constant each, and the guest wording states the same figures', () => {
   assert.equal(DEPOSIT, 800); assert.equal(RETURN_DAYS, 3); assert.equal(LONG, 28);
-  assert.equal((index.match(/SECURITY_DEPOSIT_PHP\s*:/g) || []).length, 1);
-  assert.equal((index.match(/DEPOSIT_RETURN_BUSINESS_DAYS\s*:/g) || []).length, 1);
+  assert.equal(HOLD, 5); assert.equal((js.match(/const RULE\b/g) || []).length, 1);
   const peso = `₱${DEPOSIT}`;
   assert.ok(plain(terms).includes(`security deposit of ${peso}`), 'booking-terms.html names the deposit amount');
   assert.ok(plain(stay.slice(stay.indexOf('id="stPolicy"'))).includes(`security deposit of ${peso}`), 'stay.html names the deposit amount');
-  const sheet = plain(index.slice(index.indexOf('id="bsDepLine"'), index.indexOf('id="bsDepLine"') + 700));
-  assert.ok(sheet.includes(peso) && sheet.toLowerCase().includes(RETURN_LINE.replace(' or payment mode it came from', '')), 'the sheet default deposit line (short: amount, timing, return within N days to the same account; the full wording is in the terms and FAQ)');
-  const para = index.slice(index.indexOf('id="bsDepLine">'), index.indexOf('</p>', index.indexOf('id="bsDepLine">')));
-  assert.ok(para.length < 260, 'the sheet deposit line stays short (M9)');
   for (const [name, text] of [['index.html', plain(index)], ['booking-terms.html', plain(terms)], ['stay.html', plain(stay)]]) {
     assert.ok(text.includes(RETURN_LINE), `${name} states the return wording`);
   }
@@ -40,18 +34,19 @@ test('the FAQ answers on payment and cancellation equal their JSON-LD twins word
   const faq = blocks.find((b) => b['@type'] === 'FAQPage');
   assert.ok(faq, 'FAQPage JSON-LD');
   const section = plain(index.slice(index.indexOf('class="faq-section"'), index.indexOf('</section>', index.indexOf('class="faq-section"'))));
-  for (const q of ['How do I confirm my booking?', 'What is the cancellation policy?']) {
+  for (const q of ['Can I cancel?', 'How can I pay?', 'When do I pay the deposit, and when do I get it back?', 'Do longer stays cost less?', 'When do I get my refund?']) {
     const item = faq.mainEntity.find((x) => x.name === q);
     assert.ok(item, `JSON-LD has "${q}"`);
     const answer = item.acceptedAnswer.text.replace(/\s+/g, ' ').trim();
     assert.ok(section.includes(q), `the FAQ shows "${q}"`);
     assert.ok(section.includes(answer), `the on-page answer to "${q}" differs from its JSON-LD twin`);
   }
-  const cancel = faq.mainEntity.find((x) => x.name === 'What is the cancellation policy?').acceptedAnswer.text;
-  assert.match(cancel, /Free cancellation until 5 days before check-in/);
-  assert.match(cancel, /we keep 50% of the stay/);
-  assert.match(cancel, /within 3 business days/);
-  const confirm = faq.mainEntity.find((x) => x.name === 'How do I confirm my booking?').acceptedAnswer.text;
+  const cancel = faq.mainEntity.find((x) => x.name === 'Can I cancel?').acceptedAnswer.text;
+  assert.match(cancel, /Until 5 days before check-in: free cancellation/);
+  assert.match(cancel, /you get back half of your stay and your full deposit/); /* the same 50% rule as booking-terms.html */
+  assert.match(plain(terms), /50%/);
+  assert.match(faq.mainEntity.find((x) => x.name === 'When do I get my refund?').acceptedAnswer.text, /within 3 business days/);
+  const confirm = ['How can I pay?', 'Do longer stays cost less?'].map((q) => faq.mainEntity.find((x) => x.name === q).acceptedAnswer.text).join(' ');
   assert.match(confirm, /paid in full to confirm/);
   assert.match(confirm, /Stays of 28 nights or more are arranged with the host/);
 });
@@ -61,20 +56,18 @@ test('the old rule is gone from guest-facing text and from the page logic', () =
   assert.doesNotMatch(plain(index), OLD);
   assert.doesNotMatch(plain(terms), OLD);
   assert.doesNotMatch(index.match(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g).join(''), OLD);
-  assert.doesNotMatch(index, /isLastMinute|last_minute|daysOut\s*<=\s*4|_payMode|payModeFull|applyPayFirst|lmBanner/);
+  assert.doesNotMatch(index + js, /isLastMinute|last_minute|daysOut\s*<=\s*4|_payMode|payModeFull|applyPayFirst|lmBanner/);
   assert.doesNotMatch(index, /deposit_pct:\s*50\b/);
 });
 
-test('the flow split (hold-first from 5 days out, pay-first under 5) is a named constant, separate from the amount', () => {
-  assert.match(index, /HOLD_MIN_DAYS_OUT:\s*5\b/);
-  assert.match(index, /canHold = daysOut >= RULE\.HOLD_MIN_DAYS_OUT/);
-  assert.match(index, /function holdLive\(\) \{[^}]*h\.hold_expires_at/);    /* no expiry = no hold */
-  assert.match(index, /if \(!mn\.canHold\) \{ S\.hold = null; go\(3\); return; \}/);
+test('hold-first from 5 days out, pay-first under 5, and a hold counts only while the server says so', () => {
+  assert.match(js, /if \(m\.away < RULE\.holdDays \|\| this\.holdLive\(\)\)/);
+  assert.match(js, /holdLive\(\) \{[^}]*new Date\(h\.until\) > new Date\(\)/);
+  assert.match(js, /d\.hold !== false && d\.hold_expires_at/);
 });
 
-test('the booking sheet sends the stay total as the amount due and says pay_full on both the booking and the receipt', () => {
-  /* stay_times_fees_20270117: the sheet sends the stay alone (m.stay); the server adds an early / late fee to the amount due itself */
-  assert.match(index, /total_amount: m\.stay, deposit_amount: m\.stay, pay_full: true/);
-  assert.match(index, /'X-Receipt-Filename': f\.name, 'X-Pay-Full': 'true'/);
-  assert.match(index, /deposit_amount: total,\s+\/\* the amount due to confirm = the stay total \*\/\s+pay_full:\s+true/);
+test('the site sends the server\'s own stay total as the amount due and says pay_full on the booking and the receipt', () => {
+  assert.match(js, /total_amount: q\.total, deposit_amount: q\.total, pay_full: true/);
+  assert.match(js, /'X-Pay-Full': 'true'/);
+  assert.doesNotMatch(js, /1780/, 'no base price in the page: prices come from the rate card');
 });

@@ -139,16 +139,16 @@ select is((select count(*)::int from storage.objects where bucket_id = 'guest-id
             and name = 'e3600000-0000-4000-8000-0000000000e1/11111111-0000-4000-8000-000000000001.jpg'), 1, 'a cleaner can read the current guest''s ID photo');
 select is((select count(*)::int from storage.objects where bucket_id = 'guest-id-photos'
             and name = 'e3600000-0000-4000-8000-0000000000e3/11111111-0000-4000-8000-000000000003.jpg'), 1, 'a cleaner can read the next guest''s ID photo');
-select is((select count(*)::int from storage.objects where bucket_id = 'guest-id-photos'
+select is((select string_agg(name, ',' order by name) from storage.objects where bucket_id = 'guest-id-photos'
             and name in ('e3600000-0000-4000-8000-0000000000e2/11111111-0000-4000-8000-000000000002.jpg',
-                         'e3600000-0000-4000-8000-0000000000e4/11111111-0000-4000-8000-000000000004.jpg')), 0,
-  'a companion''s photo and another guest''s photo stay closed to a cleaner');
+                         'e3600000-0000-4000-8000-0000000000e4/11111111-0000-4000-8000-000000000004.jpg')), 'e3600000-0000-4000-8000-0000000000e2/11111111-0000-4000-8000-000000000002.jpg',
+  'a cleaner reads the companion''s photo too (owner, 23 Dec 2026); another guest''s photo stays closed');
 
 -- Maintenance is staff too (D-302.1): the current and next guest's ID photos, and still nothing else.
 select set_config('request.jwt.claims', json_build_object('sub','e3600000-0000-4000-8000-000000000003','role','authenticated','aal','aal1','iat',extract(epoch from now())::bigint)::text, true);
 select is(public.staff_home_v1('e3600000-0000-4000-8000-0000000000b0')->'current_guest'->>'id_photo_path',
           'e3600000-0000-4000-8000-0000000000e1/11111111-0000-4000-8000-000000000001.jpg', 'maintenance gets the current guest''s ID photo path (D-302.1)');
-select is((select count(*)::int from storage.objects where bucket_id = 'guest-id-photos'), 2, 'maintenance reads only the current and next guest''s ID photos');
+select is((select count(*)::int from storage.objects where bucket_id = 'guest-id-photos'), 3, 'maintenance reads only the ID photos of the people on the current and next stay');
 
 -- The admin sees every open finding.
 select set_config('request.jwt.claims', json_build_object('sub','e3600000-0000-4000-8000-000000000002','role','authenticated','aal','aal1','iat',extract(epoch from now())::bigint)::text, true);
