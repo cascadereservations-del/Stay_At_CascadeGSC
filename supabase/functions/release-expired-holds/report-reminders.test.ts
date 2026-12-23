@@ -1,6 +1,6 @@
 // deno test --allow-env release-expired-holds/report-reminders.test.ts - fakes only, synthetic data.
 import { assertEquals } from 'jsr:@std/assert@1';
-import { drain, type Deps, type Due, reminderBody } from './report-reminders.ts';
+import { drain, type Deps, type Due, missingMessage, reminderBody } from './report-reminders.ts';
 import type { Sub } from './payout-notices.ts';
 
 const due = (date: string, over: Partial<Due> = {}): Due => ({ request_id: 'aaaaaaaa-0000-4000-8000-000000000001', ref: 'ABCD1234', payee_user_id: 'u1', checkout_date: date, stage: 1, owed_dates: ['2026-10-22', '2026-10-19'], ...over });
@@ -93,4 +93,16 @@ Deno.test('budget: a new group starts only inside the start window, the rest wai
   const r = await drain(w.deps);
   assertEquals(r.groups < 3, true);
   assertEquals(w.logs.some((m) => m.includes('time budget')), true);
+});
+
+Deno.test('missing_report_nudge: gentle text, dates only, one date opens that stay in the checklist', async () => {
+  const one = missingMessage(['2026-12-21']);
+  assertEquals(one, { title: 'Cleaning report not sent yet', body: 'The cleaning report for the 21 Dec check-out is not in yet. You can send it from the cleaning checklist when you have a moment.', url: './checklist/?stay=2026-12-21', tag: 'report-missing' });
+  assertEquals(missingMessage(['2026-12-23', '2026-12-21', '2026-12-21']).body, 'The cleaning reports for the 21 Dec and 23 Dec check-outs are not in yet. You can send them from the cleaning checklist when you have a moment.');
+  assertEquals(missingMessage(['2026-12-23', '2026-12-21']).url, './checklist/');
+  // two stages and two dates for one cleaner: ONE push with the missing text
+  const w = world([due('2026-12-21', { stage: 2, owed_dates: ['2026-12-21', '2026-12-23'] }), due('2026-12-23', { owed_dates: ['2026-12-21', '2026-12-23'] })], { message: missingMessage });
+  assertEquals(await drain(w.deps), { groups: 1, sent: 1, failed: 0 });
+  assertEquals(w.pushes.map((p) => p.title), ['Cleaning report not sent yet']);
+  assertEquals(w.sents, ['2026-12-21', '2026-12-23']);
 });

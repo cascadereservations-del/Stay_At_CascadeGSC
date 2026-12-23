@@ -8,6 +8,8 @@
 // ponytail: no per-guest state table; idempotent because the status flips to expired.
 // s89: also drains staff_payout_change_notices each run (payout-notices.ts): Finance Telegram + the person's own push.
 // s99 (D-348): then report-reminders.ts: the push that asks for the cleaning report on a turnover paid ahead.
+// v5 (missing_report_nudge, Dec 23): then the same drain for a check-out with no cleaning report at all (staff_missing_report_nudges_due_v1): every active
+// cleaner gets one gentle push at 4:00 pm on the check-out day and one at 8:00 am the next day (the first run after quiet hours), then only the Today card stays. Inert until the SQL is applied.
 // v4 (s74 G8): needs x-cascade-cron-secret (the cron sends it from Vault); it was open to any POST. Fails closed when CASCADE_CRON_SHARED_SECRET is unset.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
@@ -17,7 +19,7 @@ import { withHeader, groups, doSend, autoKeyboard } from '../_shared/cascade-cor
 import { SITE_URL } from '../_shared/cascade-core/facts.ts';
 import { sendPush, vapidFromEnv } from '../_shared/C_webpush.ts';
 import { drain } from './payout-notices.ts';
-import { drain as drainReminders } from './report-reminders.ts';
+import { drain as drainReminders, missingMessage } from './report-reminders.ts';
 import { readPaidSubs, readPaidSubsOrThrow } from '../notify-cleaner-payment/subs.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -108,6 +110,34 @@ async function drainReportReminders(db: any, deadlineMs: number): Promise<void> 
   } catch (e) { console.warn('report reminders drain failed:', String(e).slice(0, 120)); }
 }
 
+/** missing_report_nudge: phone alerts for check-outs with no cleaning report (report-reminders.ts drain, missingMessage). Never throws. */
+// deno-lint-ignore no-explicit-any
+async function drainMissingNudges(db: any, deadlineMs: number): Promise<void> {
+  try {
+    const vapid = vapidFromEnv((k) => Deno.env.get(k));
+    const args = (r: { checkout_date: string; stage: number; payee_user_id: string }) => ({ p_checkout_date: r.checkout_date, p_stage: r.stage, p_user_id: r.payee_user_id });
+    const res = await drainReminders({
+      deadlineMs,
+      message: missingMessage,
+      due: async () => {
+        const { data, error } = await db.rpc('staff_missing_report_nudges_due_v1');
+        if (error) { if (error.code === '42883' || error.code === 'PGRST202') return { rows: [], missing: true }; throw new Error(error.code ?? error.message); }
+        // deno-lint-ignore no-explicit-any
+        return { rows: (Array.isArray(data) ? data : []).map((r: any) => ({ request_id: '', ref: '', payee_user_id: r.user_id, checkout_date: r.checkout_date, stage: r.stage, owed_dates: r.owed_dates ?? [r.checkout_date] })) };
+      },
+      claim: async (r) => { const { data, error } = await db.rpc('staff_missing_report_nudge_claim_v1', args(r)); if (error) throw new Error(error.code ?? error.message); return data === true; },
+      release: async (r) => { const { error } = await db.rpc('staff_missing_report_nudge_release_v1', args(r)); if (error) throw new Error(error.code ?? error.message); },
+      sent: async (r) => { const { error } = await db.rpc('staff_missing_report_nudge_sent_v1', args(r)); if (error) console.warn('missing nudges: sent_v1 failed', error.code ?? error.message); },
+      subs: (userId) => readPaidSubsOrThrow(db, userId),
+      push: vapid ? (sub, m) => sendPush(sub, m, vapid, { nowSec: Math.floor(Date.now() / 1000) }) : null,
+      deleteSub: async (id) => { await db.from('staff_push_subscriptions').delete().eq('id', id); },
+      touchSub: async (id) => { await db.from('staff_push_subscriptions').update({ last_ok_at: new Date().toISOString() }).eq('id', id); },
+      log: (m) => console.warn(m.replace('report reminders', 'missing nudges')),
+    });
+    if (res.groups) console.log(JSON.stringify({ event: 'missing_report_nudges_drain', ...res }));
+  } catch (e) { console.warn('missing nudges drain failed:', String(e).slice(0, 120)); }
+}
+
 Deno.serve(withObservability({ functionName: 'release-expired-holds', route: 'finance' }, async (req: Request) => {
   if (req.method !== 'POST') return new Response(JSON.stringify({ error: 'method_not_allowed' }), { status: 405, headers: JSON_H });
   const denied = cronAuthFailure(req, Deno.env.get('CASCADE_CRON_SHARED_SECRET'));
@@ -172,12 +202,12 @@ Deno.serve(withObservability({ functionName: 'release-expired-holds', route: 'fi
       }
     }
     console.log(JSON.stringify({ event: 'release_expired_holds', dry, cutoff, candidates: (rows ?? []).length, released, nudged }));
-    if (!dry) { await drainPayoutNotices(db, deadlineMs); await drainReportReminders(db, deadlineMs); }
+    if (!dry) { await drainPayoutNotices(db, deadlineMs); await drainReportReminders(db, deadlineMs); await drainMissingNudges(db, deadlineMs); }
     await hb('succeeded');
     return new Response(JSON.stringify({ ok: true, dry, cutoff, released, nudged }), { status: 200, headers: JSON_H });
   } catch (err) {
     console.error('release-expired-holds error:', String(err));
-    if (!dry) { await drainPayoutNotices(db, deadlineMs); await drainReportReminders(db, deadlineMs); }   // a failed hold job must not strand a payout-change notice or a reminder
+    if (!dry) { await drainPayoutNotices(db, deadlineMs); await drainReportReminders(db, deadlineMs); await drainMissingNudges(db, deadlineMs); }   // a failed hold job must not strand a payout-change notice or a reminder
     await hb('failed', String(err).slice(0, 80));
     return new Response(JSON.stringify({ ok: false, error: String(err) }), { status: 500, headers: JSON_H });
   }

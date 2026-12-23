@@ -27,6 +27,8 @@ export interface Deps {
   deleteSub(id: string): Promise<void>;
   touchSub(id: string): Promise<void>;
   log(msg: string): void;
+  /** missing_report_nudge: the push for this group's dates. Left out, it is the paid-ahead reminder (PUSH_TITLE, reminderBody). */
+  message?: (dates: string[]) => PushMsg;
 }
 export interface DrainResult { groups: number; sent: number; failed: number }
 
@@ -38,6 +40,17 @@ export function reminderBody(dates: string[]): string {
   if (u.length === 1) return `Paid ahead for ${u[0]}. Please send the cleaning report.`;
   const shown = u.length > 4 ? [...u.slice(0, 4), `${u.length - 4} more`] : u;
   return `Paid ahead for ${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}. Please send the cleaning report for each.`;
+}
+
+// missing_report_nudge (Dec 23): a check-out with no cleaning report at all (staff_missing_report_nudges_due_v1). Gentle, dates only, no blame.
+export const MISSING_TITLE = 'Cleaning report not sent yet';
+export function missingMessage(dates: string[]): PushMsg {
+  const u = [...new Set(dates)].sort(), d = u.map(dm);
+  const list = d.length < 2 ? d.join('') : `${d.slice(0, -1).join(', ')} and ${d[d.length - 1]}`;
+  const body = u.length === 1
+    ? `The cleaning report for the ${list} check-out is not in yet. You can send it from the cleaning checklist when you have a moment.`
+    : `The cleaning reports for the ${list} check-outs are not in yet. You can send them from the cleaning checklist when you have a moment.`;
+  return { title: MISSING_TITLE, body, url: u.length === 1 ? `./checklist/?stay=${u[0]}` : './checklist/', tag: 'report-missing' };
 }
 
 export async function drain(d: Deps): Promise<DrainResult> {
@@ -61,7 +74,8 @@ export async function drain(d: Deps): Promise<DrainResult> {
     try {
       for (const r of g) if (await d.claim(r)) mine.push(r);
       if (!mine.length) continue; // another run owns every row of this payee
-      const msg: PushMsg = { title: PUSH_TITLE, body: reminderBody(mine.flatMap((r) => r.owed_dates)), url: './checklist/', tag: 'report-owed' };
+      const owed = mine.flatMap((r) => r.owed_dates);
+      const msg: PushMsg = d.message ? d.message(owed) : { title: PUSH_TITLE, body: reminderBody(owed), url: './checklist/', tag: 'report-owed' };
       let ok = 0, retry = 0;
       // subs() throws on a database error: that reaches the catch below and puts the claims back (never "no phone").
       for (const s of (await d.subs(g[0].payee_user_id)).slice(0, MAX_SUBS)) {

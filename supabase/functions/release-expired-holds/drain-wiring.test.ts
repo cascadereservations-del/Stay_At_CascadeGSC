@@ -29,3 +29,10 @@ Deno.test('drain wiring: a real run reads the payout notices even when the hold 
   if (!real.some((u) => u.includes('staff_report_reminders_due_v1'))) throw new Error('real run did not read report reminders: ' + real.join(' '));
   if (dry.some((u) => u.includes('staff_report_reminders_due_v1'))) throw new Error('dry run read report reminders');
 });
+
+Deno.test('drain wiring: a real run reads the missing-report nudges too; a dry run never does', async () => {
+  const real = await urlsFor('');
+  const dry = await urlsFor('?dry=1');
+  if (!real.some((u) => u.includes('staff_missing_report_nudges_due_v1'))) throw new Error('real run did not read missing nudges: ' + real.join(' '));
+  if (dry.some((u) => u.includes('staff_missing_report_nudges_due_v1'))) throw new Error('dry run read missing nudges');
+});
