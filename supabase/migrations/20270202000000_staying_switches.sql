@@ -44,3 +44,7 @@ $a$'path', c.id_photo_path)$a$, $b$'path', c.id_photo_path, 'box', c.id_face_box
     end if;
   end loop;
 end $patch$;
+
+-- the same callers as before, said again: a rehearsal copy restored without its grants then passes the forward checks too
+revoke all on function public.staff_stay_people_v1(text), public.staff_stay_id_photos_v1(text) from public, anon, service_role;
+grant execute on function public.staff_stay_people_v1(text), public.staff_stay_id_photos_v1(text) to authenticated;

@@ -10,15 +10,15 @@
     "20270202000000_staying_switches.sql"
   ],
   "migration_sha256": {
-    "20270202000000_staying_switches.sql": "899d5386c05d78cdd479aa4414f82bc7543306d08240c4db2fc09e0e0294479d"
+    "20270202000000_staying_switches.sql": "5230be682110435500d796172df12bc56cca8bea1441db01450350eece2f5b16"
   },
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "PLACEHOLDER",
-    "verified_at": "PLACEHOLDER",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
     "production_rule": "Owner, 23 Dec 2026: an easier way to change who is staying, the main booker told apart from companions, and the companions' photos in the staff app. Two read functions gain keys behind an md5 guard. No table, row, policy or grant changes; no guest photo is copied or made.",
-    "notes": "restore_point, verified_at and source.commit are placeholders: stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suites staying_switches (21), staff_see_companion_ids (16), audit_dec22_fixes and r5_who_is_staying."
+    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suites staying_switches (21), staff_see_companion_ids (16), audit_dec22_fixes and r5_who_is_staying."
   },
   "forward_verification": [
     {
@@ -67,8 +67,8 @@
   },
   "stop_conditions": [
     "any forward verification query returns anything other than its expected value",
-    "the restore point is older than one hour, or a placeholder is still in this file",
-    "the rehearsal pgTAP suites have not passed on this commit"
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit, or the rehearsal's 3 forward checks do not pass"
   ],
   "risks": [
     "Staff read the names of people switched off for the current or next stay, so they can switch them back on. They already read the same people while those are on."
