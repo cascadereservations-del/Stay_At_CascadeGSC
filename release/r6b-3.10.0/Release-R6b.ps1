@@ -26,7 +26,7 @@
 #   1. Backup, restore proof and rehearsal on a copy (the migration, its forward checks, #130's pgTAP and the pay and task      [types APPLY]
 #      suites it touches), then the migration applied to production in one transaction with its ledger row, the forward checks, the stamped
 #      contract pushed to release/r6b-3.10.0 as the record, then #130 merged into main.
-#   2. report-problem deployed from the local merge of #131 (verify_jwt on), drift-checked, then #131 merged into the sol     [types DEPLOY]
+#   2. report-problem (new, verify_jwt on) and release-expired-holds (updated, verify_jwt off) deployed from the local merge of #131 and #150, drift-checked, then both merged into the sol     [types DEPLOY]
 #      branch and the function checked again against the merged head.
 #   3. Cascade-Staff #55 merged into main; wait up to 15 minutes for GitHub Pages to serve 3.10.0 / cs-shell-v145.          [types GOLIVE]
 # Ends with the read-only checks after go-live, the phone checks and the exact rollback (also saved in the run folder as SUMMARY-and-ROLLBACK.txt).
@@ -74,7 +74,10 @@ $RelDir    = 'release/r6b-3.10.0'
 # The database PR (the apply and merge order). Head = #130 after main (3.9.4, release 7, #148) was merged into it, Dec 23; CI green.
 $DbPrs = @(
   @{ N = 130; Branch = 'claude/r6b-problem-pay-lines'; Head = '6d9fbef08b1c2476a222db3fb968e0057323fd80'; Mig = '20270129000400_r6b_problem_pay_lines.sql'; Sha = 'a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93'; Rb = 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql'; RbNote = 'own begin/commit; puts back the go-live 1 pay bodies, drops staff_problem_report_v1 and r6b_pay_line_stay_v1; work orders already saved stay';
-     Files = @('supabase/migrations/20270129000400_r6b_problem_pay_lines.sql', 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql', 'supabase/tests/database/r6b_problem_pay_lines.sql') })
+     Files = @('supabase/migrations/20270129000400_r6b_problem_pay_lines.sql', 'supabase/rollbacks/20270129_r6b_problem_pay_lines.sql', 'supabase/tests/database/r6b_problem_pay_lines.sql') },
+  # The missing cleaning report notice (owner, Dec 23: "Staff should be notified on the app and gently nudge to send the reports"). New objects only.
+  @{ N = 149; Branch = 'claude/missing-report-nudge-db'; Head = '0999daf4f3c88dc97b42c8508306e7de482ce28e'; Mig = '20270201000000_missing_report_nudge.sql'; Sha = '19aed38b4918fc40d1c104eb471f0972d0d978cad14c562d8747b22c4d6a3f90'; Rb = 'supabase/rollbacks/20270201_missing_report_nudge.sql'; RbNote = 'own begin/commit; drops its new functions and the push ledger table, nothing else changed';
+     Files = @('supabase/migrations/20270201000000_missing_report_nudge.sql', 'supabase/rollbacks/20270201_missing_report_nudge.sql') })
 # pgTAP on the rehearsal copy: #130's own suite and the pay and task suites it touches (file, plan).
 $RehearsalSuites = @(@('r6b_problem_pay_lines', 30), @('r6_pay_history', 14), @('r6_report_photos', 26), @('one_fee_per_stay', 21), @('s135_pay_extras_fix', 21),
   @('s94_pay_ahead', 52), @('d301_pay_rates_tasks', 101), @('midstay_clean_task', 36), @('s81_staff_pay_push', 92), @('s82_staff_31', 101), @('s82_staff_31_fix', 48),
@@ -82,8 +85,8 @@ $RehearsalSuites = @(@('r6b_problem_pay_lines', 30), @('r6_pay_history', 14), @(
 $ContractName = 'r6b_server_20270129.release.json'
 $ContractRel  = 'supabase/releases/' + $ContractName
 $ContractId   = 'r6b_server_20270129'
-$ForwardCount = 7
-$Versions   = @('20270129000400')
+$ForwardCount = 11
+$Versions   = @('20270129000400', '20270201000000')
 $R6Versions = @('20270128000700', '20270129000000', '20270129000100', '20270129000200', '20270129000300')
 # The first fix release of the Dec 23 audit (release/r7-direct-booking) goes first; 0300 is its guest limits (left out with -KeepOldLimits).
 $R7Versions = @('20270131000100', '20270131000200'); $R7Limits = '20270131000300'
@@ -100,13 +103,17 @@ $AclShapes = @(
   ('^do \$g\$ begin grant [^;]+ to (' + $AclRoles + ')( with grant option)?; exception when undefined_function or undefined_table or undefined_column or undefined_object or invalid_schema_name then raise warning ''acl replay skipped \(not on the copy\): %'', sqlerrm; end \$g\$;$'),
   ('^alter default privileges( in schema public)? grant [A-Z, ]+ on (tables|sequences|functions|types|schemas) to (' + $AclRoles + ')( with grant option)?;$'),
   ('^alter default privileges revoke all on (tables|sequences|functions|types|schemas) from public, anon, authenticated, service_role;$'))
-$PrecheckRows = 12
+$PrecheckRows = 13
 $RecSubj = 'Record: r6b server release applied'
 # The function PR. Head = #131 after the sol branch (release 7, report email fix #138, sol 22c22e74) was merged into it, Dec 23; CI green.
 $FnPrs = @(
   @{ N = 131; Branch = 'claude/r6b-report-problem-fn'; Head = 'f8da9ef3beb30ed96604ef881e5c7977ffa12054'; Fns = @('report-problem');
-     Files = @('.github/workflows/cascade-ci.yml', 'docs/architecture/edge-auth-manifest.json', 'supabase/functions/report-problem/index.ts', 'supabase/functions/report-problem/problem.test.ts', 'supabase/functions/report-problem/problem.ts') })
-$Fns = @(@{ Name = 'report-problem'; New = $true; Jwt = $true })
+     Files = @('.github/workflows/cascade-ci.yml', 'docs/architecture/edge-auth-manifest.json', 'supabase/functions/report-problem/index.ts', 'supabase/functions/report-problem/problem.test.ts', 'supabase/functions/report-problem/problem.ts') },
+  # The missing-report push: the hourly release-expired-holds drain (one push per cleaner per run, 4:00 pm on the check-out day, 8:00 am the next day).
+  @{ N = 150; Branch = 'claude/missing-report-nudge-fn'; Head = '8dc17361722824813bfb0c63ee1deacc5eef1d79'; Fns = @('release-expired-holds');
+     Files = @('supabase/functions/release-expired-holds/drain-wiring.test.ts', 'supabase/functions/release-expired-holds/index.ts', 'supabase/functions/release-expired-holds/report-reminders.test.ts', 'supabase/functions/release-expired-holds/report-reminders.ts') })
+# New = $false: already live; it must match the sol branch before this release, and DEPLOY updates it. Its verify_jwt stays as live (off: cron secret header).
+$Fns = @(@{ Name = 'report-problem'; New = $true; Jwt = $true }, @{ Name = 'release-expired-holds'; New = $false; Jwt = $false })
 $FnSecretsNeeded = @('TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID')   # report-problem posts to the team OPS group (as submit-cleaning); nothing new
 # Go-live 1, which must be in place: its PRs merged (merge commits on main and on the sol branch).
 $GoLive1Db = @(@{ N = 124; M = 'b1e453562143448f62fa7f8c402d4bb4318d79be' }, @{ N = 120; M = '87bde1be976e52601edb9a692b2b8a9bb15a0786' }, @{ N = 122; M = '4902a522438e45faf2f468d166b88c9d44cb3665' },
@@ -114,8 +121,8 @@ $GoLive1Db = @(@{ N = 124; M = 'b1e453562143448f62fa7f8c402d4bb4318d79be' }, @{ 
 $GoLive1Fn = @(@{ N = 118; M = '7870b0abdb64e66909043f2ecebc839d8fcfa359' }, @{ N = 123; M = 'b8b8a1ff961005e85c9944b2b3ac301eac5e7a1b' }, @{ N = 127; M = 'aa25a81fb95106f0a8ff240b68ff95ed6152432d' },
                @{ N = 128; M = 'eb30fcd09f467e9d6274ba2042d373dd759b320d' }, @{ N = 114; M = '69ec00fda128bc0ba05333f7f30e764e0df4cd5c' }, @{ N = 121; M = '6ca11ea4c38346b7c01000c08b6959cc0e3a9bfc' },
                @{ N = 125; M = '24b3319d831e91d19d64e527a67049bfa0db3a75' })
-# The Staff app. Head = #55 after main (3.9.4), Staff #58 (audit fixes) and #59 (report sent only on ok:true) were merged into it, Dec 23 (node --test: only the 16 known cloud-only failures).
-$Pr55 = 55; $Pr55Branch = 'claude/staff-3.10.0-merges'; $Pr55Head = 'e87fdb0b5ca027ede9f05ec86b499ee4f0c511c2'
+# The Staff app. Head = #55 after main (3.9.4), Staff #58 (audit fixes), #59 (report sent only on ok:true), the laptop's Dec 23 findings and #60's missing-report notice (no 3.10.1 bump) were merged into it, Dec 23 (node --test: only the 16 known cloud-only failures).
+$Pr55 = 55; $Pr55Branch = 'claude/staff-3.10.0-merges'; $Pr55Head = '7a17fd33a77263b8fc2c7bb6453ff7e9ed59850e'
 $StaffMainPinned = '70452ea7c0090045b3fe7de35a07c10cc544117a'
 $AppLiveOk = '3.9.4'; $ShellLive = 'cs-shell-v144'; $AppTo = '3.10.0'; $ShellTo = 'cs-shell-v145'; $ShellRollback = 'cs-shell-v146'
 $AppMarkers = @('function PB_sheet(', 'function PB_copy(', "'payex', 'help', 'bookings', 'mreview', 'mops'")
@@ -452,7 +459,7 @@ function Invoke-Prechecks([string]$when) {
   }
   if ($rows.Count -ne $PrecheckRows) { Stop-Here ('PRECHECKS.sql returned ' + $rows.Count + ' rows, expected ' + $PrecheckRows + '. Use the PRECHECKS.sql from the ' + $RelBranch + ' branch, next to this script.') }
   if ($bad -gt 0) { Stop-Here ($bad.ToString() + ' of ' + $PrecheckRows + ' prechecks are not ok. Nothing was applied.') }
-  Ok ('all ' + $PrecheckRows + ' prechecks ok (rows 10 to 12 are information rows: keep them; the log is logs\prechecks-' + $when + '.log)')
+  Ok ('all ' + $PrecheckRows + ' prechecks ok (rows 10 to 13 are information rows: keep them; the log is logs\prechecks-' + $when + '.log)')
 }
 # Merges the given PR heads, in order, into a private detached worktree at $baseRef (local only: nothing is pushed). A conflict stops.
 function New-LocalMerge([string]$repo, [string]$wt, [string]$baseRef, $prs, [string]$label) {
@@ -951,6 +958,12 @@ foreach ($f in $Fns) {
   $FnBefore[$n] = [string]$live0[$n].version
   $liveJwt = [bool]$live0[$n].verify_jwt
   if ($liveJwt -ne [bool]$f.Jwt) { Stop-Here ($n + ' is live with verify_jwt ' + $liveJwt + '; this release gives it ' + [bool]$f.Jwt + '. Check by hand. Nothing was changed.') }
+  if (-not $f.New) {
+    if (Test-InSync $script:WtFn $n 'step0-merged') { $FnDone[$n] = $true; Ok ($n + ' is live (v' + $FnBefore[$n] + '), already in sync with this release (an earlier run deployed it)') }
+    elseif (Test-InSync $script:WtSol0 $n 'step0-before') { Ok ($n + ' is live (v' + $FnBefore[$n] + ', verify_jwt ' + $liveJwt + ') and matches ' + $SolBranch + ' before this release; DEPLOY updates it') }
+    else { Stop-Here ($n + ' is live (v' + $FnBefore[$n] + ') but matches neither ' + $SolBranch + ' nor this release (see logs\drift-step0-before-' + $n + '.log). Someone deployed it by hand; check first. Nothing was changed.') }
+    continue
+  }
   if (-not $Applied) { Stop-Here ($n + ' is live but the r6b migration is not applied: it was deployed out of order. Delete it or check by hand. Nothing was changed.') }
   if (Test-InSync $script:WtFn $n 'step0-merged') { $FnDone[$n] = $true; Ok ($n + ' is live (v' + $FnBefore[$n] + ', verify_jwt on), already in sync with this release (an earlier run deployed it)') }
   else { Stop-Here ($n + ' is live (v' + $FnBefore[$n] + ') but does not match this release. Someone deployed it by hand; check first. Nothing was changed.') }
@@ -1101,10 +1114,13 @@ foreach ($d in $DbPrs) {
 }
 
 # ===========================================================================================================================
-Say '2. DEPLOY report-problem (from the local merge of #131), then merge #131 into the sol branch'
+Say '2. DEPLOY report-problem and release-expired-holds (from the local merge of #131 and #150), then merge both into the sol branch'
 # ===========================================================================================================================
 $fnRbs = @()
-foreach ($f in $Fns) { $fnRbs += ('Function:      npx.cmd --yes ' + $SupabaseCli + ' functions delete ' + $f.Name + ' --project-ref ' + $ProjectRef + '   (new in this release; the 3.10.0 app then copies the problem and opens the team group)') }
+foreach ($f in $Fns) {
+  if ($f.New) { $fnRbs += ('Function:      npx.cmd --yes ' + $SupabaseCli + ' functions delete ' + $f.Name + ' --project-ref ' + $ProjectRef + '   (new in this release; the 3.10.0 app then copies the problem and opens the team group)') }
+  else { $fnRbs += ('Function:      cd "' + $script:WtSol0 + '"; npx.cmd --yes ' + $SupabaseCli + ' functions deploy ' + $f.Name + ' --project-ref ' + $ProjectRef + $(if ($f.Jwt) { '' } else { ' --no-verify-jwt' }) + ' --use-api   (puts back the version before this release; the missing-report pushes stop)') }
+}
 $FnPending = @($Fns | Where-Object { -not $FnDone[$_.Name] } | ForEach-Object { $_.Name })
 if ($DeployDone) {
   foreach ($l in $fnRbs) { Add-Rollback $l }
@@ -1117,7 +1133,8 @@ if ($DeployDone) {
       finally { Pop-Location }
       Ok ('deno check passes for ' + ($FnPending -join ', ') + ' in the local merge')
     } else { Ok 'deno check passed in #131''s CI at its pinned head (checked green in step 0)' }
-    Info ('Deploys to ' + $ProjectRef + ' from the local merge of #131: ' + ($FnPending -join ', ') + ' (NEW, verify_jwt on). No new secret.')
+    Info ('Deploys to ' + $ProjectRef + ' from the local merge of #131 and #150: ' + ($FnPending -join ', ') + ' (report-problem NEW with verify_jwt on; release-expired-holds updated, verify_jwt stays off). No new secret.')
+    Info 'Updated: the hourly release-expired-holds run also sends the gentle "cleaning report not sent yet" push, one per cleaner per run (4:00 pm on the check-out day, 8:00 am the next day).'
     Info 'New: a cleaner, supplies, inspector, owner or admin account sends Report a problem; it is saved by staff_problem_report_v1 under their own'
     Info 'token (so it shows on Needs you) and posted once to the team Telegram group, with the photo when there is one.'
   } else { Info 'report-problem is already live from this release; only the #131 merge is left.' }
@@ -1132,7 +1149,7 @@ if ($DeployDone) {
     try {
       $null = Invoke-Native -Label ('supabase functions deploy ' + $n) -Exe 'npx.cmd' -ArgList $dArgs
     } finally { Pop-Location }
-    Add-Changed ($n + ' deployed from the local merge of #131 (new)')
+    Add-Changed ($n + ' deployed from the local merge of #131 and #150' + $(if (@($Fns | Where-Object { $_.Name -eq $n -and $_.New }).Count) { ' (new)' } else { ' (updated)' }))
     if (-not (Test-InSync $script:WtFn $n 'post')) { Stop-Here ($n + ' is not in sync with the local merge after its deploy (see logs\drift-post-' + $n + '.log).') }
     Ok ($n + ' live matches the reviewed code byte for byte')
   }

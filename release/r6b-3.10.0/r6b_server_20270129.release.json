@@ -3,14 +3,16 @@
   "release_id": "r6b_server_20270129",
   "phase": "expand",
   "source": {
-    "branch": "release/r6b-3.10.0 (main after go-live 1 + Stay_At_CascadeGSC #130 claude/r6b-problem-pay-lines, merged locally by Release-R6b.ps1)",
-    "commit": "6d9fbef08b1c2476a222db3fb968e0057323fd80"
+    "branch": "release/r6b-3.10.0 (main after go-live 1 + Stay_At_CascadeGSC #130 claude/r6b-problem-pay-lines + #149 claude/missing-report-nudge-db, merged locally by Release-R6b.ps1)",
+    "commit": "0999daf4f3c88dc97b42c8508306e7de482ce28e"
   },
   "migrations": [
-    "20270129000400_r6b_problem_pay_lines.sql"
+    "20270129000400_r6b_problem_pay_lines.sql",
+    "20270201000000_missing_report_nudge.sql"
   ],
   "migration_sha256": {
-    "20270129000400_r6b_problem_pay_lines.sql": "a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93"
+    "20270129000400_r6b_problem_pay_lines.sql": "a001520c91659c84c77444cfda0bcb830e1e10f2ca179be71042ed1be82e3f93",
+    "20270201000000_missing_report_nudge.sql": "19aed38b4918fc40d1c104eb471f0972d0d978cad14c562d8747b22c4d6a3f90"
   },
   "backup": {
     "required": true,
@@ -55,6 +57,26 @@
       "name": "r6_go_live_1_still_in_place",
       "query": "select exists (select 1 from pg_trigger where not tgisinternal and tgname = 'cleaning_sessions_one_fee' and tgrelid = 'public.cleaning_sessions'::regclass) and coalesce((select md5(replace(p.prosrc, chr(13), '')) from pg_proc p where p.oid = to_regprocedure('public.cleaning_report_v1(uuid)')) = 'e5008e853dffeeaa09d9cf11d632835f', false) and to_regprocedure('public.airbnb_block_gaps_v1()') is not null",
       "expect": true
+    },
+    {
+      "name": "mrn_staff_read_authenticated_not_anon",
+      "query": "select to_regprocedure('public.staff_reports_missing_v1()') is not null and has_function_privilege('authenticated', 'public.staff_reports_missing_v1()', 'execute') and not has_function_privilege('anon', 'public.staff_reports_missing_v1()', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "mrn_list_is_internal",
+      "query": "select to_regprocedure('public.s_missing_reports_v1(timestamptz)') is not null and not has_function_privilege('authenticated', 'public.s_missing_reports_v1(timestamptz)', 'execute') and not has_function_privilege('anon', 'public.s_missing_reports_v1(timestamptz)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "mrn_ledger_table_rls_on",
+      "query": "select coalesce((select relrowsecurity from pg_class where oid = to_regclass('public.staff_missing_report_nudges')), false) and not has_table_privilege('authenticated', 'public.staff_missing_report_nudges', 'select')",
+      "expect": true
+    },
+    {
+      "name": "mrn_drain_service_role_only",
+      "query": "select bool_and(has_function_privilege('service_role', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute')) from unnest(array['public.staff_missing_report_nudges_due_v1(timestamptz)', 'public.staff_missing_report_nudge_claim_v1(date,smallint,uuid)', 'public.staff_missing_report_nudge_release_v1(date,smallint,uuid)', 'public.staff_missing_report_nudge_sent_v1(date,smallint,uuid)']::regprocedure[]) as f",
+      "expect": true
     }
   ],
   "rollback": {
@@ -68,6 +90,10 @@
       {
         "name": "revert_release",
         "action": "run supabase/rollbacks/20270129_r6b_problem_pay_lines.sql with run-sql-on-host.sh; delete the ledger row 20270129000400 only if the migration is to be applied again later"
+      },
+      {
+        "name": "revert_missing_report_nudge",
+        "action": "redeploy release-expired-holds from the sol branch before this release first (the pushes stop), then run supabase/rollbacks/20270201_missing_report_nudge.sql (own begin/commit); the 3.10.0 app then shows no missing-report card"
       }
     ]
   },

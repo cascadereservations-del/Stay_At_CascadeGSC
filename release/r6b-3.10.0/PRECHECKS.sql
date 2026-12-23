@@ -88,5 +88,18 @@ checks(seq, name, ok, detail) as (
   union all
   select 12, 'info: active accounts by role (cleaner, supplies, inspector, owner and admin may report a problem)',
          true, coalesce((select string_agg(x.role || ' ' || x.n, ', ' order by x.role) from (select role::text as role, count(*)::text as n from public.staff_access_profiles where disabled_at is null group by role) x), 'none')
+  union all
+  select 13, 'info: check-outs of the last 7 days with no cleaning report (the missing-report notice lists them; its first push goes to each active cleaner once, all dates in one)',
+         true,
+         coalesce((select string_agg(to_char(ce.checkout_date, 'Mon DD'), ', ' order by ce.checkout_date)
+           from (select distinct ce.checkout_date from public.calendar_events ce
+                  where ce.property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and ce.status = 'confirmed'
+                    and ce.checkout_date between (now() at time zone 'Asia/Manila')::date - 7 and (now() at time zone 'Asia/Manila')::date
+                    and now() >= ((ce.checkout_date + time '16:00') at time zone 'Asia/Manila')
+                    and not exists (select 1 from public.cleaning_sessions cs where cs.property_id = ce.property_id and coalesce(cs.cleaning_type, 'checkout') <> 'mid_stay'
+                                     and (cs.checkout_date = ce.checkout_date or (cs.checkout_date is null and (cs.cleaned_at at time zone 'Asia/Manila')::date between ce.checkout_date and ce.checkout_date + 1)))
+                    and not exists (select 1 from public.calendar_events nx where nx.property_id = ce.property_id and nx.status = 'confirmed' and nx.checkin_date = ce.checkout_date and nx.id <> ce.id
+                                     and public.stay_same_guest_v1(ce.id, nx.id))) ce), 'none')
+           || '; active cleaners ' || (select count(*)::text from public.staff_access_profiles where role = 'cleaner' and disabled_at is null)
 )
 select name, ok, detail from checks order by seq;
