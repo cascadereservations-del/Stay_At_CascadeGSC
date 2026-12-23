@@ -149,7 +149,7 @@ html[data-fit] .lock .g .g2,html[data-fit="4"] .lock .u,html[data-fit="5"] .lock
 @container (max-width:760px){.ch .lock h1{font-size:calc(19.800cqi*var(--k))}.ch .tx .t{font-size:calc(var(--mfs)*var(--k))}.ch .big h1{font-size:calc(14.400cqi*var(--k))}}
 /* small tablets, folded phones, phones held sideways */
 @container (min-width:761px) and (max-width:920px){.ch .res{display:none}.ch .bar{padding:26px 24px!important}.ch .bar .tab{width:82px}.ch .bar .lite{padding:0 18px!important}}
-@container (max-width:340px){.ch .fnav .tab{font-size:15px}}
+@container (max-width:340px){.ch .fnav .tab{font-size:15px}.ch .bar{padding:10px 8px 0 18px!important}.ch .bar>button:first-child{font-size:16px!important;letter-spacing:.07em!important}.ch .bar .nv{font-size:15px;padding:0 8px}}
 @container (max-width:319px){.ch .bar{padding:10px 6px 0 14px!important}.ch .bar>button:first-child{font-size:15px!important;letter-spacing:.06em!important}.ch .bar .nv{font-size:15px;padding:0 8px}}
 .ch{min-height:340px}
 @media (max-height:430px) and (min-width:761px){.ch .tx{top:max(var(--y),84px)}}
