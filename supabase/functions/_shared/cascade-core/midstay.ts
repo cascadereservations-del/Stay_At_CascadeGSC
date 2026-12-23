@@ -26,7 +26,7 @@ export function midstaySchedule(i: { start: string; end: string; today: string; 
   return none;
 }
 
-/** The mid-stay message (message 4). Moved here from guest-messages/templates.ts, byte for byte. */
+/** The mid-stay message (message 4). Moved here from guest-messages/templates.ts. */
 export function midStayText(first: string): string {
   return `Good morning, ${first} 🌿
 
@@ -40,6 +40,6 @@ If you won't be around during the cleaning, we recommend securing any valuables 
 
 Please let us know what works best for you. We're always just a message away, and we hope you enjoy the rest of your stay. 💚
 
-Marifel & The Cascade Team
+The Cascade Team
 Hotel Comfort. Home Warmth. 🌿`;
 }

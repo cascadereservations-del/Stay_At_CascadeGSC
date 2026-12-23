@@ -2,7 +2,7 @@
 // SPEC-34 (D-262): the concierge quotes from the stored rate card; promo nights are anchored on the standard rate;
 // FACTS/VOICE follow the card and carry a live promotion; PHP 1,929 appears nowhere.
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { DEFAULT_CONTACT } from '../_shared/cascade-core/contact.ts';
+import { ONGROUND_HIDDEN } from '../_shared/cascade-core/contact.ts';
 import { longStayFirst, rateLine, quoteTotal, type Flow } from './booking.ts';
 import { dropNameAsk, lintReply } from './voice.ts';
 import { allowedPesos, pesosIn } from './golden-score.ts';
@@ -49,9 +49,12 @@ Deno.test('a plain stay is quoted exactly as before', () => {
 Deno.test('FACTS and VOICE follow the card; the seed card leaves them byte-identical', () => {
   assert(FACTS.includes(tierLine(SEED_CARD)), 'the generated tier line matches the written one');
   // Session 58: the on-ground contact line is filled from the dashboard setting (contact.ts); everything else is FACTS verbatim.
-  const filled = FACTS.replace('{{ONGROUND}}', `our on-ground partner ${DEFAULT_CONTACT.name}, ${DEFAULT_CONTACT.phone}`);
+  const filled = FACTS.replace('{{ONGROUND}}', ONGROUND_HIDDEN);
   assertEquals(factsFor(noPromo, now), filled);
   assertEquals(voiceFor(SEED_CARD), VOICE);
+  // Owner, Dec 2026: every early check-in has its fee, counted from 2:00 PM; no text offers a free one, and no parking space is kept.
+  for (const t of [FACTS, VOICE]) assert(!/complimentary from 12|check in from 12:00 noon|PHP 300 total|space (?:is )?kept|keep a space/i.test(t));
+  assert(FACTS.includes('9 AM would be PHP 500 total') && FACTS.includes('normally one day before arrival') && !FACTS.includes('at least 24 hours'));
   const live = factsFor(SEED_CARD, now);
   assert(live.includes('Anniversary Promotion: PHP 1,543 per night for the nights of Oct 11 to Oct 17, 2026 (check-out by Oct 18), instead of our standard PHP 1,780'));
   assert(live.includes('Never say there is no promotion'));

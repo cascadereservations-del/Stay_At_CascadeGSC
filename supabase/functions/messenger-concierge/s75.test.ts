@@ -103,10 +103,10 @@ Deno.test('D-321 (replaces D-311.2):on a turnover day a noon promise becomes the
   assert(fixed.includes('from 2:00 PM') && !/12:00|1:00 PM|noon|no extra charge|complimentary/i.test(fixed), fixed);
   // scored as sent: compose() caps a Taglish message at two "po" (D-311.5), the D-321 line's three included
   assertEquals(score('first-noon-checkin-on-turnover-day-tl', 0, thinPo(fixed, 2)), []);
-  // the fee rule is unchanged: a 10 AM arrival on a day with no turnover is PHP 200
+  // a 10 AM arrival on a day with no turnover is PHP 400 (counted from 2:00 PM)
   assertEquals(earlyFeeFor('Pwede po ba check in 12 noon?'), null);
   assertEquals(fixEarlyFee(fixed, 'Pwede po ba check in 12 noon?'), fixed);
-  assertEquals(earlyFeeFor('Can we check in at 10am?'), 200);
+  assertEquals(earlyFeeFor('Can we check in at 10am?'), 400);
   for (const l of ['en', 'tl'] as const) assertEquals(lintReply(turnoverCheckinLine('Oct 19', l)), []);
 });
 

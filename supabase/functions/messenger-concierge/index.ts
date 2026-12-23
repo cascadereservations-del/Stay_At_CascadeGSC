@@ -354,7 +354,7 @@ async function availabilityBlock(db: Db): Promise<string> {
     // Turnover safeguard (live test 2026-09-12: a free 1 PM check-out was promised with no dates known).
     `ANOTHER GUEST CHECKS OUT ON: ${[...checkouts].filter((d) => d >= today).sort().map(pretty).join(', ') || 'none'} - on these days check-in is from 2:00 PM and no earlier time is named (D-321): say once, in these words, "Check-in is from 2:00 PM, since we're preparing the unit after our earlier guest checks out. If it's ready a little sooner, we'll gladly message you right away." Never 12 noon, 12:00 NN or 1:00 PM, never "complimentary", never a time confirmed.`,
     `ANOTHER GUEST CHECKS IN ON: ${[...checkins].filter((d) => d >= today).sort().map(pretty).join(', ') || 'none'} - late check-out is NOT possible on these days; check-out stays at 12 noon.`,
-    `Offer early check-in or late check-out ONLY when the guest's dates are known and the day in question is on neither list. Otherwise say you will gladly arrange it once their dates are set and the calendar allows.`,
+    `Early check-in and late check-out come up only when the guest asks. Say one is possible, with its fee and once our host confirms it, ONLY when the guest's dates are known and the day in question is on neither list. Otherwise say you will gladly arrange it once their dates are set and the calendar allows.`,
   ].join('\n');
 }
 

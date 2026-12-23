@@ -58,9 +58,9 @@ const DEP_DAYS = DEPOSIT_RETURN_BUSINESS_DAYS;
 export function botReply(name: string | null, lang: Lang = 'en'): string {
   const n = first(name), c = n ? `, ${n}` : '';
   return by(lang, {
-    en: `Yes${c}. I'm Cassy, Cascade's digital concierge, an AI assistant. Every conversation here is seen by Marifel and the team, and they're on top of it whenever you'd like a person.`,
-    tl: `Opo${c}. Ako si Cassy, ang digital concierge ng Cascade, isang AI assistant. Lahat ng conversation dito ay nababasa ni Marifel at ng team, and they're on top of it kapag gusto ninyong makausap ang isang tao.`,
-    bis: `Oo${c}. Ako si Cassy, ang digital concierge sa Cascade, usa ka AI assistant. Tanan nga conversation diri nakita ni Marifel ug sa team, ug naa ra sila kung gusto mo makig-istorya og tawo.`,
+    en: `Yes${c}. I'm Cassy, Cascade's digital concierge, an AI assistant. Every conversation here is seen by our host and the team, and they're on top of it whenever you'd like a person.`,
+    tl: `Opo${c}. Ako si Cassy, ang digital concierge ng Cascade, isang AI assistant. Lahat ng conversation dito ay nababasa ng host at ng team namin, and they're on top of it kapag gusto ninyong makausap ang isang tao.`,
+    bis: `Oo${c}. Ako si Cassy, ang digital concierge sa Cascade, usa ka AI assistant. Tanan nga conversation diri nakita sa among host ug sa team, ug naa ra sila kung gusto mo makig-istorya og tawo.`,
   });
 }
 /** D-299.10 (Lloyd 2026-10-05): no longer said - the initial message is signed instead (SIGNATURE). Kept because telegram-cassy
@@ -414,9 +414,9 @@ export function payNudge(p: PayFacts, tone: Tone, lang?: Lang): string {
       tl: `Screenshot lang po ng receipt dito, at iko-confirm namin agad.`,
       bis: `Screenshot ra sa receipt diri, ug i-confirm dayon namo.` })
     : tone === 'gentle' ? by(L, {
-      en: `A screenshot of the receipt here is all we need; Marifel and the team then confirm it personally, and we take care of the rest.`,
-      tl: `Screenshot lang po ng receipt dito; si Marifel at ang team mismo ang magko-confirm, and we take care of the rest.`,
-      bis: `Screenshot ra sa receipt diri; si Marifel ug ang team mismo ang mo-confirm, ug amo nang atimanon ang uban.` })
+      en: `A screenshot of the receipt here is all we need; our host then confirms it personally, and we take care of the rest.`,
+      tl: `Screenshot lang po ng receipt dito; ang host mismo ang magko-confirm, and we take care of the rest.`,
+      bis: `Screenshot ra sa receipt diri; ang among host mismo ang mo-confirm, ug amo nang atimanon ang uban.` })
     : by(L, {
       en: `Once done, a screenshot of the receipt here is all we need, and we'll confirm right away. 🌿`,
       tl: `Once done, screenshot lang po ng receipt dito, and iko-confirm na namin ang stay ninyo. Excited na rin kaming i-welcome kayo. 🌿`,
@@ -616,7 +616,7 @@ export const relDayWord = (diff: 0 | 1, lang: Lang | undefined) => diff === 0
  *  names on purpose: the QR's confirm screen shows `Cascades`, the booking site shows `Marifel Suzanne Boncales`. */
 export function paymentPromise(_lang: Lang | undefined): string {
   // D-258: English in every register, no "po" here: it rides under a line that already carries one (golden R6 caps it at 2).
-  return `For your peace of mind: we only ever ask for payment here in this chat or on our site, through the GCash QR we send, and the account name you'll see is Cascades, registered to Marifel Suzanne Boncales.`;
+  return `For your peace of mind: we only ever ask for payment here in this chat or on our site, by GCash or by UnionBank transfer. On GCash you'll see the account name Cascades, registered to Marifel Suzanne Boncales; on UnionBank you'll see Marifel Suzanne Boncales.`;
 }
 export type PaymentFacts = { name: string; dates: string; ref: string | undefined; until: string | null; rel: string; hold: boolean; due: string };
 /** D-168/D-169: Lloyd's section-24 (Filipino), section-30 balanced Bislish (Bisaya) and section-6 (English) targets, with
@@ -662,14 +662,15 @@ export const HANDOFF: Record<RiskCode, string> = {
 /** D-478: the host alert for a long chat. LONG_CHAT leads guest_text (matched with startsWith); Cassy still answers the guest. */
 export const LONG_CHAT = 'Long chat:';
 export const LONG_CHAT_NOTE = 'Cassy answered this message. No guest waits for you.';
-/** DESIGN-guest-case-catalogue G2 (Lloyd 2026-09-28: forward at once, reassure warmly; the host's number is +63 991 853
- *  8269, "prioritize this"): the door ask. Replaces HANDOFF.access as the guest line - the host shares the code, the guest
+/** With no on-ground phone set, the closing phone sentence goes and the rest of the message stands. */
+const phoneLine = (c: Contact, t: string) => c.phone ? t : t.replace(/\s+(?:If you don't hear|If wala pang|If walay|Should you need|If kailangan|If kinahanglan)[\s\S]*$/, '');
+/** DESIGN-guest-case-catalogue G2 (Lloyd 2026-09-28: forward at once, reassure warmly, "prioritize this"): the door ask. Replaces HANDOFF.access as the guest line - the host shares the code, the guest
  *  gives what the host needs to match the stay, and a phone route if nobody answers in minutes. */
-export const accessVerify = (lang: Lang, c: Contact = currentContact()) => by(lang, {
+export const accessVerify = (lang: Lang, c: Contact = currentContact()) => phoneLine(c, by(lang, {
   en: `We're on it. For everyone's security the door code is shared only by our host, and your message is with them now. So they can match your stay quickly, may we have the name on the booking and your check-in date?\n\nIf you don't hear back within a few minutes, you may also call or text our on-ground partner ${c.name} at ${c.phone}.`,
   tl: `Naiintindihan po namin. For everyone's security, ang host lang ang nagbibigay ng door code, at nasa kanila na po ang message ninyo. Para mabilis nilang ma-match ang stay ninyo, ano ang name sa booking at ang check-in date?\n\nIf wala pang reply after a few minutes, you may also call or text our on-ground partner ${c.name} at ${c.phone}.`,
   bis: `Sabot mi. For everyone's security, ang host ra ang naghatag sa door code, ug naa na nila ang inyong message. Para dali nila ma-match ang inyong stay, unsa ang name sa booking ug ang check-in date?\n\nIf walay reply after a few minutes, pwede pud mo mo-call or text sa among on-ground partner nga si ${c.name} sa ${c.phone}.`,
-});
+}));
 /** Session 59 (Lloyd 2026-09-28): priority help for a guest staying now (menu button, ice breaker or the welcome guide's
  *  link). The ask is the welcome guide's own check - check-in date and the name on the booking. */
 export const priorityAsk = (lang: Lang) => by(lang, {
@@ -693,7 +694,7 @@ export const priorityRetry = (lang: Lang) => by(lang, {
  *  Lloyd 2026-09-28: warm and unhurried, "residence" and "a call away" carry the luxury note. */
 export const priorityVerified = (first: string | null, lang: Lang, c: Contact = currentContact()) => {
   const who = first && first !== 'Guest' ? `, ${first}` : '';
-  return by(lang, {
+  return phoneLine(c, by(lang, {
     en: `Thank you${who}. Your host has been told and will be with you here shortly. Whenever you're ready, share what you need and it goes straight to them.
 
 Should you need someone at the residence sooner, our on-ground partner ${c.name} is a call or text away at ${c.phone}.`,
@@ -703,14 +704,14 @@ If kailangan ninyo ng tao sa residence sooner, our on-ground partner ${c.name} i
     bis: `Salamat${who}. Nahibal-an na sa host ug makig-istorya sila ninyo diri shortly. Whenever you're ready, isulti lang kung unsa ang inyong kinahanglan ug diretso ni sa ila.
 
 If kinahanglan mo og tawo sa residence sooner, ang among on-ground partner nga si ${c.name} is a call or text away sa ${c.phone}.`,
-  });
+  }));
 };
 /** Not matched after two tries (or a repeat within a day): still forwarded to the host, with the phone route. */
-export const priorityUnmatched = (lang: Lang, c: Contact = currentContact()) => by(lang, {
+export const priorityUnmatched = (lang: Lang, c: Contact = currentContact()) => phoneLine(c, by(lang, {
   en: `Thank you. Your message is with your host, who will reply to you here. Should you need someone at the residence sooner, our on-ground partner ${c.name} is a call or text away at ${c.phone}.`,
   tl: `Salamat po. Nasa host na ang message ninyo, at dito sila magre-reply. If kailangan ninyo ng tao sa residence sooner, our on-ground partner ${c.name} is a call or text away at ${c.phone}.`,
   bis: `Salamat. Naa na sa host ang inyong message, ug diri sila mo-reply. If kinahanglan mo og tawo sa residence sooner, ang among on-ground partner nga si ${c.name} is a call or text away sa ${c.phone}.`,
-});
+}));
 /** Session 58 (live lockout 2026-09-28): the guest's next message while an access or safety handoff is open (a callback
  *  number, their name). It goes to the host as its own card, so "passed on" is true; no booking close, no link. */
 export const handoffFollowUp = (lang: Lang) => by(lang, {

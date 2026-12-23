@@ -19,6 +19,10 @@ export type Fields = {
   guest_name: string; checkin_date: string; checkout_date: string; pax: number | null;
   total_amount: number | string | null; deposit_amount: number | string | null;
   onground_name?: string; onground_phone?: string;
+  /** The refundable deposit is recorded as received (booking_payments): the messages thank the guest instead of asking for it. */
+  security_deposit_paid?: boolean;
+  /** The guest's private booking page (stay.html#t=...), message 1 only. index.ts mints it when the message is really being sent. */
+  stay_link?: string | null;
   /** House details (app_settings wifi_ssid, wifi_password). Only the template placeholders read them. */
   wifi_name?: string; wifi_password?: string;
   review_facebook_url?: string; review_google_url?: string; review_airbnb_url?: string;
@@ -42,18 +46,25 @@ export const replyChannel = (c: Channel) => c === 'email' ? 'by replying to this
 export const legacyOf = (f: Fields): number | null => legacyBalance({ total: f.total_amount, deposit: f.deposit_amount, nights: nightsBetween(f.checkin_date, f.checkout_date) });
 
 /** Message 1's payment bullet (D-257, s138): the stay is paid in full to confirm, so only the refundable security deposit
- *  is due a day before check-in (D-251). A booking made under the old rule still owes its balance (rule 8). */
+ *  is due a day before check-in (D-251). A booking made under the old rule still owes its balance (rule 8). A deposit already
+ *  received is never asked for again. */
 export function atCheckinLine(f: Fields): string {
   const bal = legacyOf(f);
+  if (f.security_deposit_paid === true) return `${bal === null ? 'nothing more' : `only the ${peso(bal)} balance of your stay`}. Your ${DEP} refundable security deposit is already with us, thank you`;
   return bal === null ? `the ${DEP} refundable security deposit only` : `the ${peso(bal)} balance of your stay and the ${DEP} refundable security deposit`;
 }
+/** Our two ways to pay, as the booking site says. Only the GCash number is written here; the bank details go out on request. */
+const PAY_BY = 'by GCash to 0956 011 5744 (account name Cascades, Marifel Suzanne Boncales) or by UnionBank transfer (details on request)';
 /** Message 2's "Before You Arrive" paragraph (D-257, s138). */
 export function beforeYouArrive(f: Fields, c: Channel): string {
   const due = day(f.checkin_date, -1), where = replyChannel(c), bal = legacyOf(f);
+  if (f.security_deposit_paid === true) return bal === null ? `💳 Before You Arrive
+Thank you, your ${DEP} refundable security deposit is already with us, so there is nothing more to pay. Your check-in PIN follows once your IDs are in, normally one day before check-in.` : `💳 Before You Arrive
+Thank you, your ${DEP} refundable security deposit is already with us. The ${peso(bal)} balance of your stay is due by the day before check-in, ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the balance and your IDs are in.`;
   if (bal !== null) return `💳 Before You Arrive
-The ${peso(bal)} balance of your stay and the ${DEP} refundable security deposit, ${peso(bal + SECURITY_DEPOSIT_PHP)} in all, are due at least a day before check-in, by ${due}. You may send it by GCash to 0956 011 5744 (account name Cascades, Marifel Suzanne Boncales) and share the receipt ${where}. Your check-in PIN follows once the balance, the deposit and your IDs are in.`;
+The ${peso(bal)} balance of your stay and the ${DEP} refundable security deposit, ${peso(bal + SECURITY_DEPOSIT_PHP)} in all, are due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the balance, the deposit and your IDs are in.`;
   return `💳 Before You Arrive
-The ${DEP} refundable security deposit is due at least a day before check-in, by ${due}. You may send it by GCash to 0956 011 5744 (account name Cascades, Marifel Suzanne Boncales) and share the receipt ${where}. Your check-in PIN follows once the deposit and your IDs are in.`;
+The ${DEP} refundable security deposit is due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the deposit and your IDs are in.`;
 }
 
 export const SUBJECT: Record<BuiltinKey, string> = {
@@ -66,6 +77,11 @@ export const SUBJECT: Record<BuiltinKey, string> = {
   declined: 'About your request at Cascade Hideaway',
 };
 
+/** When the door code comes (owner, Dec 2026: normally one day before, never "at least 24 hours"). */
+function pinWhen(f: Fields): string {
+  const wait = [legacyOf(f) !== null ? 'your balance' : '', 'your IDs', f.security_deposit_paid === true ? '' : 'the deposit'].filter(Boolean);
+  return `We send your personal check-in PIN once ${wait.length > 1 ? `${wait.slice(0, -1).join(', ')} and ${wait.at(-1)}` : wait[0]} are in, normally one day before your arrival.`;
+}
 function confirmation(f: Fields, c: Channel): string {
   return `Welcome home to Cascade Hideaway, ${firstName(f.guest_name)} 🌿
 
@@ -78,7 +94,7 @@ We're happy to confirm your stay with us. Your booking is all set, and we're alr
 • Due a day before check-in: ${atCheckinLine(f)}
 • Address: Blk 47 Lot 39, Bria Homes, Conel Road, Brgy. San Isidro, General Santos City
 • Google Maps: https://maps.app.goo.gl/9vn8KyDwNrXPmJqT9
-• Parking: Free roadside parking right in front of the unit
+• Parking: Free for one car, on the shared roadside in front of the unit, first come, first served
 
 🌿 To help us prepare a smooth and hassle-free arrival for you, may we request the following details for all staying guests:
 • Full name of each guest
@@ -87,7 +103,10 @@ We're happy to confirm your stay with us. Your booking is all set, and we're alr
 
 These details allow us to pre-register your stay with the village security and coordinate gate access, so you can enter the community and check in smoothly without delays.
 
-You may send these details ${replyChannel(c)} whenever convenient. Once received, we will finalize your smart-lock access and prepare your personal check-in PIN, which will be shared with you as soon as it's ready, or at least 24 hours before your arrival.
+${f.stay_link ? `You can add each guest's name and ID on your private booking page:
+${f.stay_link}
+
+Or you may send them ${replyChannel(c)}, whichever is easier for you.` : `You may send these details ${replyChannel(c)} whenever convenient.`} ${pinWhen(f)}
 
 Our goal is to make your arrival seamless, secure, and completely stress-free, so you can simply settle in and enjoy your time at Cascade Hideaway.
 
@@ -96,7 +115,7 @@ If there's anything we can prepare for you before your arrival, or if you need a
 We're excited to welcome you soon and hope you have a relaxing stay at Cascade Hideaway.
 
 With warm regards,
-Marifel & The Cascade Team
+The Cascade Team
 Hotel Comfort. Home Warmth. 🌿`;
 }
 
@@ -130,7 +149,7 @@ If you have any questions or requests before your arrival, we're always just a m
 Thank you once again for choosing Cascade Hideaway. We look forward to hosting you soon.
 
 Warm regards,
-Marifel & The Cascade Team
+The Cascade Team
 Hotel Comfort. Home Warmth. 🌿`;
 }
 
@@ -147,7 +166,6 @@ Welcome home to Cascade Hideaway 💚
 
 Below are your self check-in details for a seamless arrival:
 🔑 Smart Lock PIN: {{door_pin}}
-Tip: It's the last 4 digits of the mobile number you gave us 😊
 (You'll also find a key card on the Cascade keychain with the TV and AC remotes for easy access.)
 
 📖 Welcome Guide (house tips, Wi-Fi, and local recommendations): https://tinyurl.com/WelcomeToCascade
@@ -160,7 +178,7 @@ For non-urgent concerns, you may message us anytime, and we'll respond as soon a
 
 It's a pleasure to host you. We wish you a smooth and safe journey to General Santos City, and a truly relaxing stay here at Cascade Hideaway.
 
-Marifel & The Cascade Team
+The Cascade Team
 Hotel Comfort. Home Warmth. 🌿`;
 }
 
@@ -175,14 +193,14 @@ We hope you had a restful night and a comfortable stay here at Cascade Hideaway.
 
 As your stay comes to a close, we want to ensure your departure is as seamless as your arrival. Our standard check-out time is 12:00 noon, so there's no rush. Please take your time and enjoy a relaxed morning.
 
-As you gather your belongings, we'd be so grateful if you could switch off the lights and AC, leave the key card with the remotes on the wooden tray, and leave the space generally tidy. This gives our team enough time to carefully clean and refresh the space for our next guest.
+As you gather your belongings, we'd be so grateful if you could put the trash in the bins, switch off the lights and AC, leave the key card with the remotes on the wooden tray, and close the door firmly behind you (it locks itself). This gives our team enough time to carefully clean and refresh the space for our next guest.
 
 Once you've checked out, a quick message as you set off would be much appreciated. We truly appreciate having you with us.
 
 It has been a privilege to host you. ☺️
 
 Warmest regards,
-Marifel & The Cascade Team 🌿`;
+The Cascade Team 🌿`;
 }
 
 /** Message 5.2: a blank review URL drops its bullet; with none left the list and its lead-in go. */
@@ -203,7 +221,7 @@ ${links.length ? `\nWherever is easiest for you:\n${links.join('\n')}\n` : ''}
 We look forward to welcoming you back. You'll always have a home at Cascade.
 
 Warm regards,
-Marifel & The Cascade Team 💚`;
+The Cascade Team 💚`;
 }
 
 /** The four reasons that send a message; 'duplicate' sends nothing (the SQL never posts it), anything else reads as 'other'. */
@@ -214,7 +232,7 @@ const replyHere = (c: Channel) => c === 'email' ? 'to this e-mail' : 'here in th
 /** The decline message (PLAN-confirm-flow R1.6, golden strings). {site} is SITE_URL from cascade-core/facts.ts (no new address). Never the staff's note. */
 function declined(f: Fields, c: Channel): string {
   const dates = `${day(f.checkin_date)} to ${day(f.checkout_date)}`, here = replyHere(c), code = declineReason(f.reason_code), sent = f.receipt_sent === true;
-  const refund = sent ? `If you already sent a payment, please reply ${here} with the GCash name and number it came from, and we will return it in full.` : '';
+  const refund = sent ? `If you already sent a payment, please reply ${here} with the GCash or bank account name and number it came from, and we will return it in full.` : '';
   const again = `We would still love to host you. Please reply ${here} with other dates that suit you, or see what is open at ${SITE_URL}, and we will gladly check them for you.`;
   const paras: string[] = code === 'dates'
     ? [`Thank you for choosing Cascade Hideaway. We are sorry: ${dates} are no longer available, so we could not confirm this request.`, refund, again]
@@ -223,7 +241,7 @@ function declined(f: Fields, c: Channel): string {
        `Still planning to come? Please reply ${here} and, if the dates are still open, we will gladly hold them for you again. You can also check dates at ${SITE_URL}.`]
     : code === 'payment'
     ? [`Thank you for choosing Cascade Hideaway. We could not find the payment for ${dates} in our account, so we could not confirm this request.`,
-       `If the payment did leave your account, please reply ${here} with the GCash name and number it came from. We will trace it and return it in full.`,
+       `If the payment did leave your account, please reply ${here} with the GCash or bank account name and number it came from. We will trace it and return it in full.`,
        'Once that is sorted, we would be glad to hold the dates for you again if they are still open.']
     : code === 'guest_cancel'
     ? [`As you asked, we have cancelled your request for ${dates}. Nothing more is needed from you.`, refund, `You are welcome any time. When new dates come up, reply ${here} or visit ${SITE_URL}.`]
@@ -255,7 +273,7 @@ export function doorCodeCard(ref: string, f: Fields): string {
     `✅ Booking confirmed · ${peso(Number(f.deposit_amount ?? 0))} received`,
     '✅ ID on file',
     ...(bal !== null ? [`⚠️ Balance ${peso(bal)} not recorded yet (booked before the full-payment rule, due a day before check-in): confirm it is received before sending the PIN.`] : []),
-    `⚠️ ${DEP} deposit: confirm received before sending the PIN. Policy: the PIN follows full payment, IDs and the ${DEP} deposit.`,
+    f.security_deposit_paid === true ? `✅ ${DEP} deposit received` : `⚠️ ${DEP} deposit: confirm received before sending the PIN. Policy: the PIN follows full payment, IDs and the ${DEP} deposit.`,
     '',
     'Set a fresh PIN in the lock app for this stay. After checkout, delete this guest\'s PIN in the lock app.',
     'Do: Show as text, paste it to the guest and type the PIN where it says {{door_pin}}.',

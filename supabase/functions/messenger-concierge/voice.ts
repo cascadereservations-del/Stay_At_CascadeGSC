@@ -9,6 +9,7 @@
 import { AMENITY_RE, SEE_RE, TRUST_RE } from './booking.ts';
 import { SIGNATURE } from './persona.ts'; // read inside functions only (persona.ts imports this file)
 import { AIRBNB_URL, SITE_URL } from '../_shared/cascade-core/facts.ts';
+import { SECURITY_DEPOSIT_PHP } from '../_shared/cascade-core/pricing.ts';
 
 export type Violation = 'no_answer' | 'form_speak' | 'two_asks' | 'too_long' | 'cold_opener' | 'robot_word' | 'shouting' | 'too_dense' | 'command_tone' | 'exclaim' | 'boilerplate';
 
@@ -351,24 +352,25 @@ export function setAvailability(reply: string, line: string): string {
 
 const EARLY_ASK_RE = /\b(early|check[- ]?in|arriv\w*|dating|abot)\b/i;
 const AM_RE = /\b(\d{1,2})(?::(\d{2}))?\s*a\.?m\b|\balas[- ]?(\d{1,2})(?::(\d{2}))?\s+(?:ng umaga|sa buntag)\b/i;
-/** facts.ts: early check-in is PHP 100 per started hour before 12 noon. null = the guest named no morning arrival time. */
+/** facts.ts: early check-in is PHP 100 per started hour before 2:00 PM (9 AM = PHP 500). null = the guest named no morning arrival time. */
 export function earlyFeeFor(guest: string): number | null {
   const m = EARLY_ASK_RE.test(guest) ? AM_RE.exec(guest) : null;
   if (!m) return null;
   const h = Number(m[1] ?? m[3]), min = Number(m[2] ?? m[4] ?? 0);
   if (h < 5 || h > 11 || min > 59) return null;
-  return Math.ceil((720 - (h * 60 + min)) / 60) * 100;
+  return Math.ceil((840 - (h * 60 + min)) / 60) * 100;
 }
-const FEE_SENTENCE_RE = /\b(early|before (12 )?noon|check[- ]?in|arriv\w*)\b/i;
+const FEE_SENTENCE_RE = /\b(early|before (12 )?noon|before 2|check[- ]?in|arriv\w*)\b/i;
 /** A peso figure in an early check-in sentence that contradicts the computed fee is corrected. The hourly rate itself
- *  ("PHP 100 per hour") and anything above PHP 700 (the deposit, the rates) are left alone. */
+ *  ("PHP 100 per hour"), anything above PHP 900 (5 AM, the earliest hour counted) and the PHP 800 deposit in a sentence that names
+ *  it are left alone. */
 export function fixEarlyFee(reply: string, guest: string): string {
   const fee = earlyFeeFor(guest);
   if (fee === null) return reply;
   return reply.replace(/[^.!?\n]+[.!?]*/g, (s) => !FEE_SENTENCE_RE.test(s) ? s
     : s.replace(/(₱|\bPHP|\bPhp)(\s?)(\d{1,3}(?:,\d{3})+|\d+)(?![^.!?\n]{0,6}\b(?:per|an|a|\/)\s?hour)/g, (all, cur: string, sp: string, num: string) => {
       const v = Number(num.replace(/,/g, ''));
-      return v % 100 === 0 && v <= 700 && v !== fee ? `${cur}${sp}${fee}` : all;
+      return v % 100 === 0 && v <= 900 && v !== fee && !(v === SECURITY_DEPOSIT_PHP && /\bdeposit\b/i.test(s)) ? `${cur}${sp}${fee}` : all;
     }));
 }
 

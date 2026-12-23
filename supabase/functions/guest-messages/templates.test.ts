@@ -116,13 +116,12 @@ Deno.test('message 3 is a Finance card: the PIN slot stays literal, no digit run
   assertEquals(SUBJECT.door_code, ''); // never e-mailed
 });
 
-Deno.test('mid_stay text is byte-identical to the pre-D-451 text (moved to cascade-core/midstay.ts)', async () => {
+Deno.test('mid_stay text is pinned byte for byte (cascade-core/midstay.ts; no staff name since Dec 2026)', async () => {
   const sha = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const f = (name: string) => ({ ...ben, guest_name: name });
-  // hashes of render('mid_stay', ...) taken from the v23 template before the move
-  assertEquals(await sha(render('mid_stay', f('Ben Cruz'), 'messenger')), '208782288295c211e6a608adb18c686fc27c3758a2ab69591d957df89815af89');
-  assertEquals(await sha(render('mid_stay', f(''), 'messenger')), '0bb3bff044beefb893f49ece11c9b738e1a8993170e2e777fcf80087b6da0565');
-  assertEquals(await sha(render('mid_stay', f('Dina'), 'email')), 'fe86af0a2fb96305950be53af28a05e88ea25ea25582e461fe32e4350dee24ee');
+  assertEquals(await sha(render('mid_stay', f('Ben Cruz'), 'messenger')), '2481d88fe4fc22891147d9418bb21c98b7d984d7f4c81c38f0a7b278da7440a5');
+  assertEquals(await sha(render('mid_stay', f(''), 'messenger')), '5468578490010c7635d178b667bdf80f5b0403c6f14add014526516ef88e5a8d');
+  assertEquals(await sha(render('mid_stay', f('Dina'), 'email')), 'c3a3e558764f2fabe27efcbd09247478d87ae2848d74b0ec4b91c5c5a1ba2572');
 });
 
 Deno.test('messages 4, 5.1, 5.2 open with the first name and carry the relay subjects', () => {
@@ -172,14 +171,14 @@ import { SITE_URL } from '../_shared/cascade-core/facts.ts';
 const dec: Fields = { guest_name: 'Ben Cruz', checkin_date: '2026-12-04', checkout_date: '2026-12-07', pax: 2, total_amount: 3560, deposit_amount: 1780 };
 const WHEN = 'Fri, Dec 4 to Mon, Dec 7';
 const OPEN = 'Hello Ben,\n\n', CLOSE = '\n\nWarm regards,\nCascade Hideaway\nHotel Comfort. Home Warmth. 🌿';
-const refundLine = (here: string) => `If you already sent a payment, please reply ${here} with the GCash name and number it came from, and we will return it in full.`;
+const refundLine = (here: string) => `If you already sent a payment, please reply ${here} with the GCash or bank account name and number it came from, and we will return it in full.`;
 const againLine = (here: string) => `We would still love to host you. Please reply ${here} with other dates that suit you, or see what is open at ${SITE_URL}, and we will gladly check them for you.`;
 const golden = (code: string, receipt: boolean, here: string): string => {
   const p: string[] = code === 'dates' ? [`Thank you for choosing Cascade Hideaway. We are sorry: ${WHEN} are no longer available, so we could not confirm this request.`, ...(receipt ? [refundLine(here)] : []), againLine(here)]
     : code === 'payment' && !receipt ? [`Thank you for choosing Cascade Hideaway. We held ${WHEN} for you, but the payment did not reach us in time, so the hold has ended and this request is closed.`,
         `Still planning to come? Please reply ${here} and, if the dates are still open, we will gladly hold them for you again. You can also check dates at ${SITE_URL}.`]
     : code === 'payment' ? [`Thank you for choosing Cascade Hideaway. We could not find the payment for ${WHEN} in our account, so we could not confirm this request.`,
-        `If the payment did leave your account, please reply ${here} with the GCash name and number it came from. We will trace it and return it in full.`,
+        `If the payment did leave your account, please reply ${here} with the GCash or bank account name and number it came from. We will trace it and return it in full.`,
         'Once that is sorted, we would be glad to hold the dates for you again if they are still open.']
     : code === 'guest_cancel' ? [`As you asked, we have cancelled your request for ${WHEN}. Nothing more is needed from you.`, ...(receipt ? [refundLine(here)] : []), `You are welcome any time. When new dates come up, reply ${here} or visit ${SITE_URL}.`]
     : [`Thank you for choosing Cascade Hideaway. We are sorry, we could not confirm your request for ${WHEN}.`, ...(receipt ? [refundLine(here)] : []), againLine(here)];
@@ -199,7 +198,7 @@ Deno.test('declined: a null, unknown or duplicate code reads as other; the refun
   assertEquals(declineReason('duplicate'), 'other');
   for (const code of ['dates', 'payment', 'guest_cancel', 'other']) {
     assert(!render('declined', { ...dec, reason_code: code, receipt_sent: false }, 'email').includes('GCash') || code === 'payment' && false);
-    assert(render('declined', { ...dec, reason_code: code, receipt_sent: true }, 'email').includes('GCash name and number'));
+    assert(render('declined', { ...dec, reason_code: code, receipt_sent: true }, 'email').includes('GCash or bank account name and number'));
   }
   const t = render('declined', { ...dec, reason_code: 'dates', receipt_sent: true, onground_name: 'Kris', onground_phone: '0917 123 4567' } as Fields, 'email');
   assert(!/₱|0956|\{|\}|undefined|null|NaN/.test(t), t);
@@ -292,4 +291,72 @@ Deno.test('R3-1: a 29-night legacy row states the balance 20,000 in message 1, m
   assert(m2.includes('₱20,000 balance') && m2.includes('₱20,800 in all'), m2);
   assert(card.includes('Balance ₱20,000 not recorded yet'), card);
   for (const t of [m1, m2, card]) assert(!/covers the whole stay|first 28 nights|\bonly\b/i.test(t), t);
+});
+
+// ---- Dec 2026: the messages say what the booking site and the owner's rules say ----
+import { depositPaid, hideStayLink, mintStayLink, STAY_PAGE } from './stay.ts';
+Deno.test('a deposit already received is thanked for, never asked for again', () => {
+  const paid: Fields = { ...full, security_deposit_paid: true }, oldPaid: Fields = { ...ben, security_deposit_paid: true };
+  for (const c of CH) {
+    const m1 = render('confirmation', paid, c), m2 = render('pre_arrival', paid, c);
+    assert(m1.includes('• Due a day before check-in: nothing more. Your ₱800 refundable security deposit is already with us, thank you\n'), m1);
+    assert(m1.includes('once your IDs are in, normally one day before your arrival.'), m1);
+    assert(m2.includes('already with us, so there is nothing more to pay. Your check-in PIN follows once your IDs are in') && !/GCash|deposit is due/.test(m2), m2);
+    const o1 = render('confirmation', oldPaid, c), o2 = render('pre_arrival', oldPaid, c);
+    assert(o1.includes('only the ₱1,780 balance of your stay. Your ₱800'), o1);
+    assert(o2.includes('The ₱1,780 balance of your stay is due by the day before check-in, Mon, Oct 19.') && !o2.includes('in all'), o2);
+    for (const t of [m1, m2, o1, o2]) { assertEquals(words(t), []); assertEquals(toneRules(t).filter((v) => v !== 'leaf_not_at_close'), []); }
+  }
+  assert(doorCodeCard('DIR-1', paid).includes('✅ ₱800 deposit received') && !doorCodeCard('DIR-1', paid).includes('confirm received'));
+});
+
+Deno.test('message 1 carries the private booking page when it is given one, and reads as before without it', () => {
+  const link = `${STAY_PAGE}abc_DEF-123`;
+  for (const c of CH) {
+    const m = render('confirmation', { ...long, stay_link: link }, c), bare = render('confirmation', { ...long, stay_link: null }, c);
+    assert(m.includes(`You can add each guest's name and ID on your private booking page:\n${link}\n\nOr you may send them `), m);
+    assert(!bare.includes('stay.html') && bare.includes('You may send these details '), bare);
+    for (const p of chunks(m)) assert(p.length <= 2000);
+    assert(chunks(m).some((p) => p.includes(link)), 'the link is never cut');
+    assertEquals(words(m), []);
+    assert(!hideStayLink(m).includes('abc_DEF') && hideStayLink(m).includes("(the guest's private link)\n\nOr you may"), hideStayLink(m));
+  }
+  assertEquals(hideStayLink(render('pre_arrival', ben, 'email')), render('pre_arrival', ben, 'email'));
+});
+
+Deno.test('facts in the messages: both ways to pay, one shared car space, the PIN one day before, five check-out steps, no typed staff name or PIN tip', () => {
+  const m1 = render('confirmation', full, 'email'), m2 = render('pre_arrival', full, 'email'), m3 = render('door_code', full, 'card_only'), m5 = render('checkout_reminder', full, 'email');
+  assert(m2.includes('or by UnionBank transfer (details on request)') && !/\b1134\b/.test(m2), m2);
+  assert(m1.includes('Free for one car, on the shared roadside in front of the unit') && m1.includes('normally one day before your arrival'), m1);
+  assert(!/last 4 digits/.test(m3), m3);
+  for (const step of ['trash in the bins', 'lights and AC', 'key card', 'close the door']) assert(m5.includes(step), step);
+  for (const k of KEYS) { const t = render(k, long, 'email'); assert(!/at least 24 hours/.test(t), k); assert(!/Marifel|Honey|Lloyd/.test(t.replace('account name Cascades, Marifel Suzanne Boncales', '')), k); }
+});
+
+Deno.test('depositPaid: the whole deposit, not voided; anything else or a failed read is false', async () => {
+  const seen: unknown[][] = [];
+  // deno-lint-ignore no-explicit-any
+  const db = (res: any) => ({ from: (t: string) => { seen.push(['from', t]); const q: any = { then: (f: (x: unknown) => void) => f(res) }; for (const m of ['select', 'eq', 'is']) q[m] = (...a: unknown[]) => { seen.push([m, ...a]); return q; }; return q; } });
+  assertEquals(await depositPaid(db({ data: [{ amount: '800.00' }], error: null }), 'b1'), true);
+  assertEquals(seen, [['from', 'booking_payments'], ['select', 'amount'], ['eq', 'booking_id', 'b1'], ['eq', 'kind', 'security_deposit'], ['eq', 'direction', 'in'], ['is', 'voided_at', null]]);
+  assertEquals(await depositPaid(db({ data: [{ amount: 500 }, { amount: 300 }], error: null }), 'b1'), true);
+  for (const r of [{ data: [], error: null }, { data: [{ amount: 300 }], error: null }, { data: null, error: { message: 'no column' } }]) assertEquals(await depositPaid(db(r), 'b1'), false);
+  assertEquals(await depositPaid({ from: () => { throw new Error('down'); } }, 'b1'), false);
+});
+
+Deno.test('mintStayLink: a direct-booking token whose hash alone is stored; a failure gives no link', async () => {
+  const rows: Record<string, unknown>[] = [];
+  const link = await mintStayLink({ from: (t) => { assertEquals(t, 'guest_access_tokens'); return { insert: (r: Record<string, unknown>) => { rows.push(r); return Promise.resolve({ error: null }); } }; } }, 'b1', '2026-10-22');
+  assert(link?.startsWith(STAY_PAGE) && link.length > STAY_PAGE.length + 40);
+  assertEquals([rows[0].booking_id, rows[0].booking_type], ['b1', 'direct']);
+  assert(!JSON.stringify(rows).includes(link!.slice(STAY_PAGE.length)));
+  assertEquals(await mintStayLink({ from: () => ({ insert: () => Promise.resolve({ error: { message: 'x' } }) }) }, 'b1', '2026-10-22'), null);
+});
+
+Deno.test('index.ts: the link is made after the dry-run stop and the once-only lock, for a confirmation that is being sent, and stays off the staff card once sent', () => {
+  const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url));
+  const mint = src.indexOf('await mintStayLink('), dry = src.lastIndexOf('if (dry) {'), lock = src.lastIndexOf("insert({ booking_id: d.booking_id, message_key: key, channel: plan.channel, status: 'failed'");
+  assert(dry > 0 && dry < lock && lock < mint && mint < src.indexOf("chunks(textFor('messenger'))"));
+  assert(src.includes("if (key === 'confirmation' && plan.channel !== 'card_only') fields.stay_link"));
+  assert(src.includes("status === 'sent' ? hideStayLink(full) : full"));
 });
