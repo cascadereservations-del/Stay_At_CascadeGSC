@@ -253,13 +253,13 @@ select ok((select v = '0'::jsonb from _t where k = 'pol_fin_bill') and (select v
 
 -- 5. bill_due_open_v1. Property b1, March 2020. Rate 10 PHP/kWh (manual, March) and two counted readings.
 -- r1 21 Feb 2020 (first reading, 10 kWh, 1.0 m3) lands on its own day 21 Feb = the cycle start, so it is outside the cycle (21 Feb, 21 Mar].
--- r2 1 Mar 2020 (60 kWh, 6.0 m3) is spread over the days after r1's day up to its own: 22 Feb..29 Feb (8 days, 2020 is a leap year) + 1 Mar = 9 days.
+-- r2 21 Mar 2020 (60 kWh, 6.0 m3), the last day of the cycle, is spread over 22 Feb .. 21 Mar (figures check: a cycle whose last reading is earlier is estimated to its end, see figures_check.sql).
 -- s143: the estimate at open is what the closed cycle used so far (counted use in the bill's own span up to least(row_to, p_on)), no longer a forecast to the end of the cycle.
 -- Electric: 60 kWh counted in the span 21 Feb -> 21 Mar; x 10 + 5.60 fixed = 605.60. Water: 6.0 m3 counted, inside the 10 m3 minimum = 212.
 insert into public.utility_rates(provider, php_per_kwh, effective_from, source) values ('socoteco2', 10, date '2020-03-01', 'manual');
 insert into public.meter_readings(id, session_id, property_id, recorded_at, electric_prev, electric_curr, water_prev, electric_delta, water_delta, meter_flag) values
   (pg_temp.id('c1'), null, pg_temp.id('b1'), timestamptz '2020-02-21 09:00+08', 1000, 1010, 50, 10, 1.0, null),
-  (pg_temp.id('c2'), null, pg_temp.id('b1'), timestamptz '2020-03-01 09:00+08', 1010, 1070, 51, 60, 6.0, null);
+  (pg_temp.id('c2'), null, pg_temp.id('b1'), timestamptz '2020-03-21 09:00+08', 1010, 1070, 51, 60, 6.0, null);
 select pg_temp.cfg_set(pg_temp.cfg_default()) is not null as reset;
 select pg_temp.ub_open(date '2020-02-21');
 -- catch-up (Addendum 3.5). b4 has no readings and no rows. 26 April is before pay_day 27, so the PREVIOUS month (2020-03) opens its four missing rows: estimates null, null (no counted reading), 1500, 449.

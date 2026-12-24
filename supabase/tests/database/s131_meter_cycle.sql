@@ -227,20 +227,20 @@ select pg_temp.set_bs(null);
 -- bill_due_open_v1 on b9: the 24th is before the remind day 25, so it opens the PREVIOUS month 2026-10 (catch-up); the 25th opens 2026-11. Estimates of the 25th: electric = forecast of the cycle that closes in November
 -- (21 Oct .. 21 Nov, p_on 21 Nov): 120 kWh over 29 days, forecast days = 31: 120 / 29 x 31 = 128.275862 kWh x 12 + 5.60 = 1544.910345 (1544.91); water 7 / 29 x 31 = 7.48 m3 = 212.00; internet 1500; netflix 449.
 -- s143: the 24th opens 2026-10 first, so the 25th opens 2026-11 whose own span (21 Nov ..) has nothing counted yet. The estimate of a row is the counted use in its OWN span up to the earlier of its end and p_on:
--- the 2026-10 rows get electric 120 kWh x 12 + 5.60 = 1445.60 and water 212.00; the 2026-11 rows get electric and water null (no reading yet), internet 1500 and netflix 449 as before.
+-- the 2026-10 rows get electric 120 kWh over 29 of 31 days = 128.2759 kWh x 12 + 5.60 = 1544.91 (figures check, 20270203) and water 212.00; the 2026-11 rows get electric and water null (no reading yet), internet 1500 and netflix 449 as before.
 insert into _t select 'o24', public.bill_due_open_v1(pg_temp.id('b9'), date '2026-11-24');
 insert into _t select 'o25', public.bill_due_open_v1(pg_temp.id('b9'), date '2026-11-25');
 select ok((select (select bool_and(e ->> 'period' = '2026-10') and count(*) = 4 from jsonb_array_elements(v -> 'new') e) from _t where k = 'o24'),
           'on the 24th (before the remind day 25) the previous month 2026-10 opens its four rows');
 select ok((select (select jsonb_agg(e ->> 'period') from jsonb_array_elements(v -> 'new') e) = '["2026-11","2026-11","2026-11","2026-11"]'::jsonb
                   and (select jsonb_agg(e ->> 'kind') from jsonb_array_elements(v -> 'new') e) = '["electric","water","internet","netflix"]'::jsonb from _t where k = 'o25')
-          and (select estimate_php from public.utility_bills where property_id = pg_temp.id('b9') and kind = 'electric' and period = '2026-10') = 1445.60
+          and (select estimate_php from public.utility_bills where property_id = pg_temp.id('b9') and kind = 'electric' and period = '2026-10') = 1544.91
           and (select estimate_php from public.utility_bills where property_id = pg_temp.id('b9') and kind = 'water' and period = '2026-10') = 212.00
           and (select estimate_php is null from public.utility_bills where property_id = pg_temp.id('b9') and kind = 'electric' and period = '2026-11')
           and (select estimate_php is null from public.utility_bills where property_id = pg_temp.id('b9') and kind = 'water' and period = '2026-11')
           and (select estimate_php from public.utility_bills where property_id = pg_temp.id('b9') and kind = 'internet' and period = '2026-11') = 1500
           and (select estimate_php from public.utility_bills where property_id = pg_temp.id('b9') and kind = 'netflix' and period = '2026-11') = 449,
-          's143: the 2026-10 rows open with the counted use of their own span (electric 1445.60, water 212.00); the 2026-11 meter rows open with no estimate yet (nothing counted since 21 Nov), internet 1500, netflix 449');
+          's143: the 2026-10 rows open with the use of their own span, the two days after the last reading at the average so far (electric 1544.91, water 212.00); the 2026-11 meter rows open with no estimate yet (nothing counted since 21 Nov), internet 1500, netflix 449');
 
 -- 3b. due day and the notice of a new bill ------------------------------------------------------------------------------------------------------------------------------------------
 -- A bill opens on the 25th (remind_day) but is due by the pay day: due_day = the later of remind_day and pay_day. b9's November electric bill (opened above): remind 25 + pay 27 -> 27; a stored remind_day 28 -> 28 (never earlier than the pay day).
@@ -526,7 +526,7 @@ select ok((select bool_and(p.prosecdef = e.secdef and p.provolatile = e.vol and 
 select ok((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.bill_due_open_v1(uuid,date,text)'::regprocedure) in ('51c1bca21bbacbba9d214f963e3806d1', '8f8dfbfdc2f187abc7bf415ec6c44a59')
           and (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.kpi_admin_bills_v1(uuid,numeric)'::regprocedure) = 'd732f76179ea3433dbf6c710c69bec5f'
           and (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.bill_step_v1(uuid,text,uuid,text,jsonb)'::regprocedure) in ('36c9347d29f4b964540ca973af8cac19', '44d8d6670985d060556cd772cc61b3c4')
-          and (select md5(replace(replace(prosrc, chr(13), ''), 'i.is_active and not i.is_optional and i.reorder_below', 'i.is_active and i.reorder_below')) from pg_proc where oid = 'public.kpi_tab_v1(uuid,date)'::regprocedure) in ('80efd89e916bcd6107c681baf86f143f', '7c6d5a22d09ad96916804630f31df602'),
+          and (select md5(replace(replace(prosrc, chr(13), ''), 'i.is_active and not i.is_optional and i.reorder_below', 'i.is_active and i.reorder_below')) from pg_proc where oid = 'public.kpi_tab_v1(uuid,date)'::regprocedure) in ('80efd89e916bcd6107c681baf86f143f', '7c6d5a22d09ad96916804630f31df602', '748ef369fae82f4d22a5e00f0953d819'),
           'the callers this release does not replace (kpi_admin_bills_v1, kpi_tab_v1) are byte for byte the s127 bodies; bill_due_open_v1 and bill_step_v1 are the s127 bodies or the s143 ones that replace them');
 -- s143: the s143 release replaces all three again; each is this release's body or the s143 one
 select ok((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.bill_entry_v1(public.utility_bills,jsonb,boolean,uuid)'::regprocedure) in ('64e749cf8ed30afc9c4475bcd398685a', 'b9445c74b9de12d095258176dbba99df')

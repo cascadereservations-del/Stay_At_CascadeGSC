@@ -208,9 +208,9 @@ insert into public.utility_bills(property_id, kind, period, estimate_php, status
 insert into _t select 's4a', pg_temp.rs('a2', pg_temp.id('b4'), 'electric', date '2027-05-22', 1234.5, true);
 insert into _t select 's4b', pg_temp.rs('a2', pg_temp.id('b4'), 'water', date '2027-05-22', null, true);
 select ok((select (v ->> 'ok')::boolean and (v ->> 'preview')::boolean and v ->> 'bill_id' is null and v ->> 'period' = '2027-05' and v ->> 'from' = '2027-04-21' and v ->> 'to' = '2027-05-22'
-                  and (v ->> 'estimate_php')::numeric = 300 + (public.utility_billing_cfg_v1() #>> '{electric,fixed_php}')::numeric from _t where k = 's4a')
+                  and (v ->> 'estimate_php')::numeric = round(30.0 / 19 * 31 * 10 + (public.utility_billing_cfg_v1() #>> '{electric,fixed_php}')::numeric, 2) from _t where k = 's4a')
           and (select count(*) = 0 from public.utility_bills where property_id = pg_temp.id('b4') and kind = 'electric'),
-          'preview with no open bill: estimate = 30 kWh x 10 + fixed, period 2027-05, from 21 Apr to 22 May, bill_id null, and no row is written');
+          'preview with no open bill: estimate = 30 kWh over 19 days, run on to 31 days, x 10 + fixed, period 2027-05, from 21 Apr to 22 May, bill_id null, and no row is written');
 select ok((select (v ->> 'ok')::boolean and (v ->> 'preview')::boolean and v ->> 'bill_id' = pg_temp.bid('water', 'b4', '2027-05')::text from _t where k = 's4b')
           and (select reading_date is null and reading_value is null and estimate_php = 300 from public.utility_bills where id = pg_temp.bid('water', 'b4', '2027-05')),
           'preview on an open bill returns its id and leaves date, value and estimate untouched');
