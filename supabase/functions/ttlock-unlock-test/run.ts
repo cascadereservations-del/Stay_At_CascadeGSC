@@ -56,7 +56,8 @@ export async function handle(req: Request, env: Env, fetchFn: Fetch, nowMs: () =
   const lock = set ? list.find((x) => String(x.lockId) === set) : list.length === 1 ? list[0] : undefined;
   if (!lock) { out.step = 'lock'; out.reason = list.length ? 'more than one lock' : 'no lock found'; return json(out); }
   const b3 = () => ({ clientId: cid, accessToken: token, lockId: String(lock.lockId), date: String(nowMs()) });
-  const state = async () => { const s = await post('/v3/lock/queryOpenState', b3()); return typeof s.j?.state === 'number' ? (STATE[s.j.state] ?? `state ${s.j.state}`) : `not read (${err(s.j).errcode ?? s.status}: ${err(s.j).errmsg ?? ''})`; };
+  // A failed state read never stops the run: the lock command must still go after the unlock.
+  const state = async () => { try { const s = await post('/v3/lock/queryOpenState', b3()); return typeof s.j?.state === 'number' ? (STATE[s.j.state] ?? `state ${s.j.state}`) : `not read (${err(s.j).errcode ?? s.status}: ${err(s.j).errmsg ?? ''})`; } catch (e) { return `not read (${e instanceof Error ? clean(e.name) : 'failed'})`; } };
 
   out.state_before = await state();
   // 2. ONE unlock.

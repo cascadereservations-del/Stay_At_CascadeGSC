@@ -40,3 +40,16 @@ Deno.test('end state not locked raises check_the_door', async () => {
   assertEquals(r.check_the_door, true);
 });
 Deno.test('Manila day', () => { assertEquals(manilaDay(Date.UTC(2026, 11, 24, 17, 0)), '2026-12-25'); });
+
+Deno.test('a failed state read after the unlock still sends the lock command', async () => {
+  const seen: string[] = []; let n = 0;
+  const f = async (url: string) => {
+    const p = new URL(url).pathname; seen.push(p);
+    if (p === '/rest/v1/calendar_events') return new Response('[]');
+    if (p === '/v3/lock/queryOpenState') { n++; if (n === 2) throw new DOMException('timeout', 'TimeoutError'); return new Response(JSON.stringify({ state: 0 })); }
+    const r: Record<string, unknown> = { '/oauth2/token': { access_token: 'TOKEN' }, '/v3/lock/list': { list: [{ lockId: 77 }] }, '/v3/lock/unlock': { errcode: 0 }, '/v3/lock/lock': { errcode: 0 }, '/v3/lockRecord/list': { list: [] } };
+    return new Response(JSON.stringify(r[p] ?? {}));
+  };
+  const r = await (await handle(req(), env, f, () => 1, nosleep)).json();
+  assert(String(r.state_after_unlock).startsWith('not read')); assertEquals(seen.filter((p) => p === '/v3/lock/lock').length, 1); assertEquals(r.state_end, 'locked');
+});
