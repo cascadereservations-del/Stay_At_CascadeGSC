@@ -40,8 +40,7 @@ end $g$;
 
 -- 1. Setting and table ------------------------------------------------------------------------------------------------------------------------------------
 insert into public.app_settings (key, value, updated_at) values ('staff_alerts', '{"repeat": true}'::jsonb, now()) on conflict (key) do nothing;
-drop policy if exists app_settings_staff_alerts_closed_anon on public.app_settings;
-create policy app_settings_staff_alerts_closed_anon on public.app_settings as restrictive for select to anon using (key <> 'staff_alerts');
+-- Not a secret (true or false), so it needs no policy of its own; owner and admin write it through the settings policy that exists.
 
 create table if not exists public.staff_alerts (
   id            uuid primary key default gen_random_uuid(),
