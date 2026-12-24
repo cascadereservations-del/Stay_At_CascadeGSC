@@ -98,19 +98,18 @@ Deno.test('TTLock API: without TTLOCK_LOCK_ID the account\'s one lock is used; n
   assert(!c.seen.some((x) => x.path === '/v3/lock/unlock'), 'never guesses a lock');
 });
 
-Deno.test('API first, link page as the backup; no API secrets means the plain link adapter', async () => {
+Deno.test('the door press stays on the link page with the API secrets set; only adapter ttlock_api uses TTLock, link page as backup', async () => {
   const LINKS = { TTLOCK_UNLOCK_KEY_A: FAKE_LINK };
-  let c = cloud();
-  let a = pickAdapter('link', env({ ...API, ...LINKS }), c.f, () => 5);
-  assertEquals(await a.unlock('key_a'), { opened: true, code: 'opened' });
-  c = cloud({ unlock: { errcode: -3003, errmsg: 'gateway is busy' } });
-  a = pickAdapter('link', env({ ...API, ...LINKS }), c.f, () => 5);
-  assertEquals(await a.unlock('key_a'), { opened: false, code: 'link_page', url: FAKE_LINK }, 'the API failed: hand over the link page');
-  a = pickAdapter('link', env({ ...API }), cloud({ unlock: { errcode: -4043 } }).f, () => 5);
-  assert(a.ready('key_a'), 'the API needs no link');
-  assertEquals(await a.unlock('key_a'), { opened: false, code: 'api_err_m4043' });
   let called = 0;
-  a = pickAdapter('ttlock_api', env(LINKS), (() => { called++; return Promise.reject(new Error('no')); }) as never, () => 5);
+  const count = (() => { called++; return Promise.reject(new Error('no')); }) as never;
+  let a = pickAdapter('link', env({ ...API, ...LINKS }), count, () => 5);
+  assertEquals(await a.unlock('key_a'), { opened: false, code: 'link_page', url: FAKE_LINK });
+  assertEquals(called, 0, 'secrets alone never send a press to TTLock');
+  a = pickAdapter('ttlock_api', env({ ...API, ...LINKS }), cloud().f, () => 5);
+  assertEquals(await a.unlock('key_a'), { opened: true, code: 'opened' });
+  a = pickAdapter('ttlock_api', env({ ...API, ...LINKS }), cloud({ unlock: { errcode: -3003 } }).f, () => 5);
+  assertEquals(await a.unlock('key_a'), { opened: false, code: 'link_page', url: FAKE_LINK }, 'TTLock did not confirm: the link page');
+  a = pickAdapter('ttlock_api', env(LINKS), count, () => 5);
   assertEquals(await a.unlock('key_a'), { opened: false, code: 'link_page', url: FAKE_LINK });
   assertEquals(called, 0, 'no API secrets: no call to TTLock');
 });

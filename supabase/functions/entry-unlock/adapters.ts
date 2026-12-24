@@ -71,11 +71,10 @@ export async function md5Hex(s: string): Promise<string> {
 }
 
 // ---- TTLock Open API (2026-12-22, owner ask: "try also to use and access ttlock integration via api") ---------------------------------
-// It turns itself on when the four required secrets are set (no SQL switch): TTLOCK_CLIENT_ID, TTLOCK_CLIENT_SECRET (the developer app),
+// For automations and the owner's read-only check (owner 2026-12-24). It needs four secrets: TTLOCK_CLIENT_ID, TTLOCK_CLIENT_SECRET (the developer app),
 // TTLOCK_USERNAME, TTLOCK_PASSWORD (the TTLock app account that owns the lock; the password is sent as its MD5, as TTLock's docs require).
 // TTLOCK_LOCK_ID is optional: without it the account must hold exactly one lock. TTLOCK_API_BASE defaults to https://euapi.ttlock.com.
-// A press tries the API first. If the API is not set or does not confirm the unlock, the press falls back to that key's eKey link page,
-// so the links keep working as the backup. One token per press (no cache across isolates); 10 s timeout per call; errcode 0 is the only success.
+// A staff press uses it only if entry_settings.adapter is 'ttlock_api' (today it is 'link'), with the link page as the backup. One token per call (no cache across isolates); 10 s timeout per call; errcode 0 is the only success.
 export const API_REQUIRED = ['TTLOCK_CLIENT_ID', 'TTLOCK_CLIENT_SECRET', 'TTLOCK_USERNAME', 'TTLOCK_PASSWORD'] as const;
 export const apiReady = (env: Env): boolean => API_REQUIRED.every((k) => !!env(k)?.trim()) && /^https:\/\//.test(apiBase(env));
 const apiBase = (env: Env) => (env('TTLOCK_API_BASE') || 'https://euapi.ttlock.com').trim().replace(/\/+$/, '');
@@ -134,10 +133,12 @@ export function ttlockApiAdapter(env: Env, fetchFn: Fetch, nowMs: () => number):
   };
 }
 
-/** API first when it is set up, then the key's eKey link page as the backup. With no API secrets this is the plain link adapter. */
-export function pickAdapter(_kind: AdapterKind, env: Env, fetchFn: Fetch, nowMs: () => number): Adapter {
+/** The door press keeps the adapter in entry_settings (today: link). The four API secrets alone never change a press (owner 2026-12-24:
+ *  door access is streamlined and tested; the API is for automations). Only adapter 'ttlock_api' sends a press to TTLock, with the key's
+ *  eKey link page as the backup when TTLock does not confirm. */
+export function pickAdapter(kind: AdapterKind, env: Env, fetchFn: Fetch, nowMs: () => number): Adapter {
   const link = linkAdapter(env);
-  if (!apiReady(env)) return link;
+  if (kind !== 'ttlock_api' || !apiReady(env)) return link;
   const api = ttlockApiAdapter(env, fetchFn, nowMs);
   return {
     ready: (key) => KEY_RE.test(key), // the API needs no link; a key without one just has no backup
