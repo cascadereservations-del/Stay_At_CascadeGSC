@@ -139,7 +139,7 @@ set local role authenticated;
 select is(public.staff_door_code_remove_v1('zz-mg-e@test.invalid'), '{"ok": false, "reason": "not_missing"}'::jsonb, 'admin: a booking on the calendar: not_missing (Change the code covers it)');
 select is(public.staff_door_code_remove_v1('zz-mg-c@test.invalid'), '{"ok": false, "reason": "no_code"}'::jsonb, 'admin: a code already removed: no_code');
 select is(public.staff_door_code_remove_v1('zz-mg-nobody@test.invalid'), '{"ok": false, "reason": "stay_not_found"}'::jsonb, 'admin: an unknown stay: stay_not_found');
-select is(public.staff_door_code_remove_v1('zz-mg-d@test.invalid'), '{"ok": true, "lock_delete": false}'::jsonb, 'admin: Remove on a code never on the lock');
+select is(public.staff_door_code_remove_v1('zz-mg-d@test.invalid'), '{"ok": true, "on_lock": false, "lock_delete": false}'::jsonb, 'admin: Remove on a code never on the lock');
 reset role;
 select ok((select removed_reason = 'cancelled' and lock_status = 'removed' and code is null from pg_temp.dc('zz-mg-d@test.invalid')), 'removed and wiped at once');
 select ok(exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-mg-d@test.invalid')).id and e.kind = 'removed'
@@ -160,7 +160,7 @@ select ok((select removed_at is null and code = '5307' from pg_temp.dc('zz-mg-a@
 -- 8. The tap during a stay
 select pg_temp.who('db600000-0000-4000-8000-0000000000a1');
 set local role authenticated;
-select is(public.staff_door_code_remove_v1('zz-mg-a@test.invalid'), '{"ok": true, "lock_delete": true}'::jsonb, 'owner: Remove during the stay (on the lock: the job deletes it)');
+select is(public.staff_door_code_remove_v1('zz-mg-a@test.invalid'), '{"ok": true, "on_lock": true, "lock_delete": true}'::jsonb, 'owner: Remove during the stay (on the lock: the job deletes it)');
 reset role;
 select ok((select removed_reason = 'cancelled' and code = '5307' and lock_status = 'on_lock' from pg_temp.dc('zz-mg-a@test.invalid')),
           'removed; the digits stay until the lock confirms the delete, as for any code on the lock');

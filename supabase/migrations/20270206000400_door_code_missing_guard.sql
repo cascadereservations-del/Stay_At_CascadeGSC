@@ -25,7 +25,9 @@
 --     A direct booking is cancelled in the app, never by the feed: its code is removed at once, as before. Normal end at check-out and date moves unchanged.
 --   staff_door_code_v1 (REPLACED; door_codes_20270206 body plus one part): owner/admin also read a stay whose booking is missing while its code is active
 --     (the answer as before plus missing_since); every answer to owner/admin carries missing_since (null when on the calendar). Cleaner/supplies unchanged.
---   staff_door_code_remove_v1(p_stay_uid) (authenticated; owner/admin): Remove for a code whose booking is missing. {ok, lock_delete} or {ok:false, reason}:
+--   staff_door_code_remove_v1(p_stay_uid) (authenticated; owner/admin): Remove for a code whose booking is missing. {ok, on_lock, lock_delete} or {ok:false,
+--     reason}. lock_delete: the job deletes it from the lock on its next pass (on the lock and lock_writes on); on_lock without lock_delete: the passcode
+--     stays on the lock (lock_writes off) until someone deletes it in the TTLock app. Refusals:
 --     not_authorized, invalid_input, stay_not_found, off, no_code, not_missing (the booking is on the calendar: Change the code covers that).
 --   staff_door_codes_missing_v1() (authenticated; owner/admin): the codes kept for missing bookings, for the Needs you rows:
 --     {ok, stays: [{stay_uid, first, checkin_date, checkout_date, missing_since, in_house, auto_remove_at}]}. auto_remove_at: when it goes by itself
@@ -317,7 +319,8 @@ begin
    where x.id = d.id;
   perform public.door_code_event_v1(d.id, 'removed', auth.uid(), '{"reason": "cancelled", "confirmed_by": "tap"}'::jsonb);
   perform public.door_code_missing_resolve_v1(d.id, d.missing_since);
-  return jsonb_build_object('ok', true, 'lock_delete', d.ttlock_pwd_id is not null and (select s.lock_writes from public.door_codes_settings_v1() s));
+  return jsonb_build_object('ok', true, 'on_lock', d.ttlock_pwd_id is not null,
+                            'lock_delete', d.ttlock_pwd_id is not null and (select s.lock_writes from public.door_codes_settings_v1() s));
 end $$;
 
 -- 6. The codes kept for missing bookings (owner/admin), for the Needs you rows: the stay itself is no longer on the calendar the app draws.

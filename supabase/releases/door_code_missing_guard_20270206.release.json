@@ -10,7 +10,7 @@
     "20270206000400_door_code_missing_guard.sql"
   ],
   "migration_sha256": {
-    "20270206000400_door_code_missing_guard.sql": "edb5b45b006d6e71537559e481768b3a175545f2373efc8a72ee2023d293dcc4"
+    "20270206000400_door_code_missing_guard.sql": "a8a5723d7d7e5b4937b7cc22dd3f61e4c99ff4bb9339802890141ac32e94ecde"
   },
   "backup": {
     "required": true,
