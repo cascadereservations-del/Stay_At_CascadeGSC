@@ -1,7 +1,8 @@
 # Automatic door codes on (app_settings door_codes lock_writes true): one run, right after Staff 3.11.12 is live
 
 The owner's choice (25 Dec 00:52 Manila, answering whether to switch on now that adding and deleting codes worked on the real lock): "After 3.11.12 is live".
-Run this ONLY after the door-code-guest-card run finished Live: Staff 3.11.12 live, its step 7 checks passed (gc-after.sql 11 lines ok), the three codes
+Run this ONLY after the door code safeguards release (migration 20270206000400, door_code_safeguards_20270206, applied with lock_writes off on its own
+yes) is in the ledger: preview.sql and switch.sql refuse until it is (G STOP / ERROR "the door code safeguards ... are not in the ledger"). And only after the door-code-guest-card run finished Live: Staff 3.11.12 live, its step 7 checks passed (gc-after.sql 11 lines ok), the three codes
 set on the lock by hand recorded in the app and held (adopt only). If that run stopped or was undone, do not start this one.
 
 What changes: ONE setting, `lock_writes` false to true. `enabled` stays true and `auto_send_direct` stays false (no guest message is sent by itself).

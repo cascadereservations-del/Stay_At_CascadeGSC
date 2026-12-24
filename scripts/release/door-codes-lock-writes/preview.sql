@@ -29,6 +29,14 @@ create function pg_temp.lw_guard(p_writes boolean) returns setof text language s
   union all
   select 'migration 20270206000200 is not in the ledger' where not exists (select 1 from supabase_migrations.schema_migrations where version = '20270206000200')
   union all
+  -- the door code safeguards (owner, 25 Dec 01:07: no code leaves without an admin; held changes; late check-out; evidence) must be in first
+  select 'the door code safeguards (migration 20270206000400) are not in the ledger'
+   where not exists (select 1 from supabase_migrations.schema_migrations where version = '20270206000400')
+  union all
+  select 'the door code safeguards are not complete (home_presence_report_v1, staff_door_code_keep_v1, door_codes.hold_since)'
+   where to_regprocedure('public.home_presence_report_v1(uuid,boolean,timestamptz,text)') is null or to_regprocedure('public.staff_door_code_keep_v1(text)') is null
+      or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'hold_since')
+  union all
   select 'door_codes.window_hand_key is missing'
    where not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'window_hand_key')
   union all
