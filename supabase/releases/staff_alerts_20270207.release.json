@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "release_id": "staff_alerts_20270207",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/staff-alerts-db",
+    "commit": "250efaa55922c4ffcd7e99239876f5b2bfc52e18"
+  },
+  "migrations": [
+    "20270207000000_staff_alerts.sql"
+  ],
+  "migration_sha256": {
+    "20270207000000_staff_alerts.sql": "aae6c0b1c7be899bd175b3296408ce595b556bc68f6cff5caaf0f79457497df7"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "PLACEHOLDER: fill with scripts/migrations/fill-restore-point.mjs after a fresh backup",
+    "verified_at": "2026-12-24T00:00:00.000Z",
+    "production_rule": "Owner, 24 Dec 2026: \"Build it as drawn\" (notifications plan, version 2). DRAFT: applying it needs the owner's own yes. New objects only: one table (RLS on, no grants), 14 functions (three for owner/admin/finance through authenticated, three for the service role, eight internal), the app_settings row staff_alerts (seeded only when absent) with one restrictive anon policy. No cron, edge function or app change is in this release, so nothing buzzes and no task closes until the sender ships.",
+    "notes": "RELEASE ORDER: this migration first; then the sender (edge function plus its cron and job_heartbeats row, a separate migration), which stops the old single pushes for the same causes in the same step; then the Staff app. The sender and app parts are built after Staff 3.11.12 and the door code notices are live."
+  },
+  "forward_verification": [
+    {
+      "name": "staff_alerts_setting_seeded",
+      "query": "select jsonb_typeof(value -> 'repeat') = 'boolean' from public.app_settings where key = 'staff_alerts'",
+      "expect": true
+    },
+    {
+      "name": "staff_alerts_table_closed",
+      "query": "select c.relrowsecurity and not has_table_privilege('authenticated', c.oid, 'select') and not has_table_privilege('anon', c.oid, 'select') and not has_table_privilege('service_role', c.oid, 'select') from pg_class c where c.oid = 'public.staff_alerts'::regclass",
+      "expect": true
+    },
+    {
+      "name": "staff_alerts_functions_hardened",
+      "query": "select bool_and(p.prosecdef and p.proconfig @> array['search_path=\"\"'] and not has_function_privilege('anon', p.oid, 'execute')) and count(*) = 14 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ '^staff_alerts?_'",
+      "expect": true
+    },
+    {
+      "name": "staff_alerts_app_functions",
+      "query": "select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')) and count(*) = 3 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_alerts_v1', 'staff_alert_take_v1', 'staff_alert_sorted_v1')",
+      "expect": true
+    },
+    {
+      "name": "staff_alerts_job_functions",
+      "query": "select bool_and(has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) and count(*) = 3 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_alerts_tick_v1', 'staff_alerts_report_v1', 'staff_alert_recipients_v1')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270207_staff_alerts.sql drops every function of the release and the anon policy; the table goes when empty and otherwise stays closed. Roll back the Staff app and the sender first, when they are live.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270207_staff_alerts.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "staff_alerts.repeat",
+      "required_state": "true at apply (seeded). The owner or an admin turns it off to get one buzz per alert."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: CI database job on this branch (full chain plus pgTAP). Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit, or the rehearsal's 5 forward checks do not pass"
+  ],
+  "risks": [
+    "When the sender ships, its first run opens every cause that is true at that moment. Read public.staff_alert_causes_v1(now()) on the rehearsal copy first and settle old leftovers, so nobody gets a pile on the first morning.",
+    "The overlap, calendar, receipt and credit alerts follow the hourly system check, so they can open and close up to an hour late.",
+    "airbnb_block_gaps_v1 has the property id written in; the Airbnb part of double works for that house only, as today."
+  ]
+}
