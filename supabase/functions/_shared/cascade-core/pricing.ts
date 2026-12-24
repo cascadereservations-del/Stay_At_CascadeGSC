@@ -111,7 +111,7 @@ export function tierPct(card: RateCard, n: number): number {
   return pct;
 }
 // multiplied first: 1 - 0.05 is not exact, and half a peso then rounds the other way than in the database
-const less = (price: number, pct: number) => Math.round((price * (100 - pct)) / 100);
+const less = (price: number, pct: number) => Math.round((price * (10000 - Math.round(pct * 100))) / 10000);
 export const tierRate = (card: RateCard, n: number) => less(card.base, tierPct(card, n));
 export const promoOn = (card: RateCard, date: string) => card.promotions.find((p) => p.first_night <= date && date <= p.last_night) ?? null;
 
