@@ -2,7 +2,7 @@
 -- MADE-UP property, people, stays and codes only (5307, 6150 are invented). Inside begin/rollback. Dates count from today in Manila; the stays are placed so
 -- that "now" and "next" do not depend on the hour (in since yesterday until the day after tomorrow; the next one arrives in three days).
 begin;
-select plan(32);
+select plan(61);
 
 -- 1. Shape and rights
 select ok((select p.prosecdef and p.proconfig = array['search_path=""'] and p.provolatile = 's' from pg_proc p where p.oid = 'public.staff_door_code_peek_v1(text)'::regprocedure),
@@ -10,7 +10,7 @@ select ok((select p.prosecdef and p.proconfig = array['search_path=""'] and p.pr
 select ok(has_function_privilege('authenticated', 'public.staff_door_code_peek_v1(text)', 'execute') and not has_function_privilege('anon', 'public.staff_door_code_peek_v1(text)', 'execute')
           and not has_function_privilege('service_role', 'public.staff_door_code_peek_v1(text)', 'execute'), 'peek: signed-in people only');
 
--- 2. Fixture: one made-up property, nine made-up people, four made-up stays
+-- 2. Fixture: one made-up property, eight made-up staff accounts (one switched off; a ninth uid, a9, signs in with no account), four made-up stays
 insert into public.properties(id, name, is_active) values ('dd500000-0000-4000-8000-0000000000a1', 'Synthetic Door Peek', true);
 insert into auth.users(id) select ('dd600000-0000-4000-8000-0000000000a' || n)::uuid from generate_series(1, 8) n;
 insert into public.staff_access_profiles(user_id, role, disabled_at) values
@@ -72,7 +72,7 @@ select is(pg_temp.keys(public.staff_door_code_peek_v1('direct:dd700000-0000-4000
           'cleaner: nothing else (no history, no message, no lock name, no window, no proposal)');
 select ok(public.staff_door_code_peek_v1('zz-dp-later@test.invalid') = '{"ok": false, "reason": "not_now_or_next"}', 'cleaner, a later stay: refused, no digits');
 select ok(public.staff_door_code_peek_v1('zz-dp-past@test.invalid') = '{"ok": false, "reason": "not_now_or_next"}', 'cleaner, a past stay: refused');
-select is(public.staff_door_code_peek_v1('zz-dp-nobody@test.invalid') ->> 'reason', 'stay_not_found', 'cleaner, no such stay: stay_not_found');
+select ok(public.staff_door_code_peek_v1('zz-dp-nobody@test.invalid') = '{"ok": false, "reason": "not_now_or_next"}', 'cleaner, no such stay: the same answer as a stay out of range (no existence leak)');
 select ok(public.staff_door_code_v1('direct:dd700000-0000-4000-8000-0000000000d1') @> '{"ok": true, "code": null, "test_day": false}',
           'cleaner: the test step is unchanged (no digits there before the test day)');
 select is(public.staff_door_code_set_v1('direct:dd700000-0000-4000-8000-0000000000d1', '2580') ->> 'reason', 'not_authorized', 'cleaner: still cannot set a code');
@@ -115,6 +115,103 @@ select throws_ok($$select public.staff_door_code_peek_v1('zz-dp-now@test.invalid
 reset role;
 
 select is((select count(*) from public.door_code_events)::text, current_setting('dp.ev'), 'reading writes nothing (no event)');
+
+-- 9. The clock's edges (door_code_peek_at_v1 at a given Manila moment; the peek passes now). A second made-up property, far in the future so today
+--    never matters: A in until D 11:00, B in from D 15:00 (back to back with a gap), C cancelled, K an Airbnb block, E next, G a second stay on E's day.
+select set_config('dp.d', '2031-03-10', true);
+insert into public.properties(id, name, is_active) values ('dd500000-0000-4000-8000-0000000000b1', 'Synthetic Door Edge', true);
+insert into auth.users(id) values ('dd600000-0000-4000-8000-0000000000b1'), ('dd600000-0000-4000-8000-0000000000b2'), ('dd600000-0000-4000-8000-0000000000b3');
+insert into public.staff_access_profiles(user_id, role, disabled_at, sessions_revoked_after) values
+  ('dd600000-0000-4000-8000-0000000000b1', 'cleaner', null, null),                          -- a cleaner of the first property only
+  ('dd600000-0000-4000-8000-0000000000b2', 'laundry', null, null),                          -- the old value of supplies
+  ('dd600000-0000-4000-8000-0000000000b3', 'cleaner', null, now() + interval '1 minute');   -- signed out everywhere after this session began
+insert into public.staff_property_access(user_id, property_id) values
+  ('dd600000-0000-4000-8000-0000000000a2', 'dd500000-0000-4000-8000-0000000000b1'), ('dd600000-0000-4000-8000-0000000000a3', 'dd500000-0000-4000-8000-0000000000b1'),
+  ('dd600000-0000-4000-8000-0000000000b1', 'dd500000-0000-4000-8000-0000000000a1'), ('dd600000-0000-4000-8000-0000000000b2', 'dd500000-0000-4000-8000-0000000000b1'),
+  ('dd600000-0000-4000-8000-0000000000b3', 'dd500000-0000-4000-8000-0000000000b1');
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, checkin_time, checkout_time, guest_name)
+select 'dd500000-0000-4000-8000-0000000000b1', v.uid, 'airbnb', v.st, current_setting('dp.d')::date + v.a, current_setting('dp.d')::date + v.b, v.ti::time, v.tout::time, v.name
+from (values
+  ('zz-de-a@test.invalid', 'confirmed', -2, 0, '14:00', '11:00', 'Ea Before'),
+  ('zz-de-b@test.invalid', 'confirmed',  0, 2, '15:00', '11:00', 'Eb Same Day'),
+  ('zz-de-c@test.invalid', 'cancelled',  3, 4, '14:00', '12:00', 'Ec Cancelled'),
+  ('zz-de-k@test.invalid', 'blocked',    3, 5, null,    null,    'Airbnb (Not available)'),
+  ('zz-de-e@test.invalid', 'confirmed',  5, 7, '14:00', '12:00', 'Ee Next'),
+  ('zz-de-g@test.invalid', 'confirmed',  5, 6, '18:00', '12:00', 'Eg Second')
+) v(uid, st, a, b, ti, tout, name);
+create function pg_temp.at(u text, h text) returns jsonb language sql as $$
+  select public.door_code_peek_at_v1(u, current_setting('dp.d')::date + h::interval) $$;
+
+select pg_temp.who('dd600000-0000-4000-8000-0000000000a3');
+select ok(pg_temp.at('zz-de-a@test.invalid', '-4 hours') @> '{"ok": true, "slot": "now"}' and pg_temp.at('zz-de-b@test.invalid', '-4 hours') @> '{"ok": true, "slot": "next"}',
+          'edge: the evening before a back-to-back check-out: the guest inside is now, the one arriving is next');
+select ok(pg_temp.at('zz-de-a@test.invalid', '10 hours 59 minutes') @> '{"slot": "now"}' and pg_temp.at('zz-de-b@test.invalid', '10 hours 59 minutes') @> '{"slot": "next"}',
+          'edge: a minute before check-out: still now and next');
+select ok(pg_temp.at('zz-de-a@test.invalid', '12 hours') = '{"ok": false, "reason": "not_now_or_next"}' and pg_temp.at('zz-de-b@test.invalid', '12 hours') @> '{"ok": true, "slot": "next", "code": null, "required": true}',
+          'edge: in the gap after check-out: the departed guest''s code is gone, the arrival is next (and still needs a code)');
+select ok(pg_temp.at('zz-de-b@test.invalid', '15 hours 30 minutes') @> '{"ok": true, "slot": "now"}' and pg_temp.at('zz-de-a@test.invalid', '15 hours 30 minutes') = '{"ok": false, "reason": "not_now_or_next"}',
+          'edge: after check-in: the arrival is now, the earlier guest stays refused');
+select ok(pg_temp.at('zz-de-e@test.invalid', '15 hours 30 minutes') @> '{"ok": true, "slot": "next"}',
+          'edge: after check-in the next one is the next confirmed stay (the cancelled stay and the Airbnb block are skipped)');
+select ok(pg_temp.at('zz-de-c@test.invalid', '15 hours 30 minutes') = '{"ok": false, "reason": "not_now_or_next"}', 'edge: a cancelled stay: refused like any other');
+select ok(pg_temp.at('zz-de-k@test.invalid', '15 hours 30 minutes') = '{"ok": false, "reason": "not_now_or_next"}', 'edge: an Airbnb block: refused like any other');
+select ok(pg_temp.at('zz-de-e@test.invalid', '4 days') @> '{"slot": "next"}' and pg_temp.at('zz-de-g@test.invalid', '4 days') = '{"ok": false, "reason": "not_now_or_next"}',
+          'edge: two stays arriving the same day: only the one the card shows as next, the second is refused');
+select ok(pg_temp.at('zz-de-e@test.invalid', '5 days 16 hours') @> '{"slot": "now"}' and pg_temp.at('zz-de-g@test.invalid', '5 days 16 hours') @> '{"slot": "next"}',
+          'edge: once the first of them is in, the second one is next');
+select pg_temp.who('dd600000-0000-4000-8000-0000000000b1');
+select ok(pg_temp.at('zz-de-b@test.invalid', '12 hours') = '{"ok": false, "reason": "not_now_or_next"}', 'edge: a cleaner of another property: the same answer as an unknown stay');
+select pg_temp.who('dd600000-0000-4000-8000-0000000000b2');
+select is(pg_temp.at('zz-de-b@test.invalid', '12 hours') ->> 'reason', 'not_authorized', 'edge: the old supplies value (laundry): no peek');
+select pg_temp.who('dd600000-0000-4000-8000-0000000000b3');
+select is(pg_temp.at('zz-de-b@test.invalid', '12 hours') ->> 'reason', 'not_authorized', 'edge: a cleaner whose sessions were revoked: no peek');
+select ok(not has_function_privilege('authenticated', 'public.door_code_peek_at_v1(text,timestamp)', 'execute') and not has_function_privilege('anon', 'public.door_code_peek_at_v1(text,timestamp)', 'execute'),
+          'edge: the clock is the server''s (no client grant on the at function)');
+
+-- 10. A code set by hand on the lock: owner/admin record the same digits in the app, also for the stay already checked in, and the cleaner sees them
+select pg_temp.who('dd600000-0000-4000-8000-0000000000a2');
+select set_config('role', 'authenticated', true);
+select ok(public.staff_door_code_v1('zz-dp-now@test.invalid') @> '{"ok": true, "code": "5307"}', 'hand-set: the stay in the house has the app''s 5307');
+select is(public.staff_door_code_set_v1('zz-dp-now@test.invalid', '7426') ->> 'code', '7426', 'hand-set: admin records the digits put on the lock by hand for the stay already in');
+select pg_temp.who('dd600000-0000-4000-8000-0000000000a3');
+select ok(public.staff_door_code_peek_v1('zz-dp-now@test.invalid') @> '{"ok": true, "slot": "now", "code": "7426", "lock_status": "pending"}',
+          'hand-set: the cleaner sees the recorded digits (not confirmed on the lock while lock writes are off)');
+select pg_temp.who('dd600000-0000-4000-8000-0000000000a1');
+select ok(public.staff_door_code_v1('zz-dp-now@test.invalid') @> '{"ok": true, "code": "7426", "required": false}', 'hand-set: owner sees it, no Needed (already in)');
+reset role;
+
+-- 11. Before an add the job reads the lock: the same digits already there for this stay are adopted; under another name they clash (report v2)
+select pg_temp.who('dd600000-0000-4000-8000-0000000000a2');
+select set_config('role', 'authenticated', true);
+select is(public.staff_door_code_set_v1('zz-de-e@test.invalid', '4862') ->> 'code', '4862', 'adopt fixture: a code for E');
+select is(public.staff_door_code_set_v1('zz-de-g@test.invalid', '3917') ->> 'code', '3917', 'adopt fixture: a code for G');
+reset role;
+select set_config('dp.e', (select id::text from public.door_codes where stay_uid = 'zz-de-e@test.invalid' and removed_at is null), true);
+select set_config('dp.g', (select id::text from public.door_codes where stay_uid = 'zz-de-g@test.invalid' and removed_at is null), true);
+select ok(has_function_privilege('service_role', 'public.door_codes_report_v2(jsonb)', 'execute') and not has_function_privilege('authenticated', 'public.door_codes_report_v2(jsonb)', 'execute')
+          and not has_function_privilege('anon', 'public.door_codes_report_v2(jsonb)', 'execute'), 'report v2: the server only');
+select set_config('role', 'service_role', true);
+select set_config('dp.r1', public.door_codes_report_v2(jsonb_build_object('lock', jsonb_build_array(
+  jsonb_build_object('id', current_setting('dp.e'), 'op', 'add', 'ok', true, 'pwd_id', 81234, 'adopted', true),
+  jsonb_build_object('id', current_setting('dp.g'), 'op', 'add', 'ok', false, 'clash', true)))) ::text, true);
+reset role;
+select ok((select lock_status = 'on_lock' and ttlock_pwd_id = 81234 and code = '4862' and lock_error is null from public.door_codes where id = current_setting('dp.e')::uuid),
+          'adopt: the hand-set passcode is kept (its id stored, on the lock, the same digits), no second copy');
+select is((select count(*)::int from public.door_code_events where door_code_id = current_setting('dp.e')::uuid and kind = 'on_lock' and detail ->> 'op' = 'adopt'), 1, 'adopt: event on_lock (adopt)');
+select ok((select lock_status = 'failed' and code = '3917' and lock_error like 'The same digits are on the lock under another name%' from public.door_codes where id = current_setting('dp.g')::uuid),
+          'clash: failed with words for owner/admin, the digits kept (no new code drawn)');
+select is((select count(*)::int from public.door_codes where stay_uid = 'zz-de-g@test.invalid'), 1, 'clash: no redraw (still one code for the stay)');
+select ok(current_setting('dp.r1')::jsonb -> 'nudges' @> jsonb_build_array(jsonb_build_object('reason', 'code_clash', 'ref', current_setting('dp.g'))), 'clash: one code_clash alert for admin');
+select set_config('role', 'service_role', true);
+select is(public.door_codes_report_v2(jsonb_build_object('lock', jsonb_build_array(
+  jsonb_build_object('id', current_setting('dp.g'), 'op', 'add', 'ok', false, 'clash', true)))) -> 'nudges', '[]'::jsonb, 'clash: seen again 15 minutes later: no second alert');
+select ok(public.door_codes_report_v2(jsonb_build_object('lock', jsonb_build_array(
+  jsonb_build_object('id', current_setting('dp.e'), 'op', 'change', 'ok', true, 'pwd_id', 81234)))) @> '{"ok": true}', 'report v2: other answers go to report v1');
+reset role;
+select is((select count(*)::int from public.door_code_events where door_code_id = current_setting('dp.g')::uuid and kind = 'lock_failed' and (detail -> 'clash') = 'true'::jsonb), 1,
+          'clash: one lock_failed event, however often it is seen');
+select is((select count(*)::int from public.door_code_events where door_code_id = current_setting('dp.e')::uuid and kind = 'on_lock' and detail ->> 'op' = 'change'), 1,
+          'report v2: the change went through report v1 (event on_lock change)');
 
 select * from finish();
 rollback;
