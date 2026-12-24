@@ -17,7 +17,7 @@
     "scope": "production",
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
     "verified_at": "2026-12-21T03:28:21.285Z",
-    "production_rule": "DRAFT, owner's own yes. After door_codes_20270205 is applied and the edge function door-codes is deployed: one job_heartbeats row door-codes-5m (600 s, ops_risk false) and one pg_cron job door-codes-5m (*/5 * * * *) that POSTs to door-codes with the x-cascade-cron-secret header read from Vault at run time (never a literal), body {} and timeout_milliseconds 60000. No table, column, function or grant changes.",
+    "production_rule": "DRAFT, owner's own yes. ORDER: (1) door_codes_20270205 applied, (2) the edge function door-codes DEPLOYED (verify_jwt off, from claude/door-codes-fn), (3) only then this release. Like hazard_ingest_cron_20270127, the migration schedules the job active at once (the repo's cron releases start the schedule only for a function already deployed), so it is never applied before the deploy. It adds one job_heartbeats row door-codes-5m (600 s, ops_risk false) and one pg_cron job door-codes-5m (*/5 * * * *) that POSTs to door-codes with the x-cascade-cron-secret header read from Vault at run time (never a literal), body {} and timeout_milliseconds 60000. No table, column, function or grant changes.",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time. The migration carries no begin/commit (the runner wraps it); the rollback carries its own. It refuses (55000) when job_heartbeats or door_codes_tick_v1 is missing, the Vault secret is missing or empty, or more than one job is named door-codes-5m. Rehearsal copies have no pg_cron: the cron block skips there. pgTAP suite door_codes_cron (4)."
   },
   "forward_verification": [
@@ -44,6 +44,10 @@
   },
   "feature_flags": [
     {
+      "name": "edge_function door-codes",
+      "required_state": "Deploy the edge function door-codes FIRST (verify_jwt off, branch claude/door-codes-fn), then apply this release. Before the apply, read-only: a POST to /functions/v1/door-codes with no header must answer 401 (deployed and closed). A job scheduled before the deploy would POST every 5 minutes to a missing function (404) and the heartbeat would go stale. CASCADE_CRON_SHARED_SECRET and the four TTLOCK_* secrets must already be set on the Edge project."
+    },
+    {
       "name": "door_codes.lock_writes",
       "required_state": "false until the owner's yes after the Dec 26 lock proof. With it false the job only follows bookings, gives direct stays a code and sends the admin alerts."
     }
@@ -61,11 +65,11 @@
     "automatic_deployment_authorized": false
   },
   "stop_conditions": [
-    "the edge function door-codes is not deployed, or answers anything but 200 to a manual run",
+    "the edge function door-codes is not deployed yet (deploy it first), or a POST with no header does not answer 401",
     "any forward verification query returns anything other than its expected value",
     "the restore point is older than one hour, or restore_point / verified_at are still the placeholders"
   ],
   "risks": [
-    "A run every 5 minutes signs in to TTLock only when there is lock work or a test to check; with lock_writes false it never calls TTLock."
+    "Every run signs in to TTLock and reads the lock list (battery), also while lock_writes is false; the gateway list and the records for the last entry are read hourly (the gateway every 15 minutes while it is not known to be online), and the records again only while a Test waits. Expected about 19,400 TTLock calls a month (2 x 288 x 31 = 17,856 + 744 + 744, plus lock writes and tests), at most about 21,700 with the gateway offline all month: well under the free 30,000."
   ]
 }

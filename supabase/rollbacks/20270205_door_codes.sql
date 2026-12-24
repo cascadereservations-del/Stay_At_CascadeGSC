@@ -10,6 +10,7 @@ begin;
 
 drop function if exists public.staff_door_lock_stats_v1(uuid);
 drop function if exists public.door_lock_status_put_v1(uuid, jsonb, timestamptz);
+drop function if exists public.door_lock_reads_v1(uuid, timestamptz);
 drop function if exists public.door_lock_property_v1(uuid);
 drop function if exists public.staff_door_code_v1(text);
 drop function if exists public.staff_door_code_set_v1(text, text);
