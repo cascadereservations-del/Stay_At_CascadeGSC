@@ -37,6 +37,7 @@ create table if not exists public.airbnb_month_reports (
 create table if not exists public.price_advisor_settings (
   property_id uuid primary key references public.properties(id),
   settings    jsonb not null check (jsonb_typeof(settings) = 'object' and pg_column_size(settings) < 8192),
+  review      jsonb not null default '{}', -- the answers to the monthly review (pricing_review_v1, 20270205); never overwritten by a phone that saves its figures
   updated_at  timestamptz not null default now(),
   updated_by  uuid
 );
@@ -169,8 +170,9 @@ $$;
 -- One figure for the whole app: the Advisor and every loss warning (_pricing_costs_v1) read it here.
 create or replace function public.advisor_costs_v1(p_property_id uuid) returns jsonb
 language plpgsql stable set search_path = '' as $$
-declare v_today date := public.manila_today(); v_rate record; v_sup record; v_a date; v_b date; v_kwh numeric; v_sold integer; v_php numeric;
+declare v_today date := public.manila_today(); v_rate record; v_sup record; v_a date; v_b date; v_kwh numeric; v_sold integer; v_php numeric; v_own text;
 begin
+  select s.settings ->> 'clean' into v_own from public.price_advisor_settings s where s.property_id = p_property_id; -- cleaning and transport as the owner accepted it in the monthly review; the pay rate itself is not touched
   select c.regular_rate clean, c.transport_rate transport into v_rate from public.cleaner_rate_schedule c
    where c.property_id = p_property_id and c.effective_from <= v_today order by c.effective_from desc limit 1;
   select round(sum(i.consumption_per_booking * i.unit_cost), 2) php, count(*) filter (where i.unit_cost is null) unpriced into v_sup from public.inventory_items i
@@ -178,7 +180,8 @@ begin
   select sum(u.kwh), min(u.d), max(u.d) into v_kwh, v_a, v_b from public.utility_daily_use_v1(p_property_id, v_today - 90, v_today - 1) u;
   select count(distinct d::date) into v_sold from public.advisor_stays_v1(p_property_id) s, generate_series(s.ci::timestamp, (s.co - 1)::timestamp, interval '1 day') d where d::date >= v_a and d::date <= v_b;
   select u.php_per_kwh into v_php from public.utility_rates u where u.effective_from <= v_today order by u.effective_from desc, u.created_at desc limit 1;
-  return jsonb_build_object('clean', v_rate.clean, 'transport', v_rate.transport, 'supplies', v_sup.php, 'supplies_unpriced', v_sup.unpriced,
+  if v_own ~ '^[0-9]{1,6}([.][0-9]+)?$' then v_rate.clean := v_own::numeric; v_rate.transport := 0; else v_own := null; end if;
+  return jsonb_build_object('clean', v_rate.clean, 'transport', v_rate.transport, 'clean_own', v_own is not null, 'supplies', v_sup.php, 'supplies_unpriced', v_sup.unpriced,
     -- Airbnb's fee as it is now: the last 5 stays that show both figures, so a change shows within weeks
     'fee', (select round(sum(x.host_service_fee) / nullif(sum(x.host_payout + x.host_service_fee), 0), 5) from (select r.host_service_fee, r.host_payout from public.airbnb_reservations r
               where r.property_id = p_property_id and r.source = 'airbnb' and r.status in ('completed', 'confirmed') and r.host_payout > 0 and r.host_service_fee > 0 order by r.checkin_date desc limit 5) x),
@@ -233,13 +236,13 @@ begin
   if auth.uid() is null or not public.current_staff_authorized('publish_rate_policy', p_property_id) then
     raise exception using errcode = '42501', message = 'advisor settings denied';
   end if;
-  if p_settings is null or jsonb_typeof(p_settings) <> 'object' or pg_column_size(p_settings) >= 8192 or p_settings - array['keep', 'over', 'sup', 'useExp'] <> '{}'::jsonb
-     or exists (select 1 from jsonb_each_text(p_settings) e where e.key in ('keep', 'over', 'sup') and btrim(e.value) !~ '^([\u20b1]?[0-9][0-9, ]{0,9}([.][0-9]{1,2})?)?$') then -- a figure below nothing would hide a loss
+  if p_settings is null or jsonb_typeof(p_settings) <> 'object' or pg_column_size(p_settings) >= 8192 or p_settings - array['keep', 'over', 'sup', 'useExp', 'clean'] <> '{}'::jsonb
+     or exists (select 1 from jsonb_each_text(p_settings) e where e.key in ('keep', 'over', 'sup', 'clean') and btrim(e.value) !~ '^([\u20b1]?[0-9][0-9, ]{0,9}([.][0-9]{1,2})?)?$') then -- a figure below nothing would hide a loss
     raise exception using errcode = '22023', message = 'invalid advisor settings';
   end if;
   insert into public.price_advisor_settings(property_id, settings, updated_by) values (p_property_id, p_settings, auth.uid())
-    on conflict (property_id) do update set settings = excluded.settings, updated_at = now(), updated_by = excluded.updated_by;
-  return p_settings;
+    on conflict (property_id) do update set settings = price_advisor_settings.settings || excluded.settings, updated_at = now(), updated_by = excluded.updated_by;
+  return (select s.settings from public.price_advisor_settings s where s.property_id = p_property_id);
 end;
 $$;
 revoke all on function public.price_advisor_settings_save_v1(uuid, jsonb) from public, anon, service_role;

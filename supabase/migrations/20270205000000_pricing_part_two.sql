@@ -10,6 +10,8 @@
 --   booking_discounts       the extra discount a booking has earned: waiting for a yes, to send back, offered by hand, not this time, sent
 --   get_rate_card_v1        + auto (nights Automatic prices, by date), + offers (what guests may be told: no amount), + fees (deposit, early, late). Older readers ignore the keys
 --   _folio_night_price_v1   an added night costs the automatic price when there is one and the owner set no price of his own
+--   pricing_review_v1       once a month: which figures behind the prices no longer match the records, and which bills or prices are missing. pricing_review_save_v1 takes one answer at a time, with an undo.
+--                           It changes only the Advisor's figures (price_advisor_settings): never a price, never what a cleaner is paid
 -- How much: the nights discount first, then only the bigger of a promotion and the guest's tier, never on a night with its own price, and the stay never averages under the lowest
 -- price. A discount becomes a line on the booking's folio, so the total, the income row and the refund follow the rules that are already there.
 -- Rollback: supabase/rollbacks/20270205_pricing_part_two.sql
@@ -606,7 +608,7 @@ language sql stable security definer set search_path to '' as $$
   sold as (select extract(dow from g)::int dow, count(distinct g) n from st, h, w, generate_series(greatest(st.ci, h.a)::timestamp, least(st.co - 1, w.today - 1)::timestamp, interval '1 day') g group by 1),
   have as (select extract(dow from g)::int dow, count(*) n from h, w, generate_series(h.a::timestamp, (w.today - 1)::timestamp, interval '1 day') g group by 1)
   select jsonb_build_object('from', w.a, 'to', w.b - 1, 'stays', s.stays, 'nights', s.nights,
-    'stay', coalesce(round((k.v ->> 'clean')::numeric + (k.v ->> 'transport')::numeric + case when k.sup ~ '^[0-9]{1,6}([.][0-9]+)?$' then k.sup::numeric else coalesce((k.v ->> 'supplies')::numeric, 0) end), case when s.stays > 0 then round(x.stay / s.stays) end),
+    'stay', coalesce(round((k.v ->> 'clean')::numeric + coalesce((k.v ->> 'transport')::numeric, 0) + case when k.sup ~ '^[0-9]{1,6}([.][0-9]+)?$' then k.sup::numeric else coalesce((k.v ->> 'supplies')::numeric, 0) end), case when s.stays > 0 then round(x.stay / s.stays) end),
     'night', coalesce(round((k.v ->> 'power_night')::numeric), case when s.nights > 0 then round(x.night / s.nights) end), 'month', round(mo.v), 'airbnb', round(s.bnb),
     'sells', (select jsonb_agg(coalesce(round(sold.n::numeric / nullif(have.n, 0), 2), 0) order by d.i) from generate_series(0, 6) d(i) left join have on have.dow = d.i left join sold on sold.dow = d.i))
   from w, s, x, mo, k;
@@ -628,12 +630,116 @@ begin
     'discounts', case when v_mgr then public.booking_discounts_v1(p_property_id) end);
 end $$;
 
+-- ---------------------------------------------------------------- the monthly review
+-- Once a month the figures someone typed are held against the records: only what moved by more than a tenth, a bill that is not on record, a supply without a price and an old Airbnb price are listed.
+-- Nothing changes until someone taps. What was kept comes back only when it moves again. "Three months" = the last three full months, never before the books started, as in the running costs.
+create function public._pricing_review_v1(p_property_id uuid) returns jsonb
+language plpgsql stable security definer set search_path to '' as $$
+declare
+  v_today date := public.manila_today(); v_m text := to_char(v_today, 'YYYY-MM'); v_b date := date_trunc('month', v_today)::date; v_a date; v_k int; c jsonb; v_set jsonb := '{}'; v_rev jsonb := '{}'; v_cfg jsonb;
+  v_fig jsonb := '[]'; v_mis jsonb := '[]'; v_paid numeric; v_n int; v_from numeric; v_to numeric; v_kept numeric; v_on timestamptz; v_site jsonb; v_state text; r record; v_list numeric; v_rate record; v_start date;
+begin
+  select s.settings, s.review, s.updated_at into v_set, v_rev, v_on from public.price_advisor_settings s where s.property_id = p_property_id;
+  v_set := coalesce(v_set, '{}'); v_rev := coalesce(v_rev, '{}'); c := public.advisor_costs_v1(p_property_id); v_cfg := public.bill_schedule_cfg_v1();
+  select a.accounting_start into v_start from public.acct_settings a where a.property_id = p_property_id;
+  v_a := greatest((v_b - interval '3 months')::date, least(coalesce(date_trunc('month', v_start)::date, '-infinity'::date), (v_b - interval '1 month')::date));
+  v_k := (extract(year from v_b)::int - extract(year from v_a)::int) * 12 + extract(month from v_b)::int - extract(month from v_a)::int;
+
+  -- new figures: what a cleaning really cost (the middle one, so a deep clean does not move it), and the stock list against a supplies figure someone typed
+  select count(*), round(percentile_cont(0.5) within group (order by t.gross_amount)::numeric) into v_n, v_paid from public.transactions t
+   where t.property_id = p_property_id and t.txn_type = 'expense' and t.status = 'confirmed' and t.category = 'cleaning' and t.transaction_date >= v_a and t.transaction_date < v_b;
+  v_list := case when coalesce((c ->> 'supplies_unpriced')::int, 0) = 0 then round((c ->> 'supplies')::numeric) end;
+  for r in select * from (values ('sup', case when v_set ->> 'sup' ~ '^[0-9]{1,6}([.][0-9]+)?$' then round((v_set ->> 'sup')::numeric) end, v_list),
+                                 ('clean', round((c ->> 'clean')::numeric + coalesce((c ->> 'transport')::numeric, 0)), case when v_n >= 5 then v_paid end)) t(k, f, t) loop
+    v_kept := (v_rev -> 'kept' ->> r.k)::numeric;
+    if r.f > 0 and r.t > 0 and abs(r.t - r.f) > r.f / 10 and (v_kept is null or abs(r.t - v_kept) > v_kept / 10) then
+      v_fig := v_fig || jsonb_build_object('k', r.k, 'from', r.f, 'to', r.t, 'big', abs(r.t - r.f) > r.f / 3); -- a big jump is not in the button for all: it needs its own tap
+    end if;
+  end loop;
+
+  -- bills: one a month for every bill in the bill schedule. A payment made this month counts, so a bill paid on the 2nd is not missing for long
+  for r in select g.k, g.kinds, coalesce(g.label, v_cfg -> 'bills' -> g.kinds[1] ->> 'label') label,
+                  v_k * cardinality(g.kinds) - (select count(*) from public.transactions t where t.property_id = p_property_id and t.txn_type = 'expense' and t.status = 'confirmed' and t.category = any (g.cats) and t.transaction_date >= v_a and t.transaction_date <= v_today)::int n
+             from (values ('utilities', 'Power and water', array['electric', 'water'], array['utilities', 'electric', 'electricity', 'water']), ('internet', null, array['internet'], array['internet']),
+                          ('netflix', null, array['netflix'], array['subscription', 'subscriptions'])) g(k, label, kinds, cats) loop
+    v_n := greatest(0, coalesce((v_rev -> 'none' -> r.k ->> 'n')::int, 0) - coalesce((extract(year from v_b)::int - left(v_rev -> 'none' -> r.k ->> 'm', 4)::int) * 12 + extract(month from v_b)::int - right(v_rev -> 'none' -> r.k ->> 'm', 2)::int, 0)); -- "no bill" holds while those months are looked at
+    if r.n > v_n then
+      v_mis := v_mis || jsonb_build_object('k', r.k, 'label', r.label, 'n', r.n, 'open', exists (select 1 from public.utility_bills u where u.property_id = p_property_id and u.kind = any (r.kinds) and u.status in ('due', 'paying')));
+    end if;
+  end loop;
+  if coalesce(v_set ->> 'sup', '') = '' and (c ->> 'supplies_unpriced')::int > 0 and v_rev -> 'none' -> 'prices' ->> 'm' is distinct from v_m then
+    v_mis := v_mis || jsonb_build_object('k', 'prices', 'n', (c ->> 'supplies_unpriced')::int);
+  end if;
+  select case when jsonb_typeof(a.value) = 'object' then a.value end into v_site from public.app_settings a where a.key = 'airbnb_price';
+  if v_site ->> 'seen' ~ '^\d{4}-\d{2}-\d{2}$' and public.utility_safe_date_v1(v_site ->> 'seen') < v_today - 30 and v_rev -> 'none' -> 'site' ->> 'm' is distinct from v_m then
+    v_mis := v_mis || jsonb_build_object('k', 'site', 'seen', v_site ->> 'seen', 'n', 1);
+  end if;
+
+  if v_rev ->> 'done' = v_m then v_state := 'done'; v_fig := '[]'; v_mis := '[]'; -- answered for this month: nothing new until the 1st
+  else v_state := case when v_fig <> '[]' or v_mis <> '[]' then 'todo' when v_rev ->> 'm' = v_m then 'done' else 'none' end; end if;
+  select x.effective_from, x.regular_rate into v_rate from public.cleaner_rate_schedule x where x.property_id = p_property_id and x.effective_from <= v_today order by x.effective_from desc limit 1;
+  return jsonb_build_object('ok', true, 'state', v_state, 'on', v_b, 'next', (v_b + interval '1 month')::date, 'from', v_a, 'to', v_b - 1, 'figures', v_fig, 'missing', v_mis, 'undo', v_rev ? 'prev',
+    'src', jsonb_build_object('clean_on', v_rate.effective_from, 'typed_on', (v_on at time zone 'Asia/Manila')::date, 'site', v_site,
+      'power', (select jsonb_build_object('php', u.php_per_kwh, 'on', u.effective_from) from public.utility_rates u where u.effective_from <= v_today order by u.effective_from desc, u.created_at desc limit 1),
+      'limits_on', (select (s.updated_at at time zone 'Asia/Manila')::date from public.pricing_settings s where s.property_id = p_property_id),
+      'report', (select max(m.month) from public.airbnb_month_reports m where m.property_id = p_property_id)));
+end $$;
+
+create function public.pricing_review_v1(p_property_id uuid default '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd') returns jsonb
+language plpgsql stable security definer set search_path to '' as $$
+begin
+  if auth.uid() is null or not coalesce(public.current_staff_authorized('publish_rate_policy', p_property_id), false) then return jsonb_build_object('ok', false, 'outcome', 'denied'); end if;
+  return public._pricing_review_v1(p_property_id);
+end $$;
+
+-- One answer: {"use": {"sup": 115}} | {"keep": {"sup": 115}} | {"none": ["internet"]} | {"undo": true}. The amounts are the ones on the screen: when a figure has moved since, nothing is saved and the new list comes back.
+create function public.pricing_review_save_v1(p_answer jsonb, p_property_id uuid default '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd') returns jsonb
+language plpgsql security definer set search_path to '' as $$
+declare s public.price_advisor_settings%rowtype; v jsonb; v_set jsonb; v_rev jsonb; v_m text := to_char(public.manila_today(), 'YYYY-MM'); r record; f jsonb; v_rate numeric; v_act text;
+begin
+  if auth.uid() is null or not coalesce(public.current_staff_authorized('publish_rate_policy', p_property_id), false) then raise exception using errcode = '42501', message = 'pricing review denied'; end if;
+  if p_answer is null or jsonb_typeof(p_answer) <> 'object' or (select count(*) from jsonb_object_keys(p_answer)) <> 1 then return jsonb_build_object('ok', false, 'outcome', 'invalid_input'); end if;
+  select k into v_act from jsonb_object_keys(p_answer) k;
+  insert into public.price_advisor_settings (property_id, settings, updated_by) values (p_property_id, '{}', auth.uid()) on conflict (property_id) do nothing;
+  select * into s from public.price_advisor_settings where property_id = p_property_id for update;
+  v := public._pricing_review_v1(p_property_id); v_set := s.settings; v_rev := (s.review - 'prev') || jsonb_build_object('m', v_m);
+  if v_act = 'undo' then
+    if not s.review ? 'prev' then return jsonb_build_object('ok', false, 'outcome', 'already', 'review', v); end if;
+    v_set := (v_set - array['sup', 'clean']) || jsonb_strip_nulls(jsonb_build_object('sup', s.review #> '{prev,sup}', 'clean', s.review #> '{prev,clean}')); v_rev := s.review #> '{prev,review}'; -- only what the answer changed: a figure typed since stays
+  elsif v_act in ('use', 'keep') and jsonb_typeof(p_answer -> v_act) = 'object' and p_answer -> v_act <> '{}' then
+    select c.regular_rate + coalesce(c.transport_rate, 0) into v_rate from public.cleaner_rate_schedule c where c.property_id = p_property_id and c.effective_from <= public.manila_today() order by c.effective_from desc limit 1;
+    for r in select key, value from jsonb_each_text(p_answer -> v_act) loop
+      f := (select x from jsonb_array_elements(v -> 'figures') x where x ->> 'k' = r.key);
+      if f is null or r.value !~ '^[0-9]{1,6}$' or (f ->> 'to')::numeric <> r.value::numeric then return jsonb_build_object('ok', false, 'outcome', 'changed', 'review', v); end if;
+      if v_act = 'keep' then v_rev := v_rev || jsonb_build_object('kept', coalesce(v_rev -> 'kept', '{}') || jsonb_build_object(r.key, r.value::numeric));
+      else
+        v_rev := v_rev || jsonb_build_object('kept', coalesce(v_rev -> 'kept', '{}') - r.key);
+        v_set := case when r.key = 'clean' and r.value::numeric = v_rate then v_set - 'clean' else v_set || jsonb_build_object(r.key, r.value) end; -- the same as the pay rate again: follow the rate
+      end if;
+    end loop;
+  elsif v_act = 'none' and jsonb_typeof(p_answer -> 'none') = 'array' and p_answer -> 'none' <> '[]' then
+    for r in select value from jsonb_array_elements_text(p_answer -> 'none') loop
+      f := (select x from jsonb_array_elements(v -> 'missing') x where x ->> 'k' = r.value);
+      if f is null then return jsonb_build_object('ok', false, 'outcome', 'changed', 'review', v); end if;
+      v_rev := v_rev || jsonb_build_object('none', coalesce(v_rev -> 'none', '{}') || jsonb_build_object(r.value, jsonb_build_object('n', f -> 'n', 'm', v_m)));
+    end loop;
+  else return jsonb_build_object('ok', false, 'outcome', 'invalid_input'); end if;
+  if v_act <> 'undo' then v_rev := v_rev || jsonb_build_object('prev', jsonb_build_object('sup', s.settings -> 'sup', 'clean', s.settings -> 'clean', 'review', s.review - 'prev')); end if;
+  update public.price_advisor_settings set settings = v_set, review = v_rev, updated_at = now(), updated_by = auth.uid() where property_id = p_property_id;
+  v := public._pricing_review_v1(p_property_id);
+  if v_act <> 'undo' and v ->> 'state' = 'done' then update public.price_advisor_settings set review = review || jsonb_build_object('done', v_m) where property_id = p_property_id; end if;
+  insert into public.booking_lifecycle_events (property_id, booking_id, event_type, actor_user_id, reason, idempotency_key, before_state, after_state)
+  values (p_property_id, null, 'pricing_settings_saved', auth.uid(), 'Monthly review: ' || v_act, 'prev:' || gen_random_uuid()::text, s.settings, v_set);
+  return jsonb_build_object('ok', true, 'review', v, 'settings', v_set);
+end $$;
+
 -- ---------------------------------------------------------------- who may call what
 revoke all on function public._pricing_settings_v1(uuid), public.pricing_settings_save_v1(jsonb, text, uuid), public._pricing_num_v1(jsonb, numeric, numeric), public._pricing_easter_v1(int), public._pricing_holiday_v1(jsonb, date),
   public.pricing_auto_nights_v1(uuid, date, date, boolean), public._pricing_stay_nights_v1(uuid, date, date), public._pricing_extras_v1(uuid, date, date, text), public.guest_offer_save_v1(jsonb, uuid),
   public.guest_offer_switch_v1(uuid, boolean), public._booking_discounts_refresh_v1(uuid), public._booking_discounts_refresh_open_v1(uuid), public._booking_discount_apply_v1(uuid), public.fn_booking_discounts(), public.fn_booking_discount_push(),
-  public.booking_discounts_v1(uuid), public.booking_discount_decide_v1(uuid, text, numeric), public.booking_discount_sent_v1(uuid), public.booking_discount_upfront_v1(uuid, text), public._pricing_costs_v1(uuid), public.pricing_desk_v1(uuid)
+  public.booking_discounts_v1(uuid), public.booking_discount_decide_v1(uuid, text, numeric), public.booking_discount_sent_v1(uuid), public.booking_discount_upfront_v1(uuid, text), public._pricing_costs_v1(uuid), public.pricing_desk_v1(uuid),
+  public._pricing_review_v1(uuid), public.pricing_review_v1(uuid), public.pricing_review_save_v1(jsonb, uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.pricing_settings_save_v1(jsonb, text, uuid), public.guest_offer_save_v1(jsonb, uuid), public.guest_offer_switch_v1(uuid, boolean), public.booking_discounts_v1(uuid),
-  public.booking_discount_decide_v1(uuid, text, numeric), public.booking_discount_sent_v1(uuid), public.pricing_desk_v1(uuid) to authenticated;
+  public.booking_discount_decide_v1(uuid, text, numeric), public.booking_discount_sent_v1(uuid), public.pricing_desk_v1(uuid), public.pricing_review_v1(uuid), public.pricing_review_save_v1(jsonb, uuid) to authenticated;
 grant execute on function public.booking_discount_upfront_v1(uuid, text) to service_role;
