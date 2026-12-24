@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/door-codes-db",
-    "commit": "0a341b8618eb812a7f3d3b65917fb53339966afe"
+    "commit": "e7057087a3ceb10e4c4d871a7f7acfbe59cb8cda"
   },
   "migrations": [
     "20270205000000_door_codes.sql"
   ],
   "migration_sha256": {
-    "20270205000000_door_codes.sql": "007ad4d0c074813ffd1c5d1b2b1ae9523462710250ea01e0fdb0e3cb02a923eb"
+    "20270205000000_door_codes.sql": "74feeff6d81b5d312c1c34d2f237254fa49cd39f864773ed850eb685004b54cb"
   },
   "backup": {
     "required": true,

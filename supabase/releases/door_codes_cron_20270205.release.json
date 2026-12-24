@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/door-codes-db",
-    "commit": "559bd84"
+    "commit": "559bd84723a8aaf16cdd007bcd7d71299a015773"
   },
   "migrations": [
     "20270205000100_door_codes_cron.sql"
