@@ -37,6 +37,7 @@ const post = (h: Record<string, string>) => handler(new Request('https://wiring.
 
 Deno.test('a caller without the cron secret or the service key gets 401 and nothing is read', async () => {
   hits.length = 0;
+  assertEquals((await post({})).status, 401, 'a POST with no header (the release check after the deploy)');
   assertEquals((await post({ 'x-cascade-cron-secret': 'wrong' })).status, 401);
   assertEquals((await post({ authorization: 'Bearer anon-key' })).status, 401);
   assertEquals(hits.length, 0);
