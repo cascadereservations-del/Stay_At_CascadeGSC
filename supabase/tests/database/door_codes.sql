@@ -1,0 +1,196 @@
+-- door_codes_20270205: guest door codes. MADE-UP property, people, stays and codes only (4821 and the like are invented). Inside begin/rollback.
+-- Dates count from today in Manila. The server pass takes its own clock (p_now), so the alerts are tested at fixed Manila hours.
+begin;
+select plan(61);
+
+-- 1. Shape and rights
+select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
+  'public.staff_door_code_v1(text)'::regprocedure, 'public.staff_door_code_set_v1(text,text)'::regprocedure, 'public.staff_door_code_sent_v1(text,boolean)'::regprocedure,
+  'public.staff_door_code_test_v1(text)'::regprocedure, 'public.staff_door_code_history_v1(text)'::regprocedure,
+  'public.door_codes_tick_v1(timestamptz)'::regprocedure, 'public.door_codes_report_v1(jsonb)'::regprocedure)), 'all seven are security definer with an empty search_path');
+select ok((select bool_and(has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute') and not has_function_privilege('service_role', f, 'execute'))
+             from unnest(array['public.staff_door_code_v1(text)', 'public.staff_door_code_set_v1(text,text)', 'public.staff_door_code_sent_v1(text,boolean)',
+                               'public.staff_door_code_test_v1(text)', 'public.staff_door_code_history_v1(text)']) f), 'staff functions: signed-in people only');
+select ok((select bool_and(has_function_privilege('service_role', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'))
+             from unnest(array['public.door_codes_tick_v1(timestamptz)', 'public.door_codes_report_v1(jsonb)']) f), 'server functions: the service role only');
+select ok((select bool_and(not has_table_privilege(r, t, 'select') and not has_table_privilege(r, t, 'insert') and not has_table_privilege(r, t, 'update'))
+             from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['public.door_codes', 'public.door_code_events', 'public.door_code_nudges']) t),
+          'the three tables are reached through the functions only');
+select ok(not has_function_privilege('authenticated', 'public.door_code_proposed_v1(uuid,text,integer)', 'execute')
+          and not has_function_privilege('authenticated', 'public.door_code_put_v1(uuid,text,text,text,text,uuid,text)', 'execute'), 'the helpers are internal');
+select is((select value from public.app_settings where key = 'door_codes'), '{"enabled": true, "lock_writes": false, "auto_send_direct": false}'::jsonb,
+          'the switches start with the lock untouched');
+select ok((select bool_and(public.door_code_weak_v1(c)) from unnest(array['0000', '1111', '1234', '4321', '0123', '98765', '777777', '12a4', null]) c)
+          and not public.door_code_weak_v1('4821') and not public.door_code_weak_v1('2580'), 'weak: repeats and straight runs; 4821 and 2580 are fine');
+
+-- 2. Fixture: one made-up property, five made-up people, six made-up stays
+insert into public.properties(id, name, is_active) values ('dc500000-0000-4000-8000-0000000000a1', 'Synthetic Door Codes', true);
+insert into auth.users(id) values ('dc600000-0000-4000-8000-0000000000a1'), ('dc600000-0000-4000-8000-0000000000a2'), ('dc600000-0000-4000-8000-0000000000a3'),
+  ('dc600000-0000-4000-8000-0000000000a4'), ('dc600000-0000-4000-8000-0000000000a5');
+insert into public.staff_access_profiles(user_id, role) values ('dc600000-0000-4000-8000-0000000000a1', 'owner'), ('dc600000-0000-4000-8000-0000000000a2', 'admin'),
+  ('dc600000-0000-4000-8000-0000000000a3', 'cleaner'), ('dc600000-0000-4000-8000-0000000000a4', 'supplies'), ('dc600000-0000-4000-8000-0000000000a5', 'finance');
+insert into public.staff_property_access(user_id, property_id)
+select u, 'dc500000-0000-4000-8000-0000000000a1' from unnest(array['dc600000-0000-4000-8000-0000000000a2', 'dc600000-0000-4000-8000-0000000000a3',
+  'dc600000-0000-4000-8000-0000000000a4', 'dc600000-0000-4000-8000-0000000000a5']::uuid[]) u;
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name, guest_phone)
+select 'dc500000-0000-4000-8000-0000000000a1', v.uid, v.src, 'confirmed', public.manila_today() + v.a, public.manila_today() + v.b, v.name, v.phone
+from (values
+  ('zz-dc-prev@test.invalid', 'airbnb', -3, 0, 'Zp Prev', null::text),             -- leaves today at the house time (12:00): A's code starts then
+  ('zz-dc-a@test.invalid',    'airbnb',  0, 3, 'Za Alpha', '+63 900 000 4821'),     -- arrives today; phone ends 4821
+  ('zz-dc-b@test.invalid',    'airbnb', 20, 22, 'Zb Bravo', null),                  -- no phone: a random code
+  ('zz-dc-c@test.invalid',    'airbnb',  8, 9, 'Zc Charlie', null),                   -- never gets a code: the admins hear about it
+  ('direct:dc700000-0000-4000-8000-0000000000d1', 'direct', 10, 12, 'Zd Delta', '0900 000 1111'), -- direct; 1111 is weak, so a random code
+  ('zz-dc-e@test.invalid',    'airbnb', 40, 42, 'Ze Echo', '+63 900 000 7392')     -- far ahead: ends in the last pass
+) v(uid, src, a, b, name, phone);
+
+create function pg_temp.who(u text) returns text language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated', 'aal', 'aal2', 'iat', extract(epoch from now())::bigint)::text, true) $$;
+create function pg_temp.mine(j jsonb) returns integer language sql immutable as $$ select count(*)::int from jsonb_array_elements(j -> 'nudges') n where n ->> 'stay_uid' like 'zz-dc-%' $$;
+create function pg_temp.mnl(d integer, t time) returns timestamptz language sql stable as $$ select ((public.manila_today() + d) + t) at time zone 'Asia/Manila' $$;
+
+-- 3. Owner and admin
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+select set_config('role', 'authenticated', true);
+select is(public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'proposed', '4821', 'proposed: the last 4 digits of the guest''s phone');
+select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"ok": true, "code": null, "proposed_from": "phone", "required": true, "source": "airbnb", "lock_writes": false}',
+          'no code yet: required, Airbnb, lock writes off');
+select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_from')::timestamptz, pg_temp.mnl(0, '12:00'), 'starts at the earlier guest''s check-out, not the day before');
+select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_to')::timestamptz, pg_temp.mnl(4, '12:00'), 'ends the day after check-out at noon');
+select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', null) @> '{"ok": true, "code": "4821", "kind": "generated", "generated_from": "phone", "lock_status": "pending", "lock_error": "Waiting for the lock test"}',
+          'Use: the proposed code is saved, waiting for the lock test');
+select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '4821') ->> 'reason', 'in_use', 'the same digits on another stay are refused');
+select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '1234') ->> 'reason', 'weak', 'a weak code is refused');
+select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '12a4') ->> 'reason', 'invalid', 'only 4 to 9 digits');
+select is(public.staff_door_code_sent_v1('zz-dc-a@test.invalid', true) ->> 'sent_by_role', 'owner', 'Sent on, by the owner');
+select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', '5937') @> '{"ok": true, "code": "5937", "kind": "custom", "sent_at": null, "proposed": "4821"}',
+          'a typed code replaces it and turns Sent off');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
+select is(public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'code', '5937', 'the admin reads it');
+
+-- 4. Cleaner, supplies, finance, nobody
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a3');
+select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"ok": true, "code": null, "test": "not_on_lock"}', 'cleaner: no digits while the code is not on the lock');
+select ok(not (public.staff_door_code_v1('zz-dc-a@test.invalid') ? 'proposed'), 'cleaner: none of the admin keys');
+select is(public.staff_door_code_test_v1('zz-dc-a@test.invalid') ->> 'reason', 'not_on_lock', 'cleaner: nothing to test yet');
+select is(public.staff_door_code_set_v1('zz-dc-a@test.invalid', '2580') ->> 'reason', 'not_authorized', 'cleaner: cannot set a code');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a5');
+select is(public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'reason', 'not_authorized', 'finance: nothing');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a9');
+select is(public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'reason', 'not_authorized', 'a signed-in stranger: nothing');
+select set_config('role', 'anon', true);
+select throws_ok($$select public.staff_door_code_v1('zz-dc-a@test.invalid')$$, '42501', null, 'anon cannot call it');
+reset role;
+
+select ok((select code is null and lock_status = 'removed' and removed_reason = 'changed' from public.door_codes where stay_uid = 'zz-dc-a@test.invalid' and removed_at is not null),
+          'the replaced code was never on the lock: removed and its digits wiped');
+select is((select valid_to from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-prev@test.invalid')), pg_temp.mnl(0, '12:00'),
+          'the earlier guest''s code ends at their check-out, where the next one starts');
+
+-- 5. The server pass, lock writes on
+update public.app_settings set value = value || '{"lock_writes": true}'::jsonb where key = 'door_codes';
+set local role service_role;
+select set_config('dc.t1', public.door_codes_tick_v1(pg_temp.mnl(0, '09:00'))::text, true);
+select ok((select bool_or(j @> '{"op": "add", "code": "5937"}' and j ->> 'name' like 'Za %') from jsonb_array_elements(current_setting('dc.t1')::jsonb -> 'jobs') j),
+          'add job for the stay''s code, with its name on the lock');
+select is((select jsonb_agg(n - 'stay_uid' order by n ->> 'reason', n ->> 'ref') from jsonb_array_elements(current_setting('dc.t1')::jsonb -> 'nudges') n where n ->> 'stay_uid' like 'zz-dc-%'),
+          '[{"reason": "airbnb_no_code", "ref": "zz-dc-b@test.invalid"}, {"reason": "airbnb_no_code", "ref": "zz-dc-c@test.invalid"}, {"reason": "not_sent_today", "ref": "zz-dc-a@test.invalid"}]'::jsonb,
+          'alerts: two Airbnb stays without a code, and today''s guest not sent yet (after 8 AM)');
+select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '09:00'))), 0, 'an alert is claimed once');
+select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '10:30'))), 3, 'an unsent claim is taken again after an hour');
+select lives_ok($$select public.door_codes_report_v1('{"nudges_sent": [{"reason": "airbnb_no_code", "ref": "zz-dc-b@test.invalid"}, {"reason": "airbnb_no_code", "ref": "zz-dc-c@test.invalid"}, {"reason": "not_sent_today", "ref": "zz-dc-a@test.invalid"}]}')$$, 'the server says they went');
+select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '12:00'))), 0, 'and they are not said again');
+reset role;
+select ok((select kind = 'generated' and generated_from = 'random' and code ~ '^[0-9]{4}$' and not public.door_code_weak_v1(code) and set_by is null
+             from public.door_codes where stay_uid = 'direct:dc700000-0000-4000-8000-0000000000d1' and removed_at is null),
+          'a direct stay gets its code by itself (random: the phone''s 1111 is weak)');
+
+select set_config('dc.a', (select id::text from public.door_codes where stay_uid = 'zz-dc-a@test.invalid' and removed_at is null), true);
+select set_config('dc.d', (select id::text from public.door_codes where stay_uid = 'direct:dc700000-0000-4000-8000-0000000000d1' and removed_at is null), true);
+select set_config('dc.dcode', (select code from public.door_codes where stay_uid = 'direct:dc700000-0000-4000-8000-0000000000d1' and removed_at is null), true);
+set local role service_role;
+select lives_ok(format($$select public.door_codes_report_v1('{"lock": [{"id": "%s", "op": "add", "ok": true, "pwd_id": 900001}]}')$$, current_setting('dc.a')), 'TTLock took the code');
+reset role;
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"lock_status": "on_lock", "lock_error": null, "test": "ready"}', 'owner: on the lock');
+
+-- 6. The cleaner's test on the check-in day
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a3');
+select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"code": "5937", "test": "ready"}', 'cleaner: the digits on the check-in day, ready to test');
+select ok(public.staff_door_code_test_v1('zz-dc-a@test.invalid') @> '{"ok": true, "test": "waiting"}', 'Test the code: waiting for the lock');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a4');
+select is(public.staff_door_code_test_v1('zz-dc-direct:dc7') ->> 'reason', 'stay_not_found', 'supplies: an unknown stay is not found');
+reset role;
+set local role service_role;
+select ok((select bool_or(t ->> 'id' = current_setting('dc.a') and t ->> 'code' = '5937' and t -> 'expired' = 'false'::jsonb)
+             from jsonb_array_elements(public.door_codes_tick_v1() -> 'tests') t), 'the server looks for it in the lock records');
+select lives_ok(format($$select public.door_codes_report_v1('{"tests": [{"id": "%s", "seen": true}]}')$$, current_setting('dc.a')), 'the lock reported it');
+reset role;
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a3');
+set local role authenticated;
+select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"code": null, "test": "tested"}', 'tested: the digits leave the cleaner''s screen');
+reset role;
+
+-- 7. Booking changes, lock failures, a refused duplicate
+update public.calendar_events set checkout_date = checkout_date + 1 where uid = 'zz-dc-a@test.invalid';
+set local role service_role;
+select set_config('dc.t2', public.door_codes_tick_v1()::text, true);
+select ok((select bool_or(j ->> 'id' = current_setting('dc.a') and j ->> 'op' = 'change' and j -> 'code' = 'null'::jsonb and j ->> 'pwd_id' = '900001')
+             from jsonb_array_elements(current_setting('dc.t2')::jsonb -> 'jobs') j), 'dates moved: a change job, without the digits');
+reset role;
+select ok((select valid_to = pg_temp.mnl(5, '12:00') and lock_status = 'pending' from public.door_codes where id = current_setting('dc.a')::uuid), 'the code follows the booking');
+select ok(exists (select 1 from public.door_code_events where door_code_id = current_setting('dc.a')::uuid and kind = 'dates_moved'), 'and the history says so');
+set local role service_role;
+select is((select jsonb_agg(n ->> 'reason') from jsonb_array_elements(public.door_codes_report_v1(format('{"lock": [{"id": "%s", "op": "change", "ok": false, "errcode": -2012, "errmsg": "Gateway busy"}]}', current_setting('dc.a'))::jsonb) -> 'nudges') n),
+          '["lock_failed"]'::jsonb, 'a failure alerts the admins');
+select is(jsonb_array_length(public.door_codes_report_v1(format('{"lock": [{"id": "%s", "op": "change", "ok": false, "errcode": -2012, "errmsg": "Gateway busy"}]}', current_setting('dc.a'))::jsonb) -> 'nudges'), 0,
+          'once');
+reset role;
+select is((select lock_status || ' ' || lock_error from public.door_codes where id = current_setting('dc.a')::uuid), 'failed -2012 Gateway busy', 'TTLock''s own error number and words');
+set local role service_role;
+select is((select jsonb_agg(n ->> 'reason') from jsonb_array_elements(public.door_codes_report_v1(format('{"lock": [{"id": "%s", "op": "add", "ok": false, "errcode": -3007, "errmsg": "duplicate"}]}', current_setting('dc.d'))::jsonb) -> 'nudges') n),
+          '["code_clash"]'::jsonb, 'the lock refused a generated code as a duplicate: the admins are told');
+reset role;
+select ok((select count(*) = 1 and bool_and(code is not null and code <> current_setting('dc.dcode') and kind = 'generated') from public.door_codes
+            where stay_uid = 'direct:dc700000-0000-4000-8000-0000000000d1' and removed_at is null)
+          and (select code is null and removed_reason = 'clash' from public.door_codes where id = current_setting('dc.d')::uuid), 'and another code was picked by itself');
+
+-- 8. Cancelled and ended stays
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
+set local role authenticated;
+select ok(public.staff_door_code_set_v1('zz-dc-b@test.invalid', null) @> '{"ok": true, "generated_from": "random"}', 'admin: Use on a stay without a phone gives a random code');
+select ok(public.staff_door_code_set_v1('zz-dc-e@test.invalid', null) @> '{"ok": true, "code": "7392"}', 'admin: another stay');
+reset role;
+update public.calendar_events set status = 'cancelled' where uid = 'zz-dc-b@test.invalid';
+set local role service_role;
+select lives_ok($$select public.door_codes_tick_v1()$$, 'a pass after the cancellation');
+reset role;
+select ok((select removed_reason = 'cancelled' and lock_status = 'removed' and code is null from public.door_codes where stay_uid = 'zz-dc-b@test.invalid'),
+          'cancelled: removed, never on the lock, digits wiped');
+set local role service_role;
+select lives_ok(format($$select public.door_codes_tick_v1(%L::timestamptz)$$, pg_temp.mnl(43, '12:01')), 'a pass after the end of the window');
+reset role;
+select ok((select removed_reason = 'ended' and code is null from public.door_codes where stay_uid = 'zz-dc-e@test.invalid'), 'ended: removed and wiped');
+
+-- 9. History, and no digits where they do not belong
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select set_config('dc.h', public.staff_door_code_history_v1('zz-dc-a@test.invalid')::text, true);
+select ok((current_setting('dc.h')::jsonb #>> '{stays,0,stay_uid}') = 'zz-dc-a@test.invalid' and jsonb_array_length(current_setting('dc.h')::jsonb #> '{stays,0,codes}') = 2,
+          'history: this stay first, with both of its codes');
+select ok(current_setting('dc.h')::jsonb::text !~ '4821', 'a removed code keeps its label, never its digits');
+reset role;
+select ok(not exists (select 1 from public.door_code_events e where (e.detail - 'errcode')::text ~ '[0-9]{4}'), 'no event holds a code');
+
+-- 10. The off switch
+update public.app_settings set value = value || '{"enabled": false}'::jsonb where key = 'door_codes';
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select is(public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'reason', 'off', 'off: the app hides the feature');
+reset role;
+set local role service_role;
+select ok(public.door_codes_tick_v1() @> '{"enabled": false, "jobs": [], "nudges": []}', 'off: the server does nothing');
+reset role;
+
+select * from finish();
+rollback;
