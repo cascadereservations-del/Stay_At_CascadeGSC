@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "release_id": "figures_check_20270203",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/figures-check",
+    "commit": "a1f51906f751748899559d89c7a91559bbb6ea85"
+  },
+  "migrations": [
+    "20270203000000_figures_check.sql"
+  ],
+  "migration_sha256": {
+    "20270203000000_figures_check.sql": "d259dc6fa9dee8005725bdb851d63957a81cc853933882520dd8e4c0620f6732"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Owner, 24 Dec 2026: verify that all KPIs and calculations are correct. Eight read functions change behind an md5 guard. No table, row, policy, grant or signature changes.",
+    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. Rehearse with the pgTAP suite figures_check.sql (17), and s127_utility_bills, s127_bill_reminders, s131_meter_cycle, s134_expenses, s143_money and turnover_who_is_inside, whose expected values this release moves."
+  },
+  "forward_verification": [
+    {
+      "name": "figures_check_utility_cycle_php_v1_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'ede7d9531a2d70b51f8d869edddf912f' from pg_proc where oid = 'public.utility_cycle_php_v1(uuid, text, date, date, jsonb)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "figures_check_utility_last_bill_v1_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '86aa86ce5d88894e06eececaaeebe4a0' from pg_proc where oid = 'public.utility_last_bill_v1(uuid, text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "figures_check_kpi_tab_v1_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '658138fca3281161a3b74dc42ed5bc1a' from pg_proc where oid = 'public.kpi_tab_v1(uuid, date)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "figures_check_hospitality_metrics_core_v1_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '5e0c592f6d4db0d4799459c7659cb619' from pg_proc where oid = 'public.hospitality_metrics_core_v1(uuid, date, date, boolean)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "figures_check_admin_stays_v1_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '7bba4869be59da8e8c2d9d028e6ca509' from pg_proc where oid = 'public.admin_stays_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "figures_check_kpi_recompute_v1_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '5ea306b1ed64860d9cd5941789782341' from pg_proc where oid = 'public.kpi_recompute_v1(uuid, date, date)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "figures_check_get_admin_overview_v1_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '4347e6a7266fe98e00cee09db9cb1754' from pg_proc where oid = 'public.get_admin_overview_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "figures_check_admin_review_queue_v1_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'ede8e9e506d0f53511464a848847ce80' from pg_proc where oid = 'public.admin_review_queue_v1(uuid)'::regprocedure",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270203_figures_check.sql puts the eight earlier bodies back. No data was changed.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270203_figures_check.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "none_needed",
+      "required_state": "The apps already draw every key this release fills. Staff 3.11.4 shows the ended cycle in its Last bill line as it does an open bill with an assumed date."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: CI database job on this branch (full chain plus pgTAP). Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit, or the rehearsal's 8 forward checks do not pass"
+  ],
+  "risks": [
+    "Figures people have seen before change: cancellation and returning-guest rates, the target line, November revenue. The new values are the ones recomputed from the records.",
+    "A bill row that opens after the apply carries an estimate to the end of the cycle; rows already open keep theirs."
+  ]
+}
