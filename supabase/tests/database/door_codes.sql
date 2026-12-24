@@ -1,7 +1,7 @@
 -- door_codes_20270205: guest door codes. MADE-UP property, people, stays and codes only (4821 and the like are invented). Inside begin/rollback.
 -- Dates count from today in Manila. The server pass takes its own clock (p_now), so the alerts are tested at fixed Manila hours.
 begin;
-select plan(115);
+select plan(118);
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
@@ -56,7 +56,7 @@ select is(public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'proposed', '482
 select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"ok": true, "code": null, "proposed_from": "phone", "required": true, "source": "airbnb", "lock_writes": false}',
           'no code yet: required, Airbnb, lock writes off');
 select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_from')::timestamptz, pg_temp.mnl(0, '12:00'), 'starts at the earlier guest''s check-out, not the day before');
-select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_to')::timestamptz, pg_temp.mnl(4, '12:00'), 'ends the day after check-out at noon');
+select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_to')::timestamptz, pg_temp.mnl(3, '12:00'), 'ends at the stay''s own check-out (the house time, 12:00), not a day after');
 select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', null) @> '{"ok": true, "code": "4821", "kind": "generated", "generated_from": "phone", "lock_status": "pending", "lock_error": "Waiting for the lock test"}',
           'Use: the proposed code is saved, waiting for the lock test');
 select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '4821') ->> 'reason', 'in_use', 'the same digits on another stay are refused');
@@ -86,6 +86,14 @@ select ok((select code is null and lock_status = 'removed' and removed_reason = 
           'the replaced code was never on the lock: removed and its digits wiped');
 select is((select valid_to from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-prev@test.invalid')), pg_temp.mnl(0, '12:00'),
           'the earlier guest''s code ends at their check-out, where the next one starts');
+update public.calendar_events set checkout_time = '13:30' where uid = 'zz-dc-prev@test.invalid';
+select is((select valid_to from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-prev@test.invalid')), pg_temp.mnl(0, '14:00'),
+          'an agreed late check-out (13:30) moves the end, to the next hour');
+select is((select valid_from from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-a@test.invalid')), pg_temp.mnl(0, '14:00'),
+          'and the next guest''s code starts at that same hour: back to back, they meet and never overlap');
+select ok((select bool_and(w.valid_to > w.valid_from) from unnest(array['zz-dc-prev@test.invalid', 'zz-dc-a@test.invalid', 'zz-dc-b@test.invalid', 'zz-dc-in@test.invalid']) u,
+                  public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', u) w), 'every window still ends after it starts');
+update public.calendar_events set checkout_time = null where uid = 'zz-dc-prev@test.invalid';
 
 -- 5. The server pass, lock writes on
 update public.app_settings set value = value || '{"lock_writes": true}'::jsonb where key = 'door_codes';
@@ -146,13 +154,14 @@ select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"code": null, "
 reset role;
 
 -- 7. Booking changes, lock failures, a refused duplicate
-update public.calendar_events set checkout_date = checkout_date + 1 where uid = 'zz-dc-a@test.invalid';
+update public.calendar_events set checkout_date = checkout_date + 1, checkout_time = '13:00' where uid = 'zz-dc-a@test.invalid';
 set local role service_role;
 select set_config('dc.t2', public.door_codes_tick_v1()::text, true);
 select ok((select bool_or(j ->> 'id' = current_setting('dc.a') and j ->> 'op' = 'change' and j -> 'code' = 'null'::jsonb and j ->> 'pwd_id' = '900001')
              from jsonb_array_elements(current_setting('dc.t2')::jsonb -> 'jobs') j), 'dates moved: a change job, without the digits');
 reset role;
-select ok((select valid_to = pg_temp.mnl(5, '12:00') and lock_status = 'pending' from public.door_codes where id = current_setting('dc.a')::uuid), 'the code follows the booking');
+select ok((select valid_to = pg_temp.mnl(4, '13:00') and lock_status = 'pending' from public.door_codes where id = current_setting('dc.a')::uuid),
+          'the code follows the booking: one more night and an agreed 1 PM check-out');
 select ok(exists (select 1 from public.door_code_events where door_code_id = current_setting('dc.a')::uuid and kind = 'dates_moved'), 'and the history says so');
 set local role service_role;
 select is((select jsonb_agg(n ->> 'reason') from jsonb_array_elements(public.door_codes_report_v1(format('{"lock": [{"id": "%s", "op": "change", "ok": false, "errcode": -2012, "errmsg": "Gateway busy"}]}', current_setting('dc.a'))::jsonb) -> 'nudges') n),
@@ -302,9 +311,9 @@ reset role;
 select ok((select removed_reason = 'cancelled' and lock_status = 'removed' and code is null from public.door_codes where stay_uid = 'zz-dc-b@test.invalid'),
           'cancelled: removed, never on the lock, digits wiped');
 set local role service_role;
-select lives_ok(format($$select public.door_codes_tick_v1(%L::timestamptz)$$, pg_temp.mnl(43, '12:01')), 'a pass after the end of the window');
+select lives_ok(format($$select public.door_codes_tick_v1(%L::timestamptz)$$, pg_temp.mnl(42, '12:01')), 'a pass a minute after check-out');
 reset role;
-select ok((select removed_reason = 'ended' and code is null from public.door_codes where stay_uid = 'zz-dc-e@test.invalid'), 'ended: removed and wiped');
+select ok((select removed_reason = 'ended' and code is null from public.door_codes where stay_uid = 'zz-dc-e@test.invalid'), 'ended at check-out: removed and wiped');
 set local role service_role;
 select is(public.door_codes_report_v1(format('{"lock": [{"id": "%s", "op": "delete", "ok": false, "errcode": -3008, "errmsg": "Passcode does not exist"}]}', current_setting('dc.a'))::jsonb) -> 'nudges',
           '[]'::jsonb, 'a delete TTLock answers "passcode does not exist": no alert');

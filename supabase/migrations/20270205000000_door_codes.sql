@@ -179,8 +179,10 @@ begin
                    where char_length(coalesce(x, '')) >= 7 order by o limit 1);
 end $$;
 
--- When the code works: check-in day minus 1 day 00:00 Manila to check-out day plus 1 day 12:00, cut where another stay touches (the earlier guest's
--- agreed check-out, never before the later stay's own start), on the hour (start rounded up, end rounded down) so two guests' codes never overlap.
+-- When the code works: check-in day minus 1 day 00:00 Manila to the stay's own check-out (its date and its agreed check-out time, else the house time;
+-- owner, 24 Dec: the code ends at check-out, not a day after). Back to back: the later stay starts at the earlier guest's agreed check-out, never before
+-- its own start. On the hour, both ends rounded up (a 13:30 check-out works to 14:00, and the next guest's code starts at 14:00), so two guests' codes
+-- meet and never overlap. A late check-out saved later (Staff app or the Airbnb mail) moves the end on the next pass.
 create or replace function public.door_code_window_v1(p_property_id uuid, p_uid text, out valid_from timestamptz, out valid_to timestamptz)
 language plpgsql stable security definer set search_path = '' as $$
 declare e record; o record; v_out time := public._stay_house_time_v1('out');
@@ -189,22 +191,14 @@ begin
    where c.property_id = p_property_id and c.uid = p_uid and c.status = 'confirmed' order by c.checkin_date desc, c.id limit 1;
   if not found then return; end if;
   valid_from := ((e.checkin_date - 1)::timestamp) at time zone 'Asia/Manila';
-  valid_to := ((e.checkout_date + 1) + time '12:00') at time zone 'Asia/Manila';
+  valid_to := (e.checkout_date + coalesce(e.checkout_time, v_out)) at time zone 'Asia/Manila';
   select c.checkout_date, c.checkout_time into o from public.calendar_events c
    where c.property_id = p_property_id and c.uid <> p_uid and c.status = 'confirmed'
      and c.checkout_date between e.checkin_date - 2 and e.checkin_date
    order by c.checkout_date desc, c.id limit 1;
   if found then valid_from := greatest(valid_from, (o.checkout_date + coalesce(o.checkout_time, v_out)) at time zone 'Asia/Manila'); end if;
-  select c.checkin_date into o from public.calendar_events c
-   where c.property_id = p_property_id and c.uid <> p_uid and c.status = 'confirmed'
-     and c.checkin_date between e.checkout_date and e.checkout_date + 2
-   order by c.checkin_date, c.id limit 1;
-  if found then
-    valid_to := least(valid_to, greatest((e.checkout_date + coalesce(e.checkout_time, v_out)) at time zone 'Asia/Manila',
-                                         ((o.checkin_date - 1)::timestamp) at time zone 'Asia/Manila'));
-  end if;
   if valid_from <> date_trunc('hour', valid_from, 'Asia/Manila') then valid_from := date_trunc('hour', valid_from, 'Asia/Manila') + interval '1 hour'; end if;
-  valid_to := date_trunc('hour', valid_to, 'Asia/Manila');
+  if valid_to <> date_trunc('hour', valid_to, 'Asia/Manila') then valid_to := date_trunc('hour', valid_to, 'Asia/Manila') + interval '1 hour'; end if;
 end $$;
 
 -- The proposed code: the last 4 digits of the guest's phone when it has one and they are neither weak nor in use; else 4 digits drawn from the stay's
