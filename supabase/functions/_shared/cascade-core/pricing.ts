@@ -128,6 +128,13 @@ export function quote(cardToday: RateCard, checkin: string, checkout: string, no
   };
 }
 
+/** The nights of a stay that have their own price, one entry per name and price (a stay can touch several). */
+export function ownPrices(q: Quote): { name: string; nights: number; rate: number }[] {
+  const out: { name: string; nights: number; rate: number }[] = [];
+  for (const x of q.nights) if (x.source === 'promo') { const o = out.find((y) => y.name === x.promo && y.rate === x.rate); if (o) o.nights++; else out.push({ name: x.promo ?? '', nights: 1, rate: x.rate }); }
+  return out;
+}
+
 /** submit-booking's rule (D-262, s138): the server's quote is what is stored. The amount due to confirm is always the
  *  stay total. A client `pay_full` flag, `total` or `deposit` is accepted and harmless; a client total that differs is
  *  logged. `full` stays in the return so callers and the response shape do not change. */
@@ -139,8 +146,12 @@ export function serverAmounts(card: RateCard, checkin: string, checkout: string,
   return { q, full: true, total: q.total, deposit: firstMonthDue(q.total, q.n), mismatch: ct > 0 && ct !== q.total };
 }
 
-/** A promotion that is running or still to come (last night today or later), for prose and banners. */
-export const livePromos = (card: RateCard, now = new Date()) => card.promotions.filter((p) => p.last_night >= manilaToday(now));
+const liveOwn = (card: RateCard, now: Date) => card.promotions.filter((p) => p.last_night >= manilaToday(now));
+/** A promotion that is running or still to come (last night today or later), for prose and banners. A night can also be priced
+ *  above the standard (the Staff app's Pricing tab, 3.11.6): that is no promotion and is never offered as one. */
+export const livePromos = (card: RateCard, now = new Date()) => liveOwn(card, now).filter((p) => Number(p.nightly_rate) < card.base);
+/** The other nights with a price of their own: at or above the standard rate. */
+export const pricedNights = (card: RateCard, now = new Date()) => liveOwn(card, now).filter((p) => Number(p.nightly_rate) >= card.base);
 
 function valid(c: unknown): c is RateCard {
   const x = c as RateCard | null;

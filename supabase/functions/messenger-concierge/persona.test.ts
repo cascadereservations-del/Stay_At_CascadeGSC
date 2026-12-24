@@ -12,7 +12,7 @@ import { AIRBNB_URL, SITE_URL } from '../_shared/cascade-core/facts.ts';
 import { scoreReply } from './golden-score.ts';
 
 const LANGS = ['en', 'tl', 'bis'] as const;
-const card: P.CardFacts = { resume: false, who: 'Ben Munez', range: 'Oct 20 to 22', nights: 2, pax: 2, phone: '09171234567', email: 'ben@example.com', total: '₱3,382', promo: null };
+const card: P.CardFacts = { resume: false, who: 'Ben Munez', range: 'Oct 20 to 22', nights: 2, pax: 2, phone: '09171234567', email: 'ben@example.com', total: '₱3,382', promos: [] };
 const pay: P.PaymentFacts = { name: 'Ben', dates: 'Oct 20 to 22', ref: 'DIR-1', until: 'Sep 18 at 10:00 AM', rel: 'tomorrow', hold: true, due: '₱3,382' };
 
 // ---- D-286: compose() fixtures ----
@@ -84,6 +84,7 @@ const SAMPLES: Record<string, (l: Lang) => string[]> = {
   nightsPrice: (l) => [`${P.nightsPrice(2, 'PHP 1,691', 'PHP 1,780', 'PHP 3,382', l)}\n\n${P.holdOffer(false, l, false)}`],
   promoOneNight: (l) => [P.promoOneNight('PHP 1,543', 'Anniversary Promotion', 'PHP 1,780', l)],
   promoAllNights: (l) => [P.promoAllNights(3, 'Anniversary Promotion', 'PHP 1,543', 'PHP 1,780', 'PHP 4,629', l)],
+  staySum: (l) => [P.staySum(2, 'PHP 4,100', l)],
   promoMixed: (l) => [P.promoMixed({ n: 3, total: 'PHP 4,777', promoNights: 1, when: 'Oct 17', name: 'Anniversary Promotion', promoRate: 'PHP 1,543', rest: 2, restRate: 'PHP 1,617', std: 'PHP 1,780' }, l)],
   ARRIVE_CLOSE: () => [P.ARRIVE_CLOSE],
   holdOffer: (l) => [P.holdOffer(true, l), P.holdOffer(false, l), P.holdOffer(false, l, false)],

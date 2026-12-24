@@ -24,7 +24,7 @@ import { guestContext, guestContextLines } from '../_shared/cascade-core/tools.t
 // v17 (session 55, SPEC-34, D-262): the stored rate card is authoritative. The client's total is ignored; the server
 // stores and returns its own total and deposit. v19 (s138, D-428..D-430): every stay is paid in full to confirm, so
 // deposit_amount = total_amount always; a client pay_full is accepted and harmless; 28+ nights is refused (host arranges).
-import { isLongStay, loadCard, nightsRefusal, serverAmounts } from '../_shared/cascade-core/pricing.ts';
+import { isLongStay, loadCard, nightsRefusal, ownPrices, serverAmounts } from '../_shared/cascade-core/pricing.ts';
 import { checkGuestPick, loadStayWindow, stayTimeFee, type StayTimeFee } from '../_shared/cascade-core/stay-times.ts';
 import { callerHash, clientIp } from './caller.ts'; // v18 (s78, TASKS #21): the hourly cap per caller
 import { cleanCompanions, cleanPhone, requestNotes } from './request.ts';
@@ -330,7 +330,7 @@ Deno.serve(async (req) => {
     };
     const extra = {
       lastMessage: siteNotes(notes), via: viaOf(notes), context: ctxLines,
-      moneyNotes: [q.promo_nights > 0 && `🏷️ ${q.promo_name}: ${q.promo_nights} night${q.promo_nights === 1 ? '' : 's'} at ₱${Number(q.promo_rate).toLocaleString()}`,
+      moneyNotes: [...ownPrices(q).map((p) => `🏷️ ${p.name}: ${p.nights} night${p.nights === 1 ? '' : 's'} at ₱${p.rate.toLocaleString()}`),
         stayFeeNote && `🕑 ${stayFeeNote}`,
         isHold && !holdExpiresAt && '⚠️ The 24 h hold could not be opened (hold row missing?). Nothing releases these dates until you hold or decline.'],
       contactNotes: [contactType === 'whatsapp' && '💬 WhatsApp preferred'],
