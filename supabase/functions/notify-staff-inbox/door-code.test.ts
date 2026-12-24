@@ -1,4 +1,4 @@
-// notify-staff-inbox kind door_code (door_codes_20270205): parsing, the claim key, the lock-screen words and who gets it. Frozen clock, fake phones.
+// notify-staff-inbox kind door_code (door_codes_20270206): parsing, the claim key, the lock-screen words and who gets it. Frozen clock, fake phones.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { claimKey, type InboxDeps, parseEvent, runInbox, type Sub } from './inbox.ts';
 import { DOOR_CODE_REASONS, doorCodeBody } from './door-code.ts';

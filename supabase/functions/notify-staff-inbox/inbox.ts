@@ -47,7 +47,7 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, reason: 'bad_request' };
   const b = raw as Record<string, unknown>;
   if (b.kind === 'notice' || b.kind === 'rain' || b.kind === 'hazard') return parseNoticeEvent(b);
-  if (b.kind === 'door_code') return parseDoorCodeEvent(b); // door_codes_20270205: reason, count and batch key only
+  if (b.kind === 'door_code') return parseDoorCodeEvent(b); // door_codes_20270206: reason, count and batch key only
   if (b.kind === 'guide_name') return { ok: true, value: { kind: 'guide_name' } }; // extra fields are ignored, never carried (like the other kinds)
   if (b.kind === 'meter_resend') {
     if (typeof b.user_id !== 'string' || !UUID.test(b.user_id)) return { ok: false, reason: 'bad_user_id' };

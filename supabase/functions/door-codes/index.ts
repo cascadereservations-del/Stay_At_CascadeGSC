@@ -1,4 +1,4 @@
-// door-codes (DRAFT, door_codes_20270205): every 5 minutes (pg_cron door-codes-5m) keeps the guest door codes in step with the bookings and the lock.
+// door-codes (DRAFT, door_codes_20270206): every 5 minutes (pg_cron door-codes-5m) keeps the guest door codes in step with the bookings and the lock.
 // See run.ts for the order of events. It writes to the lock ONLY when app_settings door_codes.lock_writes is true (off until the owner's yes after the
 // lock proof), and then only adds, changes and deletes timed guest codes. It never opens the door.
 // verify_jwt is off (config.toml): the caller is the cron job (x-cascade-cron-secret) or a service-role bearer, both constant-time; anything else is a 401.

@@ -1,4 +1,4 @@
-// door_codes_20270205: the door-codes function asks for one push per alert reason (kind door_code). Owner/admin inbox phones only.
+// door_codes_20270206: the door-codes function asks for one push per alert reason (kind door_code). Owner/admin inbox phones only.
 // The lock-screen words carry no guest name, stay, date or code: only what to look at, and how many.
 export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed', 'test_failed', 'code_clash',
   'battery_low', 'lock_unreachable', 'lock_back'] as const; // the last three: the lock itself (owner, 24 Dec 16:32), one lock so n is 1
