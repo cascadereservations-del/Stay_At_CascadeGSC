@@ -21,14 +21,15 @@ export function makeDeps(db: DbLike, env: Env, fetchFn: Fetch, nowMs: () => numb
       return { nudges: (data?.nudges ?? []) as Nudge[] };
     },
     connect: () => connectTTLock(env, fetchFn, nowMs),
-    // owner/admin phones through notify-staff-inbox (kind door_code), with the cron secret like hazard-ingest. No name, code or stay in the body.
-    notify: async (reason, n, key) => {
+    // owner/admin phones through notify-staff-inbox (kind door_code), with the cron secret like hazard-ingest. Never a code. The stay notices
+    // (door_code_notices_20270206) add stays: first name and dates only.
+    notify: async (reason, n, key, stays) => {
       const url = env('SUPABASE_URL');
       if (!url) return false;
       const r = await fetchFn(`${url.replace(/\/+$/, '')}/functions/v1/notify-staff-inbox`, {
         method: 'POST', signal: AbortSignal.timeout(15_000),
         headers: { 'Content-Type': 'application/json', 'x-cascade-cron-secret': env('CASCADE_CRON_SHARED_SECRET') ?? '' },
-        body: JSON.stringify({ kind: 'door_code', reason, n, key }),
+        body: JSON.stringify(stays?.length ? { kind: 'door_code', reason, n, key, stays } : { kind: 'door_code', reason, n, key }),
       });
       await r.body?.cancel().catch(() => {});
       return r.ok;

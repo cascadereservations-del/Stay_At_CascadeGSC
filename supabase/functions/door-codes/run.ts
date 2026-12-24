@@ -11,7 +11,9 @@
 //        changed, no new code is drawn, and the database raises code_clash for admin. When the list cannot be read no add is tried this run.
 //   4. door_codes_report_v1: what TTLock answered and the lock's state (it may claim more alerts: a failure, a refused duplicate, a test not seen,
 //      battery_low at or under 30% once per drop, lock_unreachable after 30 minutes down once, lock_back once on recovery).
-//   5. The alerts, one push per reason to owner/admin phones through notify-staff-inbox; then report which went.
+//   5. The alerts, one push per reason to owner/admin phones through notify-staff-inbox; then report which went. door_code_notices_20270206: the
+//      no-code reminder (airbnb_no_code, now any stay in the next 7 days) and code_update (a code set, changed or removed) also pass each stay's first
+//      name and dates (never a code), so the push can say "Door code set for Reven, 26 to 27 Dec". A first run with many stays is still one push.
 // Never opens the door. No code, name or phone is logged or returned: counts only.
 import type { Connected, LockPasscode, LockRecord } from './ttlock.ts';
 
@@ -21,7 +23,11 @@ import type { Connected, LockPasscode, LockRecord } from './ttlock.ts';
  *  test move the start with one change (op 'change', changeType 2). Sent to TTLock as given; this file never moves them. */
 export type Job = { id: string; op: 'add' | 'change' | 'delete'; code: string | null; name: string | null; start_ms: number; end_ms: number; pwd_id: number | null };
 export type TestCheck = { id: string; code: string; since_ms: number; expired: boolean };
-export type Nudge = { reason: string; ref: string; stay_uid: string | null };
+/** first / from / to / what: only on airbnb_no_code and code_update (door_code_notices_20270206); left out by an older database. */
+export type Nudge = { reason: string; ref: string; stay_uid: string | null; first?: string | null; from?: string | null; to?: string | null; what?: string | null };
+/** What a stay notice says about each stay: first name (letters only), check-in and check-out dates (YYYY-MM-DD), what happened (code_update). */
+export type StayLine = { first?: string; from?: string; to?: string; what?: string };
+export const STAY_REASONS = ['airbnb_no_code', 'code_update'];
 /** Which read-only reads this run makes (door_lock_reads_v1). Left out = both (an older database). */
 export type Reads = { gateway?: boolean; entry?: boolean };
 export type Tick = { ok: boolean; enabled: boolean; lock_writes: boolean; jobs: Job[]; tests: TestCheck[]; nudges: Nudge[]; reads?: Reads };
@@ -37,7 +43,7 @@ export type Deps = {
   tick: () => Promise<Tick | null>;                                // null = the read failed
   report: (r: Report) => Promise<{ nudges: Nudge[] } | null>;      // null = the write failed
   connect: () => Promise<Connected>;
-  notify: (reason: string, n: number, key: string) => Promise<boolean>;
+  notify: (reason: string, n: number, key: string, stays?: StayLine[]) => Promise<boolean>;
   log: (m: string) => void;
 };
 export type Summary = {
@@ -53,6 +59,19 @@ const empty = (): Summary => ({ ok: true, jobs: 0, done: 0, failed: 0, tests: 0,
 export async function nudgeKey(reason: string, refs: string[]): Promise<string> {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode([...refs].sort().join('\n'))));
   return `${reason}:${[...h.slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** The stay lines a stay notice carries: only well-formed values pass (a name with no digit, ISO dates, a known word), in check-in order, 20 at most. */
+const NAME = /^[\p{L}][\p{L}'.-]{0,19}$/u, DAY = /^\d{4}-\d{2}-\d{2}$/, WHAT = ['set', 'changed', 'removed', 'cancelled'];
+export function stayLines(list: Nudge[]): StayLine[] {
+  return list.map((n) => {
+    const l: StayLine = {};
+    if (typeof n.first === 'string' && NAME.test(n.first)) l.first = n.first;
+    if (typeof n.from === 'string' && DAY.test(n.from)) l.from = n.from;
+    if (typeof n.to === 'string' && DAY.test(n.to)) l.to = n.to;
+    if (typeof n.what === 'string' && WHAT.includes(n.what)) l.what = n.what;
+    return l;
+  }).sort((a, b) => (a.from ?? '9').localeCompare(b.from ?? '9')).slice(0, 20);
 }
 
 /** Words of a name, lower case, letters only (so "Samuel 18-19 Dec" and "samuel" share "samuel"). */
@@ -168,7 +187,8 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   for (const n of nudges) byReason.set(n.reason, [...(byReason.get(n.reason) ?? []), n]);
   const sent: { reason: string; ref: string }[] = [];
   for (const [reason, list] of byReason) {
-    const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref))).catch(() => false);
+    const stays = STAY_REASONS.includes(reason) ? stayLines(list) : undefined;
+    const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref)), stays).catch(() => false);
     if (pushed) for (const n of list) sent.push({ reason, ref: n.ref });
     else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);
   }

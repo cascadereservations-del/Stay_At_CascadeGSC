@@ -1,6 +1,6 @@
 // door-codes pass with fakes: the switches, the order of lock work, what goes back to the database, tests and alerts. Invented values only.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { type Deps, type Job, nudgeKey, type Report, runDoorCodes, seenAt, type Tick } from './run.ts';
+import { type Deps, type Job, nudgeKey, type Report, runDoorCodes, seenAt, stayLines, type StayLine, type Tick } from './run.ts';
 import type { Connected, LockAnswer, LockEntry, LockInfo, LockPasscode, TTLock } from './ttlock.ts';
 import { onLockMatch } from './run.ts';
 
@@ -17,7 +17,7 @@ type FakeOpts = {
   info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null; recordsFail?: boolean; passcodes?: LockPasscode[] | null;
 };
 function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
-  const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [], windows: string[] = [];
+  const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string; stays?: StayLine[] }[] = [], windows: string[] = [];
   let connects = 0; let lists = 0;
   const lock: TTLock = {
     passcodes: async () => { lists++; return o.passcodes === undefined ? [] : o.passcodes; },
@@ -33,7 +33,7 @@ function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
     tick: async () => tick === null ? null : { ok: true, enabled: true, lock_writes: true, jobs: [], tests: [], nudges: [], ...tick },
     report: async (r) => { reports.push(r); return { nudges: r.nudges_sent ? [] : (o.reportNudges ?? []) }; },
     connect: async () => { connects++; return o.connect ?? { ok: true, lock }; },
-    notify: async (reason, n, key) => { pushes.push({ reason, n, key }); return o.notifyOk ?? true; },
+    notify: async (reason, n, key, stays) => { pushes.push(stays ? { reason, n, key, stays } : { reason, n, key }); return o.notifyOk ?? true; },
     log: () => {},
   };
   return { deps, lockCalls, reads, reports, pushes, windows, connects: () => connects, lists: () => lists };
@@ -283,4 +283,45 @@ Deno.test('onLockMatch: first-name words, case and accents ignored; "Guest" neve
   assertEquals(onLockMatch({ ...add, name: null }, [byHand()]).kind, 'clash');
   assertEquals(onLockMatch(add, [byHand({ code: '4822' })]).kind, 'add');
   assertEquals(onLockMatch(add, []).kind, 'add');
+});
+
+// door_code_notices_20270206 (made-up guests, dates and codes): the stay notices carry first names and dates in ONE push per reason; nothing else.
+Deno.test('stay notices: the first run with many stays is one push, with the names and dates in check-in order', async () => {
+  const nudges = [
+    { reason: 'airbnb_no_code', ref: 'zz-j', stay_uid: 'zz-j', first: 'Jackie', from: '2027-12-27', to: '2027-12-28' },
+    { reason: 'airbnb_no_code', ref: 'zz-r', stay_uid: 'zz-r', first: 'Reven', from: '2027-12-26', to: '2027-12-27' },
+    { reason: 'airbnb_no_code', ref: 'zz-s', stay_uid: 'zz-s', first: 'Samuel', from: '2027-12-30', to: '2027-12-31' },
+    { reason: 'code_update', ref: 'ev:11', stay_uid: 'zz-c', first: 'Cage', from: '2027-12-23', to: '2027-12-26', what: 'changed' },
+    { reason: 'lock_failed', ref: A, stay_uid: 'zz-r' },
+  ];
+  const f = fake({ lock_writes: false, nudges });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.pushes.map((p) => [p.reason, p.n]), [['airbnb_no_code', 3], ['code_update', 1], ['lock_failed', 1]]);
+  assertEquals(f.pushes[0].stays, [{ first: 'Reven', from: '2027-12-26', to: '2027-12-27' }, { first: 'Jackie', from: '2027-12-27', to: '2027-12-28' },
+    { first: 'Samuel', from: '2027-12-30', to: '2027-12-31' }]);
+  assertEquals(f.pushes[1].stays, [{ first: 'Cage', from: '2027-12-23', to: '2027-12-26', what: 'changed' }]);
+  assertEquals(f.pushes[2].stays, undefined); // a lock alert never names a stay
+  assertEquals(out.alerts_sent, 5);
+  assertEquals(f.reports.at(-1), { nudges_sent: [{ reason: 'airbnb_no_code', ref: 'zz-j' }, { reason: 'airbnb_no_code', ref: 'zz-r' }, { reason: 'airbnb_no_code', ref: 'zz-s' },
+    { reason: 'code_update', ref: 'ev:11' }, { reason: 'lock_failed', ref: A }] });
+  // once sent, the next pass has nothing to say (the database claims once): no push
+  const g = fake({ lock_writes: false, nudges: [] });
+  await runDoorCodes(g.deps);
+  assertEquals(g.pushes, []);
+});
+
+Deno.test('stay lines: a digit in a name, a code or an odd field never passes; an older database without names still pushes the count', () => {
+  assertEquals(stayLines([{ reason: 'code_update', ref: 'ev:1', stay_uid: 'x', first: 'R3ven', from: '4821', to: '2027-12-27', what: '4821' },
+    { reason: 'code_update', ref: 'ev:2', stay_uid: 'y', first: 'Reven', from: '2027-12-26', to: '2027-12-27', what: 'set', code: '5294' } as never]),
+    [{ first: 'Reven', from: '2027-12-26', to: '2027-12-27', what: 'set' }, { to: '2027-12-27' }]); // check-in order; a line without a check-in last
+  assertEquals(stayLines([{ reason: 'airbnb_no_code', ref: 'z', stay_uid: 'z' }]), [{}]);
+  for (const l of stayLines([{ reason: 'airbnb_no_code', ref: 'z', stay_uid: 'z', first: 'Reven', from: '2027-12-26', to: '2027-12-27' }])) {
+    assert(!JSON.stringify(l).match(/4821|5294|7361/));
+  }
+});
+
+Deno.test('stay notices: a push that fails is tried again later (not marked sent)', async () => {
+  const f = fake({ nudges: [{ reason: 'code_update', ref: 'ev:9', stay_uid: 'zz-r', first: 'Reven', from: '2027-12-26', to: '2027-12-27', what: 'set' }] }, { notifyOk: false });
+  assertEquals((await runDoorCodes(f.deps)).alerts_sent, 0);
+  assertEquals(f.reports.length, 1);
 });
