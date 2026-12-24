@@ -26,7 +26,6 @@ export function keyNamesFrom(secretNames: string[]): KeyName[] {
   for (const n of secretNames) { const m = KEY_SECRET_RE.exec(n); if (m) out.add(m[1].toLowerCase()); }
   return [...out].sort();
 }
-export const API_SECRETS = ['TTLOCK_CLIENT_ID', 'TTLOCK_CLIENT_SECRET', 'TTLOCK_USERNAME', 'TTLOCK_PASSWORD', 'TTLOCK_LOCK_ID'] as const;
 const HOST = /^[a-z0-9.-]{1,60}$/;
 
 /** Set / Not set and the host only (e.g. e.linkekey.com). Never the path, the query or the value. */
@@ -41,7 +40,7 @@ export function keyStatus(value: string | undefined): { set: boolean; host: stri
 export function secretsStatus(env: Env, keys: KeyName[]) {
   return {
     links: keys.map((key) => ({ key, ...keyStatus(env(keySecret(key))) })),
-    api: { set: API_SECRETS.every((k) => !!env(k)?.trim()) },
+    api: { set: apiReady(env) },
   };
 }
 
@@ -71,35 +70,105 @@ export async function md5Hex(s: string): Promise<string> {
   return encodeHex(await stdCrypto.subtle.digest('MD5', new TextEncoder().encode(s)));
 }
 
-/** TTLock Open API. One token per press (no cache across isolates), 10 s timeout each, errcode 0 is the only success. */
-export function ttlockApiAdapter(env: Env, fetchFn: Fetch, nowMs: () => number): Adapter {
-  const base = (env('TTLOCK_API_BASE') || 'https://euapi.ttlock.com').replace(/\/+$/, '');
-  const form = (o: Record<string, string>) => new URLSearchParams(o).toString();
-  const post = (path: string, body: string) => fetchFn(`${base}${path}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(10_000),
-  });
+// ---- TTLock Open API (2026-12-22, owner ask: "try also to use and access ttlock integration via api") ---------------------------------
+// For automations and the owner's read-only check (owner 2026-12-24). It needs four secrets: TTLOCK_CLIENT_ID, TTLOCK_CLIENT_SECRET (the developer app),
+// TTLOCK_USERNAME, TTLOCK_PASSWORD (the TTLock app account that owns the lock; the password is sent as its MD5, as TTLock's docs require).
+// TTLOCK_LOCK_ID is optional: without it the account must hold exactly one lock. TTLOCK_API_BASE defaults to https://euapi.ttlock.com.
+// A staff press uses it only if entry_settings.adapter is 'ttlock_api' (today it is 'link'), with the link page as the backup. One token per call (no cache across isolates); 10 s timeout per call; errcode 0 is the only success.
+export const API_REQUIRED = ['TTLOCK_CLIENT_ID', 'TTLOCK_CLIENT_SECRET', 'TTLOCK_USERNAME', 'TTLOCK_PASSWORD'] as const;
+export const apiReady = (env: Env): boolean => API_REQUIRED.every((k) => !!env(k)?.trim()) && /^https:\/\//.test(apiBase(env));
+const apiBase = (env: Env) => (env('TTLOCK_API_BASE') || 'https://euapi.ttlock.com').trim().replace(/\/+$/, '');
+
+type ApiLock = { lockId: number; lockAlias?: string; electricQuantity?: number; hasGateway?: number };
+function apiClient(env: Env, fetchFn: Fetch, nowMs: () => number) {
+  const base = apiBase(env);
+  const v = (k: string) => env(k)?.trim() ?? '';
+  const post = async (path: string, o: Record<string, string>) => {
+    const r = await fetchFn(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(o).toString(), signal: AbortSignal.timeout(10_000) });
+    return { ok: r.ok, j: await r.json().catch(() => null) as Record<string, unknown> | null };
+  };
+  const errCode = (j: Record<string, unknown> | null, fallback: string) => {
+    const n = typeof j?.errcode === 'number' && Number.isInteger(j.errcode) && Math.abs(j.errcode) < 1_000_000 ? j.errcode : null;
+    return n === null || n === 0 ? fallback : `api_err_${n < 0 ? 'm' : ''}${Math.abs(n)}`; // the gateway's number only, never its message text
+  };
   return {
-    ready: () => API_SECRETS.every((k) => !!env(k)?.trim()) && /^https:\/\//.test(base),
+    async token(): Promise<string | null> {
+      const t = await post('/oauth2/token', { client_id: v('TTLOCK_CLIENT_ID'), client_secret: v('TTLOCK_CLIENT_SECRET'), username: v('TTLOCK_USERNAME'), password: await md5Hex(v('TTLOCK_PASSWORD')) });
+      return t.ok && typeof t.j?.access_token === 'string' && t.j.access_token ? t.j.access_token : null;
+    },
+    async locks(token: string): Promise<ApiLock[] | string> {
+      const l = await post('/v3/lock/list', { clientId: v('TTLOCK_CLIENT_ID'), accessToken: token, pageNo: '1', pageSize: '20', date: String(nowMs()) });
+      return l.ok && Array.isArray(l.j?.list) ? (l.j!.list as ApiLock[]).filter((x) => Number.isInteger(x?.lockId)) : errCode(l.j, 'api_list_failed');
+    },
+    /** The lock to use: TTLOCK_LOCK_ID when set, else the account's one lock. */
+    async lockId(token: string): Promise<string> {
+      const set = v('TTLOCK_LOCK_ID');
+      if (set) return /^[0-9]{1,12}$/.test(set) ? set : 'api_lock_id_bad';
+      const ls = await this.locks(token);
+      if (typeof ls === 'string') return ls;
+      return ls.length === 1 ? String(ls[0].lockId) : ls.length === 0 ? 'api_no_lock' : 'api_many_locks';
+    },
+    async unlock(token: string, lockId: string): Promise<UnlockResult> {
+      const u = await post('/v3/lock/unlock', { clientId: v('TTLOCK_CLIENT_ID'), accessToken: token, lockId, date: String(nowMs()) });
+      return u.ok && u.j?.errcode === 0 ? { opened: true, code: 'opened' } : { opened: false, code: errCode(u.j, 'api_unlock_failed') };
+    },
+  };
+}
+
+/** TTLock Open API alone (used by the API-first adapter below). */
+export function ttlockApiAdapter(env: Env, fetchFn: Fetch, nowMs: () => number): Adapter {
+  const api = apiClient(env, fetchFn, nowMs);
+  return {
+    ready: () => apiReady(env),
     async unlock() {
-      const v = Object.fromEntries(API_SECRETS.map((k) => [k, env(k)?.trim() ?? ''])) as Record<(typeof API_SECRETS)[number], string>;
-      if (API_SECRETS.some((k) => !v[k])) return { opened: false, code: 'api_not_set' };
+      if (!apiReady(env)) return { opened: false, code: 'api_not_set' };
       try {
-        const t = await post('/oauth2/token', form({ client_id: v.TTLOCK_CLIENT_ID, client_secret: v.TTLOCK_CLIENT_SECRET, username: v.TTLOCK_USERNAME, password: await md5Hex(v.TTLOCK_PASSWORD) }));
-        const tj = await t.json().catch(() => null) as { access_token?: string } | null;
-        if (!t.ok || !tj?.access_token) return { opened: false, code: 'api_token_failed' };
-        const u = await post('/v3/lock/unlock', form({ clientId: v.TTLOCK_CLIENT_ID, accessToken: tj.access_token, lockId: v.TTLOCK_LOCK_ID, date: String(nowMs()) }));
-        const uj = await u.json().catch(() => null) as { errcode?: number } | null;
-        if (u.ok && uj && uj.errcode === 0) return { opened: true, code: 'opened' };
-        // The gateway's own errcode is a number; it is passed on only as a bounded code, never with its message text.
-        const n = typeof uj?.errcode === 'number' && Number.isInteger(uj.errcode) && Math.abs(uj.errcode) < 1_000_000 ? uj.errcode : null;
-        return { opened: false, code: n === null ? 'api_unlock_failed' : `api_err_${n < 0 ? 'm' : ''}${Math.abs(n)}` };
+        const token = await api.token();
+        if (!token) return { opened: false, code: 'api_token_failed' };
+        const id = await api.lockId(token);
+        if (!/^[0-9]+$/.test(id)) return { opened: false, code: id };
+        return await api.unlock(token, id);
       } catch { return { opened: false, code: 'api_unreachable' }; }
     },
   };
 }
 
+/** The door press keeps the adapter in entry_settings (today: link). The four API secrets alone never change a press (owner 2026-12-24:
+ *  door access is streamlined and tested; the API is for automations). Only adapter 'ttlock_api' sends a press to TTLock, with the key's
+ *  eKey link page as the backup when TTLock does not confirm. */
 export function pickAdapter(kind: AdapterKind, env: Env, fetchFn: Fetch, nowMs: () => number): Adapter {
-  return kind === 'ttlock_api' ? ttlockApiAdapter(env, fetchFn, nowMs) : linkAdapter(env);
+  const link = linkAdapter(env);
+  if (kind !== 'ttlock_api' || !apiReady(env)) return link;
+  const api = ttlockApiAdapter(env, fetchFn, nowMs);
+  return {
+    ready: (key) => KEY_RE.test(key), // the API needs no link; a key without one just has no backup
+    async unlock(key) {
+      const r = await api.unlock(key);
+      if (r.opened || !link.ready(key)) return r;
+      return link.unlock(key); // the API did not confirm: hand over the link page instead
+    },
+  };
+}
+
+/** Owner-only, read-only API check: signs in to TTLock and lists the account's locks. It never unlocks. No secret or token leaves it. */
+export type ApiCheck = { locks: number; lock: { alias: string; battery: number | null; gateway: boolean | null } | null; chosen: 'set' | 'only' | 'none' };
+export async function apiCheck(env: Env, fetchFn: Fetch, nowMs: () => number): Promise<ApiCheck | { error: string }> {
+  if (!apiReady(env)) return { error: 'api_not_set' };
+  const api = apiClient(env, fetchFn, nowMs);
+  try {
+    const token = await api.token();
+    if (!token) return { error: 'api_token_failed' };
+    const ls = await api.locks(token);
+    if (typeof ls === 'string') return { error: ls };
+    const set = env('TTLOCK_LOCK_ID')?.trim();
+    const pick = set ? ls.find((x) => String(x.lockId) === set) : ls.length === 1 ? ls[0] : undefined;
+    const lock = pick ? {
+      alias: String(pick.lockAlias ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40),
+      battery: Number.isInteger(pick.electricQuantity) ? pick.electricQuantity as number : null,
+      gateway: pick.hasGateway === 1 ? true : pick.hasGateway === 0 ? false : null,
+    } : null;
+    return { locks: ls.length, lock, chosen: set ? (pick ? 'set' : 'none') : pick ? 'only' : 'none' };
+  } catch { return { error: 'api_unreachable' }; }
 }
 
 // ---- owner-only page check -------------------------------------------------------------------------------------------------------------
