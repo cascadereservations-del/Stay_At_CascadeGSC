@@ -72,12 +72,12 @@ Deno.test('booking_missing (door_code_safeguards_20270206): accepted, says the c
 });
 
 Deno.test('safeguards: the new reasons are accepted (keys up to 20 letters), with words and no number for one', () => {
-  for (const reason of ['window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h', 'no_code_today', 'tick_error']) {
+  for (const reason of ['window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h', 'no_code_today', 'tick_error', 'checkout_recent_use']) {
     const p = parseEvent({ kind: 'door_code', reason, n: 1, key: `${reason}:0011223344556677` });
     assert(p.ok, reason);
     assert(!/\d{2,}/.test(doorCodeBody(reason as never, 1)), reason);
   }
-  assertEquals(doorCodeBody('no_code_today', 1), 'A guest arrives today without a door code.');
+  assertEquals(doorCodeBody('no_code_today', 1), 'A guest arrives today without a door code on the lock.');
   assertEquals(doorCodeBody('late_not_on_lock', 1), 'A late check-out is not on the lock yet. The code still ends at the old time.');
 });
 
@@ -86,10 +86,22 @@ Deno.test('safeguards: a critical door alert has its own push tag per reason (ne
   assertEquals(doorCodeTag('no_code_today'), 'door-urgent-no-code-today');
   assertEquals(doorCodeTag('battery_low'), 'door-code');
   assertEquals(doorCodeTag('no_code_48h'), 'door-code');
-  assertEquals(new Set(DOOR_CODE_REASONS.map(doorCodeTag)).size, 8, 'seven critical tags plus the shared one');
+  assertEquals(new Set(DOOR_CODE_REASONS.map(doorCodeTag)).size, 9, 'eight critical tags plus the shared one');
   const f = fake();
   const p = parseEvent({ kind: 'door_code', reason: 'booking_missing', n: 1, key: 'booking_missing:0011223344556677' });
   assert(p.ok);
   await runInbox(p.value, f.deps);
   assertEquals(f.sent[0], { title: 'Cascade Staff', body: 'A booking is missing or cancelled. Its door code is kept: tap Keep or Remove.', url: './#home', tag: 'door-urgent-booking-missing' });
+});
+
+Deno.test('checkout_recent_use (owner pick 1, 25 Dec): accepted, its own urgent tag, says the code still works and asks Keep or Remove; no name, no number for one', async () => {
+  const p = parseEvent({ kind: 'door_code', reason: 'checkout_recent_use', n: 1, key: 'checkout_recent_use:0011223344556677' });
+  assert(p.ok);
+  const one = doorCodeBody('checkout_recent_use', 1), many = doorCodeBody('checkout_recent_use', 3);
+  assert(one.includes('Keep or Remove') && one.includes('still works') && !/\d/.test(one), one);
+  assert(many.startsWith('3 guests used their door code'), many);
+  assertEquals(doorCodeTag('checkout_recent_use'), 'door-urgent-checkout-recent-use');
+  const f = fake();
+  await runInbox(p.value, f.deps);
+  assertEquals((f.sent[0] as { tag: string }).tag, 'door-urgent-checkout-recent-use');
 });

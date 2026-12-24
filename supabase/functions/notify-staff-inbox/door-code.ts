@@ -4,7 +4,9 @@ export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_to
   'battery_low', 'lock_unreachable', 'lock_back', // these three: the lock itself (owner, 24 Dec 16:32), one lock so n is 1
   // door_code_safeguards_20270206 (owner 25 Dec: nothing leaves without an admin): a booking missing or cancelled (code kept until Keep or Remove), a change
   // held (Apply or Keep), a later check-out not on the lock yet, no code yet (48 h, 24 h, arrival day), a code the pass skipped for an error
-  'booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h', 'no_code_today', 'tick_error'] as const;
+  'booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h', 'no_code_today', 'tick_error',
+  // the owner's pick 1 (25 Dec 06:15 "Build with both picks"): a code used in the hour before check-out is held at check-out (Keep or Remove), asked hourly
+  'checkout_recent_use'] as const;
 export type DoorCodeReason = (typeof DOOR_CODE_REASONS)[number];
 export type DoorCodeEvent = { kind: 'door_code'; reason: DoorCodeReason; n: number; key: string };
 export const DOOR_CODE_URL = './#home';
@@ -12,7 +14,7 @@ export const DOOR_CODE_TAG = 'door-code';
 /** Reasons a person must act on soon (a guest could be locked out or let in wrongly): each has its own push tag, so a later alert of another reason never
  *  replaces it on the phone (one tag per reason; the same reason again replaces itself, its daily repeat included). The rest share 'door-code'. */
 export const DOOR_CODE_CRITICAL: readonly DoorCodeReason[] = ['booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_today', 'lock_failed', 'lock_unreachable',
-  'tick_error'];
+  'tick_error', 'checkout_recent_use'];
 export function doorCodeTag(reason: DoorCodeReason): string {
   return DOOR_CODE_CRITICAL.includes(reason) ? `door-urgent-${reason.replace(/_/g, '-')}` : DOOR_CODE_TAG;
 }
@@ -45,9 +47,12 @@ export function doorCodeBody(reason: DoorCodeReason, n: number): string {
       : 'A booking changed during the stay. The door code is unchanged: Apply or Keep.';
     case 'late_not_on_lock': return many ? `${n} late check-outs are not on the lock yet. Extend them in the TTLock app.`
       : 'A late check-out is not on the lock yet. The code still ends at the old time.';
-    case 'no_code_48h': return many ? `${n} guests arrive in 2 days without a door code.` : 'A guest arrives in 2 days without a door code.';
-    case 'no_code_24h': return many ? `${n} guests arrive tomorrow without a door code.` : 'A guest arrives tomorrow without a door code.';
-    case 'no_code_today': return many ? `${n} guests arrive today without a door code.` : 'A guest arrives today without a door code.';
+    // the reminders count only a code that is on the lock (pick 2 makes Airbnb codes that wait for the lock while lock writes are off)
+    case 'no_code_48h': return many ? `${n} guests arrive in 2 days without a door code on the lock.` : 'A guest arrives in 2 days without a door code on the lock.';
+    case 'no_code_24h': return many ? `${n} guests arrive tomorrow without a door code on the lock.` : 'A guest arrives tomorrow without a door code on the lock.';
+    case 'no_code_today': return many ? `${n} guests arrive today without a door code on the lock.` : 'A guest arrives today without a door code on the lock.';
+    case 'checkout_recent_use': return many ? `${n} guests used their door code in the hour before check-out. The codes still work: Keep or Remove.`
+      : 'A guest used the door code in the hour before check-out. It still works: tap Keep or Remove.';
     case 'tick_error': return many ? `${n} door codes could not be checked. Tap to look.` : 'A door code could not be checked. Tap to look.';
   }
 }
