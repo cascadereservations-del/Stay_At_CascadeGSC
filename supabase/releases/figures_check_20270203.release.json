@@ -4,21 +4,21 @@
   "phase": "expand",
   "source": {
     "branch": "claude/figures-check",
-    "commit": "a1f51906f751748899559d89c7a91559bbb6ea85"
+    "commit": "e889ef7ac3a47e38adc5b4f49b0d7ebb55578816"
   },
   "migrations": [
     "20270203000000_figures_check.sql"
   ],
   "migration_sha256": {
-    "20270203000000_figures_check.sql": "d259dc6fa9dee8005725bdb851d63957a81cc853933882520dd8e4c0620f6732"
+    "20270203000000_figures_check.sql": "e0ba193d73a25fd9fde9a16e92f4cd703c19bf385479780519862b6ea493991f"
   },
   "backup": {
     "required": true,
     "scope": "production",
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
     "verified_at": "2026-12-21T03:28:21.285Z",
-    "production_rule": "Owner, 24 Dec 2026: verify that all KPIs and calculations are correct. Eight read functions change behind an md5 guard. No table, row, policy, grant or signature changes.",
-    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. Rehearse with the pgTAP suite figures_check.sql (17), and s127_utility_bills, s127_bill_reminders, s131_meter_cycle, s134_expenses, s143_money and turnover_who_is_inside, whose expected values this release moves."
+    "production_rule": "Owner, 24 Dec 2026: verify that all KPIs and calculations are correct. Nine read functions change behind an md5 guard. No table, row, policy, grant or signature changes.",
+    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. Rehearse with the pgTAP suite figures_check.sql (19), and s127_utility_bills, s127_bill_reminders, s131_meter_cycle, s134_expenses, s143_money and turnover_who_is_inside, whose expected values this release moves."
   },
   "forward_verification": [
     {
@@ -60,11 +60,16 @@
       "name": "figures_check_admin_review_queue_v1_is_new",
       "query": "select md5(replace(prosrc, chr(13), '')) = 'ede8e9e506d0f53511464a848847ce80' from pg_proc where oid = 'public.admin_review_queue_v1(uuid)'::regprocedure",
       "expect": true
+    },
+    {
+      "name": "figures_check_staff_pay_my_requests_v1_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '824c99d7748b570a6a33d68d07991541' from pg_proc where oid = 'public.staff_pay_my_requests_v1()'::regprocedure",
+      "expect": true
     }
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time: supabase/rollbacks/20270203_figures_check.sql puts the eight earlier bodies back. No data was changed.",
+    "safe_until": "any time: supabase/rollbacks/20270203_figures_check.sql puts the nine earlier bodies back. No data was changed.",
     "steps": [
       {
         "name": "revert_release",
@@ -93,7 +98,7 @@
   "stop_conditions": [
     "any forward verification query returns anything other than its expected value",
     "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
-    "the CI database job (full chain plus pgTAP) has not passed on this commit, or the rehearsal's 8 forward checks do not pass"
+    "the CI database job (full chain plus pgTAP) has not passed on this commit, or the rehearsal's 9 forward checks do not pass"
   ],
   "risks": [
     "Figures people have seen before change: cancellation and returning-guest rates, the target line, November revenue. The new values are the ones recomputed from the records.",
