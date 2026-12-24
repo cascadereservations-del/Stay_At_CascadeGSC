@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/pricing-part-two",
-    "commit": "9b722c8d53dbeb598ef00e31a174ae8b62b697ad"
+    "commit": "8c33dd541947d5effeb66b50612e5ba2ba96e0be"
   },
   "migrations": [
     "20270204000000_advisor_evidence.sql",
@@ -12,7 +12,7 @@
   ],
   "migration_sha256": {
     "20270204000000_advisor_evidence.sql": "cf37737afa6fba7b1cef31d493fcac5b39c67d4aeadb317200924e982d55b702",
-    "20270205000000_pricing_part_two.sql": "5e27df98e3651e43d767731a86b86371bf2e1786f41924629a47a33420ec0da5"
+    "20270205000000_pricing_part_two.sql": "14c98c792ece33f96d918f70c9f2d147a6fe5fb65e3a2e167e17b3367ca89a78"
   },
   "backup": {
     "required": true,
@@ -20,7 +20,7 @@
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
     "verified_at": "2026-12-21T03:28:21.285Z",
     "production_rule": "Owner, 24 Dec 2026: promotions, guest tier discounts he confirms booking by booking, Automatic pricing, editable fees and loss warnings, and the price Advisor working from the stays on record. New tables closed to every app role, new functions, and three functions replaced behind md5 guards. No booking, payment or price changes when it is applied: the pricing mode starts at Suggest with no price idea switched on, and there is no promotion until one is made.",
-    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migrations carry no begin/commit. Order: 20270203 figures check (live), 20270204 advisor evidence, 20270205 pricing part two, then the edge functions (branch claude/pricing-part-two-fn), then the site, then the Staff app. The owner's own figures for the Advisor are loaded privately afterwards, on his own yes. Rehearse with pgTAP pricing_part_two.sql (93) and advisor_evidence.sql (38)."
+    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migrations carry no begin/commit. Order: 20270203 figures check (live), 20270204 advisor evidence, 20270205 pricing part two, then the edge functions (branch claude/pricing-part-two-fn), then the site, then the Staff app. The owner's own figures for the Advisor are loaded privately afterwards, on his own yes. Rehearse with pgTAP pricing_part_two.sql (95) and advisor_evidence.sql (38)."
   },
   "forward_verification": [
     {
