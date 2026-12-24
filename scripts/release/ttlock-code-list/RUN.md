@@ -18,8 +18,10 @@ $env:SUPABASE_YES = 'true'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 git fetch origin claude/ttlock-code-list
 if ($LASTEXITCODE -ne 0) { throw 'git fetch failed' }
-$head = (git rev-parse FETCH_HEAD).Trim()
-if ($head -ne $sha) { throw "branch head is $head, expected ${sha}, stop" }
+git merge-base --is-ancestor $sha FETCH_HEAD
+if ($LASTEXITCODE -ne 0) { throw "function commit ${sha} is not on the branch, stop" }
+git diff --quiet $sha FETCH_HEAD -- supabase/functions/ttlock-code-list
+if ($LASTEXITCODE -ne 0) { throw 'function files changed after the pinned commit, stop' }
 git worktree add ..\ttlock-code-list $sha
 if ($LASTEXITCODE -ne 0) { throw 'worktree add failed' }
 Push-Location ..\ttlock-code-list
