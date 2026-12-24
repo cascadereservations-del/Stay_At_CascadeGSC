@@ -53,3 +53,9 @@ Deno.test('a failed state read after the unlock still sends the lock command', a
   const r = await (await handle(req(), env, f, () => 1, nosleep)).json();
   assert(String(r.state_after_unlock).startsWith('not read')); assertEquals(seen.filter((p) => p === '/v3/lock/lock').length, 1); assertEquals(r.state_end, 'locked');
 });
+
+Deno.test('allow_stay lets the run go ahead with a stay and still reports it', async () => {
+  const c = cloud({ stays: [{ checkin_date: '2026-12-23', checkout_date: '2026-12-26', source: 'airbnb' }] });
+  const r = await (await handle(new Request('https://fn.test/x', { method: 'POST', headers: { authorization: `Bearer ${TOK}` }, body: JSON.stringify({ allow_stay: true }) }), env, c.f, () => 1, nosleep)).json();
+  assertEquals(r.unlock_called, true); assertEquals(r.stays_allowed_by_owner.length, 1); assertEquals(r.state_end, 'locked');
+});

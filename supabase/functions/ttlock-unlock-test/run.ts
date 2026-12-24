@@ -43,7 +43,11 @@ export async function handle(req: Request, env: Env, fetchFn: Fetch, nowMs: () =
     const rows = await r.json().catch(() => null);
     if (!r.ok || !Array.isArray(rows)) { out.step = 'bookings'; out.reason = `could not read bookings (http ${r.status})`; return json(out); }
     out.today = today; out.stays_touching_today = rows.length;
-    if (rows.length) { out.step = 'bookings'; out.reason = 'a stay touches today (staying, arriving or leaving): nothing was sent to the lock'; out.stays = rows.map((x: Record<string, unknown>) => ({ in: x.checkin_date, out: x.checkout_date, source: x.source })); return json(out); }
+    // Owner 2026-12-24 15:13: "there is a guest checkin but no guest currently stayig as they went out best tyo use and settle this now quickly".
+    // body {"allow_stay": true} lets this one run go ahead with a stay on the calendar; the stays are still reported.
+    const allow = await req.clone().json().then((b: Record<string, unknown>) => b?.allow_stay === true).catch(() => false);
+    if (rows.length && allow) out.stays_allowed_by_owner = rows.map((x: Record<string, unknown>) => ({ in: x.checkin_date, out: x.checkout_date, source: x.source }));
+    if (rows.length && !allow) { out.step = 'bookings'; out.reason = 'a stay touches today (staying, arriving or leaving): nothing was sent to the lock'; out.stays = rows.map((x: Record<string, unknown>) => ({ in: x.checkin_date, out: x.checkout_date, source: x.source })); return json(out); }
   } catch (e) { out.step = 'bookings'; out.reason = e instanceof Error ? clean(e.name) : 'failed'; return json(out); }
 
   const t = await post('/oauth2/token', { client_id: v('TTLOCK_CLIENT_ID'), client_secret: v('TTLOCK_CLIENT_SECRET'), username: v('TTLOCK_USERNAME'), password: await md5Hex(v('TTLOCK_PASSWORD')) });
