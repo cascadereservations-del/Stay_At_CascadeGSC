@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/door-code-missing-guard",
-    "commit": "b72b0bd9d370dc1571f354b3c3aa76fc2285560c"
+    "commit": "8d53904e15e971c15b69056511faaaec8f1f4757"
   },
   "migrations": [
     "20270206000400_door_code_safeguards.sql"
   ],
   "migration_sha256": {
-    "20270206000400_door_code_safeguards.sql": "a355c806a4b7edb1679bc4b37bbd35277500c4f23e0ea8a8cf46c8a3612f6533"
+    "20270206000400_door_code_safeguards.sql": "21ff9e0cd814728c8ba2a1872c607b38fb19e87b2c5bcda57d85e8e8016ea01c"
   },
   "backup": {
     "required": true,
