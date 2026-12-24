@@ -27,6 +27,7 @@ async function open(page, o = {}) {
       return json({ ok: true, inquiry_id: '7c41a9e2-0000-4000-8000-000000000000', ref: 'DIR-7C41A9E2', hold: !!body.hold, hold_expires_at: body.hold ? new Date(Date.now() + DAY).toISOString() : null, receipt_upload_token: 'tok', status_url: TOKEN });
     }
     if (/upload-booking-receipt/.test(u)) { net.receipt.push(route.request().headers()); if (net.failReceipt > 0) { net.failReceipt--; return route.abort(); } return json({ ok: true }); }
+    if (/airbnb_price/.test(u)) return json(o.airbnb ? [{ value: o.airbnb }] : []);
     if (/app_settings/.test(u)) return json(o.rating ? [{ value: o.rating }] : []);
     return route.abort();
   });
@@ -77,6 +78,12 @@ test.describe('booking', () => {
     await page.evaluate(() => sessionStorage.clear()); await page.reload(); await toPay(page, 11, 14);
     await expect(page.locator('.sw')).toHaveAttribute('aria-checked', 'false'); await page.locator('.sw').click();
     await expect(page.locator('.amt strong')).toHaveText('₱5,873'); await expect(page.locator('.amt p')).toContainText('Stay ₱5,073, about ₱5,520 on Airbnb');
+  });
+
+  test('the Airbnb price saved in the Staff app replaces the typed one; a broken or older one does not', async ({ page }) => {
+    const amt = async (airbnb) => { await page.unrouteAll(); await open(page, { airbnb }); await page.evaluate(() => sessionStorage.clear()); await page.reload(); await toPay(page, 11, 14); return page.locator('.amt p'); };
+    await expect(await amt({ night: 2000, seen: iso(0) })).toContainText('about ₱6,000 on Airbnb');
+    await expect(await amt({ night: 'x', seen: 'y' })).toContainText('about ₱5,520 on Airbnb'); await expect(await amt({ night: 2000, seen: '2026-11-01' })).toContainText('about ₱5,520 on Airbnb');
   });
 
   test('with the deposit and a companion, the booking carries both in its note and still totals the stay alone', async ({ page }) => {
