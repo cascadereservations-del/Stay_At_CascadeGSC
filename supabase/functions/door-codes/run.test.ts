@@ -187,3 +187,33 @@ Deno.test('the database read fails: nothing else happens', async () => {
   assertEquals((await runDoorCodes(f.deps)).reason, 'tick_failed');
   assertEquals(f.connects(), 0);
 });
+
+// The check-in start (owner, 24 Dec): the code is added ahead starting at the check-in time; unit ready, Allow check-in now and a test before check-in day
+// each come as ONE change job with the new start from the database, and this pass sends exactly that, once.
+Deno.test('unit ready moves the start earlier: one keyboardPwd/change with the start the database gave, nothing else', async () => {
+  const ready: Job = { id: A, op: 'change', code: null, name: 'Za 5-8 Jan 3F2A', start_ms: MNL(5, 11), end_ms: MNL(8, 12), pwd_id: 901 };
+  const f = fake({ jobs: [ready] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, ['change 901']);
+  assertEquals(f.windows, [`change 901 ${MNL(5, 11)} ${MNL(8, 12)}`]);
+  assertEquals(f.reports[0].lock, [{ id: A, op: 'change', ok: true, pwd_id: null }]);
+  assertEquals([out.jobs, out.done, out.failed], [1, 1, 0]);
+});
+
+Deno.test('a test before check-in day: the start moves to now (one change), then back to check-in day 00:00 (a second change); two calls in all', async () => {
+  const open: Job = { id: A, op: 'change', code: null, name: 'Za 5-8 Jan 3F2A', start_ms: MNL(4, 15), end_ms: MNL(8, 12), pwd_id: 901 };
+  const back: Job = { ...open, start_ms: MNL(5, 0) };
+  const f1 = fake({ jobs: [open] }), f2 = fake({ jobs: [back], tests: [] });
+  await runDoorCodes(f1.deps); await runDoorCodes(f2.deps);
+  assertEquals([...f1.windows, ...f2.windows], [`change 901 ${MNL(4, 15)} ${MNL(8, 12)}`, `change 901 ${MNL(5, 0)} ${MNL(8, 12)}`]);
+  assertEquals([...f1.lockCalls, ...f2.lockCalls].filter((x) => x.startsWith('change')).length, 2);
+});
+
+Deno.test('the lock offline at the ready press: the change fails and goes back as failed; the code already on the lock still opens at check-in time', async () => {
+  const ready: Job = { id: A, op: 'change', code: null, name: 'Za 5-8 Jan 3F2A', start_ms: MNL(5, 11), end_ms: MNL(8, 12), pwd_id: 901 };
+  const f = fake({ jobs: [ready] }, { answers: { change: { ok: false, errcode: -2012, errmsg: 'Gateway offline' } } });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, ['change 901']);
+  assertEquals(f.reports[0].lock, [{ id: A, op: 'change', ok: false, errcode: -2012, errmsg: 'Gateway offline' }]);
+  assertEquals(out.failed, 1);
+});
