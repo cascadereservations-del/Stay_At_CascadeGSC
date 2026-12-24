@@ -107,6 +107,7 @@ $$;
 
 drop function if exists public.price_advisor_evidence_v1(uuid);
 drop function if exists public.price_advisor_settings_save_v1(uuid, jsonb);
+drop function if exists public.advisor_costs_v1(uuid);
 drop function if exists public.advisor_stays_v1(uuid);
 do $$ begin
   if to_regclass('public.airbnb_month_reports') is not null and not exists (select 1 from public.airbnb_month_reports) then drop table public.airbnb_month_reports; end if;

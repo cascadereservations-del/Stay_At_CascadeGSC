@@ -4,7 +4,8 @@
 --   advisor_stays_v1            internal: every stay once, as slept. Airbnb and direct; a direct stay's mirror row counts as direct; a stay cancelled after check-in keeps the nights slept.
 --   price_advisor_inputs_v1     uses it. Expenses: confirmed only, without the rows Airbnb itself deducted (they are in the payout already).
 --   airbnb_month_reports        Airbnb's own monthly totals, one row a month, loaded privately from the owner's earnings reports. NO FIGURE OF THE OWNER IS IN THIS FILE: the repository is public.
---   price_advisor_settings      the Advisor's rules, limits and typed figures, shared by every phone (was: each phone kept its own).
+--   price_advisor_settings      the figures someone typed for the Advisor (what to keep, fixed costs, supplies), shared by every phone. Limits and price rules live in pricing_settings (20270205), which Automatic reads.
+--   advisor_costs_v1            internal: what a stay costs, one figure for the Advisor and the loss warnings.
 --   price_advisor_evidence_v1   read_finance: the stays (no names, no codes), closed nights, what a stay costs, Airbnb's months beside the app's payouts, and the server's own totals for the app to check its sums against.
 --   price_advisor_settings_save_v1  whoever may publish rates.
 -- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction.
@@ -163,12 +164,33 @@ begin
 end;
 $$;
 
+-- What a stay costs: cleaning and transport at today's rate, supplies from the stock list (what one booking uses at the last price), power from the meter over the last 90 days.
+-- One figure for the whole app: the Advisor and every loss warning (_pricing_costs_v1) read it here.
+create or replace function public.advisor_costs_v1(p_property_id uuid) returns jsonb
+language plpgsql stable set search_path = '' as $$
+declare v_today date := public.manila_today(); v_rate record; v_sup record; v_a date; v_b date; v_kwh numeric; v_sold integer; v_php numeric;
+begin
+  select c.regular_rate clean, coalesce(c.transport_rate, 0) transport into v_rate from public.cleaner_rate_schedule c
+   where c.property_id = p_property_id and c.effective_from <= v_today order by c.effective_from desc limit 1;
+  select round(sum(i.consumption_per_booking * i.unit_cost), 2) php, count(*) filter (where i.unit_cost is null) unpriced into v_sup from public.inventory_items i
+   where i.property_id = p_property_id and i.is_active and i.is_consumable and not coalesce(i.is_optional, false) and i.consumption_per_booking > 0;
+  select sum(u.kwh), min(u.d), max(u.d) into v_kwh, v_a, v_b from public.utility_daily_use_v1(p_property_id, v_today - 90, v_today - 1) u;
+  select count(distinct d::date) into v_sold from public.advisor_stays_v1(p_property_id) s, generate_series(s.ci::timestamp, (s.co - 1)::timestamp, interval '1 day') d where d::date >= v_a and d::date <= v_b;
+  select u.php_per_kwh into v_php from public.utility_rates u where u.effective_from <= v_today order by u.effective_from desc, u.created_at desc limit 1;
+  return jsonb_build_object('clean', v_rate.clean, 'transport', v_rate.transport, 'supplies', v_sup.php, 'supplies_unpriced', v_sup.unpriced,
+    -- Airbnb's fee as it is now: the last 20 stays that show both figures (it changed during the first year, so a yearly average is too low)
+    'fee', (select round(sum(x.host_service_fee) / nullif(sum(x.host_payout + x.host_service_fee), 0), 5) from (select r.host_service_fee, r.host_payout from public.airbnb_reservations r
+              where r.property_id = p_property_id and r.source = 'airbnb' and r.status in ('completed', 'confirmed') and r.host_payout > 0 and r.host_service_fee > 0 order by r.checkin_date desc limit 20) x),
+    'power_night', case when v_sold >= 20 then round(v_kwh * v_php / v_sold, 2) end, 'power_from', v_a, 'power_to', v_b);
+end;
+$$;
+revoke all on function public.advisor_costs_v1(uuid) from public, anon, authenticated, service_role;
+
 create or replace function public.price_advisor_evidence_v1(p_property_id uuid)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
   v_today date := public.manila_today();
-  v_hist date; v_stays jsonb; v_held jsonb; v_maybe jsonb; v_check jsonb; v_months jsonb; v_rate record; v_sup record;
-  v_a date; v_b date; v_kwh numeric; v_sold integer; v_php numeric;
+  v_hist date; v_stays jsonb; v_held jsonb; v_maybe jsonb; v_check jsonb; v_months jsonb;
 begin
   perform public.admin_require('read_finance', p_property_id);
   select min(s.ci) into v_hist from public.advisor_stays_v1(p_property_id) s;
@@ -195,21 +217,8 @@ begin
                           and t.transaction_date >= r.month and t.transaction_date < (r.month + interval '1 month')::date)) order by r.month), '[]'::jsonb)
     into v_months from public.airbnb_month_reports r where r.property_id = p_property_id;
 
-  -- what a stay costs: cleaning and transport at today's rate, supplies from the stock list (what one booking uses at the last price), power from the meter over the last 90 days
-  select c.regular_rate clean, coalesce(c.transport_rate, 0) transport into v_rate from public.cleaner_rate_schedule c
-   where c.property_id = p_property_id and c.effective_from <= v_today order by c.effective_from desc limit 1;
-  select round(sum(i.consumption_per_booking * i.unit_cost), 2) php, count(*) filter (where i.unit_cost is null) unpriced into v_sup from public.inventory_items i
-   where i.property_id = p_property_id and i.is_active and i.is_consumable and not coalesce(i.is_optional, false) and i.consumption_per_booking > 0;
-  select sum(u.kwh), min(u.d), max(u.d) into v_kwh, v_a, v_b from public.utility_daily_use_v1(p_property_id, v_today - 90, v_today - 1) u;
-  select count(distinct d::date) into v_sold from public.advisor_stays_v1(p_property_id) s, generate_series(s.ci::timestamp, (s.co - 1)::timestamp, interval '1 day') d where d::date >= v_a and d::date <= v_b;
-  select u.php_per_kwh into v_php from public.utility_rates u where u.effective_from <= v_today order by u.effective_from desc, u.created_at desc limit 1;
-
   return jsonb_build_object('today', v_today, 'history_start', v_hist, 'stays', v_stays, 'held', v_held, 'maybe_closed', v_maybe, 'check', v_check, 'months', v_months,
-    'costs', jsonb_build_object('clean', v_rate.clean, 'transport', v_rate.transport, 'supplies', v_sup.php, 'supplies_unpriced', v_sup.unpriced,
-                                -- Airbnb's fee as it is now: the last 20 stays that show both figures (it changed during the first year, so a yearly average is too low)
-                                'fee', (select round(sum(x.host_service_fee) / nullif(sum(x.host_payout + x.host_service_fee), 0), 5) from (select r.host_service_fee, r.host_payout from public.airbnb_reservations r
-                                          where r.property_id = p_property_id and r.source = 'airbnb' and r.status in ('completed', 'confirmed') and r.host_payout > 0 and r.host_service_fee > 0 order by r.checkin_date desc limit 20) x),
-                                'power_night', case when v_sold >= 20 then round(v_kwh * v_php / v_sold, 2) end, 'power_from', v_a, 'power_to', v_b),
+    'costs', public.advisor_costs_v1(p_property_id),
     'settings', (select s.settings from public.price_advisor_settings s where s.property_id = p_property_id));
 end;
 $$;

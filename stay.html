@@ -91,7 +91,7 @@
   <section class="st-card" id="stPolicy" hidden>
     <h2>Good to know</h2>
     <p>Check-in begins at 2:00 PM. Check-out is at 12:00 PM (noon).</p>
-    <p>Your stay is paid in full to confirm. A separate, refundable security deposit of &#x20B1;800 is paid with your booking or by the day before check-in; your door PIN is sent once your payment, IDs and the deposit are in. The deposit is returned as soon as possible, within 3 business days of check-out, to the same account or payment mode it came from.</p>
+    <p>Your stay is paid in full to confirm. A separate, refundable security deposit of <span data-deposit>&#x20B1;800</span> is paid with your booking or by the day before check-in; your door PIN is sent once your payment, IDs and the deposit are in. The deposit is returned as soon as possible, within 3 business days of check-out, to the same account or payment mode it came from.</p>
     <ul>
       <li>Free cancellation until 5 days before check-in.</li>
       <li>Inside 5 days, or for a no-show, we keep 50% of the stay and your deposit is returned in full.</li>
@@ -383,7 +383,7 @@
     card.appendChild(el('p', 'st-state', copy[0]));
     if (s.state === 'held' && s.hold_expires_at) card.appendChild(holdLine(s.hold_expires_at, s.server_now));
     var dep = s.money && s.money.security_deposit;
-    card.appendChild(el('p', '', typeof dep === 'number' && dep > 0 ? copy[1].replace('₱800', '₱' + dep) : copy[1]));
+    card.appendChild(el('p', '', typeof dep === 'number' && dep > 0 ? copy[1].replace('₱800', peso(dep)) : copy[1]));
     var grid = el('dl', 'st-grid');
     row(grid, 'Check-in', day(s.checkin_date) + ' from ' + s.checkin_time);
     row(grid, 'Check-out', day(s.checkout_date) + ' by ' + s.checkout_time);
@@ -431,6 +431,7 @@
     holder.appendChild(frag);
     setView(holder);
     policy.hidden = !s.money;
+    if (s.money && s.money.security_deposit > 0) policy.querySelector('[data-deposit]').textContent = peso(s.money.security_deposit);
     if (s.state === 'under_review') timers.push(setTimeout(load, 60000));
     if (s.state === 'confirmed') loadIntake(token(), '');
   }
