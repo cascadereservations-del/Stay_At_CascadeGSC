@@ -444,6 +444,10 @@ verify_jwt = false
 [functions.daily-digest]
 verify_jwt = false
 
+# door codes (door_codes_20270205): the cron job door-codes-5m sends only x-cascade-cron-secret (no Bearer), so the gateway must not ask for a JWT.
+[functions.door-codes]
+verify_jwt = false
+
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 
