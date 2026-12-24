@@ -637,7 +637,7 @@ create function public._pricing_review_v1(p_property_id uuid) returns jsonb
 language plpgsql stable security definer set search_path to '' as $$
 declare
   v_today date := public.manila_today(); v_m text := to_char(v_today, 'YYYY-MM'); v_b date := date_trunc('month', v_today)::date; v_a date; v_k int; c jsonb; v_set jsonb := '{}'; v_rev jsonb := '{}'; v_cfg jsonb;
-  v_fig jsonb := '[]'; v_mis jsonb := '[]'; v_paid numeric; v_n int; v_from numeric; v_to numeric; v_kept numeric; v_on timestamptz; v_site jsonb; v_state text; r record; v_list numeric; v_rate record; v_start date;
+  v_fig jsonb := '[]'; v_mis jsonb := '[]'; v_paid numeric; v_n int; v_from numeric; v_to numeric; v_kept numeric; v_on timestamptz; v_site jsonb; v_state text; r record; v_list numeric; v_rate record; v_start date; v_short int; v_mon jsonb;
 begin
   select s.settings, s.review, s.updated_at into v_set, v_rev, v_on from public.price_advisor_settings s where s.property_id = p_property_id;
   v_set := coalesce(v_set, '{}'); v_rev := coalesce(v_rev, '{}'); c := public.advisor_costs_v1(p_property_id); v_cfg := public.bill_schedule_cfg_v1();
@@ -658,13 +658,17 @@ begin
   end loop;
 
   -- bills: one a month for every bill in the bill schedule. A payment made this month counts, so a bill paid on the 2nd is not missing for long
-  for r in select g.k, g.kinds, coalesce(g.label, v_cfg -> 'bills' -> g.kinds[1] ->> 'label') label,
+  for r in select g.k, g.kinds, g.cats, coalesce(g.label, v_cfg -> 'bills' -> g.kinds[1] ->> 'label') label,
                   v_k * cardinality(g.kinds) - (select count(*) from public.transactions t where t.property_id = p_property_id and t.txn_type = 'expense' and t.status = 'confirmed' and t.category = any (g.cats) and t.transaction_date >= v_a and t.transaction_date <= v_today)::int n
              from (values ('utilities', 'Power and water', array['electric', 'water'], array['utilities', 'electric', 'electricity', 'water']), ('internet', null, array['internet'], array['internet']),
                           ('netflix', null, array['netflix'], array['subscription', 'subscriptions'])) g(k, label, kinds, cats) loop
     v_n := greatest(0, coalesce((v_rev -> 'none' -> r.k ->> 'n')::int, 0) - coalesce((extract(year from v_b)::int - left(v_rev -> 'none' -> r.k ->> 'm', 4)::int) * 12 + extract(month from v_b)::int - right(v_rev -> 'none' -> r.k ->> 'm', 2)::int, 0)); -- "no bill" holds while those months are looked at
     if r.n > v_n then
-      v_mis := v_mis || jsonb_build_object('k', r.k, 'label', r.label, 'n', r.n, 'open', exists (select 1 from public.utility_bills u where u.property_id = p_property_id and u.kind = any (r.kinds) and u.status in ('due', 'paying')));
+      -- the months without their bill, by name, when they add up to the number missing; a late payment can leave them apart, and then no month is named
+      select coalesce(sum(x.s), 0)::int, jsonb_agg(x.m order by x.m) filter (where x.s > 0) into v_short, v_mon from (
+        select g::date m, greatest(0, cardinality(r.kinds) - (select count(*) from public.transactions t where t.property_id = p_property_id and t.txn_type = 'expense' and t.status = 'confirmed' and t.category = any (r.cats)
+                 and t.transaction_date >= g::date and t.transaction_date < (g + interval '1 month')::date)) s from generate_series(v_a::timestamp, (v_b - 1)::timestamp, interval '1 month') g) x;
+      v_mis := v_mis || jsonb_build_object('k', r.k, 'label', r.label, 'n', r.n, 'months', case when v_short = r.n then v_mon else '[]' end, 'open', exists (select 1 from public.utility_bills u where u.property_id = p_property_id and u.kind = any (r.kinds) and u.status in ('due', 'paying')));
     end if;
   end loop;
   if coalesce(v_set ->> 'sup', '') = '' and (c ->> 'supplies_unpriced')::int > 0 and v_rev -> 'none' -> 'prices' ->> 'm' is distinct from v_m then

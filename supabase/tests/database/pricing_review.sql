@@ -1,7 +1,7 @@
 -- pricing_part_two_20270205: the monthly review of the figures behind the prices. MADE-UP house and figures only; every expected number is worked by hand beside it. Inside begin/rollback.
 -- m(k) = a day in the k-th month back from today, so the last three full months are m(3), m(2), m(1).
 begin;
-select plan(27);
+select plan(29);
 create function pg_temp.p() returns uuid language sql immutable as $$ select 'e9500000-0000-4000-8000-0000000000a1'::uuid $$;
 create function pg_temp.m(k int, d int default 10) returns date language sql stable as $$ select (date_trunc('month', public.manila_today()) - make_interval(months => k))::date + d - 1 $$;
 create function pg_temp.as_user(u text) returns void language sql as $$
@@ -30,6 +30,7 @@ insert into public.transactions(property_id, txn_type, category, status, source,
   (pg_temp.p(), 'expense', 'cleaning', 'pending_review', 'manual', pg_temp.m(1, 21), 2000, 'Zz open'), (pg_temp.p(), 'expense', 'cleaning', 'confirmed', 'manual', pg_temp.m(4), 100, 'Zz old');
 
 select is(pg_temp.line(), 'todo | clean 540>600 | internet 1', 'a cleaning that costs 600 and not 540, and one internet bill not on record; supplies follow the stock list by themselves');
+select is(pg_temp.rv() #> '{missing,0,months}', jsonb_build_array(pg_temp.m(3, 1)), 'and it names the month');
 select is((pg_temp.rv() ->> 'from')::date || ' ' || (pg_temp.rv() ->> 'to') || ' ' || (pg_temp.rv() ->> 'next'), pg_temp.m(3, 1) || ' ' || (pg_temp.m(0, 1) - 1) || ' ' || (pg_temp.m(0, 1) + interval '1 month')::date, 'the last three full months; the next review is on the 1st');
 
 select pg_temp.as_user('e9600000-0000-4000-8000-0000000000a2');
@@ -70,6 +71,8 @@ update public.price_advisor_settings set settings = settings - 'sup', review = '
 insert into public.inventory_items(property_id, name, category, unit, is_active, is_consumable, consumption_per_booking) values (pg_temp.p(), 'Zz tea', 'consumables', 'pc', true, true, 2);
 insert into public.app_settings(key, value) values ('airbnb_price', jsonb_build_object('night', 1840, 'seen', public.manila_today() - 31));
 select is(pg_temp.line(), 'todo | internet 1, prices 1, site 1', 'a supply without a price, and an Airbnb price seen 31 days ago');
+update public.transactions set transaction_date = pg_temp.m(1, 25) where property_id = pg_temp.p() and category = 'internet';
+select is(pg_temp.rv() #> '{missing,0,months}', '[]'::jsonb, 'two bills paid in one month: one is missing, but nobody can say which, so no month is named');
 insert into public.transactions(property_id, txn_type, category, status, source, transaction_date, gross_amount, payee_name) values (pg_temp.p(), 'expense', 'internet', 'confirmed', 'manual', public.manila_today(), 1500, 'Zz late bill');
 select is(pg_temp.line(), 'todo | prices 1, site 1', 'a bill paid today is no longer missing');
 select ok((select count(*) >= 4 from public.booking_lifecycle_events where property_id = pg_temp.p() and event_type = 'pricing_settings_saved' and reason like 'Monthly review: %'), 'each answer is in the history');
