@@ -17,8 +17,8 @@
     "scope": "production",
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
     "verified_at": "2026-12-21T03:28:21.285Z",
-    "production_rule": "Owner, 24 Dec 2026: \"Yes, build door codes\" (DOOR-CODES-PLAN-v2 sections 3 and 4). DRAFT: applying it needs the owner's own yes. New objects only: four tables (RLS on, no grants; door_lock_status added for the owner's 24 Dec 16:32 ask: battery alert and to-do, lost-connection alert, stats card), the app_settings row door_codes (seeded only when absent, lock_writes false) with one restrictive anon policy, six staff functions (authenticated, staff_door_lock_stats_v1 added) and two server functions (service_role). No existing table, row, function, policy or grant changes.",
-    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). source.commit is the commit the migration was written in; restamp after the last change. The migration carries no begin/commit; the rollback carries its own. Rehearse with the pgTAP suite door_codes.sql (118). Order: after advisor_evidence_20270204 and pricing_part_two_20270205 (both on main); renamed from 20270205 when Pricing part two took that version. lock_writes stays false until the Dec 26 lock proof passes and the owner says yes: until then no code reaches TTLock. The cron job is a separate release (door_codes_cron_20270206), applied after the door-codes function is deployed."
+    "production_rule": "Owner, 24 Dec 2026: \"Yes, build door codes\" (DOOR-CODES-PLAN-v2 sections 3 and 4). DRAFT: applying it needs the owner's own yes. New objects only: four tables (RLS on, no grants; door_lock_status added for the owner's 24 Dec 16:32 ask: battery alert and to-do, lost-connection alert, stats card), the app_settings row door_codes (seeded only when absent, lock_writes false) with one restrictive anon policy, seven staff functions (authenticated; staff_door_lock_stats_v1 added; staff_door_code_allow_v1 added for the owner's 24 Dec check-in rule: the code starts at unit ready or check-in time, Allow check-in now) and two server functions (service_role). No existing table, row, function, policy or grant changes: unit ready is read from staff_stay_marks (room_ready, s137) and cleaning_sessions, never written.",
+    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). source.commit is the commit the migration was written in; restamp after the last change. The migration carries no begin/commit; the rollback carries its own. Rehearse with the pgTAP suite door_codes.sql (171). Order: after advisor_evidence_20270204 and pricing_part_two_20270205 (both on main); renamed from 20270205 when Pricing part two took that version. lock_writes stays false until the Dec 26 lock proof passes and the owner says yes: until then no code reaches TTLock. The cron job is a separate release (door_codes_cron_20270206), applied after the door-codes function is deployed."
   },
   "forward_verification": [
     {
@@ -33,7 +33,7 @@
     },
     {
       "name": "door_codes_staff_functions_authenticated_only",
-      "query": "select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef and p.proconfig @> array['search_path=\"\"']) and count(*) = 6 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_door_code_v1', 'staff_door_code_set_v1', 'staff_door_code_sent_v1', 'staff_door_code_test_v1', 'staff_door_code_history_v1', 'staff_door_lock_stats_v1')",
+      "query": "select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef and p.proconfig @> array['search_path=\"\"']) and count(*) = 7 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_door_code_v1', 'staff_door_code_set_v1', 'staff_door_code_sent_v1', 'staff_door_code_test_v1', 'staff_door_code_history_v1', 'staff_door_lock_stats_v1', 'staff_door_code_allow_v1')",
       "expect": true
     },
     {
@@ -79,6 +79,7 @@
   "risks": [
     "Owners and admins get one push per Airbnb stay in the next 30 days without a code once the function runs (the first run can send several at once, one per reason).",
     "Direct stays get a proposed code by themselves on the first run. It is saved and shown; nothing reaches the lock while lock_writes is false.",
-    "The job reads the lock's battery and gateway on every run, even with lock_writes false (read-only). A battery at or under 30% on the first run sends one push and opens one team to-do \"Replace the door lock batteries\" (a work_orders row, unassigned)."
+    "The job reads the lock's battery and gateway on every run, even with lock_writes false (read-only). A battery at or under 30% on the first run sends one push and opens one team to-do \"Replace the door lock batteries\" (a work_orders row, unassigned).",
+    "A unit ready press (the app's Mark room ready, or a sent cleaning report), its undo, Allow check-in now and a cleaner's test before check-in day each move a code's start on the lock on the next pass (one keyboardPwd/change each; a test before check-in day two). Nothing reaches TTLock while lock_writes is false."
   ]
 }

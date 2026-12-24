@@ -1,23 +1,27 @@
 -- door_codes_20270206: guest door codes. MADE-UP property, people, stays and codes only (4821 and the like are invented). Inside begin/rollback.
 -- Dates count from today in Manila. The server pass takes its own clock (p_now), so the alerts are tested at fixed Manila hours.
 begin;
-select plan(118);
+select plan(171);
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
   'public.staff_door_code_v1(text)'::regprocedure, 'public.staff_door_code_set_v1(text,text)'::regprocedure, 'public.staff_door_code_sent_v1(text,boolean)'::regprocedure,
   'public.staff_door_code_test_v1(text)'::regprocedure, 'public.staff_door_code_history_v1(text)'::regprocedure,
-  'public.door_codes_tick_v1(timestamptz)'::regprocedure, 'public.door_codes_report_v1(jsonb)'::regprocedure)), 'all seven are security definer with an empty search_path');
+  'public.door_codes_tick_v1(timestamptz)'::regprocedure, 'public.door_codes_report_v1(jsonb)'::regprocedure, 'public.staff_door_code_allow_v1(text)'::regprocedure)),
+  'all eight are security definer with an empty search_path');
 select ok((select bool_and(has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute') and not has_function_privilege('service_role', f, 'execute'))
              from unnest(array['public.staff_door_code_v1(text)', 'public.staff_door_code_set_v1(text,text)', 'public.staff_door_code_sent_v1(text,boolean)',
-                               'public.staff_door_code_test_v1(text)', 'public.staff_door_code_history_v1(text)']) f), 'staff functions: signed-in people only');
+                               'public.staff_door_code_test_v1(text)', 'public.staff_door_code_history_v1(text)', 'public.staff_door_code_allow_v1(text)']) f), 'staff functions: signed-in people only');
 select ok((select bool_and(has_function_privilege('service_role', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'))
              from unnest(array['public.door_codes_tick_v1(timestamptz)', 'public.door_codes_report_v1(jsonb)']) f), 'server functions: the service role only');
 select ok((select bool_and(not has_table_privilege(r, t, 'select') and not has_table_privilege(r, t, 'insert') and not has_table_privilege(r, t, 'update'))
              from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['public.door_codes', 'public.door_code_events', 'public.door_code_nudges']) t),
           'the three tables are reached through the functions only');
 select ok(not has_function_privilege('authenticated', 'public.door_code_proposed_v1(uuid,text,integer)', 'execute')
-          and not has_function_privilege('authenticated', 'public.door_code_put_v1(uuid,text,text,text,text,uuid,text)', 'execute'), 'the helpers are internal');
+          and not has_function_privilege('authenticated', 'public.door_code_put_v1(uuid,text,text,text,text,uuid,text)', 'execute')
+          and (select bool_and(not has_function_privilege(r, f, 'execute')) from unnest(array['authenticated', 'service_role', 'anon']) r,
+                 unnest(array['public.door_code_ready_v1(uuid,text)', 'public.door_code_window_v1(uuid,text,timestamptz)', 'public.door_code_start_v1(uuid,text,timestamptz)',
+                              'public.door_code_test_day_v1(uuid,text,date)']) f), 'the helpers are internal');
 select is((select value from public.app_settings where key = 'door_codes'), '{"enabled": true, "lock_writes": false, "auto_send_direct": false}'::jsonb,
           'the switches start with the lock untouched');
 select ok((select bool_and(public.door_code_weak_v1(c)) from unnest(array['0000', '1111', '1234', '4321', '0123', '98765', '777777', '12a4', null]) c)
@@ -35,13 +39,17 @@ select u, 'dc500000-0000-4000-8000-0000000000a1' from unnest(array['dc600000-000
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name, guest_phone)
 select 'dc500000-0000-4000-8000-0000000000a1', v.uid, v.src, 'confirmed', public.manila_today() + v.a, public.manila_today() + v.b, v.name, v.phone
 from (values
-  ('zz-dc-prev@test.invalid', 'airbnb', -3, 0, 'Zp Prev', null::text),             -- leaves today at the house time (12:00): A's code starts then
+  ('zz-dc-prev@test.invalid', 'airbnb', -3, -1, 'Zp Prev', null::text),            -- left yesterday
   ('zz-dc-a@test.invalid',    'airbnb',  0, 3, 'Za Alpha', '+63 900 000 4821'),     -- arrives today; phone ends 4821
   ('zz-dc-b@test.invalid',    'airbnb', 20, 22, 'Zb Bravo', null),                  -- no phone: a random code
   ('zz-dc-c@test.invalid',    'airbnb',  8, 9, 'Zc Charlie', null),                   -- never gets a code: the admins hear about it
   ('direct:dc700000-0000-4000-8000-0000000000d1', 'direct', 10, 12, 'Zd Delta', '0900 000 1111'), -- direct; 1111 is weak, so a random code
   ('zz-dc-e@test.invalid',    'airbnb', 40, 42, 'Ze Echo', '+63 900 000 7392'),    -- far ahead: ends in the last pass
-  ('zz-dc-in@test.invalid',   'airbnb', -1, 1, 'Zi Inside', null)                   -- already in, no code: never pushed about (the app cannot show it)
+  ('zz-dc-in@test.invalid',   'airbnb', -1, 1, 'Zi Inside', null),                  -- already in, no code: never pushed about (the app cannot show it)
+  ('zz-dc-f1@test.invalid',   'airbnb', 50, 52, 'Zf First', null),                  -- back to back with F2 (start rule)
+  ('zz-dc-f2@test.invalid',   'airbnb', 52, 55, 'Zg Second', null),
+  ('zz-dc-g@test.invalid',    'airbnb', 60, 62, 'Zh Golf', null),                   -- the start rule, one case at a time (the unit is empty from day 55)
+  ('zz-dc-h@test.invalid',    'airbnb', 70, 72, 'Zj Hotel', null)                   -- the server pass: ready the day before, a report after it, a test, an undo
 ) v(uid, src, a, b, name, phone);
 
 create function pg_temp.who(u text) returns text language sql as $$
@@ -55,7 +63,9 @@ select set_config('role', 'authenticated', true);
 select is(public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'proposed', '4821', 'proposed: the last 4 digits of the guest''s phone');
 select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"ok": true, "code": null, "proposed_from": "phone", "required": true, "source": "airbnb", "lock_writes": false}',
           'no code yet: required, Airbnb, lock writes off');
-select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_from')::timestamptz, pg_temp.mnl(0, '12:00'), 'starts at the earlier guest''s check-out, not the day before');
+select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_from')::timestamptz, pg_temp.mnl(0, '14:00'), 'starts at the check-in time (the house time, 2 PM), not the day before');
+select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') -> 'start' @> jsonb_build_object('at', pg_temp.mnl(0, '14:00'), 'why', 'checkin', 'ready_at', null, 'allowed_at', null),
+          'the card''s start: check-in time, no unit ready yet');
 select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_to')::timestamptz, pg_temp.mnl(3, '12:00'), 'ends at the stay''s own check-out (the house time, 12:00), not a day after');
 select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', null) @> '{"ok": true, "code": "4821", "kind": "generated", "generated_from": "phone", "lock_status": "pending", "lock_error": "Waiting for the lock test"}',
           'Use: the proposed code is saved, waiting for the lock test');
@@ -84,16 +94,10 @@ reset role;
 
 select ok((select code is null and lock_status = 'removed' and removed_reason = 'changed' from public.door_codes where stay_uid = 'zz-dc-a@test.invalid' and removed_at is not null),
           'the replaced code was never on the lock: removed and its digits wiped');
-select is((select valid_to from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-prev@test.invalid')), pg_temp.mnl(0, '12:00'),
-          'the earlier guest''s code ends at their check-out, where the next one starts');
-update public.calendar_events set checkout_time = '13:30' where uid = 'zz-dc-prev@test.invalid';
-select is((select valid_to from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-prev@test.invalid')), pg_temp.mnl(0, '14:00'),
-          'an agreed late check-out (13:30) moves the end, to the next hour');
-select is((select valid_from from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-a@test.invalid')), pg_temp.mnl(0, '14:00'),
-          'and the next guest''s code starts at that same hour: back to back, they meet and never overlap');
+select is((select valid_to from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-prev@test.invalid')), pg_temp.mnl(-1, '12:00'),
+          'the earlier guest''s code ends at their check-out');
 select ok((select bool_and(w.valid_to > w.valid_from) from unnest(array['zz-dc-prev@test.invalid', 'zz-dc-a@test.invalid', 'zz-dc-b@test.invalid', 'zz-dc-in@test.invalid']) u,
                   public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', u) w), 'every window still ends after it starts');
-update public.calendar_events set checkout_time = null where uid = 'zz-dc-prev@test.invalid';
 
 -- 5. The server pass, lock writes on
 update public.app_settings set value = value || '{"lock_writes": true}'::jsonb where key = 'door_codes';
@@ -128,7 +132,23 @@ select is((select jsonb_agg(n ->> 'reason') from jsonb_array_elements(public.doo
           '["not_sent_today"]'::jsonb, 'on the lock and not sent on the check-in day: now the admins hear about it');
 reset role;
 
--- 6. The cleaner's test on the check-in day
+-- 6. The cleaner's test on the check-in day, right after the unit ready press (the app's one tap, staff_room_ready_v1: a room_ready mark for today).
+--    Pressed at 00:00 here, so the test reads the same whatever the hour it runs.
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by, updated_at)
+values ('dc500000-0000-4000-8000-0000000000a1', public.manila_today()::text, 'room_ready', public.manila_today()::text, 'ready', 'dc600000-0000-4000-8000-0000000000a3', pg_temp.mnl(0, '00:00'));
+set local role service_role;
+select set_config('dc.t6', public.door_codes_tick_v1()::text, true);
+select ok((select bool_or(j ->> 'id' = current_setting('dc.a') and j ->> 'op' = 'change' and (j ->> 'start_ms')::bigint = (extract(epoch from pg_temp.mnl(0, '00:00')) * 1000)::bigint)
+             from jsonb_array_elements(current_setting('dc.t6')::jsonb -> 'jobs') j), 'unit ready on the check-in day: one change, the code starts then, before the check-in time');
+select lives_ok(format($$select public.door_codes_report_v1('{"lock": [{"id": "%s", "op": "change", "ok": true}]}')$$, current_setting('dc.a')), 'the lock took the new start');
+reset role;
+select ok((select start_why = 'ready' and lock_status = 'on_lock' from public.door_codes where id = current_setting('dc.a')::uuid)
+          and exists (select 1 from public.door_code_events where door_code_id = current_setting('dc.a')::uuid and kind = 'start_moved' and detail @> '{"why": "ready", "was": "checkin"}'),
+          'history: the start moved, by unit ready');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') -> 'start' @> '{"why": "ready", "ready_how": "ready", "ready_by_role": "cleaner", "started": true}', 'owner: started at unit ready');
+reset role;
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a3');
 select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"code": "5937", "test": "ready"}', 'cleaner: the digits on the check-in day, ready to test');
 select ok(public.staff_door_code_test_v1('zz-dc-a@test.invalid') @> '{"ok": true, "test": "waiting"}', 'Test the code: waiting for the lock');
@@ -278,6 +298,17 @@ select lives_ok(format($$select public.door_codes_report_v1('{"lock": [{"id": "%
 reset role;
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
 set local role authenticated;
+select ok(public.staff_door_code_allow_v1('direct:dc700000-0000-4000-8000-0000000000d1') -> 'start' @> '{"why": "allowed", "allowed_by_role": "owner", "started": true}',
+          'owner: Allow check-in now, ten days ahead: it starts now');
+select is(public.staff_door_code_allow_v1('direct:dc700000-0000-4000-8000-0000000000d1') ->> 'reason', 'started', 'a second tap: it already works');
+reset role;
+set local role service_role;
+select ok((select count(*) = 1 from jsonb_array_elements(public.door_codes_tick_v1() -> 'jobs') j where j ->> 'id' = current_setting('dc.d2') and j ->> 'op' = 'change'),
+          'one change on the next pass');
+select lives_ok(format($$select public.door_codes_report_v1('{"lock": [{"id": "%s", "op": "change", "ok": true}]}')$$, current_setting('dc.d2')), 'the lock took it');
+reset role;
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
 select ok(public.staff_door_code_test_v1('direct:dc700000-0000-4000-8000-0000000000d1') @> '{"ok": true, "test": "waiting"}', 'owner: Test (any day)');
 reset role;
 update public.door_codes set test_started_at = now() - interval '6 minutes', test_first_at = now() - interval '6 minutes' where id = current_setting('dc.d2')::uuid;
@@ -297,6 +328,150 @@ set local role service_role;
 select ok((select bool_or(t ->> 'id' = current_setting('dc.d2') and (t ->> 'since_ms')::bigint <= (extract(epoch from now() - interval '6 minutes') * 1000)::bigint)
              from jsonb_array_elements(public.door_codes_tick_v1() -> 'tests') t), 'the records are still read from the first tap');
 reset role;
+
+-- 7d. When the code starts (owner, 24 Dec): the earlier of unit ready and the check-in time; a unit ready on an earlier day waits for check-in day;
+--     never before the earlier guest's check-out; Allow check-in now starts it at once. Unit ready = the app's one-tap mark (staff_room_ready_v1 writes
+--     a room_ready mark for the day) or a sent cleaning report, whichever came first. The marks and reports are written here as those two write them.
+create function pg_temp.ws(u text, n timestamptz default now()) returns jsonb language sql stable as $$
+  select jsonb_build_object('at', w.valid_from, 'why', w.start_why) from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', u, n) w $$;
+create function pg_temp.at(d integer, t time, why text) returns jsonb language sql stable as $$ select jsonb_build_object('at', pg_temp.mnl(d, t), 'why', why) $$;
+create function pg_temp.mark(d integer, t time) returns void language sql as $$
+  insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by, updated_at)
+  values ('dc500000-0000-4000-8000-0000000000a1', (public.manila_today() + d)::text, 'room_ready', (public.manila_today() + d)::text, 'ready', 'dc600000-0000-4000-8000-0000000000a3', pg_temp.mnl(d, t)) $$;
+create function pg_temp.unmark(d integer) returns void language sql as $$
+  delete from public.staff_stay_marks where property_id = 'dc500000-0000-4000-8000-0000000000a1' and kind = 'room_ready' and item_key = (public.manila_today() + d)::text $$;
+create function pg_temp.report(d integer, t time, k text, co integer) returns void language sql as $$
+  insert into public.cleaning_sessions(submission_id, cleaner_name, cleaned_at, checkout_date, property_id, cleaning_type, submitted_by_user_id)
+  values ('zz-dc-rep-' || d || '-' || t, 'Zz Demo', pg_temp.mnl(d, t), public.manila_today() + co, 'dc500000-0000-4000-8000-0000000000a1', k, 'dc600000-0000-4000-8000-0000000000a3') $$;
+create function pg_temp.unreport() returns void language sql as $$ delete from public.cleaning_sessions where submission_id like 'zz-dc-rep-%' $$;
+create function pg_temp.jobs(j jsonb, id text) returns jsonb language sql immutable as $$
+  select coalesce(jsonb_agg(x - 'id' - 'name' - 'code' - 'pwd_id' - 'end_ms'), '[]'::jsonb) from jsonb_array_elements(j -> 'jobs') x where x ->> 'id' = id $$;
+create function pg_temp.ms(d integer, t time) returns bigint language sql stable as $$ select (extract(epoch from pg_temp.mnl(d, t)) * 1000)::bigint $$;
+
+select is(pg_temp.ws('zz-dc-g@test.invalid'), pg_temp.at(60, '14:00', 'checkin'), 'nothing ready yet: the code starts at the check-in time');
+select is((select count(*)::int from regexp_matches(pg_get_functiondef('public.door_code_window_v1(uuid,text,timestamptz)'::regprocedure), 'THE CHECK-IN-DAY LIMIT', 'g')), 1,
+          'the check-in-day limit is one marked line, easy to take out');
+select pg_temp.mark(59, '15:10');
+select is(pg_temp.ws('zz-dc-g@test.invalid'), pg_temp.at(60, '00:00', 'checkin_day'), 'ready the day before: the code waits for check-in day, 00:00');
+select ok(public.door_code_start_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-g@test.invalid', pg_temp.mnl(59, '16:00'))
+            @> jsonb_build_object('waits_for_day', true, 'started', false, 'ready_at', pg_temp.mnl(59, '15:10'), 'ready_how', 'ready', 'ready_by_role', 'cleaner'),
+          'the card: unit ready, waits for check-in day');
+select ok(public.door_code_start_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-g@test.invalid', pg_temp.mnl(60, '00:30')) @> '{"waits_for_day": false, "started": true}',
+          'and from 00:00 on check-in day it works');
+select pg_temp.unmark(59); select pg_temp.mark(60, '11:20');
+select is(pg_temp.ws('zz-dc-g@test.invalid'), pg_temp.at(60, '11:00', 'ready'), 'ready on the check-in day at 11:20: the code starts then (on the hour, so at once)');
+select pg_temp.report(60, '12:05', 'turnover', 55);
+select is(pg_temp.ws('zz-dc-g@test.invalid'), pg_temp.at(60, '11:00', 'ready'), 'the report sent after the ready press moves nothing');
+select pg_temp.unmark(60);
+select is(pg_temp.ws('zz-dc-g@test.invalid'), pg_temp.at(60, '12:00', 'report'), 'no press, the report alone: it starts when the report is sent');
+select pg_temp.unreport(); select pg_temp.mark(60, '15:30');
+select is(pg_temp.ws('zz-dc-g@test.invalid'), pg_temp.at(60, '14:00', 'checkin'), 'the check-in time came first: ready later changes nothing');
+select pg_temp.unmark(60); select pg_temp.report(58, '10:00', 'mid_stay', 55); select pg_temp.report(58, '11:00', 'emergency', 55); select pg_temp.mark(54, '15:00');
+select is(pg_temp.ws('zz-dc-g@test.invalid'), pg_temp.at(60, '14:00', 'checkin'),
+          'a mid-stay or emergency clean, or a ready press before the earlier guest left (day 54, they leave day 55), is not unit ready');
+select pg_temp.unreport(); select pg_temp.unmark(54);
+
+select is(pg_temp.ws('zz-dc-f2@test.invalid'), pg_temp.at(52, '14:00', 'checkin'), 'back to back: the check-in time, after the earlier guest''s noon check-out');
+select pg_temp.mark(52, '10:00');
+select is(pg_temp.ws('zz-dc-f2@test.invalid'), pg_temp.at(52, '12:00', 'after_checkout'), 'ready pressed before they left: never before the earlier guest''s check-out');
+update public.calendar_events set checkout_time = '15:00' where uid = 'zz-dc-f1@test.invalid';
+select ok(pg_temp.ws('zz-dc-f2@test.invalid') = pg_temp.at(52, '15:00', 'after_checkout')
+          and (select valid_to from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-f1@test.invalid')) = pg_temp.mnl(52, '15:00'),
+          'a 3 PM late check-out: the next code starts at 3 PM, past the check-in time; the two meet');
+update public.calendar_events set checkout_time = '13:30' where uid = 'zz-dc-f1@test.invalid';
+select ok(pg_temp.ws('zz-dc-f2@test.invalid') ->> 'at' = (select to_jsonb(valid_to) #>> '{}' from public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-f1@test.invalid'))
+          and pg_temp.ws('zz-dc-f2@test.invalid') = pg_temp.at(52, '14:00', 'after_checkout'), 'a 1:30 PM check-out: both at 2 PM, they meet and never overlap');
+select pg_temp.unmark(52); select pg_temp.mark(51, '15:00');
+select is(pg_temp.ws('zz-dc-f2@test.invalid'), pg_temp.at(52, '14:00', 'checkin'), 'a ready press during the earlier stay does not count');
+select pg_temp.unmark(51);
+update public.calendar_events set checkout_time = null where uid = 'zz-dc-f1@test.invalid';
+
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
+set local role authenticated;
+select is(public.staff_door_code_allow_v1('zz-dc-g@test.invalid') ->> 'reason', 'no_code', 'Allow: no code yet, nothing to start');
+select lives_ok($$select public.staff_door_code_set_v1('zz-dc-f2@test.invalid', null)$$, 'admin: a code for the back-to-back stay');
+select ok(public.staff_door_code_v1('zz-dc-f2@test.invalid') -> 'start' @> '{"started": false, "allowed_at": null}' and public.staff_door_code_v1('zz-dc-f2@test.invalid') #> '{start,other_until}' <> 'null'::jsonb,
+          'not started; another stay is in the unit now (the app asks once)');
+select ok(public.staff_door_code_allow_v1('zz-dc-f2@test.invalid') -> 'start' @> '{"why": "allowed", "allowed_by_role": "admin", "started": true}',
+          'Allow check-in now: it starts now, weeks early and before the earlier guest''s check-out');
+reset role;
+select is(pg_temp.ws('zz-dc-f2@test.invalid'), jsonb_build_object('at', date_trunc('hour', now(), 'Asia/Manila'), 'why', 'allowed'), 'the start is this hour');
+select ok(exists (select 1 from public.door_code_events e join public.door_codes d on d.id = e.door_code_id
+                   where d.stay_uid = 'zz-dc-f2@test.invalid' and e.kind = 'allowed_early' and public.door_code_role_v1(e.by_user) = 'admin'), 'history: allowed early, by the admin');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
+set local role authenticated;
+select lives_ok($$select public.staff_door_code_set_v1('zz-dc-f2@test.invalid', '6158')$$, 'admin: a new code for that stay');
+select ok(public.staff_door_code_v1('zz-dc-f2@test.invalid') -> 'start' @> '{"why": "allowed", "started": true}', 'Allow stays with the stay when its code changes');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a3');
+select is(public.staff_door_code_allow_v1('zz-dc-f2@test.invalid') ->> 'reason', 'not_authorized', 'cleaner: no Allow');
+reset role;
+
+-- the server pass: ready the day before, a report after it, a cleaner's test, an undo
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select lives_ok($$select public.staff_door_code_set_v1('zz-dc-h@test.invalid', null)$$, 'owner: a code for H');
+reset role;
+select set_config('dc.h1', (select id::text from public.door_codes where stay_uid = 'zz-dc-h@test.invalid' and removed_at is null), true);
+set local role service_role;
+select is(pg_temp.jobs(public.door_codes_tick_v1(pg_temp.mnl(60, '09:00')), current_setting('dc.h1')), jsonb_build_array(jsonb_build_object('op', 'add', 'start_ms', pg_temp.ms(70, '14:00'))),
+          'the code goes on the lock ahead of time, starting at the check-in time (an offline lock later still opens then)');
+select lives_ok(format($$select public.door_codes_report_v1('{"lock": [{"id": "%s", "op": "add", "ok": true, "pwd_id": 900003}]}')$$, current_setting('dc.h1')), 'on the lock');
+reset role;
+select pg_temp.mark(69, '15:10');
+set local role service_role;
+select is(pg_temp.jobs(public.door_codes_tick_v1(pg_temp.mnl(69, '15:15')), current_setting('dc.h1')), jsonb_build_array(jsonb_build_object('op', 'change', 'start_ms', pg_temp.ms(70, '00:00'))),
+          'unit ready the day before: one change, the start moves to check-in day 00:00');
+select lives_ok(format($$select public.door_codes_report_v1('{"lock": [{"id": "%s", "op": "change", "ok": true}]}')$$, current_setting('dc.h1')), 'the lock took it');
+reset role;
+select pg_temp.report(69, '15:40', 'turnover', 62);
+set local role service_role;
+select is(pg_temp.jobs(public.door_codes_tick_v1(pg_temp.mnl(69, '15:45')), current_setting('dc.h1')), '[]'::jsonb, 'the report sent after the ready press: no second change');
+reset role;
+select is((select count(*)::int from public.door_code_events where door_code_id = current_setting('dc.h1')::uuid and kind = 'start_moved'), 1, 'and no second history entry');
+select ok(public.door_code_test_day_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-h@test.invalid', public.manila_today() + 69)
+          and public.door_code_test_day_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-h@test.invalid', public.manila_today() + 70)
+          and not public.door_code_test_day_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-g@test.invalid', public.manila_today() + 59),
+          'the cleaner may test from the ready press to the check-in day; not before ready');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a3');
+set local role authenticated;
+select ok(public.staff_door_code_v1('zz-dc-h@test.invalid') @> '{"test": "ready", "test_day": true}' and public.staff_door_code_v1('zz-dc-h@test.invalid') ->> 'code' ~ '^[0-9]{4}$',
+          'cleaner, after the ready press: the digits and Test, before the check-in day');
+select ok(public.staff_door_code_test_v1('zz-dc-h@test.invalid') @> '{"ok": true, "test": "opening"}', 'Test while the code waits for check-in day: it opens for the test');
+select ok(public.staff_door_code_v1('zz-dc-h@test.invalid') ->> 'code' ~ '^[0-9]{4}$', 'the digits stay on the screen while it opens');
+reset role;
+set local role service_role;
+select is(pg_temp.jobs(public.door_codes_tick_v1(), current_setting('dc.h1')), jsonb_build_array(jsonb_build_object('op', 'change', 'start_ms', (extract(epoch from date_trunc('hour', now(), 'Asia/Manila')) * 1000)::bigint)),
+          'extra call 1: the start moves to now for the test');
+reset role;
+select is(public.door_code_test_state_v1((select d from public.door_codes d where d.id = current_setting('dc.h1')::uuid), now()), 'opening', 'until the lock has it: opening, no watch yet');
+set local role service_role;
+select lives_ok(format($$select public.door_codes_report_v1('{"lock": [{"id": "%s", "op": "change", "ok": true}]}')$$, current_setting('dc.h1')), 'the lock took it');
+reset role;
+select is(public.door_code_test_state_v1((select d from public.door_codes d where d.id = current_setting('dc.h1')::uuid), now()), 'waiting', 'now the 5-minute watch runs: enter it on the keypad');
+set local role service_role;
+select ok((select bool_or(t ->> 'id' = current_setting('dc.h1')) from jsonb_array_elements(public.door_codes_tick_v1() -> 'tests') t), 'the server looks for it in the lock records');
+select lives_ok(format($$select public.door_codes_report_v1('{"tests": [{"id": "%s", "seen": true}]}')$$, current_setting('dc.h1')), 'seen: tested');
+select is(pg_temp.jobs(public.door_codes_tick_v1(), current_setting('dc.h1')), jsonb_build_array(jsonb_build_object('op', 'change', 'start_ms', pg_temp.ms(70, '00:00'))),
+          'extra call 2: once tested, the start goes back to check-in day 00:00');
+select lives_ok(format($$select public.door_codes_report_v1('{"lock": [{"id": "%s", "op": "change", "ok": true}]}')$$, current_setting('dc.h1')), 'the lock took it');
+reset role;
+select is((select jsonb_agg(e.detail ->> 'why' order by e.id) from public.door_code_events e where e.door_code_id = current_setting('dc.h1')::uuid and e.kind = 'start_moved'),
+          '["checkin_day", "test", "checkin_day"]'::jsonb, 'history: waits for check-in day, opened for the test, back');
+select pg_temp.unmark(69); select pg_temp.unreport();
+set local role service_role;
+select is(pg_temp.jobs(public.door_codes_tick_v1(), current_setting('dc.h1')), jsonb_build_array(jsonb_build_object('op', 'change', 'start_ms', pg_temp.ms(70, '14:00'))),
+          'unit ready undone: the start goes back to the check-in time on the next pass');
+reset role;
+
+-- an early ready press does not silence the missing-report nudge (it reads the cleaning reports only), and pay stays on the report
+insert into public.properties(id, name, is_active) values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'Synthetic house', true) on conflict (id) do nothing;
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
+values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-dc-mr@test.invalid', 'airbnb', 'confirmed', public.manila_today() - 4, public.manila_today() - 2, 'Zm Missing');
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by)
+values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', (public.manila_today() - 2)::text, 'room_ready', (public.manila_today() - 2)::text, 'ready', 'dc600000-0000-4000-8000-0000000000a3')
+on conflict do nothing;
+select ok(exists (select 1 from public.s_missing_reports_v1(now()) m where m.checkout_date = public.manila_today() - 2),
+          'unit ready pressed, no report yet: the missing-report nudge still asks for it');
 
 -- 8. Cancelled and ended stays
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
