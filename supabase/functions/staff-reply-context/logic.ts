@@ -36,7 +36,7 @@ export type Turn = { role: 'guest' | 'bot'; text: string; at: string };
 export type Thread = { psid: string; guest_name: string | null; history: Turn[]; booking_flow: Flow | null };
 export type Booking = {
   id: string; guest_id: string | null; guest_name: string | null; checkin_date: string; checkout_date: string; pax: number | null;
-  total_amount: number | null; deposit_amount: number | null; status: string; channel: string | null;
+  total_amount: number | null; deposit_amount: number | null; security_deposit_required?: number | null; status: string; channel: string | null;
 };
 type Src = 'booking' | 'chat' | 'facebook' | 'quote' | null;
 export type Val<T extends string | number = string | number> = { v: T | null; src: Src; at: string | null };
@@ -238,7 +238,7 @@ async function respond(req: Request, deps: Deps): Promise<Response> {
   if (booking) {
     const t = Number(booking.total_amount), d = Number(booking.deposit_amount);
     total = booking.total_amount == null || !Number.isFinite(t) ? val(null, null) : val(t, 'booking');
-    deposit = val(SECURITY_DEPOSIT_PHP, 'booking'); // the refundable security deposit, never the amount paid (contract 0.3 item 4)
+    deposit = val(booking.security_deposit_required == null ? SECURITY_DEPOSIT_PHP : Number(booking.security_deposit_required), 'booking'); // the refundable security deposit, never the amount paid (contract 0.3 item 4)
     if (booking.status === 'confirmed' && booking.deposit_amount != null && Number.isFinite(d)) {
       paid = val(d, 'booking');
       if (total.v != null) {

@@ -48,7 +48,7 @@ export const CAPACITY: Record<Lang, string> = {
   bis: 'Most comfortable ang home for up to 3 guests, apil na ang mga bata.',
 };
 /** s138 (D-430): the refundable security deposit, said the one way everywhere: the amount and the return window come from pricing.ts. */
-const DEP = `₱${SECURITY_DEPOSIT_PHP}`;
+const DEP = { toString: () => `₱${SECURITY_DEPOSIT_PHP.toLocaleString('en-PH')}` }; // read each time: the owner edits the deposit in the Staff app
 const DEP_DAYS = DEPOSIT_RETURN_BUSINESS_DAYS;
 
 // ---- Greeting and introduction (APPROVED) ----
@@ -363,6 +363,8 @@ export function fullNameAfter(lang?: Lang): string {
 // ---- The confirm card ----
 
 export type CardFacts = { resume: boolean; who: string | null; range: string; nights: number; pax: number | undefined; phone: string | undefined; email: string | null | undefined; total: string; promos: { name: string; nights: number; rate: string }[];
+  /** A tier discount already taken off the total (booking_discount_upfront_v1): 'VIP 5%', '₱170'. */
+  off?: { label: string; amount: string };
   /** SPEC-39 4.4: children in the party (pax is the total) */
   children?: number;
   /** SPEC-39 3.6b: the booking exists - its reference, and the 24-hour hold (until/rel) or none (full payment) */
@@ -380,6 +382,7 @@ export function stayCard(c: CardFacts, lang?: Lang): string {
     `📞 ${c.phone}${c.email ? ` · ${c.email}` : ''}`,
     `💰 Total ${c.total}${c.ref ? ` · reference ${c.ref}` : ''}`,
     ...c.promos.map((p) => `🏷️ ${p.name}: ${p.nights} night${s(p.nights)} at ${p.rate}`),
+    ...(c.off ? [by(lang, { en: `🌿 ${c.off.label} with our thanks: ${c.off.amount} is already off your total`, tl: `🌿 ${c.off.label} with our thanks: bawas na po ang ${c.off.amount} sa total ninyo`, bis: `🌿 ${c.off.label} with our thanks: bawas na ang ${c.off.amount} sa inyong total` })] : []),
     by(lang, { en: `🔐 ${DEP} refundable security deposit: with your payment or by the day before check-in; returned within ${DEP_DAYS} business days after check-out, to the account you paid from`, tl: `🔐 ${DEP} refundable security deposit: kasabay ng payment o by the day before check-in; ibabalik within ${DEP_DAYS} business days after check-out, sa account na pinagbayaran`, bis: `🔐 ${DEP} refundable security deposit: kauban sa payment o by the day before check-in; i-uli within ${DEP_DAYS} business days after check-out, sa account nga gibayran` }),
     ...(!c.ref ? [] : c.hold && c.until
       ? [by(lang, { en: `⏳ Held for you for 24 hours, until ${c.until} (${c.rel})`, tl: `⏳ Naka-hold na para sa inyo for 24 hours, until ${c.until} (${c.rel})`, bis: `⏳ Naka-hold na para ninyo for 24 hours, until ${c.until} (${c.rel})` })]
@@ -514,29 +517,36 @@ export const directBetter = (lang?: Lang) => by(lang, {
   bis: `Booking direct is itself the better price, too: our direct rates are lower than on Airbnb and the other booking apps.`,
 });
 export const DIRECT_BETTER_RE = /lower than (?:on )?airbnb|kaysa sa airbnb|other booking apps|ibang booking apps/i;
+/** Promotions a host confirms (the Staff app's Promotions list): said by name, never with an amount or a lower total. */
+export const hostPromoLine = (names: string[], lang?: Lang) => names.length ? by(lang, {
+  en: `${names.join(' and ')} ${names.length > 1 ? 'are' : 'is'} on. You book at the rate we show, and our host confirms it with you after.`,
+  tl: `Naka-on po ngayon ang ${names.join(' at ')}. Magbo-book kayo sa rate na pinapakita namin, at iko-confirm ito ng host namin sa inyo pagkatapos.`,
+  bis: `Naka-on karon ang ${names.join(' ug ')}. Mag-book mo sa rate nga among gipakita, ug i-confirm ni sa among host ninyo pagkahuman.`,
+}) : '';
 export type PromoFacts = { name: string; when: string; rate: string; base: string };
 /** Facts sealed by index.ts (the live card): name, nights ("Oct 11 to 17"), the promo rate and the standard, as "PHP 1,543". */
-export function promoLine(ps: PromoFacts[], lang?: Lang): string {
-  if (!ps.length) return directBetter(lang);
+export function promoLine(ps: PromoFacts[], lang?: Lang, host: string[] = []): string {
+  const hosts = hostPromoLine(host, lang);
+  if (!ps.length) return [hosts, directBetter(lang)].filter(Boolean).join(' ');
   const each = ps.map((p) => by(lang, {
     en: `our ${p.name} brings the nights of ${p.when} to ${p.rate} per night instead of our standard ${p.base}`,
     tl: `ang ${p.name} namin ay ${p.rate} per night para sa nights ng ${p.when}, imbes na ang standard ${p.base}`,
     bis: `our ${p.name} brings the nights of ${p.when} to ${p.rate} per night instead of our standard ${p.base}`,
   })).join('; ');
-  return `${by(lang, { en: 'Yes, ', tl: 'Opo, ', bis: 'Yes, ' })}${each}. ${directBetter(lang)}`;
+  return `${by(lang, { en: 'Yes, ', tl: 'Opo, ', bis: 'Yes, ' })}${each}. ${hosts ? hosts + ' ' : ''}${directBetter(lang)}`;
 }
 /** The promo answer leads with the promotions and the direct-price point: the model's answer is kept when its first paragraph
  *  already names every promo rate (the direct sentence joins it if missing); otherwise code's line opens the answer and only
  *  the model's last sentence follows - its sentence of care (OUTPUT_ANSWER) - so nothing is said twice and the message stays
  *  under 700 characters (a first try kept every other sentence: 757). */
-export function promoFirst(answer: string, ps: PromoFacts[], lang?: Lang): string {
+export function promoFirst(answer: string, ps: PromoFacts[], lang?: Lang, host: string[] = []): string {
   const paras = answer.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   const nums = ps.map((p) => p.rate.replace(/^\D+/, ''));
-  if (paras[0] && nums.every((n) => paras[0].includes(n))) {
+  if (paras[0] && nums.every((n) => paras[0].includes(n)) && host.every((n) => paras[0].includes(n) && !/[₱%]|\bPHP\b/i.test(sentencesOf(paras[0]).filter((s) => s.includes(n)).join(' ')))) {
     return DIRECT_BETTER_RE.test(answer) ? paras.join('\n\n') : [`${paras[0]} ${directBetter(lang)}`, ...paras.slice(1)].join('\n\n');
   }
   const care = paras.flatMap((p) => sentencesOf(p)).map((s) => s.trim()).filter((s) => s && !nums.some((n) => s.includes(n)) && !DIRECT_BETTER_RE.test(s)).pop();
-  return [promoLine(ps, lang), care ?? ''].filter(Boolean).join('\n\n');
+  return [promoLine(ps, lang, host), care && !host.some((n) => care.includes(n)) ? care : ''].filter(Boolean).join('\n\n');
 }
 
 /** D-311.8 (golden reg-bot-bis: "Pila ang rate kada gabii?" got a bare rate and a question): a short rate answer with no

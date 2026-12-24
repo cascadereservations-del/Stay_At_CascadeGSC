@@ -31,7 +31,7 @@ function realDeps(): Deps | null {
       return data ? { psid: data.psid as string, guest_name: (data.guest_name ?? null) as string | null, history: (Array.isArray(data.history) ? data.history : []) as Turn[], booking_flow: (data.booking_flow ?? null) as Thread['booking_flow'] } : null;
     },
     async loadBooking(id) {
-      const { data } = await db.from('booking_inquiries').select('id, guest_id, guest_name, checkin_date, checkout_date, pax, total_amount, deposit_amount, status').eq('id', id).maybeSingle();
+      const { data } = await db.from('booking_inquiries').select('id, guest_id, guest_name, checkin_date, checkout_date, pax, total_amount, deposit_amount, security_deposit_required, status').eq('id', id).maybeSingle();
       if (!data) return null;
       // `channel` arrives with the record-booking migration: read it on its own so this function works before and after that deploy.
       let channel: string | null = null;

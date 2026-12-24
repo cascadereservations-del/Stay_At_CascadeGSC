@@ -136,17 +136,20 @@ export async function lookupPriorUse(db: any, propertyId: string | null, booking
   return (data ?? []) as PriorUse[];
 }
 
+/** The refundable deposit this booking was made with, else the house's. */
+const depositFor = (b: { security_deposit_required?: unknown }) => b.security_deposit_required == null ? SECURITY_DEPOSIT_PHP : Number(b.security_deposit_required);
+
 /** The host inbox gets the same facts as the Finance card (23 Dec 2026). Never throws, so it cannot cost Finance the card. */
 // deno-lint-ignore no-explicit-any
 export async function emailHost(db: any, bookingId: string, ev: Evidence, file?: Omit<HostFile, 'name'>): Promise<boolean> {
   try {
-    const { data: b } = await db.from('booking_inquiries').select('property_id,guest_name,checkin_date,checkout_date,deposit_amount,total_amount').eq('id', bookingId).maybeSingle();
+    const { data: b } = await db.from('booking_inquiries').select('property_id,guest_name,checkin_date,checkout_date,deposit_amount,total_amount,security_deposit_required').eq('id', bookingId).maybeSingle();
     if (!b) return false;
     const expected = Number(b.deposit_amount) > 0 ? Number(b.deposit_amount) : Number(b.total_amount), r = ev.read;
     const reused = (await lookupPriorUse(db, b.property_id == null ? null : String(b.property_id), bookingId, ev)).length > 0;
     const mail = receiptMail({ bookingId, guest: b.guest_name, checkin: String(b.checkin_date), checkout: String(b.checkout_date), expected,
       read: r?.amount ?? null, reference: r?.reference ?? null, channel: r?.channel ?? null, reused,
-      verdict: verdictLine(verdictOf(r, expected), r?.amount ?? null, expected, Number(b.total_amount)) });
+      verdict: verdictLine(verdictOf(r, expected, depositFor(b)), r?.amount ?? null, expected, Number(b.total_amount), depositFor(b)) });
     return await mailHost(db, { ...mail, files: file ? [{ name: fileName('Receipt', b.guest_name, file.mime), ...file }] : [] }, 'upload-booking-receipt');
   } catch (e) { console.error('[upload-booking-receipt] host mail', String(e).slice(0, 120)); return false; }
 }
@@ -155,7 +158,7 @@ export async function emailHost(db: any, bookingId: string, ev: Evidence, file?:
 export async function notifyFinance(db: any, bookingId: string, objectPath: string, ev: Evidence): Promise<void> {
   const token = Deno.env.get('TELEGRAM_BOT_TOKEN'), chat = Deno.env.get('TELEGRAM_FINANCE_CHAT_ID');
   if (!token || !chat) return;
-  const { data: b } = await db.from('booking_inquiries').select('property_id,guest_name,checkin_date,checkout_date,deposit_amount,total_amount,status').eq('id', bookingId).maybeSingle() as { data: Record<string, unknown> | null };
+  const { data: b } = await db.from('booking_inquiries').select('property_id,guest_name,checkin_date,checkout_date,deposit_amount,total_amount,security_deposit_required,status').eq('id', bookingId).maybeSingle() as { data: Record<string, unknown> | null };
   if (!b) return;
   const ref = bookingId.slice(0, 8).toUpperCase();
   const peso = (n: unknown) => Number(n ?? 0).toLocaleString('en-PH');
@@ -167,7 +170,7 @@ export async function notifyFinance(db: any, bookingId: string, objectPath: stri
     : `🔍 Not read automatically${ev.note ? ` (${ev.note})` : ''} — check the image`;
   // Session 29: a sample reply for the guest when the image is not a payment proof or the amount is short, in the
   // register of their Messenger thread (site uploads have no thread: English).
-  const v = verdictOf(r, expected);
+  const dep = depositFor(b), v = verdictOf(r, expected, dep);
   // SPEC-10 control 3: has this exact image, or this reference number, already been used on a
   // DIFFERENT booking here? record_payment_evidence_candidate only ever looked inside one booking,
   // so a screenshot resent under new dates was invisible. Advisory: if the read fails the card
@@ -175,7 +178,7 @@ export async function notifyFinance(db: any, bookingId: string, objectPath: stri
   const priorUse = await lookupPriorUse(db, b.property_id == null ? null : String(b.property_id), bookingId, ev);
   const { data: th } = await db.from('concierge_threads').select('booking_flow').eq('booking_flow->>booking_id', bookingId).maybeSingle() as { data: { booking_flow?: { lang?: Lang } } | null };
   const sample = guestFollowUp(v, th?.booking_flow?.lang ?? 'en', String(b.guest_name ?? ''), expected, r?.amount ?? 0, legacyBalance({ total: b.total_amount, deposit: b.deposit_amount, nights: nightsBetween(b.checkin_date, b.checkout_date) }) ?? 0); // rule 8: an old-rule booking still owes its balance
-  const verdict = verdictLine(v, r?.amount ?? null, expected, Number(b.total_amount)); // s138: stay paid / deposit still due, or both received
+  const verdict = verdictLine(v, r?.amount ?? null, expected, Number(b.total_amount), dep); // s138: stay paid / deposit still due, or both received
   const stayFull = Number(b.total_amount) > 0 && expected >= Number(b.total_amount) - 0.5;
   // SPEC-10 control 2: the old Do line said "Confirm only once the payment is real" without saying
   // how you would know. hostDoLine names the one check a forged screenshot cannot survive — the
@@ -192,7 +195,7 @@ export async function notifyFinance(db: any, bookingId: string, objectPath: stri
     longLine ? [longLine] : [],
     priorUseLines(priorUse),
     [`📎 Receipt uploaded — ${b.guest_name}`, `📅 ${b.checkin_date} → ${b.checkout_date} · status ${b.status}`],
-    [stayFull ? `💳 Expected: ₱${peso(b.total_amount)} (the full stay), plus the ₱${peso(SECURITY_DEPOSIT_PHP)} refundable deposit by the day before check-in` : `💳 Expected: ₱${peso(b.deposit_amount)} of ₱${peso(b.total_amount)}`, readLine, verdict],
+    [stayFull ? `💳 Expected: ₱${peso(b.total_amount)} (the full stay), plus the ₱${peso(dep)} refundable deposit by the day before check-in` : `💳 Expected: ₱${peso(b.deposit_amount)} of ₱${peso(b.total_amount)}`, readLine, verdict],
     v === 'over' && r?.amount != null ? overpaymentLines(r.amount, expected) : [],
     [doLine, `🔗 https://cascadereservations-del.github.io/cascade-admin-dashboard/#/bookings/direct/${bookingId}`],
     sample ? doSend('the guest', sample) : [],

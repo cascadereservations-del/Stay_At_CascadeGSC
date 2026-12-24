@@ -36,7 +36,12 @@ export const GUIDE_NAME_URL = './#home';
 export const GUIDE_NAME_TAG = 'guide-name';
 /** D-472: a person answered a waiting guest (guest_answered) or answered twice within ten minutes (reply_twice). guestAt = epoch ms of the guest's last message; it keys the claim, so one push per waiting message. */
 export type AnswerEvent = { kind: AlertKind; psid: string; guestAt: number };
-export type InboxEvent = GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent | AnswerEvent;
+/** pricing_part_two: a booking earned an extra discount (waiting for a yes, or to send back). Carries the booking id only as the claim. */
+export type DiscountEvent = { kind: 'discount'; bookingId: string };
+export const DISCOUNT_BODY = 'A guest discount needs you. Tap to open.';
+export const DISCOUNT_URL = './#pricing/confirm';
+export const DISCOUNT_TAG = 'discount';
+export type InboxEvent = DiscountEvent | GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent | AnswerEvent;
 export const RESEND_TAG = 'meter-resend';
 /** The lock-screen sentence: plain, no amount, no guest name, no admin note. The stay date is the checkout day ("Thu 22 Oct"). */
 export const resendBody = (stay: string | null): string => stay ? `New meter photo needed for the ${dayLabel(stay)} stay.` : 'New meter photo needed.';
@@ -47,6 +52,7 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
   const b = raw as Record<string, unknown>;
   if (b.kind === 'notice' || b.kind === 'rain' || b.kind === 'hazard') return parseNoticeEvent(b);
   if (b.kind === 'guide_name') return { ok: true, value: { kind: 'guide_name' } }; // extra fields are ignored, never carried (like the other kinds)
+  if (b.kind === 'discount') return typeof b.booking_id === 'string' && UUID.test(b.booking_id) ? { ok: true, value: { kind: 'discount', bookingId: b.booking_id.toLowerCase() } } : { ok: false, reason: 'bad_booking_id' };
   if (b.kind === 'meter_resend') {
     if (typeof b.user_id !== 'string' || !UUID.test(b.user_id)) return { ok: false, reason: 'bad_user_id' };
     if (typeof b.reading_id !== 'string' || !UUID.test(b.reading_id)) return { ok: false, reason: 'bad_reading_id' };
@@ -71,6 +77,7 @@ export function claimKey(e: InboxEvent, nowMs: number): string {
   if (e.kind === 'rain') return rainKey(e.from);
   if (e.kind === 'hazard') return hazardKey(e.noticeId);
   if (e.kind === 'guide_name') return `guide_name:${Math.floor(nowMs / BUCKET_MS)}`; // one push per 15 minutes, any hour
+  if (e.kind === 'discount') return `discount:${e.bookingId}`; // once a booking, however many lines it has
   if (e.kind === 'guest_answered' || e.kind === 'reply_twice') return alertClaimKey(e.kind, e.psid, e.guestAt);
   if (e.kind === 'meter_resend') return `meter_resend:${e.readingId}:${Math.floor(nowMs / BUCKET_MS)}`;
   return e.kind === 'handover' ? `handover:${e.handoffId}` : `guest_wrote:${e.psid}:${Math.floor(nowMs / BUCKET_MS)}`;
@@ -135,6 +142,9 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
   } else if (e.kind === 'guide_name') {
     subs = await d.recipients(); // the inbox topic phones: active owner/admin
     message = { title: INBOX_TITLE, body: GUIDE_NAME_BODY, url: GUIDE_NAME_URL, tag: GUIDE_NAME_TAG };
+  } else if (e.kind === 'discount') {
+    subs = await d.recipients(); // active owner/admin
+    message = { title: INBOX_TITLE, body: DISCOUNT_BODY, url: DISCOUNT_URL, tag: DISCOUNT_TAG };
   } else if (e.kind === 'meter_resend') {
     subs = d.userRecipients ? await d.userRecipients(e.userId) : null;
     message = { title: INBOX_TITLE, body: resendBody(e.stay), url: NOTICE_URL, tag: RESEND_TAG };

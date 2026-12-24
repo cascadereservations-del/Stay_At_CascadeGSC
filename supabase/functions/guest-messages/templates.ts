@@ -21,6 +21,7 @@ export type Fields = {
   onground_name?: string; onground_phone?: string;
   /** The refundable deposit is recorded as received (booking_payments): the messages thank the guest instead of asking for it. */
   security_deposit_paid?: boolean;
+  security_deposit_required?: number | string | null;
   /** The guest's private booking page (stay.html#t=...), message 1 only. index.ts mints it when the message is really being sent. */
   stay_link?: string | null;
   /** House details (app_settings wifi_ssid, wifi_password). Only the template placeholders read them. */
@@ -38,7 +39,9 @@ export function day(d: string, plusDays = 0): string {
   return `${DOW[x.getUTCDay()]}, ${MON[x.getUTCMonth()]} ${x.getUTCDate()}`;
 }
 export const peso = (n: number) => '₱' + n.toLocaleString('en-PH', { maximumFractionDigits: 2 });
-export const DEP = peso(SECURITY_DEPOSIT_PHP); // s138 (D-430): the one P800, imported from pricing.ts
+/** The refundable deposit of this booking: the figure it was made with, else the house's (pricing.ts). */
+export const depositOf = (f: Pick<Fields, 'security_deposit_required'>) => f.security_deposit_required == null ? SECURITY_DEPOSIT_PHP : Number(f.security_deposit_required);
+const DEP = (f: Fields) => peso(depositOf(f));
 export const firstName = (name: string) => String(name ?? '').trim().split(/\s+/)[0] || 'there';
 export const replyChannel = (c: Channel) => c === 'email' ? 'by replying to this e-mail' : 'here in the chat';
 
@@ -50,8 +53,8 @@ export const legacyOf = (f: Fields): number | null => legacyBalance({ total: f.t
  *  received is never asked for again. */
 export function atCheckinLine(f: Fields): string {
   const bal = legacyOf(f);
-  if (f.security_deposit_paid === true) return `${bal === null ? 'nothing more' : `only the ${peso(bal)} balance of your stay`}. Your ${DEP} refundable security deposit is already with us, thank you`;
-  return bal === null ? `the ${DEP} refundable security deposit only` : `the ${peso(bal)} balance of your stay and the ${DEP} refundable security deposit`;
+  if (f.security_deposit_paid === true) return `${bal === null ? 'nothing more' : `only the ${peso(bal)} balance of your stay`}. Your ${DEP(f)} refundable security deposit is already with us, thank you`;
+  return bal === null ? `the ${DEP(f)} refundable security deposit only` : `the ${peso(bal)} balance of your stay and the ${DEP(f)} refundable security deposit`;
 }
 /** Our two ways to pay, as the booking site says. Only the GCash number is written here; the bank details go out on request. */
 const PAY_BY = 'by GCash to 0956 011 5744 (account name Cascades, Marifel Suzanne Boncales) or by UnionBank transfer (details on request)';
@@ -59,12 +62,12 @@ const PAY_BY = 'by GCash to 0956 011 5744 (account name Cascades, Marifel Suzann
 export function beforeYouArrive(f: Fields, c: Channel): string {
   const due = day(f.checkin_date, -1), where = replyChannel(c), bal = legacyOf(f);
   if (f.security_deposit_paid === true) return bal === null ? `💳 Before You Arrive
-Thank you, your ${DEP} refundable security deposit is already with us, so there is nothing more to pay. Your check-in PIN follows once your IDs are in, normally one day before check-in.` : `💳 Before You Arrive
-Thank you, your ${DEP} refundable security deposit is already with us. The ${peso(bal)} balance of your stay is due by the day before check-in, ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the balance and your IDs are in.`;
+Thank you, your ${DEP(f)} refundable security deposit is already with us, so there is nothing more to pay. Your check-in PIN follows once your IDs are in, normally one day before check-in.` : `💳 Before You Arrive
+Thank you, your ${DEP(f)} refundable security deposit is already with us. The ${peso(bal)} balance of your stay is due by the day before check-in, ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the balance and your IDs are in.`;
   if (bal !== null) return `💳 Before You Arrive
-The ${peso(bal)} balance of your stay and the ${DEP} refundable security deposit, ${peso(bal + SECURITY_DEPOSIT_PHP)} in all, are due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the balance, the deposit and your IDs are in.`;
+The ${peso(bal)} balance of your stay and the ${DEP(f)} refundable security deposit, ${peso(bal + depositOf(f))} in all, are due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the balance, the deposit and your IDs are in.`;
   return `💳 Before You Arrive
-The ${DEP} refundable security deposit is due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the deposit and your IDs are in.`;
+The ${DEP(f)} refundable security deposit is due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the deposit and your IDs are in.`;
 }
 
 export const SUBJECT: Record<BuiltinKey, string> = {
@@ -273,7 +276,7 @@ export function doorCodeCard(ref: string, f: Fields): string {
     `✅ Booking confirmed · ${peso(Number(f.deposit_amount ?? 0))} received`,
     '✅ ID on file',
     ...(bal !== null ? [`⚠️ Balance ${peso(bal)} not recorded yet (booked before the full-payment rule, due a day before check-in): confirm it is received before sending the PIN.`] : []),
-    f.security_deposit_paid === true ? `✅ ${DEP} deposit received` : `⚠️ ${DEP} deposit: confirm received before sending the PIN. Policy: the PIN follows full payment, IDs and the ${DEP} deposit.`,
+    f.security_deposit_paid === true ? `✅ ${DEP(f)} deposit received` : `⚠️ ${DEP(f)} deposit: confirm received before sending the PIN. Policy: the PIN follows full payment, IDs and the ${DEP(f)} deposit.`,
     '',
     'Set a fresh PIN in the lock app for this stay. After checkout, delete this guest\'s PIN in the lock app.',
     'Do: Show as text, paste it to the guest and type the PIN where it says {{door_pin}}.',
