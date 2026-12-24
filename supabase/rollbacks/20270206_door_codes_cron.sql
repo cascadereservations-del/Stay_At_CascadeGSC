@@ -1,4 +1,4 @@
--- rollback_20270205_door_codes_cron.sql: undoes 20270205000100_door_codes_cron.sql. Idempotent.
+-- rollback_20270206_door_codes_cron.sql: undoes 20270206000100_door_codes_cron.sql. Idempotent.
 -- Stops the pg_cron job door-codes-5m and deletes its heartbeat row. The function door-codes stays deployed; it then only runs by hand.
 -- run-sql-on-host.sh does NOT wrap a file: this script carries its own begin/commit.
 begin;

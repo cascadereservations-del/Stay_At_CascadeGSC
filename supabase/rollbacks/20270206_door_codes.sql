@@ -1,10 +1,10 @@
--- Compensating rollback for door_codes_20270205. Every function of the release goes; nothing existing was changed, so nothing is put back.
+-- Compensating rollback for door_codes_20270206. Every function of the release goes; nothing existing was changed, so nothing is put back.
 -- The three tables are dropped when empty. When they hold rows they stay (nothing reads them once the functions are gone, and a re-apply finds them
 -- again): a code already on the lock stays there until its end time, so delete it in the TTLock app if the rollback must take it off at once.
 -- The app_settings row door_codes stays (a reader that is gone ignores it); its anon policy goes.
 -- door_lock_status (the lock's latest reads, a cache the job rewrites every 5 minutes) is dropped. A "Replace the door lock batteries" to-do the job
 -- opened stays in the task list as an ordinary work order (tick it done by hand).
--- Roll back the Staff app and the door-codes edge function (and its cron job, 20270205000100) first: the app hides the Door code section when
+-- Roll back the Staff app and the door-codes edge function (and its cron job, 20270206000100) first: the app hides the Door code section when
 -- staff_door_code_v1 is missing.
 begin;
 

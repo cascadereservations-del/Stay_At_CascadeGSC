@@ -1,23 +1,23 @@
 {
   "schema_version": 1,
-  "release_id": "door_codes_cron_20270205",
+  "release_id": "door_codes_cron_20270206",
   "phase": "expand",
   "source": {
     "branch": "claude/door-codes-db",
     "commit": "559bd84723a8aaf16cdd007bcd7d71299a015773"
   },
   "migrations": [
-    "20270205000100_door_codes_cron.sql"
+    "20270206000100_door_codes_cron.sql"
   ],
   "migration_sha256": {
-    "20270205000100_door_codes_cron.sql": "1dbd725d9fa6c6fbfc298f079f48691b6abca0c7190d0ef34c3f87b2ecbb6853"
+    "20270206000100_door_codes_cron.sql": "1dbd725d9fa6c6fbfc298f079f48691b6abca0c7190d0ef34c3f87b2ecbb6853"
   },
   "backup": {
     "required": true,
     "scope": "production",
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
     "verified_at": "2026-12-21T03:28:21.285Z",
-    "production_rule": "DRAFT, owner's own yes. ORDER: (1) door_codes_20270205 applied, (2) the edge function door-codes DEPLOYED (verify_jwt off, from claude/door-codes-fn), (3) only then this release. Like hazard_ingest_cron_20270127, the migration schedules the job active at once (the repo's cron releases start the schedule only for a function already deployed), so it is never applied before the deploy. It adds one job_heartbeats row door-codes-5m (600 s, ops_risk false) and one pg_cron job door-codes-5m (*/5 * * * *) that POSTs to door-codes with the x-cascade-cron-secret header read from Vault at run time (never a literal), body {} and timeout_milliseconds 60000. No table, column, function or grant changes.",
+    "production_rule": "DRAFT, owner's own yes. ORDER: (1) door_codes_20270206 applied, (2) the edge function door-codes DEPLOYED (verify_jwt off, from claude/door-codes-fn), (3) only then this release. Like hazard_ingest_cron_20270127, the migration schedules the job active at once (the repo's cron releases start the schedule only for a function already deployed), so it is never applied before the deploy. It adds one job_heartbeats row door-codes-5m (600 s, ops_risk false) and one pg_cron job door-codes-5m (*/5 * * * *) that POSTs to door-codes with the x-cascade-cron-secret header read from Vault at run time (never a literal), body {} and timeout_milliseconds 60000. No table, column, function or grant changes.",
     "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time. The migration carries no begin/commit (the runner wraps it); the rollback carries its own. It refuses (55000) when job_heartbeats or door_codes_tick_v1 is missing, the Vault secret is missing or empty, or more than one job is named door-codes-5m. Rehearsal copies have no pg_cron: the cron block skips there. pgTAP suite door_codes_cron (4)."
   },
   "forward_verification": [
@@ -34,11 +34,11 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time: supabase/rollbacks/20270205_door_codes_cron.sql unschedules the job and deletes the heartbeat row.",
+    "safe_until": "any time: supabase/rollbacks/20270206_door_codes_cron.sql unschedules the job and deletes the heartbeat row.",
     "steps": [
       {
         "name": "revert_release",
-        "action": "apply supabase/rollbacks/20270205_door_codes_cron.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+        "action": "apply supabase/rollbacks/20270206_door_codes_cron.sql with run-sql-on-host.sh (the file has its own begin/commit)"
       }
     ]
   },

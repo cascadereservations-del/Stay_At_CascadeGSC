@@ -1,4 +1,4 @@
--- door_codes_cron: 20270205000100_door_codes_cron.sql. Everything rolls back. The cron checks skip where pg_cron is absent (rehearsal copies).
+-- door_codes_cron: 20270206000100_door_codes_cron.sql. Everything rolls back. The cron checks skip where pg_cron is absent (rehearsal copies).
 begin;
 select plan(4);
 

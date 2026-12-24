@@ -1,7 +1,7 @@
--- 20270205000100_door_codes_cron.sql
+-- 20270206000100_door_codes_cron.sql
 -- door-codes: a heartbeat row and a pg_cron job that runs the function every 5 minutes. DRAFT. NOT APPLIED.
--- Apply ONLY after 20270205000000_door_codes.sql is live and the edge function door-codes is deployed (its own release, its own yes).
--- Rollback: supabase/rollbacks/20270205_door_codes_cron.sql. Test: supabase/tests/database/door_codes_cron.sql.
+-- Apply ONLY after 20270206000000_door_codes.sql is live and the edge function door-codes is deployed (its own release, its own yes).
+-- Rollback: supabase/rollbacks/20270206_door_codes_cron.sql. Test: supabase/tests/database/door_codes_cron.sql.
 --
 -- The function door-codes runs with verify_jwt = false and checks the header x-cascade-cron-secret (CASCADE_CRON_SHARED_SECRET), like hazard-ingest.
 -- It calls record_job_heartbeat('door-codes-5m', ...), so the row must exist: the recorder refuses an unknown job name.
@@ -20,7 +20,7 @@ begin
     raise exception 'door-codes cron: public.job_heartbeats is missing' using errcode = '55000';
   end if;
   if to_regprocedure('public.door_codes_tick_v1(timestamptz)') is null then
-    raise exception 'door-codes cron: apply 20270205000000_door_codes.sql first' using errcode = '55000';
+    raise exception 'door-codes cron: apply 20270206000000_door_codes.sql first' using errcode = '55000';
   end if;
 end $g$;
 

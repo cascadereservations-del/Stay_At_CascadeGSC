@@ -1,6 +1,6 @@
--- door_codes_20270205: one guest door code per stay (owner, 24 Dec 2026: "Yes, build door codes"; spec DOOR-CODES-PLAN-v2 sections 3 and 4).
+-- door_codes_20270206: one guest door code per stay (owner, 24 Dec 2026: "Yes, build door codes"; spec DOOR-CODES-PLAN-v2 sections 3 and 4).
 -- DRAFT. NOT APPLIED. No begin/commit here: the apply runner wraps the file and the ledger row in one transaction.
--- Rollback: supabase/rollbacks/20270205_door_codes.sql. pgTAP: supabase/tests/database/door_codes.sql.
+-- Rollback: supabase/rollbacks/20270206_door_codes.sql. pgTAP: supabase/tests/database/door_codes.sql.
 --
 -- WHAT IT ADDS (new objects only; nothing existing changes)
 --   app_settings 'door_codes'   {"enabled": true, "lock_writes": false, "auto_send_direct": false}, seeded only when absent. Owner/admin change it like any
@@ -88,7 +88,7 @@ create unique index if not exists door_codes_one_active_per_stay on public.door_
 create index if not exists door_codes_by_code on public.door_codes (property_id, code) where code is not null;
 create index if not exists door_codes_by_stay on public.door_codes (property_id, stay_uid, set_at desc);
 comment on table public.door_codes is
-  'door_codes_20270205: guest door codes, one active per stay. Read and written only through the staff_door_code_* and door_codes_* functions. RLS on, no policy. The digits are wiped once the code is off the lock.';
+  'door_codes_20270206: guest door codes, one active per stay. Read and written only through the staff_door_code_* and door_codes_* functions. RLS on, no policy. The digits are wiped once the code is off the lock.';
 
 create table if not exists public.door_code_events (
   id           bigint generated always as identity primary key,
@@ -100,7 +100,7 @@ create table if not exists public.door_code_events (
   detail       jsonb not null default '{}'::jsonb check (jsonb_typeof(detail) = 'object' and pg_column_size(detail) < 1024)
 );
 create index if not exists door_code_events_by_code on public.door_code_events (door_code_id, at);
-comment on table public.door_code_events is 'door_codes_20270205: what happened to each door code. Never the digits.';
+comment on table public.door_code_events is 'door_codes_20270206: what happened to each door code. Never the digits.';
 
 create table if not exists public.door_code_nudges (
   reason      text not null check (reason in ('airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed', 'test_failed', 'code_clash',
@@ -112,7 +112,7 @@ create table if not exists public.door_code_nudges (
   sent_at     timestamptz,
   primary key (reason, ref)
 );
-comment on table public.door_code_nudges is 'door_codes_20270205: owner/admin door code alerts already claimed (claim before send; an unsent claim is taken again after an hour, for a day).';
+comment on table public.door_code_nudges is 'door_codes_20270206: owner/admin door code alerts already claimed (claim before send; an unsent claim is taken again after an hour, for a day).';
 
 alter table public.door_codes enable row level security;
 alter table public.door_code_events enable row level security;
@@ -133,7 +133,7 @@ create table if not exists public.door_lock_status (
   updated_at        timestamptz not null default now()
 );
 comment on table public.door_lock_status is
-  'door_codes_20270205: the lock''s latest state, written by the door-codes job (read-only TTLock reads, also while lock_writes is false). No digits. RLS on, no policy.';
+  'door_codes_20270206: the lock''s latest state, written by the door-codes job (read-only TTLock reads, also while lock_writes is false). No digits. RLS on, no policy.';
 
 alter table public.door_code_nudges enable row level security;
 alter table public.door_lock_status enable row level security;
@@ -835,11 +835,11 @@ grant execute on function public.staff_door_code_v1(text), public.staff_door_cod
   public.staff_door_code_test_v1(text), public.staff_door_code_history_v1(text), public.staff_door_lock_stats_v1(uuid) to authenticated;
 grant execute on function public.door_codes_tick_v1(timestamptz), public.door_codes_report_v1(jsonb) to service_role;
 
-comment on function public.staff_door_code_v1(text) is 'door_codes_20270205: one stay''s door code for the caller''s role (owner/admin full; cleaner/supplies the test step only).';
-comment on function public.staff_door_code_set_v1(text,text) is 'door_codes_20270205: owner/admin save a code (null = the proposed one). Refuses invalid, weak, in_use, ended.';
-comment on function public.staff_door_code_sent_v1(text,boolean) is 'door_codes_20270205: owner/admin Sent switch.';
-comment on function public.staff_door_code_test_v1(text) is 'door_codes_20270205: Test the code (cleaner/supplies on the check-in day; owner/admin any day). Needs the code on the lock.';
-comment on function public.staff_door_code_history_v1(text) is 'door_codes_20270205: owner/admin door code history, this stay first. Never the digits of a removed code.';
-comment on function public.door_codes_tick_v1(timestamptz) is 'door_codes_20270205: the door-codes server pass (service role). Booking changes, direct codes, lock jobs (only with lock_writes), tests, alerts.';
-comment on function public.door_codes_report_v1(jsonb) is 'door_codes_20270205: what TTLock answered and the lock''s state: battery, gateway, last entry (service role).';
-comment on function public.staff_door_lock_stats_v1(uuid) is 'door_codes_20270205: owner/admin, the lock stats card on Door code history (battery, connection, last entry, codes on the lock, the active code). No digits.';
+comment on function public.staff_door_code_v1(text) is 'door_codes_20270206: one stay''s door code for the caller''s role (owner/admin full; cleaner/supplies the test step only).';
+comment on function public.staff_door_code_set_v1(text,text) is 'door_codes_20270206: owner/admin save a code (null = the proposed one). Refuses invalid, weak, in_use, ended.';
+comment on function public.staff_door_code_sent_v1(text,boolean) is 'door_codes_20270206: owner/admin Sent switch.';
+comment on function public.staff_door_code_test_v1(text) is 'door_codes_20270206: Test the code (cleaner/supplies on the check-in day; owner/admin any day). Needs the code on the lock.';
+comment on function public.staff_door_code_history_v1(text) is 'door_codes_20270206: owner/admin door code history, this stay first. Never the digits of a removed code.';
+comment on function public.door_codes_tick_v1(timestamptz) is 'door_codes_20270206: the door-codes server pass (service role). Booking changes, direct codes, lock jobs (only with lock_writes), tests, alerts.';
+comment on function public.door_codes_report_v1(jsonb) is 'door_codes_20270206: what TTLock answered and the lock''s state: battery, gateway, last entry (service role).';
+comment on function public.staff_door_lock_stats_v1(uuid) is 'door_codes_20270206: owner/admin, the lock stats card on Door code history (battery, connection, last entry, codes on the lock, the active code). No digits.';
