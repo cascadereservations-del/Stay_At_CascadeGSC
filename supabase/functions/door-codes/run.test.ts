@@ -11,7 +11,7 @@ const del: Job = { id: C, op: 'delete', code: null, name: 'Zc', start_ms: T0, en
 
 type FakeOpts = {
   connect?: Connected; answers?: Partial<Record<'add' | 'change' | 'remove', LockAnswer>>; records?: unknown; reportNudges?: Tick['nudges']; notifyOk?: boolean;
-  info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null;
+  info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null; recordsFail?: boolean;
 };
 function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
   const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [];
@@ -20,7 +20,7 @@ function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
     add: async (code, name) => { lockCalls.push(`add ${code} ${name}`); return o.answers?.add ?? { ok: true, pwdId: 777 }; },
     change: async (id) => { lockCalls.push(`change ${id}`); return o.answers?.change ?? { ok: true, pwdId: null }; },
     remove: async (id) => { lockCalls.push(`delete ${id}`); return o.answers?.remove ?? { ok: true, pwdId: null }; },
-    records: async (since) => { lockCalls.push(`records ${since}`); return (o.records ?? []) as never; },
+    records: async (since) => { lockCalls.push(`records ${since}`); return o.recordsFail ? null : (o.records ?? []) as never; },
     info: o.info ?? { battery: 40, hasGateway: true },
     gatewayOnline: async () => { reads.push('gateway'); return o.gateway === undefined ? true : o.gateway; },
     lastEntry: async () => { reads.push('entry'); return o.entry === undefined ? { at: T0 - 3_600_000, type: 'passcode' } : o.entry; },
@@ -34,7 +34,7 @@ function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
   };
   return { deps, lockCalls, reads, reports, pushes, connects: () => connects };
 }
-const GOOD = { ok: true, battery: 40, gateway_online: true, last_entry_at_ms: T0 - 3_600_000, last_entry_type: 'passcode' };
+const GOOD = { ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: T0 - 3_600_000, last_entry_type: 'passcode' };
 
 Deno.test('lock_writes false: no code reaches the lock, even with work in the list; only the read-only state reads run', async () => {
   const f = fake({ lock_writes: false, jobs: [add, change, del], tests: [{ id: A, code: '4821', since_ms: T0, expired: false }] });
@@ -110,6 +110,43 @@ Deno.test('tests: a passcode record of this code after the tap is seen; none aft
   assertEquals(f.lockCalls, [`records ${T0 - 400_000}`]);
   assertEquals(f.reports[0].tests, [{ id: A, seen: true, at_ms: T0 + 30_000 }, { id: B, seen: false }]);
   assertEquals(out.tested, 1);
+});
+
+Deno.test('sign-in fails past the 5 minutes: an expired test goes back as not seen (test_failed and its alert still happen); a fresh one waits', async () => {
+  const f = fake({ tests: [{ id: A, code: '4821', since_ms: T0, expired: false }, { id: B, code: '7392', since_ms: T0 - 400_000, expired: true }] },
+    { connect: { ok: false, step: 'sign_in', errcode: null, errmsg: null } });
+  await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, []);
+  assertEquals(f.reports[0].tests, [{ id: B, seen: false }]);
+});
+
+Deno.test('the records read fails past the 5 minutes: the expired test goes back as not seen', async () => {
+  const f = fake({ tests: [{ id: A, code: '4821', since_ms: T0, expired: false }, { id: B, code: '7392', since_ms: T0 - 400_000, expired: true }] }, { recordsFail: true });
+  await runDoorCodes(f.deps);
+  assertEquals(f.reports[0].tests, [{ id: B, seen: false }]);
+});
+
+Deno.test('TTLock call budget: the gateway list and the records for the last entry only when the database says they are due', async () => {
+  const f = fake({ reads: { gateway: false, entry: false } });
+  await runDoorCodes(f.deps);
+  assertEquals(f.connects(), 1);
+  assertEquals(f.reads, []);
+  assertEquals(f.reports, [{ status: { ok: true, battery: 40 } }]); // no gateway_online key: the database keeps the last answer
+  const g = fake({ reads: { gateway: true, entry: false } }, { gateway: false });
+  const out = await runDoorCodes(g.deps);
+  assertEquals(g.reads, ['gateway']);
+  assertEquals(g.reports[0].status, { ok: true, battery: 40, gateway_online: false });
+  assertEquals(out.connected, false);
+  const h = fake({ reads: { gateway: false, entry: true } }, { entry: null });
+  await runDoorCodes(h.deps);
+  assertEquals(h.reads, ['entry']);
+  assertEquals(h.reports[0].status, { ok: true, battery: 40, entry_read: true, last_entry_at_ms: null, last_entry_type: null });
+});
+
+Deno.test('TTLock calls a month stay well under 30,000: sign-in + lock list every 5 minutes, gateway and records hourly', () => {
+  const runs = 288 * 31, base = runs * 2 + 24 * 31 * 2, gatewayDownAllMonth = runs * 2 + 4 * 24 * 31 + 24 * 31;
+  assertEquals(base, 19_344);
+  assert(gatewayDownAllMonth < 22_000 && gatewayDownAllMonth + 200 < 30_000);
 });
 
 Deno.test('seenAt: an entry well before the tap does not count', () => {

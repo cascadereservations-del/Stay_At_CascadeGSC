@@ -59,7 +59,16 @@ Deno.test('lock_writes false: TTLock sees only the read-only state reads; the st
     ['record_job_heartbeat', 'door_codes_tick_v1', 'door_codes_report_v1', 'record_job_heartbeat']);
   assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_tick_v1'))!.body), {});
   assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v1'))!.body),
-    { p_report: { status: { ok: true, battery: 40, gateway_online: true, last_entry_at_ms: null, last_entry_type: null } } });
+    { p_report: { status: { ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: null, last_entry_type: null } } });
+});
+
+Deno.test('TTLock call budget: with nothing due, a run is the sign-in and the lock list only', async () => {
+  hits.length = 0;
+  tickAnswer = { ok: true, enabled: true, lock_writes: false, nudges: [], jobs: [], tests: [], reads: { gateway: false, entry: false } };
+  const r = await post({ 'x-cascade-cron-secret': ENV.CASCADE_CRON_SHARED_SECRET });
+  assertEquals(r.status, 200);
+  assertEquals(hits.filter((h) => h.host === 'euapi.ttlock.com').map((h) => h.path), ['/oauth2/token', '/v3/lock/list']);
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v1'))!.body), { p_report: { status: { ok: true, battery: 40 } } });
 });
 
 Deno.test('deps: the report and the alert go where and how they should', async () => {

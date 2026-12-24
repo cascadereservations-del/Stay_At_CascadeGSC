@@ -76,7 +76,7 @@ const world = (p: Partial<World> = {}): World => ({ now: T0, signIn: true, batte
 Deno.test('every run sends the lock state (battery, gateway, last entry), with lock_writes false, and writes nothing to the lock', async () => {
   const w = world({ battery: 40 }), h = harness(w);
   const out = await h.run();
-  assertEquals(h.db.statuses, [{ ok: true, battery: 40, gateway_online: true, last_entry_at_ms: T0 - 7_200_000, last_entry_type: 'passcode' }]);
+  assertEquals(h.db.statuses, [{ ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: T0 - 7_200_000, last_entry_type: 'passcode' }]);
   assertEquals([out.lock_writes, out.connected, out.battery], [false, true, 40]);
   assertEquals(h.writes, []);
   assertEquals(h.pushes, []);

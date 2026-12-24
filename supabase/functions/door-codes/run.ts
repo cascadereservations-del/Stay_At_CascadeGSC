@@ -1,6 +1,8 @@
 // door-codes: one pass, every 5 minutes (pg_cron job door-codes-5m). The database decides; this file only talks to TTLock and passes the answers back.
 //   1. door_codes_tick_v1: booking changes, direct stays' codes, the lock work list, the tests to look for, the admin alerts claimed.
-//   2. Every run (also while lock_writes is false): sign in to TTLock and read the lock's state: battery, gateway online, last entry. Read-only.
+//   2. Every run (also while lock_writes is false): sign in to TTLock and read the lock list (battery). Read-only. The gateway list and the records for
+//      the last entry only when the database says they are due (tick.reads: hourly; the gateway every 15 minutes while it is not online), so the job
+//      stays well under TTLock's free 30,000 calls a month: about 2 x 288 x 31 = 17,856 + 744 + 744 = 19,344, plus lock writes and waiting tests.
 //   3. Only when app_settings door_codes.lock_writes is true: delete / add / change the guest codes, read the lock records for tests.
 //      When it is false no code is written to the lock, whatever the work list says.
 //   4. door_codes_report_v1: what TTLock answered and the lock's state (it may claim more alerts: a failure, a refused duplicate, a test not seen,
@@ -12,12 +14,14 @@ import type { Connected, LockRecord } from './ttlock.ts';
 export type Job = { id: string; op: 'add' | 'change' | 'delete'; code: string | null; name: string | null; start_ms: number; end_ms: number; pwd_id: number | null };
 export type TestCheck = { id: string; code: string; since_ms: number; expired: boolean };
 export type Nudge = { reason: string; ref: string; stay_uid: string | null };
-export type Tick = { ok: boolean; enabled: boolean; lock_writes: boolean; jobs: Job[]; tests: TestCheck[]; nudges: Nudge[] };
+/** Which read-only reads this run makes (door_lock_reads_v1). Left out = both (an older database). */
+export type Reads = { gateway?: boolean; entry?: boolean };
+export type Tick = { ok: boolean; enabled: boolean; lock_writes: boolean; jobs: Job[]; tests: TestCheck[]; nudges: Nudge[]; reads?: Reads };
 export type LockResult = { id: string; op: Job['op']; ok: boolean; pwd_id?: number | null; errcode?: number | null; errmsg?: string | null };
 /** The lock's state from this run's read-only reads (door_lock_status_put_v1). ok = signed in and the lock read. */
 export type LockStatus = {
   ok: boolean; step?: 'secrets' | 'sign_in' | 'lock'; errcode?: number | null;
-  battery?: number | null; gateway_online?: boolean | null; last_entry_at_ms?: number | null; last_entry_type?: string | null;
+  battery?: number | null; gateway_online?: boolean | null; entry_read?: boolean; last_entry_at_ms?: number | null; last_entry_type?: string | null;
 };
 export type Report = { lock?: LockResult[]; tests?: { id: string; seen: boolean; at_ms?: number }[]; nudges_sent?: { reason: string; ref: string }[]; status?: LockStatus };
 
@@ -70,17 +74,30 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
     d.log(`guest codes job: TTLock ${c.step} failed (${c.errcode ?? 'no code'})`);
     report.status = { ok: false, step: c.step, errcode: c.errcode };
   } else {
-    const gw = await c.lock.gatewayOnline();
-    const entry = await c.lock.lastEntry();
-    report.status = { ok: true, battery: c.lock.info.battery, gateway_online: gw, last_entry_at_ms: entry?.at ?? null, last_entry_type: entry?.type ?? null };
-    out.connected = gw !== false;
+    // the gateway list and the records only when due: a run that did not ask leaves gateway_online out and the database keeps the last answer
+    const st: LockStatus = { ok: true, battery: c.lock.info.battery };
+    if (t.reads?.gateway !== false) st.gateway_online = await c.lock.gatewayOnline();
+    if (t.reads?.entry !== false) {
+      const entry = await c.lock.lastEntry();
+      Object.assign(st, { entry_read: true, last_entry_at_ms: entry?.at ?? null, last_entry_type: entry?.type ?? null });
+    }
+    report.status = st;
+    out.connected = st.gateway_online !== false;
     out.battery = c.lock.info.battery;
-    if (gw === false) d.log('guest codes job: the lock gateway is offline');
+    if (st.gateway_online === false) d.log('guest codes job: the lock gateway is offline');
   }
+  // a test whose 5 minutes are over and that could not be looked for (sign-in or the records read failed) still ends: not seen, so test_failed and
+  // its alert happen instead of a test that waits for ever
+  const notSeen = (why: string) => {
+    const gone = tests.filter((x) => x.expired);
+    if (gone.length) d.log(`guest codes job: ${gone.length} expired test(s) reported not seen (${why})`);
+    for (const x of gone) report.tests!.push({ id: x.id, seen: false });
+  };
   if (jobs.length || tests.length) {
     if (!c.ok) {
       for (const j of jobs) report.lock!.push({ id: j.id, op: j.op, ok: false, errcode: c.errcode, errmsg: `${c.step === 'lock' ? 'Lock' : 'Sign-in'} failed${c.errmsg ? `: ${c.errmsg}` : ''}` });
       out.failed = jobs.length;
+      notSeen(c.step);
     } else {
       for (const j of jobs) {
         const name = (j.name ?? 'Guest').slice(0, 60);
@@ -92,7 +109,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
       }
       if (tests.length) {
         const recs = await c.lock.records(Math.min(...tests.map((x) => x.since_ms)));
-        if (recs === null) d.log('guest codes job: lock records read failed');
+        if (recs === null) { d.log('guest codes job: lock records read failed'); notSeen('records'); }
         else for (const x of tests) {
           const at = seenAt(x, recs);
           if (at !== null) { out.tested++; report.tests!.push({ id: x.id, seen: true, at_ms: at }); }
