@@ -1,7 +1,7 @@
 -- pricing_part_two (20270205000000): promotions, tier discounts, Automatic prices, the owner's yes, what is sent back, and the loss-warning costs.
 -- Made-up bookings; everything rolls back. The peso figures are the ones on the approved rule page.
 begin;
-select plan(112);
+select plan(114);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -266,7 +266,7 @@ reset role;
 select is((select jsonb_array_length(v -> 'waiting') from _t where k = 'rv2'), 0, 'with the switch off nothing is offered');
 select is((select v ->> 'outcome' from _t where k = 'rv3'), 'gone', 'and a yes from an old screen gives nothing');
 update public.booking_inquiries set status = 'confirmed' where id = pg_temp.id('c1');
-select is(pg_temp.dc('c1', false), null, 'and a VIP confirmed after it was switched off gets nothing');
+select is(pg_temp.dc('c1', false), 'closed 255', 'and a VIP confirmed after it was switched off gets nothing: the line is closed, never deleted');
 select is(pg_temp.tot('c1'), 5073, 'the price stays the standard one');
 select pg_temp.as_user(pg_temp.id('02'));
 insert into _t values ('rv4', public.pricing_settings_save_v1('{"discounts_on": true}', 'On again'));
@@ -303,6 +303,13 @@ select pg_temp.as_user(pg_temp.id('02'));
 insert into _t select 'rv11', public.booking_discount_decide_v1((select (v ->> 'id')::uuid from _t where k = 'rv10'), 'refund', 102);
 reset role;
 select is((select v ->> 'outcome' from _t where k = 'rv11'), 'gone', 'and takes no yes');
+-- closed because it was no longer earned, then earned again: the same line comes back, asked again and without the old answer
+select pg_temp.book('c5', 'a2', 182, 3);
+insert into _t select 'rv12', jsonb_build_object('id', d.id) from public.booking_discounts d where d.booking_id = pg_temp.id('c5') and d.needs_yes;
+update public.booking_inquiries set guest_id = pg_temp.id('a3') where id = pg_temp.id('c5');
+select is(split_part(pg_temp.dc('c5', true), ' ', 1), 'closed', 'a request that turns out to be a Returning guest''s asks nothing');
+update public.booking_inquiries set guest_id = pg_temp.id('a2') where id = pg_temp.id('c5');
+select is((select d.status || ' ' || (d.id = (select (v ->> 'id')::uuid from _t where k = 'rv12')) || ' ' || (d.decided_at is null) from public.booking_discounts d where d.booking_id = pg_temp.id('c5') and d.needs_yes), 'waiting true true', 'a Regular''s again: the same line waits for a yes again');
 select ok((select proconfig @> array['jit=off'] from pg_proc where proname = '_booking_discounts_refresh_v1'), 'working out a discount is not compiled');
 update public.pricing_settings set value = '{"mode": "auto", "hi": 1700, "weekend": {"on": true, "pct": 10, "days": [6]}}' where property_id = pg_temp.h();
 select is(public.pricing_auto_nights_v1(pg_temp.h(), pg_temp.d(140), pg_temp.d(160)), '{}'::jsonb, 'a raise never lowers a night, even with the highest price under the standard rate');
