@@ -235,7 +235,7 @@ create or replace function public.door_code_window_v1(p_property_id uuid, p_uid 
   out valid_from timestamptz, out valid_to timestamptz, out start_why text, out checkin_at timestamptz, out ready_at timestamptz, out ready_how text,
   out ready_by uuid, out after_out timestamptz, out allowed_at timestamptz, out allowed_by uuid, out test_open boolean)
 language plpgsql stable security definer set search_path = '' as $$
-declare e record; o record; d record; r record; v_out time := public._stay_house_time_v1('out'); v_day0 timestamptz; v timestamptz; v_why text;
+declare e record; d record; r record; v_out time := public._stay_house_time_v1('out'); v_day0 timestamptz; v timestamptz; v_why text;
 begin
   select c.checkin_date, c.checkout_date, c.checkin_time, c.checkout_time into e from public.calendar_events c
    where c.property_id = p_property_id and c.uid = p_uid and c.status = 'confirmed' order by c.checkin_date desc, c.id limit 1;
@@ -255,12 +255,11 @@ begin
     if v < valid_from then valid_from := v; start_why := v_why; end if;
   end if;
 
-  select c.checkout_date, c.checkout_time into o from public.calendar_events c
+  -- the latest computed check-out moment among the stays that end in the two days before check-in (an agreed late check-out counts; as other_until)
+  select max((c.checkout_date + coalesce(c.checkout_time, v_out)) at time zone 'Asia/Manila') into after_out from public.calendar_events c
    where c.property_id = p_property_id and c.uid <> p_uid and c.status = 'confirmed'
-     and c.checkout_date between e.checkin_date - 2 and e.checkin_date
-   order by c.checkout_date desc, c.id limit 1;
-  if found then
-    after_out := (o.checkout_date + coalesce(o.checkout_time, v_out)) at time zone 'Asia/Manila';
+     and c.checkout_date between e.checkin_date - 2 and e.checkin_date;
+  if after_out is not null then
     if after_out <> date_trunc('hour', after_out, 'Asia/Manila') then after_out := date_trunc('hour', after_out, 'Asia/Manila') + interval '1 hour'; end if;
     if after_out > valid_from then valid_from := after_out; start_why := 'after_checkout'; end if;
   end if;
@@ -411,7 +410,9 @@ begin
                      where c.property_id = p_property_id and c.uid <> p_uid and c.status = 'confirmed'
                        and c.checkin_date <= (p_now at time zone 'Asia/Manila')::date
                        and (c.checkout_date + coalesce(c.checkout_time, v_out)) at time zone 'Asia/Manila' > p_now),
-    'test_open', w.test_open);
+    'test_open', w.test_open,
+    -- Allow check-in now opens the day before check-in day (Manila); earlier the app hides it and the server refuses (too_early)
+    'allow_too_early', (w.checkin_at at time zone 'Asia/Manila')::date > (p_now at time zone 'Asia/Manila')::date + 1);
 end $$;
 
 -- The read for one stay, for the caller's role (the shape of staff_door_code_v1).
@@ -439,7 +440,7 @@ begin
     'test_started_at', d.test_started_at, 'tested_at', d.tested_at, 'test', v_test,
     'sent_at', d.sent_at, 'sent_by_role', case when d.sent_at is null then null when d.sent_by is null then 'automatic' else public.door_code_role_v1(d.sent_by) end,
     'proposed', case when d.id is null or d.code is distinct from p.code then p.code end, 'proposed_from', case when d.id is null or d.code is distinct from p.code then p.generated_from end,
-    'source', s.source, 'required', d.id is null and s.checkout_date >= v_today,
+    'source', s.source, 'required', d.id is null and s.checkin_date >= v_today,
     'lock_writes', cfg.lock_writes, 'auto_send_direct', cfg.auto_send_direct,
     -- when the code starts (unit ready, check-in time, Allow check-in now); the card's start line and the Allow button read it
     'start', public.door_code_start_v1(p_property_id, p_uid),
@@ -523,10 +524,12 @@ end $$;
 -- the next pass moves its start to now (one keyboardPwd/change), the 5 minutes count from when the lock has it, and once the test is seen (or 20
 -- minutes on) the start goes back (a second change). On the check-in day after a ready press the start is already now: no extra call.
 -- A tap while a test still waits changes nothing. Try again (after failed) opens a new window, but the records are still read from the first tap
--- (test_first_at), so an entry that reached the lock during the earlier wait is not thrown away.
+-- (test_first_at), so an entry that reached the lock during the earlier wait is not thrown away. Try again while the open window has under 6 minutes
+-- left opens it afresh from now (so the 5 minutes are not cut short). Never opened before the earlier guest's check-out (after_out): refused
+-- earlier_guest while they are still due in the unit (a ready press on the check-out day before they left).
 create or replace function public.staff_door_code_test_v1(p_stay_uid text)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare c record; d public.door_codes%rowtype; s record;
+declare c record; d public.door_codes%rowtype; w record; v_open boolean;
 begin
   select * into c from public.door_code_caller_v1(p_stay_uid);
   if c.reason is not null then return jsonb_build_object('ok', false, 'reason', c.reason); end if;
@@ -537,17 +540,23 @@ begin
     if not public.door_code_test_day_v1(c.property_id, p_stay_uid, public.manila_today()) then return jsonb_build_object('ok', false, 'reason', 'not_checkin_day'); end if;
   end if;
   if d.tested_at is null and public.door_code_test_state_v1(d, now()) not in ('waiting', 'opening') then
+    select * into w from public.door_code_window_v1(c.property_id, p_stay_uid, now());
+    -- open the code for the test: it waits to start, or its open window (20 minutes) has under 6 minutes left
+    v_open := d.valid_from > now() or w.valid_from > now()
+              or (w.start_why = 'test' and d.test_open_at is not null and d.test_open_at + interval '14 minutes' <= now());
+    if v_open and w.after_out is not null and now() < w.after_out then return jsonb_build_object('ok', false, 'reason', 'earlier_guest'); end if;
     update public.door_codes x set test_started_at = now(), test_started_by = auth.uid(), test_first_at = coalesce(x.test_first_at, now()),
-           test_open_at = case when x.valid_from > now() then now() else x.test_open_at end
+           test_open_at = case when v_open then now() else x.test_open_at end
      where x.id = d.id;
-    perform public.door_code_event_v1(d.id, 'test_started', auth.uid(), case when d.valid_from > now() then '{"open": true}'::jsonb else '{}'::jsonb end);
+    perform public.door_code_event_v1(d.id, 'test_started', auth.uid(), case when v_open then '{"open": true}'::jsonb else '{}'::jsonb end);
   end if;
   return public.door_code_read_v1(c.property_id, p_stay_uid, c.manage);
 end $$;
 
--- Owner/admin: "Allow check-in now". One tap starts this stay's code now, on any day, also before the check-in day and before the earlier guest's check-out
+-- Owner/admin: "Allow check-in now". One tap starts this stay's code now, from the day before check-in day, also before the earlier guest's check-out
 -- (the app asks once when another stay is still in the unit: start.other_until). The lock gets the new start on the next pass (one keyboardPwd/change).
--- Kept with the stay if its code changes. Refused: no_code, started (the code already works). Door code history says who allowed it (role word).
+-- Kept with the stay if its code changes. Refused: no_code, started (the code already works), too_early (before the day before check-in day, Manila;
+-- the app hides the button then: start.allow_too_early). Door code history says who allowed it (role word).
 create or replace function public.staff_door_code_allow_v1(p_stay_uid text)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare c record; d public.door_codes%rowtype; w record;
@@ -560,6 +569,7 @@ begin
   if not found then return jsonb_build_object('ok', false, 'reason', 'no_code'); end if;
   select * into w from public.door_code_window_v1(c.property_id, p_stay_uid);
   if w.valid_from <= now() and w.start_why <> 'test' then return jsonb_build_object('ok', false, 'reason', 'started'); end if;
+  if (w.checkin_at at time zone 'Asia/Manila')::date > public.manila_today() + 1 then return jsonb_build_object('ok', false, 'reason', 'too_early'); end if;
   update public.door_codes x set allowed_at = now(), allowed_by = auth.uid() where x.id = d.id;
   perform public.door_code_event_v1(d.id, 'allowed_early', auth.uid());
   return public.door_code_read_v1(c.property_id, p_stay_uid, true);
@@ -609,14 +619,16 @@ end $$;
 
 -- 5. Server RPCs (the door-codes edge function, service role) -----------------------------------------------------------------------------------------------
 -- door_codes_tick_v1(p_now): one pass. Returns {ok, enabled, lock_writes, jobs, tests, nudges}.
---   1. direct stays (confirmed, not ended) without a code get the proposed code (set_by null = the system).
+--   1. direct stays (confirmed, not checked in yet: check-in today or later, Manila) without a code get the proposed code (set_by null = the system).
+--      A stay already checked in never gets one by itself (the guest in the unit keeps the way they came in).
 --   2. each active code follows its stay: stay gone or cancelled -> removed ('cancelled'); dates or name changed -> new window/name, back to pending
 --      (event dates_moved); window over -> removed ('ended'). A removed code that never reached the lock is wiped at once.
 --   3. jobs (only when lock_writes): delete first, then add and change. A failed code is tried again after 15 minutes.
 --      [{id, op: add|change|delete, code (add only), name, start_ms, end_ms, pwd_id}]
 --   4. tests: codes whose Test was tapped in the last 15 minutes and not seen yet: [{id, code, since_ms (the first tap), expired (5 minutes passed)}].
 --   5. nudges claimed for owner/admin: [{reason, ref, stay_uid}], only for stays arriving today or later (a guest already in is never pushed about):
---      airbnb_no_code (Airbnb stay arriving within 30 days, no code), not_sent_24h (day before check-in, from 24 h before) and not_sent_today (check-in
+--      airbnb_no_code (Airbnb stay arriving within 30 days, no code; only while lock_writes is on, so it first fires once codes really reach the lock),
+--      not_sent_24h (day before check-in, from 24 h before) and not_sent_today (check-in
 --      day from 8 AM), the last two only while the stay's code is on the lock and not sent. Direct stays are left out of the Sent nudges once
 --      auto_send_direct is on.
 --   6. reads: which read-only lock reads this run makes, to stay well under TTLock's 30,000 calls a month: {gateway (the gateway list: hourly, every
@@ -638,7 +650,7 @@ begin
 
   -- 1. direct stays get their code
   for r in select e.property_id, e.uid from public.calendar_events e
-            where e.status = 'confirmed' and (e.source = 'direct' or e.uid ~* '^(direct:|cascade-direct-)') and e.checkout_date >= v_today
+            where e.status = 'confirmed' and (e.source = 'direct' or e.uid ~* '^(direct:|cascade-direct-)') and e.checkin_date >= v_today
               and not exists (select 1 from public.door_codes d where d.property_id = e.property_id and d.stay_uid = e.uid and d.removed_at is null)
             order by e.checkin_date, e.uid loop
     perform pg_advisory_xact_lock(hashtext('door_codes:' || r.property_id::text));
@@ -710,7 +722,7 @@ begin
   with c as (
     insert into public.door_code_nudges (reason, ref, property_id, stay_uid, claimed_at)
     select 'airbnb_no_code', e.uid, e.property_id, e.uid, p_now from public.calendar_events e
-     where e.status = 'confirmed' and not (e.source = 'direct' or e.uid ~* '^(direct:|cascade-direct-)')
+     where cfg.lock_writes and e.status = 'confirmed' and not (e.source = 'direct' or e.uid ~* '^(direct:|cascade-direct-)')
        and e.checkin_date >= v_today and e.checkin_date <= v_today + 30
        and not exists (select 1 from public.door_codes d where d.property_id = e.property_id and d.stay_uid = e.uid and d.removed_at is null)
     on conflict do nothing
@@ -733,6 +745,7 @@ begin
   with c as (
     update public.door_code_nudges n set claimed_at = p_now
      where n.sent_at is null and n.claimed_at <= p_now - interval '1 hour' and n.claimed_at > p_now - interval '1 day'
+       and (cfg.lock_writes or n.reason <> 'airbnb_no_code')
     returning n.reason, n.ref, n.stay_uid)
   select v_nudges || coalesce(jsonb_agg(jsonb_build_object('reason', c.reason, 'ref', c.ref, 'stay_uid', c.stay_uid)), '[]'::jsonb) into v_nudges from c;
 
