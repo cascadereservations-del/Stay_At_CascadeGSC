@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "release_id": "door_codes_20270205",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/door-codes-db",
+    "commit": "559bd84"
+  },
+  "migrations": [
+    "20270205000000_door_codes.sql"
+  ],
+  "migration_sha256": {
+    "20270205000000_door_codes.sql": "6435dbb0a2c545d058d66b57c997428111762e9b40d5556cff7437f4ff518727"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Owner, 24 Dec 2026: \"Yes, build door codes\" (DOOR-CODES-PLAN-v2 sections 3 and 4). DRAFT: applying it needs the owner's own yes. New objects only: three tables (RLS on, no grants), the app_settings row door_codes (seeded only when absent, lock_writes false) with one restrictive anon policy, five staff functions (authenticated) and two server functions (service_role). No existing table, row, function, policy or grant changes.",
+    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). source.commit is the commit the migration was written in; restamp after the last change. The migration carries no begin/commit; the rollback carries its own. Rehearse with the pgTAP suite door_codes.sql (61). Order: after advisor_evidence_20270204 (Pricing part two + Advisor). lock_writes stays false until the Dec 26 lock proof passes and the owner says yes: until then no code reaches TTLock. The cron job is a separate release (door_codes_cron_20270205), applied after the door-codes function is deployed."
+  },
+  "forward_verification": [
+    {
+      "name": "door_codes_switches_seeded",
+      "query": "select (value -> 'lock_writes') = 'false'::jsonb from public.app_settings where key = 'door_codes'",
+      "expect": true
+    },
+    {
+      "name": "door_codes_tables_closed",
+      "query": "select bool_and(c.relrowsecurity and not has_table_privilege('authenticated', c.oid, 'select') and not has_table_privilege('anon', c.oid, 'select')) and count(*) = 3 from pg_class c where c.oid in ('public.door_codes'::regclass, 'public.door_code_events'::regclass, 'public.door_code_nudges'::regclass)",
+      "expect": true
+    },
+    {
+      "name": "door_codes_staff_functions_authenticated_only",
+      "query": "select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef and p.proconfig @> array['search_path=\"\"']) and count(*) = 5 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_door_code_v1', 'staff_door_code_set_v1', 'staff_door_code_sent_v1', 'staff_door_code_test_v1', 'staff_door_code_history_v1')",
+      "expect": true
+    },
+    {
+      "name": "door_codes_server_functions_service_role_only",
+      "query": "select bool_and(has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef) and count(*) = 2 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('door_codes_tick_v1', 'door_codes_report_v1')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270205_door_codes.sql drops every function of the release and the anon policy; the tables go when empty. Roll back the Staff app and the door-codes function first.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270205_door_codes.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "door_codes.lock_writes",
+      "required_state": "false at apply. The owner turns it on only after the Dec 26 lock proof passes (his own yes). door_codes.enabled false hides the whole feature."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: CI database job on this branch (full chain plus pgTAP). Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit, or the rehearsal's 4 forward checks do not pass",
+    "door_codes.lock_writes is anything but false after the apply"
+  ],
+  "risks": [
+    "Owners and admins get one push per Airbnb stay in the next 30 days without a code once the function runs (the first run can send several at once, one per reason).",
+    "Direct stays get a proposed code by themselves on the first run. It is saved and shown; nothing reaches the lock while lock_writes is false."
+  ]
+}
