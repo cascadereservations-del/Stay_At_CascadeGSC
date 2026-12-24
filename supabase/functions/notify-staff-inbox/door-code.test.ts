@@ -1,0 +1,62 @@
+// notify-staff-inbox kind door_code (door_codes_20270206): parsing, the claim key, the lock-screen words and who gets it. Frozen clock, fake phones.
+import { assert, assertEquals } from 'jsr:@std/assert@1';
+import { claimKey, type InboxDeps, parseEvent, runInbox, type Sub } from './inbox.ts';
+import { DOOR_CODE_REASONS, doorCodeBody } from './door-code.ts';
+
+const NOW = Date.UTC(2027, 0, 5, 3, 0, 0);
+const subs: Sub[] = [{ id: 's1', endpoint: 'https://fcm.googleapis.com/fcm/send/a', p256dh: 'p', auth: 'a' }];
+const KEY = 'lock_failed:00112233445566ff';
+
+function fake() {
+  const calls: string[] = [], sent: unknown[] = [];
+  const deps: InboxDeps = {
+    nowMs: () => NOW,
+    recipients: async () => { calls.push('recipients'); return subs; },
+    noticeRecipients: async () => { calls.push('noticeRecipients'); return subs; },
+    notice: async () => undefined,
+    claim: async (k) => { calls.push(`claim:${k}`); return true; },
+    deleteSub: async () => {}, touchSub: async () => {},
+    push: async (_s, m) => { sent.push(m); return { ok: true, status: 201, gone: false, transient: false }; },
+    log: () => {},
+  };
+  return { deps, calls, sent };
+}
+
+Deno.test('door_code: parsed with its reason, count and key; anything else is refused', () => {
+  assertEquals(parseEvent({ kind: 'door_code', reason: 'lock_failed', n: 2, key: KEY, code: '4821', stay: 'x' }),
+    { ok: true, value: { kind: 'door_code', reason: 'lock_failed', n: 2, key: KEY } });
+  assertEquals(parseEvent({ kind: 'door_code', reason: 'open_door', n: 1, key: KEY }), { ok: false, reason: 'bad_reason' });
+  assertEquals(parseEvent({ kind: 'door_code', reason: 'lock_failed', n: 0, key: KEY }), { ok: false, reason: 'bad_n' });
+  assertEquals(parseEvent({ kind: 'door_code', reason: 'lock_failed', n: 1, key: 'test_failed:00112233445566ff' }), { ok: false, reason: 'bad_key' });
+  assertEquals(parseEvent({ kind: 'door_code', reason: 'lock_failed', n: 1, key: 'lock_failed:4821' }), { ok: false, reason: 'bad_key' });
+});
+
+Deno.test('door_code: one push per batch key, to the owner/admin inbox phones, with no guest detail', async () => {
+  const f = fake();
+  const p = parseEvent({ kind: 'door_code', reason: 'airbnb_no_code', n: 2, key: 'airbnb_no_code:0011223344556677' });
+  assert(p.ok);
+  assertEquals(claimKey(p.value, NOW), 'door_code:airbnb_no_code:0011223344556677');
+  const out = await runInbox(p.value, f.deps);
+  assertEquals(out.push.sent, 1);
+  assertEquals(f.calls, ['recipients', 'claim:door_code:airbnb_no_code:0011223344556677']);
+  assertEquals(f.sent[0], { title: 'Cascade Staff', body: '2 Airbnb stays need a door code.', url: './#home', tag: 'door-code' });
+});
+
+Deno.test('door_code: every reason has words for one and for several, and none carries digits', () => {
+  for (const r of DOOR_CODE_REASONS) {
+    for (const n of [1, 3]) {
+      const b = doorCodeBody(r, n);
+      assert(b.length > 10 && b.length < 100, `${r} ${n}`);
+      assert(!/\d{2,}/.test(b), `${r} ${n}: ${b}`);
+    }
+  }
+});
+
+Deno.test('door_code: the lock alerts (battery, lost connection, back) are accepted and carry no number', () => {
+  for (const reason of ['battery_low', 'lock_unreachable', 'lock_back']) {
+    const p = parseEvent({ kind: 'door_code', reason, n: 1, key: `${reason}:0011223344556677` });
+    assert(p.ok, reason);
+    assert(!/\d/.test(doorCodeBody(reason as never, 1)), reason);
+  }
+  assertEquals(doorCodeBody('battery_low', 1), 'The door lock battery is low. A to-do to replace the batteries is open for the team.');
+});
