@@ -42,7 +42,7 @@
 --   8. AIRBNB STAYS GET THEIR CODE BY THEMSELVES, as direct stays (door_code_window_v1: unit ready or the check-in time, the check-in-day limit, never before
 --      the earlier guest's check-out; the end is the stay's check-out; door_code_proposed_v1: the last 4 of the phone when there is one, else 4 random
 --      digits). Never for a stay that has a code (an adopted hand-set one included), never for a stay whose check-in time has passed or that is marked
---      Guest in. With lock_writes off this only makes app rows marked pending: nothing reaches the lock (the lock-writes preview lists them first).
+--      Guest in, never while a kept code of a missing booking covers the same days (an unlinked re-issue: the owner/admin answers that one first). With lock_writes off this only makes app rows marked pending: nothing reaches the lock (the lock-writes preview lists them first).
 --      The no-code reminders now count only a code that is on the lock (a code waiting for the lock is no code for the guest).
 -- Columns (door_codes, all new and nullable): missing_since (as in door_code_missing_guard), missing_answer_at, missing_answer_by, hold_from, hold_to,
 --   hold_since, hold_answer_at, hold_answer_by, hand_start, last_used_at, lock_end_was, ext_since, co_hold_since, co_end_was, co_hold_to, co_answer_at,
@@ -351,7 +351,14 @@ begin
                        and not exists (select 1 from public.calendar_events o join public.door_codes d on d.property_id = o.property_id and d.stay_uid = o.uid
                                          and d.removed_at is null
                                         where o.property_id = e.property_id and o.uid <> e.uid and e.linked_reservation_id is not null
-                                          and o.linked_reservation_id = e.linked_reservation_id)))
+                                          and o.linked_reservation_id = e.linked_reservation_id)
+                       -- nor while a kept code of a missing booking covers the same days (an unlinked re-issue, or a glitch): the owner/admin answers
+                       -- that one first (Keep code / Remove code); the stay meanwhile gets the no-code reminders, never a silent second code
+                       and not exists (select 1 from public.door_codes d where d.property_id = e.property_id and d.stay_uid <> e.uid and d.removed_at is null
+                                         and (d.missing_since is not null or not exists (select 1 from public.calendar_events c where c.property_id = d.property_id
+                                                                                           and c.uid = d.stay_uid and c.status = 'confirmed'))
+                                         and d.valid_from < ((e.checkout_date + coalesce(e.checkout_time, public._stay_house_time_v1('out'))) at time zone 'Asia/Manila')
+                                         and d.valid_to > ((e.checkin_date + coalesce(e.checkin_time, v_in)) at time zone 'Asia/Manila'))))
               and not exists (select 1 from public.door_codes d where d.property_id = e.property_id and d.stay_uid = e.uid and d.removed_at is null)
             order by e.checkin_date, e.uid loop
     begin

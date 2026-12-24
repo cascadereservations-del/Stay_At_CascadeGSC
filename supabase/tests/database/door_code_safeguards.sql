@@ -2,7 +2,7 @@
 -- MADE-UP property, people, stays, codes and booking codes only (5307, 6150, 7064, 8172, 2935, 4613, 3826, 5719, 6482, 7153, 5162, 8394, 6247, 4718, 2846,
 -- HMZZTEST01 and HMZZTEST02 are invented). Inside begin/rollback. Dates count from today in Manila; passes far ahead run inside savepoints.
 begin;
-select plan(148);
+select plan(149);
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
@@ -413,6 +413,17 @@ select ok(not exists (select 1 from public.door_codes where stay_uid in ('zz-sg-
 select is(jsonb_array_length(current_setting('sg.k0')::jsonb -> 'jobs'), 0, 'pick 2: lock_writes off, no lock job');
 select ok((select count(*) = 4 from jsonb_array_elements(current_setting('sg.k0')::jsonb -> 'made') x where x ->> 'source' = 'airbnb' and x ->> 'stay_uid' like 'zz-sg-p_@%'),
           'pick 2: the pass names what it made, with the source (for the lock-writes preview)');
+-- an unlinked re-issue: the old uid drops off (its code kept, missing) and a new uid with the same days appears: no second code until the admin answers
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-pg@test.invalid', 'airbnb', 'confirmed', public.manila_today() + 44, public.manila_today() + 45, 'Pg Golf');
+select pg_temp.pass(pg_temp.mnl(39, '09:02')) is not null as passed;
+update public.calendar_events set status = 'cancelled' where uid = 'zz-sg-pg@test.invalid';
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-pg2@test.invalid', 'airbnb', 'confirmed', public.manila_today() + 44, public.manila_today() + 45, 'Pg Golf');
+select pg_temp.pass(pg_temp.mnl(39, '09:03')) is not null as passed;
+select ok((select missing_since is not null and removed_at is null from pg_temp.dc('zz-sg-pg@test.invalid'))
+          and not exists (select 1 from public.door_codes where stay_uid = 'zz-sg-pg2@test.invalid'),
+          'pick 2: an unlinked re-issue (a kept code of a missing booking on the same days): no second code made by itself');
 select set_config('sg.k1', pg_temp.pass(pg_temp.mnl(39, '09:05'))::text, true);
 select ok((select count(*) = 1 from public.door_codes where stay_uid = 'zz-sg-pa@test.invalid')
           and jsonb_array_length(current_setting('sg.k1')::jsonb -> 'made') = 0, 'pick 2: the next pass gives no stay a second code');
