@@ -42,7 +42,7 @@ from (values
   ('zz-dc-prev@test.invalid', 'airbnb', -3, -1, 'Zp Prev', null::text),            -- left yesterday
   ('zz-dc-a@test.invalid',    'airbnb',  0, 3, 'Za Alpha', '+63 900 000 4821'),     -- arrives today; phone ends 4821
   ('zz-dc-b@test.invalid',    'airbnb', 20, 22, 'Zb Bravo', null),                  -- no phone: a random code
-  ('zz-dc-c@test.invalid',    'airbnb',  8, 9, 'Zc Charlie', null),                   -- never gets a code: the admins hear about it
+  ('zz-dc-c@test.invalid',    'airbnb',  6, 7, 'Zc Charlie', null),                   -- never gets a code: the admins hear about it (within 7 days)
   ('direct:dc700000-0000-4000-8000-0000000000d1', 'direct', 10, 12, 'Zd Delta', '0900 000 1111'), -- direct; 1111 is weak, so a random code
   ('zz-dc-e@test.invalid',    'airbnb', 40, 42, 'Ze Echo', '+63 900 000 7392'),    -- far ahead: ends in the last pass
   ('zz-dc-in@test.invalid',   'airbnb', -1, 1, 'Zi Inside', null),                  -- already in, no code: never pushed about (the app cannot show it)
@@ -55,7 +55,8 @@ from (values
 
 create function pg_temp.who(u text) returns text language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated', 'aal', 'aal2', 'iat', extract(epoch from now())::bigint)::text, true) $$;
-create function pg_temp.mine(j jsonb) returns integer language sql immutable as $$ select count(*)::int from jsonb_array_elements(j -> 'nudges') n where n ->> 'stay_uid' like 'zz-dc-%' $$;
+-- door_code_notices_20270206: the code_update notices have their own suite (door_code_notices); here only the alerts
+create function pg_temp.mine(j jsonb) returns integer language sql immutable as $$ select count(*)::int from jsonb_array_elements(j -> 'nudges') n where n ->> 'stay_uid' like 'zz-dc-%' and n ->> 'reason' <> 'code_update' $$;
 create function pg_temp.mnl(d integer, t time) returns timestamptz language sql stable as $$ select ((public.manila_today() + d) + t) at time zone 'Asia/Manila' $$;
 
 -- 3. Owner and admin
@@ -103,13 +104,15 @@ select is((select valid_to from public.door_code_window_v1('dc500000-0000-4000-8
 select ok((select bool_and(w.valid_to > w.valid_from) from unnest(array['zz-dc-prev@test.invalid', 'zz-dc-a@test.invalid', 'zz-dc-b@test.invalid', 'zz-dc-in@test.invalid']) u,
                   public.door_code_window_v1('dc500000-0000-4000-8000-0000000000a1', u) w), 'every window still ends after it starts');
 
--- 5. The server pass. First with lock writes off (as it goes live): no Airbnb alert, and no code for a stay already checked in.
+-- 5. The server pass. First with lock writes off (as it goes live): no lock work, and no code for a stay already checked in. The no-code reminder does not
+--    wait for lock writes any more (door_code_notices_20270206): a stay in the next 7 days with no code is said at once.
 set local role service_role;
 select set_config('dc.t0', public.door_codes_tick_v1(pg_temp.mnl(0, '08:30'))::text, true);
-select ok(current_setting('dc.t0')::jsonb @> '{"lock_writes": false, "jobs": []}' and pg_temp.mine(current_setting('dc.t0')::jsonb) = 0,
-          'lock writes off: no lock work and no alert (the Airbnb no-code alert waits until codes really reach the lock)');
+select ok(current_setting('dc.t0')::jsonb @> '{"lock_writes": false, "jobs": []}' and pg_temp.mine(current_setting('dc.t0')::jsonb) = 1,
+          'lock writes off: no lock work; one no-code alert (door_code_notices: no longer waits for lock writes)');
 reset role;
-select ok(not exists (select 1 from public.door_code_nudges where reason = 'airbnb_no_code' and stay_uid like 'zz-dc-%'), 'and nothing is claimed to send later');
+select is((select array_agg(stay_uid order by stay_uid) from public.door_code_nudges where reason = 'airbnb_no_code' and stay_uid like 'zz-dc-%'), array['zz-dc-c@test.invalid'],
+          'claimed: only the stay in the next 7 days without a code (not the one 20 days away, not the guest already in)');
 select ok(not exists (select 1 from public.door_codes where stay_uid = 'direct:dc700000-0000-4000-8000-0000000000d2')
           and exists (select 1 from public.door_codes where stay_uid = 'direct:dc700000-0000-4000-8000-0000000000d1' and removed_at is null),
           'a direct stay checked in yesterday gets no code row; the one arriving in ten days does');
@@ -119,19 +122,18 @@ set local role service_role;
 select set_config('dc.t1', public.door_codes_tick_v1(pg_temp.mnl(0, '09:00'))::text, true);
 select ok((select bool_or(j @> '{"op": "add", "code": "5937"}' and j ->> 'name' like 'Za %') from jsonb_array_elements(current_setting('dc.t1')::jsonb -> 'jobs') j),
           'add job for the stay''s code, with its name on the lock');
-select is((select jsonb_agg(n - 'stay_uid' order by n ->> 'reason', n ->> 'ref') from jsonb_array_elements(current_setting('dc.t1')::jsonb -> 'nudges') n where n ->> 'stay_uid' like 'zz-dc-%'),
-          '[{"reason": "airbnb_no_code", "ref": "zz-dc-b@test.invalid"}, {"reason": "airbnb_no_code", "ref": "zz-dc-c@test.invalid"}]'::jsonb,
-          'alerts: two Airbnb stays arriving without a code; not the guest already in, and no Sent alert while today''s code is not on the lock');
+select is(pg_temp.mine(current_setting('dc.t1')::jsonb), 0,
+          'lock writes on: nothing new (the no-code alert was claimed at 08:30); not the guest already in, and no Sent alert while today''s code is not on the lock');
 select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '09:00'))), 0, 'an alert is claimed once');
-select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '10:30'))), 2, 'an unsent claim is taken again after an hour');
+select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '10:30'))), 1, 'an unsent claim is taken again after an hour');
 reset role;
 update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes';
 set local role service_role;
-select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '11:31'))), 0, 'lock writes switched off again: an unsent Airbnb alert is not taken again');
+select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '11:31'))), 1, 'lock writes switched off again: an unsent no-code alert is still taken again (door_code_notices)');
 reset role;
 update public.app_settings set value = value || '{"lock_writes": true}'::jsonb where key = 'door_codes';
 set local role service_role;
-select lives_ok($$select public.door_codes_report_v1('{"nudges_sent": [{"reason": "airbnb_no_code", "ref": "zz-dc-b@test.invalid"}, {"reason": "airbnb_no_code", "ref": "zz-dc-c@test.invalid"}]}')$$, 'the server says they went');
+select lives_ok($$select public.door_codes_report_v1('{"nudges_sent": [{"reason": "airbnb_no_code", "ref": "zz-dc-c@test.invalid"}]}')$$, 'the server says it went');
 select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '12:00'))), 0, 'and they are not said again');
 reset role;
 select ok((select kind = 'generated' and generated_from = 'random' and code ~ '^[0-9]{4}$' and not public.door_code_weak_v1(code) and set_by is null
@@ -149,7 +151,7 @@ set local role authenticated;
 select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"lock_status": "on_lock", "lock_error": null, "test": "ready", "last_clash_at": null}', 'owner: on the lock');
 reset role;
 set local role service_role;
-select is((select jsonb_agg(n ->> 'reason') from jsonb_array_elements(public.door_codes_tick_v1(pg_temp.mnl(0, '13:00')) -> 'nudges') n where n ->> 'stay_uid' like 'zz-dc-%'),
+select is((select jsonb_agg(n ->> 'reason') from jsonb_array_elements(public.door_codes_tick_v1(pg_temp.mnl(0, '13:00')) -> 'nudges') n where n ->> 'stay_uid' like 'zz-dc-%' and n ->> 'reason' <> 'code_update'),
           '["not_sent_today"]'::jsonb, 'on the lock and not sent on the check-in day: now the admins hear about it');
 reset role;
 
