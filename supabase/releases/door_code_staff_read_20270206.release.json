@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/door-code-staff-read",
-    "commit": "7d5e61b277e1c92317f675f630027157612f2932"
+    "commit": "706da5ecd27dc14f38d2e0680dba2c0667626bc5"
   },
   "migrations": [
     "20270206000200_door_code_staff_read.sql"
