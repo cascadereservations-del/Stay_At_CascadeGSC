@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "release_id": "door_code_notices_20270206",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/door-code-notices-db",
+    "commit": "39fb1d1bc8a5fb0af5f3c3d16250d128f390dcca"
+  },
+  "migrations": [
+    "20270206000300_door_code_notices.sql"
+  ],
+  "migration_sha256": {
+    "20270206000300_door_code_notices.sql": "8faf5be3119b649f6b331ee4a7ca3a85f28aaa2a03402cea376b166b22a7e173"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Owner, 24 Dec 2026: \"also notify marifel & admin about the code updates as well as whenever there booking or guest that have no door codes ... non critical issues should be able to automatically resolved\". DRAFT: applying it needs the owner's own yes. door_code_nudges gets one nullable column (resolved_at) and one more reason (code_update); door_codes_tick_v1 changes only its step 5 (the alerts): the no-code reminder covers any confirmed stay (Airbnb or direct) in the next 7 days, also while lock_writes is false, never a stay already in, once per stay, resolving itself when a code is set, the booking is cancelled or moves away, or the guest is in; the Sent reminders resolve themselves once sent; one code_update notice per code set, changed or removed. The stay nudges carry the guest's first name (letters only) and the stay dates, never a code. Two internal helpers. Nothing reaches the lock.",
+    "notes": "RELEASE ORDER: after door_codes_20270206 (live) and door_code_staff_read_20270206 (it builds on that branch; it does not read its functions). FIRST the door-codes and notify-staff-inbox functions from claude/door-code-notices-fn (they take the new code_update reason and the name/dates keys, and still work with the old database), THEN this migration: an older notify-staff-inbox answers 400 bad_reason to code_update, so those notices would wait and be retried hourly for a day. Recipients do not change: staff_push_inbox_recipients_v1 (active owner/admin accounts with the alerts on). FIRST RUN: every stay in the next 7 days without a code is claimed in one pass (one push), and the code changes of the last day in one more. restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). source.commit is the commit the migration was written in; restamp after the last change. pgTAP: door_code_notices (54) new; door_codes (194) updated for the new rules (the reminder no longer waits for lock_writes; a no-code stay within 7 days in the fixture; code_update left out of its alert counts); door_code_staff_read (61) unchanged."
+  },
+  "forward_verification": [
+    {
+      "name": "door_code_nudges_resolved_at_added",
+      "query": "select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_code_nudges' and column_name = 'resolved_at' and is_nullable = 'YES')",
+      "expect": true
+    },
+    {
+      "name": "door_code_nudges_takes_code_update",
+      "query": "select pg_get_constraintdef(c.oid) like '%code_update%' and pg_get_constraintdef(c.oid) like '%airbnb_no_code%' and pg_get_constraintdef(c.oid) like '%lock_back%' from pg_constraint c where c.conrelid = 'public.door_code_nudges'::regclass and c.conname = 'door_code_nudges_reason_check'",
+      "expect": true
+    },
+    {
+      "name": "door_codes_tick_service_only",
+      "query": "select has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef and p.prosrc like '%door_code_needs_code_v1%' from pg_proc p where p.oid = 'public.door_codes_tick_v1(timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "door_code_notice_helpers_no_client_grant",
+      "query": "select bool_and(not has_function_privilege(r, p.oid, 'execute')) from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r where p.oid in ('public.door_code_needs_code_v1(uuid,text,timestamptz)'::regprocedure, 'public.door_code_nudge_out_v1(text,text,text,uuid)'::regprocedure)",
+      "expect": true
+    },
+    {
+      "name": "door_code_nudge_out_lock_alert_unchanged",
+      "query": "select public.door_code_nudge_out_v1('battery_low', 'battery:1', null, null) = '{\"reason\": \"battery_low\", \"ref\": \"battery:1\", \"stay_uid\": null}'::jsonb",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270206_door_code_notices.sql puts door_codes_tick_v1 back exactly as door_codes_20270206 wrote it, drops the two helpers, deletes the code_update claims and drops the column and the reason. Claims already sent stay as they are.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270206_door_code_notices.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "door_codes.enabled",
+      "required_state": "unchanged. With it false the server pass does nothing (no reminder, no notice). lock_writes is no longer read for the reminder; it still gates every lock write."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: local Postgres 16 pgTAP door_code_notices 54/54, door_codes 194/194, door_code_staff_read 61/61; rollback restores the earlier tick body byte for byte (md5 checked locally); CI database job on this branch (full chain plus pgTAP). The live door-codes function reads only reason, ref and stay_uid and ignores the new keys."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "door_codes_20270206 is not applied yet",
+    "the door-codes and notify-staff-inbox functions from claude/door-code-notices-fn are not deployed yet",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit"
+  ],
+  "risks": [
+    "The first pass claims every stay in the next 7 days without a code at once: one push naming them (the job batches each reason into one push).",
+    "Each code change is one push (first name and dates only); a stay ending at check-out also says its code was removed. Several in one pass are one push.",
+    "A check-in day stay with no code is treated as in once its check-in time has passed (the stay's own, else the house time), as well as after a Guest in mark: the reminder then resolves itself."
+  ]
+}
