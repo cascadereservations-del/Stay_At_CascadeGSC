@@ -194,6 +194,8 @@ update public.door_codes d set removed_at = now(), removed_reason = 'cancelled',
    and d.stay_uid !~* '^(direct:|cascade-direct-)'
    and not exists (select 1 from public.calendar_events e where e.property_id = d.property_id and e.uid = d.stay_uid and e.source = 'direct');
 drop function if exists public.door_code_checkout_info_v1(uuid, timestamptz);
+drop function if exists public.door_code_checkout_cap_v1(uuid, text, timestamptz);
+drop function if exists public.door_code_kept_covers_v1(uuid, text);
 drop function if exists public.door_code_late_info_v1(uuid, text, timestamptz);
 drop function if exists public.door_code_new_uid_v1(uuid, text);
 drop function if exists public.door_code_hold_info_v1(uuid, timestamptz);
