@@ -1,7 +1,7 @@
 -- pricing_part_two (20270205000000): promotions, tier discounts, Automatic prices, the owner's yes, what is sent back, and the loss-warning costs.
 -- Made-up bookings; everything rolls back. The peso figures are the ones on the approved rule page.
 begin;
-select plan(95);
+select plan(108);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -251,6 +251,47 @@ select ok((select not bool_or((v -> k ->> 'on')::boolean) from (select public._p
 insert into public.pricing_settings(property_id, value) values (pg_temp.h(), '{"mode": "auto"}');
 select is(public.pricing_auto_nights_v1(pg_temp.h(), (now() at time zone 'Asia/Manila')::date, (now() at time zone 'Asia/Manila')::date + 400), '{}'::jsonb, 'Automatic, with every raise and cut off, moves no night: 400 days with their Saturdays, holidays and last-minute nights');
 select is(public.get_rate_card_v1(pg_temp.h()) -> 'auto', '{}'::jsonb, 'so the site and Cassy keep the standard rate');
+
+-- 13. a yes is to today's amount: switches, tiers and dates that change while a discount waits (review of 24 Dec 2026)
+create function pg_temp.dc(p text, y boolean) returns text language sql stable as $$ select d.status || ' ' || d.amount::int from public.booking_discounts d where d.booking_id = pg_temp.id(p) and d.needs_yes = y $$;
+create function pg_temp.tot(p text) returns int language sql stable as $$ select total_amount::int from public.booking_inquiries where id = pg_temp.id(p) $$;
+update public.pricing_settings set value = '{}' where property_id = pg_temp.h();
+select pg_temp.book('c1', 'a1', 140, 3); select pg_temp.book('c2', 'a2', 147, 3); select pg_temp.book('c3', 'a2', 154, 7); select pg_temp.book('c4', 'a2', 168, 3);
+select is(pg_temp.dc('c1', false) || ', ' || pg_temp.dc('c2', true) || ', ' || pg_temp.dc('c3', true), 'due 255, waiting 153, waiting 315', 'a VIP and two Regulars ask for dates');
+insert into _t select 'rv0', jsonb_build_object('id', d.id) from public.booking_discounts d where d.booking_id = pg_temp.id('c4') and d.needs_yes;
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t values ('rv1', public.pricing_settings_save_v1('{"discounts_on": false}', 'Everything off'));
+insert into _t values ('rv2', public.booking_discounts_v1()), ('rv3', public.booking_discount_decide_v1((select (v ->> 'id')::uuid from _t where k = 'rv0'), 'refund'));
+reset role;
+select is((select jsonb_array_length(v -> 'waiting') from _t where k = 'rv2'), 0, 'with the switch off nothing is offered');
+select is((select v ->> 'outcome' from _t where k = 'rv3'), 'gone', 'and a yes from an old screen gives nothing');
+update public.booking_inquiries set status = 'confirmed' where id = pg_temp.id('c1');
+select is(pg_temp.dc('c1', false), null, 'and a VIP confirmed after it was switched off gets nothing');
+select is(pg_temp.tot('c1'), 5073, 'the price stays the standard one');
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t values ('rv4', public.pricing_settings_save_v1('{"discounts_on": true}', 'On again'));
+insert into _t values ('rv5', public.booking_discounts_v1());
+select ok((select count(*) >= 2 from _t, jsonb_array_elements(v -> 'waiting') x where k = 'rv5'), 'switched on again, the list is back');
+insert into _t values ('rv6', public.pricing_settings_save_v1('{"tiers": {"returning": {"on": false, "pct": 0}, "regular": {"on": true, "pct": 2}, "vip": {"on": true, "pct": 5}}}', 'Regular 2%'));
+reset role;
+select is(pg_temp.dc('c2', true), 'waiting 102', 'a tier that changed is worked out again for whoever waits');
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t select 'rv7', public.booking_discount_decide_v1((x ->> 'id')::uuid, 'refund') from _t, jsonb_array_elements(v -> 'waiting') x where k = 'rv5' and x ->> 'guest' = 'Zz Guest c3';
+reset role;
+select is(pg_temp.dc('c3', true), 'due 210', 'a yes on a request of 7 nights');
+update public.booking_inquiries set checkout_date = pg_temp.d(156), total_amount = 3382, deposit_amount = 3382 where id = pg_temp.id('c3');
+select is(pg_temp.dc('c3', true), 'waiting 68', 'shortened to 2 nights: asked again, with the amount of 2 nights');
+update public.booking_inquiries set status = 'confirmed' where id = pg_temp.id('c3');
+select is(pg_temp.tot('c3'), 3382, 'and nothing comes off before the new yes');
+update public.booking_discounts set amount = 900 where booking_id = pg_temp.id('c2');
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t select 'rv8', public.booking_discount_decide_v1((x ->> 'id')::uuid, 'refund') from _t, jsonb_array_elements(v -> 'waiting') x where k = 'rv5' and x ->> 'guest' = 'Zz Guest c2';
+reset role;
+select is((select (v ->> 'outcome') || ' ' || (v ->> 'amount')::numeric::int from _t where k = 'rv8') || ', ' || pg_temp.dc('c2', true), 'changed 102, waiting 102', 'an amount that is out of date is corrected and shown again, never paid');
+update public.pricing_settings set value = '{"mode": "auto", "hi": 1700, "weekend": {"on": true, "pct": 10, "days": [6]}}' where property_id = pg_temp.h();
+select is(public.pricing_auto_nights_v1(pg_temp.h(), pg_temp.d(140), pg_temp.d(160)), '{}'::jsonb, 'a raise never lowers a night, even with the highest price under the standard rate');
+update public.pricing_settings set value = '{"mode": "auto", "lo": 1900, "soon": {"on": true, "pct": 10, "days": 14}}' where property_id = pg_temp.h();
+select is(public.pricing_auto_nights_v1(pg_temp.h(), (now() at time zone 'Asia/Manila')::date, (now() at time zone 'Asia/Manila')::date + 14), '{}'::jsonb, 'and a cut never raises one');
 
 select * from finish();
 rollback;

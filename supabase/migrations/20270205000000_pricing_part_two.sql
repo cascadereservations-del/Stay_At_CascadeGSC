@@ -158,6 +158,7 @@ begin
   insert into public.booking_lifecycle_events (property_id, booking_id, event_type, actor_user_id, reason, idempotency_key, before_state, after_state)
   values (p_property_id, null, 'pricing_settings_saved', auth.uid(), btrim(p_reason), 'pset:' || gen_random_uuid()::text,
           (select coalesce(jsonb_object_agg(x.key, v_was -> x.key), '{}'::jsonb) from jsonb_object_keys(p_changes) x(key)), p_changes);
+  if p_changes ?| array['tiers', 'tier_max', 'auto_tiers', 'lo'] then perform public._booking_discounts_refresh_open_v1(p_property_id); end if;
   return jsonb_build_object('ok', true, 'settings', v_new);
 end $$;
 
@@ -203,8 +204,8 @@ language sql stable security definer set search_path to '' as $$
                        and e.checkout_date > e.checkin_date and (d.d - 1 between e.checkin_date and e.checkout_date - 1 or d.d + 1 between e.checkin_date and e.checkout_date - 1))
                 then (d.v #>> '{beside,pct}')::numeric else 0 end pct
       from d where d.base is not null),
-  p as (select m.d, m.base, least((m.v ->> 'hi')::numeric, greatest((m.v ->> 'lo')::numeric, round(m.base * (1 + m.pct / 100) / 10) * 10)) price from m where m.pct <> 0)
-  select coalesce(jsonb_object_agg(to_char(p.d, 'YYYY-MM-DD'), p.price order by p.d), '{}'::jsonb) from p where p.price <> p.base;
+  p as (select m.d, m.base, m.pct, least((m.v ->> 'hi')::numeric, greatest((m.v ->> 'lo')::numeric, round(m.base * (1 + m.pct / 100) / 10) * 10)) price from m where m.pct <> 0)
+  select coalesce(jsonb_object_agg(to_char(p.d, 'YYYY-MM-DD'), p.price order by p.d), '{}'::jsonb) from p where (p.pct > 0 and p.price > p.base) or (p.pct < 0 and p.price < p.base); -- a raise never lowers a night and a cut never raises one, whatever the limits say
 $$;
 
 -- One stay, night by night, as quote() in _shared/cascade-core/pricing.ts prices it: own price, else Automatic, else the standard rate, less the discount of the stay's length.
@@ -214,7 +215,7 @@ language sql stable security definer set search_path to '' as $$
     select r.nightly_rate base, coalesce(r.terms -> 'tiers', '[]'::jsonb) tiers from public.booking_rate_policy_versions r
      where r.property_id = p_property_id and r.effective_from <= greatest(p_checkin, (now() at time zone 'Asia/Manila')::date) order by r.effective_from desc limit 1),
   k as (select coalesce((select (t ->> 'pct')::numeric from jsonb_array_elements(c.tiers) t where (t ->> 'min_nights')::int <= p_checkout - p_checkin order by (t ->> 'min_nights')::int desc limit 1), 0) pct from c),
-  a as (select public.pricing_auto_nights_v1(p_property_id, p_checkin, p_checkout - 1) m)
+  a as materialized (select public.pricing_auto_nights_v1(p_property_id, p_checkin, p_checkout - 1) m)
   select g::date, coalesce(o.nightly_rate, round(coalesce((a.m ->> to_char(g, 'YYYY-MM-DD'))::numeric, c.base) * (1 - k.pct / 100))), o.nightly_rate is not null
     from c, k, a, generate_series(p_checkin::timestamp, (p_checkout - 1)::timestamp, interval '1 day') g
     left join lateral (select r.nightly_rate from public.rate_promotions r where r.property_id = p_property_id and r.active and g::date between r.first_night and r.last_night order by r.first_night limit 1) o on true
@@ -340,6 +341,7 @@ begin
   end;
   insert into public.booking_lifecycle_events (property_id, booking_id, event_type, actor_user_id, reason, idempotency_key, before_state, after_state)
   values (p_property_id, null, 'guest_offer_saved', auth.uid(), case when v_was is null then 'Promotion started' else 'Promotion changed' end, 'offer:' || gen_random_uuid()::text, coalesce(v_was, '{}'::jsonb), to_jsonb(g));
+  if v_was is not null then perform public._booking_discounts_refresh_open_v1(p_property_id); end if;
   return jsonb_build_object('ok', true, 'offer', to_jsonb(g) - 'created_by');
 end $$;
 
@@ -355,6 +357,7 @@ begin
     update public.guest_offers set active = p_on, updated_at = now() where id = p_id;
     insert into public.booking_lifecycle_events (property_id, booking_id, event_type, actor_user_id, reason, idempotency_key, before_state, after_state)
     values (g.property_id, null, 'guest_offer_saved', auth.uid(), case when p_on then 'Promotion switched on' else 'Promotion switched off' end, 'offer:' || gen_random_uuid()::text, to_jsonb(g), jsonb_build_object('id', p_id, 'active', p_on));
+    perform public._booking_discounts_refresh_open_v1(g.property_id);
   end if;
   return jsonb_build_object('ok', true, 'active', p_on);
 end $$;
@@ -383,6 +386,18 @@ begin
   end loop;
 end $$;
 
+-- A rule changed: what still waits is worked out again, so the list never offers what the owner has just stopped. Bookings without a waiting discount are left alone, and so is everything while the
+-- switch is off (the list is hidden then, and comes back with the switch).
+create function public._booking_discounts_refresh_open_v1(p_property_id uuid) returns void
+language plpgsql security definer set search_path to '' as $$
+declare r record;
+begin
+  if not (public._pricing_settings_v1(p_property_id) ->> 'discounts_on')::boolean then return; end if;
+  for r in select distinct d.booking_id from public.booking_discounts d where d.property_id = p_property_id and d.adjustment_id is null and d.status in ('waiting', 'due') loop
+    perform public._booking_discounts_refresh_v1(r.booking_id);
+  end loop;
+end $$;
+
 -- Takes a decided discount off the booking's price: one folio line, so the total, the income row and what is owed back all follow. Only once.
 create function public._booking_discount_apply_v1(p_id uuid) returns void
 language plpgsql security definer set search_path to '' as $$
@@ -408,16 +423,21 @@ end $$;
 
 create function public.fn_booking_discounts() returns trigger
 language plpgsql security definer set search_path to '' as $$
-declare r record;
+declare r record; v_folio boolean := coalesce(current_setting('cascade.folio_change_id', true), '') <> ''; v_moved boolean;
 begin
   -- a discount never stops a booking: whatever goes wrong here is a warning, and the booking goes on
   begin
-    if new.source is distinct from 'direct' or coalesce(current_setting('cascade.folio_change_id', true), '') <> '' then return null; end if;
+    if new.source is distinct from 'direct' then return null; end if;
+    v_moved := tg_op = 'UPDATE' and (new.checkin_date is distinct from old.checkin_date or new.checkout_date is distinct from old.checkout_date);
+    if v_folio and not (v_moved and new.status in ('pending', 'confirmed')) then return null; end if;
     if new.status in ('pending', 'confirmed') then
-      if tg_op = 'INSERT' or new.guest_id is distinct from old.guest_id or new.checkin_date is distinct from old.checkin_date or new.checkout_date is distinct from old.checkout_date then
+      if v_moved then -- a yes was for the old dates: it is asked again with the new amount. A discount already on the bill follows the bill's own change lines.
+        update public.booking_discounts set status = 'waiting', decided_by = null, decided_at = null, updated_at = now() where booking_id = new.id and needs_yes and status = 'due' and adjustment_id is null;
+      end if;
+      if tg_op = 'INSERT' or new.guest_id is distinct from old.guest_id or v_moved or old.status is distinct from new.status then -- also at the confirmation: a switch, a tier or a promotion may have changed since
         perform public._booking_discounts_refresh_v1(new.id);
       end if;
-      if new.status = 'confirmed' and (tg_op = 'INSERT' or old.status is distinct from 'confirmed' or new.guest_id is distinct from old.guest_id) then
+      if new.status = 'confirmed' and not v_folio and (tg_op = 'INSERT' or old.status is distinct from 'confirmed' or new.guest_id is distinct from old.guest_id) then
         for r in select id from public.booking_discounts where booking_id = new.id and status = 'due' and adjustment_id is null order by needs_yes loop
           perform public._booking_discount_apply_v1(r.id);
         end loop;
@@ -470,7 +490,7 @@ begin
                                 'nights', r.checkout_date - r.checkin_date, 'total', r.total_amount, 'stays', coalesce(r.total_stays, 0), 'confirmed', r.bstatus = 'confirmed', 'status', r.status, 'by_itself', not r.needs_yes) o
         from r)
     select jsonb_build_object('ok', true,
-      'waiting', coalesce(jsonb_agg(j.o order by j.checkin_date, j.id) filter (where j.status = 'waiting'), '[]'::jsonb),
+      'waiting', coalesce(jsonb_agg(j.o order by j.checkin_date, j.id) filter (where j.status = 'waiting' and (public._pricing_settings_v1(p_property_id) ->> 'discounts_on')::boolean), '[]'::jsonb),
       'to_send', coalesce(jsonb_agg(j.o || jsonb_build_object('amount', j.back) order by j.checkin_date, j.id) filter (where j.status = 'due' and j.adjustment_id is not null and j.back > 0), '[]'::jsonb),
       'coming', coalesce(jsonb_agg(j.o order by j.checkin_date, j.id) filter (where j.status = 'due' and j.adjustment_id is null), '[]'::jsonb),
       'answered', coalesce(jsonb_agg(j.o order by j.updated_at desc) filter (where j.status in ('offer', 'declined', 'sent')), '[]'::jsonb))
@@ -480,13 +500,20 @@ end $$;
 -- The yes, the no, or "I'll offer it myself". The first answer counts; reopen takes an answer back while no money has moved.
 create function public.booking_discount_decide_v1(p_id uuid, p_answer text) returns jsonb
 language plpgsql security definer set search_path to '' as $$
-declare d public.booking_discounts%rowtype; b public.booking_inquiries%rowtype; v_status text;
+declare d public.booking_discounts%rowtype; v_was public.booking_discounts%rowtype; b public.booking_inquiries%rowtype; v_status text;
 begin
   select * into d from public.booking_discounts where id = p_id;
   if d.id is null or auth.uid() is null or not coalesce(public.current_staff_authorized('manage_booking', d.property_id), false) then return jsonb_build_object('ok', false, 'outcome', 'denied'); end if;
   if p_answer is null or p_answer not in ('refund', 'offer', 'no', 'reopen') then return jsonb_build_object('ok', false, 'outcome', 'invalid_input'); end if;
   select * into b from public.booking_inquiries where id = d.booking_id for update; -- the booking first, as every folio change does
   select * into d from public.booking_discounts where id = p_id for update;
+  if p_answer = 'refund' and d.status = 'waiting' then -- the yes is to today's amount: worked out once more, and shown again if it moved
+    perform public._booking_discounts_refresh_v1(b.id);
+    v_was := d;
+    select * into d from public.booking_discounts where id = p_id;
+    if d.id is null then return jsonb_build_object('ok', false, 'outcome', 'gone'); end if;
+    if (d.amount, d.label) is distinct from (v_was.amount, v_was.label) then return jsonb_build_object('ok', false, 'outcome', 'changed', 'amount', d.amount, 'label', d.label); end if;
+  end if;
   if p_answer = 'reopen' then
     if not (d.needs_yes and d.status in ('offer', 'declined', 'due') and d.adjustment_id is null and b.status in ('pending', 'confirmed')) then return jsonb_build_object('ok', false, 'outcome', 'already', 'status', d.status); end if;
     v_status := 'waiting';
@@ -545,6 +572,7 @@ begin
      or not exists (select 1 from public.booking_inquiries o where o.guest_id = b.guest_id and o.id <> b.id and o.status = 'confirmed' and position('(psid ' || p_psid || ')' in coalesce(o.notes, '')) > 0) then
     return jsonb_build_object('ok', false);
   end if;
+  perform public._booking_discounts_refresh_v1(b.id); -- the switch or the tier may have changed since the request
   select * into d from public.booking_discounts where booking_id = b.id and not needs_yes for update;
   if d.id is null or d.status <> 'due' then return jsonb_build_object('ok', false); end if;
   if d.adjustment_id is null then
@@ -564,7 +592,7 @@ create function public._pricing_costs_v1(p_property_id uuid) returns jsonb
 language sql stable security definer set search_path to '' as $$
   with w as (select date_trunc('month', t.d)::date b, (date_trunc('month', t.d) - interval '3 months')::date a, t.d today from (select (now() at time zone 'Asia/Manila')::date d) t),
   st as (
-    select r.checkin_date ci, r.checkout_date co, r.host_payout pay from public.airbnb_reservations r where r.property_id = p_property_id and r.status in ('completed', 'confirmed') and r.confirmation_code not like 'DIRECT:%' and r.checkout_date > r.checkin_date
+    select r.checkin_date ci, r.checkout_date co, case when r.status = 'completed' and r.payout_amount > 0 and r.checkout_date - r.checkin_date < 28 then r.payout_amount else r.host_payout end pay from public.airbnb_reservations r where r.property_id = p_property_id and r.status in ('completed', 'confirmed') and r.confirmation_code not like 'DIRECT:%' and r.checkout_date > r.checkin_date
     union all select b.checkin_date, b.checkout_date, null from public.booking_inquiries b where b.property_id = p_property_id and b.source = 'direct' and b.status = 'confirmed' and b.checkout_date > b.checkin_date),
   s as (select count(*) stays, coalesce(sum(st.co - st.ci), 0) nights, sum(st.pay) / nullif(sum(st.co - st.ci) filter (where st.pay is not null), 0) bnb from st, w where st.ci >= w.a and st.ci < w.b),
   x as (
@@ -602,7 +630,7 @@ end $$;
 -- ---------------------------------------------------------------- who may call what
 revoke all on function public._pricing_settings_v1(uuid), public.pricing_settings_save_v1(jsonb, text, uuid), public._pricing_num_v1(jsonb, numeric, numeric), public._pricing_easter_v1(int), public._pricing_holiday_v1(jsonb, date),
   public.pricing_auto_nights_v1(uuid, date, date, boolean), public._pricing_stay_nights_v1(uuid, date, date), public._pricing_extras_v1(uuid, date, date, text), public.guest_offer_save_v1(jsonb, uuid),
-  public.guest_offer_switch_v1(uuid, boolean), public._booking_discounts_refresh_v1(uuid), public._booking_discount_apply_v1(uuid), public.fn_booking_discounts(), public.fn_booking_discount_push(),
+  public.guest_offer_switch_v1(uuid, boolean), public._booking_discounts_refresh_v1(uuid), public._booking_discounts_refresh_open_v1(uuid), public._booking_discount_apply_v1(uuid), public.fn_booking_discounts(), public.fn_booking_discount_push(),
   public.booking_discounts_v1(uuid), public.booking_discount_decide_v1(uuid, text), public.booking_discount_sent_v1(uuid), public.booking_discount_upfront_v1(uuid, text), public._pricing_costs_v1(uuid), public.pricing_desk_v1(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.pricing_settings_save_v1(jsonb, text, uuid), public.guest_offer_save_v1(jsonb, uuid), public.guest_offer_switch_v1(uuid, boolean), public.booking_discounts_v1(uuid),

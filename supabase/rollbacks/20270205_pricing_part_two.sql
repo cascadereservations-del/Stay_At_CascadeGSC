@@ -55,7 +55,7 @@ $function$
 ;
 drop function if exists public.pricing_desk_v1(uuid), public.booking_discounts_v1(uuid), public.booking_discount_decide_v1(uuid, text), public.booking_discount_sent_v1(uuid), public.booking_discount_upfront_v1(uuid, text),
   public.guest_offer_save_v1(jsonb, uuid), public.guest_offer_switch_v1(uuid, boolean), public.pricing_settings_save_v1(jsonb, text, uuid), public.fn_booking_discounts(), public.fn_booking_discount_push(),
-  public._booking_discounts_refresh_v1(uuid), public._booking_discount_apply_v1(uuid), public._pricing_costs_v1(uuid), public._pricing_extras_v1(uuid, date, date, text), public._pricing_stay_nights_v1(uuid, date, date),
+  public._booking_discounts_refresh_v1(uuid), public._booking_discounts_refresh_open_v1(uuid), public._booking_discount_apply_v1(uuid), public._pricing_costs_v1(uuid), public._pricing_extras_v1(uuid, date, date, text), public._pricing_stay_nights_v1(uuid, date, date),
   public.pricing_auto_nights_v1(uuid, date, date, boolean), public._pricing_holiday_v1(jsonb, date), public._pricing_easter_v1(int), public._pricing_settings_v1(uuid), public._pricing_num_v1(jsonb, numeric, numeric);
 do $$
 begin

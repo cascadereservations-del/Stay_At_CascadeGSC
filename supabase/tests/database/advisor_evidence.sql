@@ -1,7 +1,7 @@
 -- advisor_evidence_20270204: what the price Advisor works from. MADE-UP properties and stays only; no figure here is the owner's. Every expected number is worked by hand beside the fixture. Inside begin/rollback.
 -- The evidence function looks back from today in Manila, so the fixture's dates are counted from today. Every trigger runs as it does live: a completed stay also writes its income row, which none of these figures read.
 begin;
-select plan(38);
+select plan(40);
 
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in ('public.price_advisor_evidence_v1(uuid)'::regprocedure, 'public.price_advisor_settings_save_v1(uuid,jsonb)'::regprocedure)), 'both are security definer with an empty search_path');
 select ok(not has_function_privilege('anon', 'public.price_advisor_evidence_v1(uuid)', 'execute') and has_function_privilege('authenticated', 'public.price_advisor_evidence_v1(uuid)', 'execute'), 'evidence: signed-in people only');
@@ -90,8 +90,10 @@ select is(jsonb_array_length(pg_temp.ev('e8500000-0000-4000-8000-0000000000a2') 
 select is((select string_agg((c ->> 'category') || ' ' || (c ->> 'total'), ',') from jsonb_array_elements(public.price_advisor_inputs_v1('e8500000-0000-4000-8000-0000000000a1', public.manila_today(), public.manila_today()) -> 'expenses' -> 'categories') c), 'supplies 400.00', 'price_advisor_inputs_v1: unconfirmed expenses and Airbnb''s own deductions are not running costs');
 
 select is(pg_temp.ev() -> 'settings', 'null'::jsonb, 'no shared settings yet');
-select lives_ok($$select public.price_advisor_settings_save_v1('e8500000-0000-4000-8000-0000000000a1', '{"lo":"1000","hi":"2000"}')$$, 'the owner saves them');
-select is(pg_temp.ev() #>> '{settings,hi}', '2000', 'and every phone reads them');
+select lives_ok($$select public.price_advisor_settings_save_v1('e8500000-0000-4000-8000-0000000000a1', '{"sup":"150","keep":"20,000","useExp":1}')$$, 'the owner saves them');
+select is(pg_temp.ev() #>> '{settings,sup}', '150', 'and every phone reads them');
+select throws_ok($$select public.price_advisor_settings_save_v1('e8500000-0000-4000-8000-0000000000a1', '{"sup":"-900"}')$$, '22023', 'invalid advisor settings', 'a cost below nothing would hide a loss');
+select throws_ok($$select public.price_advisor_settings_save_v1('e8500000-0000-4000-8000-0000000000a1', '{"lo":"1000"}')$$, '22023', 'invalid advisor settings', 'limits live in the pricing settings, not here');
 select throws_ok($$select public.price_advisor_settings_save_v1('e8500000-0000-4000-8000-0000000000a1', '[1]')$$, '22023', 'invalid advisor settings', 'anything but an object is refused');
 
 reset role;

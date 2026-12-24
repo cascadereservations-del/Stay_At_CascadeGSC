@@ -16,7 +16,7 @@ do $guard$
 declare v_md5 text;
 begin
   select md5(replace(p.prosrc, chr(13), '')) into v_md5 from pg_proc p where p.oid = to_regprocedure('public.price_advisor_inputs_v1(uuid,date,date)');
-  if v_md5 is null or v_md5 not in ('d37cc091e44d46aae28dcc4da1d1c077', '638fa99a861237c315ad7d5a9bdd1735') then
+  if v_md5 is null or v_md5 not in ('d37cc091e44d46aae28dcc4da1d1c077', '850f1bdbdc97105d2aab92f835568d6b') then
     raise exception 'advisor evidence: price_advisor_inputs_v1 is not a known body (md5 %): re-cut it from the live body', coalesce(v_md5, 'missing') using errcode = '55000';
   end if;
 end $guard$;
@@ -136,14 +136,15 @@ begin
   ) order by c.ms), '[]'::jsonb) into v_months from cov c;
 
   v_win_end := least(v_from, date_trunc('month', v_today)::date);
-  v_win_start := (v_win_end - interval '12 months')::date;
+  -- the last three full months, never earlier than the books: before them most costs were not written down, and a yearly average of those months is far too low. The KPI tab counts the same way.
+  v_win_start := greatest((v_win_end - interval '3 months')::date, least(coalesce(date_trunc('month', v_start)::date, '-infinity'::date), (v_win_end - interval '1 month')::date));
   select min(transaction_date) into v_first_exp from public.transactions
     where property_id = p_property_id and txn_type = 'expense' and status = 'confirmed' and source <> 'airbnb' and transaction_date >= v_win_start and transaction_date < v_win_end;
   if v_first_exp is not null then
     v_exp_months := greatest(1, (extract(year from v_win_end)::int - extract(year from v_first_exp)::int) * 12 + extract(month from v_win_end)::int - extract(month from v_first_exp)::int);
   end if;
-  select coalesce(jsonb_agg(jsonb_build_object('category', category, 'total', total, 'rows', n, 'estimate_total', est) order by category), '[]'::jsonb) into v_cats from (
-    select t.category, sum(t.gross_amount) as total, count(*) as n,
+  select coalesce(jsonb_agg(jsonb_build_object('category', category, 'total', total, 'rows', n, 'estimate_total', est, 'months', mon) order by category), '[]'::jsonb) into v_cats from (
+    select t.category, sum(t.gross_amount) as total, count(*) as n, count(distinct date_trunc('month', t.transaction_date)) as mon, -- in how many of the months: a bill in one of three is probably missing in two
            coalesce(sum(t.gross_amount) filter (where v_start is null or t.transaction_date < v_start), 0) as est
     from public.transactions t
     where t.property_id = p_property_id and t.txn_type = 'expense' and t.status = 'confirmed' and t.source <> 'airbnb' and t.transaction_date >= v_win_start and t.transaction_date < v_win_end
@@ -178,9 +179,9 @@ begin
   select count(distinct d::date) into v_sold from public.advisor_stays_v1(p_property_id) s, generate_series(s.ci::timestamp, (s.co - 1)::timestamp, interval '1 day') d where d::date >= v_a and d::date <= v_b;
   select u.php_per_kwh into v_php from public.utility_rates u where u.effective_from <= v_today order by u.effective_from desc, u.created_at desc limit 1;
   return jsonb_build_object('clean', v_rate.clean, 'transport', v_rate.transport, 'supplies', v_sup.php, 'supplies_unpriced', v_sup.unpriced,
-    -- Airbnb's fee as it is now: the last 20 stays that show both figures (it changed during the first year, so a yearly average is too low)
+    -- Airbnb's fee as it is now: the last 5 stays that show both figures, so a change shows within weeks
     'fee', (select round(sum(x.host_service_fee) / nullif(sum(x.host_payout + x.host_service_fee), 0), 5) from (select r.host_service_fee, r.host_payout from public.airbnb_reservations r
-              where r.property_id = p_property_id and r.source = 'airbnb' and r.status in ('completed', 'confirmed') and r.host_payout > 0 and r.host_service_fee > 0 order by r.checkin_date desc limit 20) x),
+              where r.property_id = p_property_id and r.source = 'airbnb' and r.status in ('completed', 'confirmed') and r.host_payout > 0 and r.host_service_fee > 0 order by r.checkin_date desc limit 5) x),
     'power_night', case when v_sold >= 20 then round(v_kwh * v_php / v_sold, 2) end, 'power_from', v_a, 'power_to', v_b);
 end;
 $$;
@@ -232,7 +233,8 @@ begin
   if auth.uid() is null or not public.current_staff_authorized('publish_rate_policy', p_property_id) then
     raise exception using errcode = '42501', message = 'advisor settings denied';
   end if;
-  if p_settings is null or jsonb_typeof(p_settings) <> 'object' or pg_column_size(p_settings) >= 8192 then
+  if p_settings is null or jsonb_typeof(p_settings) <> 'object' or pg_column_size(p_settings) >= 8192 or p_settings - array['keep', 'over', 'sup', 'useExp'] <> '{}'::jsonb
+     or exists (select 1 from jsonb_each_text(p_settings) e where e.key in ('keep', 'over', 'sup') and btrim(e.value) !~ '^([\u20b1]?[0-9][0-9, ]{0,9}([.][0-9]{1,2})?)?$') then -- a figure below nothing would hide a loss
     raise exception using errcode = '22023', message = 'invalid advisor settings';
   end if;
   insert into public.price_advisor_settings(property_id, settings, updated_by) values (p_property_id, p_settings, auth.uid())
