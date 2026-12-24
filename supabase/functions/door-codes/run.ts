@@ -11,6 +11,8 @@
 // Never opens the door. No code, name or phone is logged or returned: counts only.
 import type { Connected, LockRecord } from './ttlock.ts';
 
+/** start_ms / end_ms: the window the database worked out (door_code_window_v1: from the day before check-in, or the earlier guest's check-out, to the
+ *  stay's own check-out, its agreed late check-out included). Sent to TTLock as given; this file never moves them. */
 export type Job = { id: string; op: 'add' | 'change' | 'delete'; code: string | null; name: string | null; start_ms: number; end_ms: number; pwd_id: number | null };
 export type TestCheck = { id: string; code: string; since_ms: number; expired: boolean };
 export type Nudge = { reason: string; ref: string; stay_uid: string | null };

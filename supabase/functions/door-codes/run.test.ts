@@ -5,7 +5,9 @@ import type { Connected, LockAnswer, LockEntry, LockInfo, TTLock } from './ttloc
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const T0 = Date.UTC(2027, 0, 5, 6, 0, 0);
-const add: Job = { id: A, op: 'add', code: '4821', name: 'Za 5-8 Jan 3F2A', start_ms: T0, end_ms: T0 + 86_400_000, pwd_id: null };
+// Manila is UTC+8. A stay 5-8 Jan: its code works 4 Jan 00:00 to 8 Jan 12:00 noon (its own check-out, not a day after).
+const MNL = (d: number, h: number) => Date.UTC(2027, 0, d, h - 8, 0, 0);
+const add: Job = { id: A, op: 'add', code: '4821', name: 'Za 5-8 Jan 3F2A', start_ms: MNL(4, 0), end_ms: MNL(8, 12), pwd_id: null };
 const change: Job = { id: B, op: 'change', code: null, name: 'Zb 9-11 Jan 77AB', start_ms: T0, end_ms: T0 + 1, pwd_id: 901 };
 const del: Job = { id: C, op: 'delete', code: null, name: 'Zc', start_ms: T0, end_ms: T0 + 1, pwd_id: 902 };
 
@@ -14,11 +16,11 @@ type FakeOpts = {
   info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null; recordsFail?: boolean;
 };
 function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
-  const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [];
+  const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [], windows: string[] = [];
   let connects = 0;
   const lock: TTLock = {
-    add: async (code, name) => { lockCalls.push(`add ${code} ${name}`); return o.answers?.add ?? { ok: true, pwdId: 777 }; },
-    change: async (id) => { lockCalls.push(`change ${id}`); return o.answers?.change ?? { ok: true, pwdId: null }; },
+    add: async (code, name, s, e) => { lockCalls.push(`add ${code} ${name}`); windows.push(`add ${s} ${e}`); return o.answers?.add ?? { ok: true, pwdId: 777 }; },
+    change: async (id, _n, s, e) => { lockCalls.push(`change ${id}`); windows.push(`change ${id} ${s} ${e}`); return o.answers?.change ?? { ok: true, pwdId: null }; },
     remove: async (id) => { lockCalls.push(`delete ${id}`); return o.answers?.remove ?? { ok: true, pwdId: null }; },
     records: async (since) => { lockCalls.push(`records ${since}`); return o.recordsFail ? null : (o.records ?? []) as never; },
     info: o.info ?? { battery: 40, hasGateway: true },
@@ -32,7 +34,7 @@ function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
     notify: async (reason, n, key) => { pushes.push({ reason, n, key }); return o.notifyOk ?? true; },
     log: () => {},
   };
-  return { deps, lockCalls, reads, reports, pushes, connects: () => connects };
+  return { deps, lockCalls, reads, reports, pushes, windows, connects: () => connects };
 }
 const GOOD = { ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: T0 - 3_600_000, last_entry_type: 'passcode' };
 
@@ -71,6 +73,14 @@ Deno.test('a code leaves the lock before another is added; every answer goes bac
   ]);
   assertEquals([out.jobs, out.done, out.failed], [3, 3, 0]);
   assert(!JSON.stringify(out).includes('4821'), 'the answer carries no code');
+});
+
+Deno.test('the window goes to TTLock exactly as the database gives it: the code ends at check-out; an agreed late check-out moves only the end', async () => {
+  const late: Job = { ...change, start_ms: MNL(8, 12), end_ms: MNL(11, 14) }; // the next stay: from the earlier guest's check-out to its own 2 PM late check-out
+  const f = fake({ jobs: [add, late] });
+  await runDoorCodes(f.deps);
+  assertEquals(f.windows, [`add ${MNL(4, 0)} ${MNL(8, 12)}`, `change 901 ${MNL(8, 12)} ${MNL(11, 14)}`]);
+  assertEquals(add.end_ms, late.start_ms, 'back to back: one code ends where the next starts, never overlapping');
 });
 
 Deno.test('a malformed job is never sent: an add without digits, a change or delete without a TTLock id', async () => {
