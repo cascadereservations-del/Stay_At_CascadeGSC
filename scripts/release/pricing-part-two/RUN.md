@@ -1,11 +1,11 @@
 # New Pricing live (database, functions, booking site, Staff 3.11.10): one run
 
-Run it once, in this order. Stop at the first failure and say what you saw. If something is already live when a check fails, undo first (UNDO below), then explain.
+This is run 2. Run 1 stopped at the first check and changed nothing live. Run it once, in this order. Stop at the first failure and say what you saw. If something is already live when a check fails, undo first (UNDO below), then explain.
 Keep every output on the laptop (`rb-logs/pricing-part-two`): the repositories are public. Write down the start and end time of each step.
 
 | What | Where | Commit |
 |---|---|---|
-| Database and booking site | Stay PR 156, `claude/pricing-part-two` into `main` | `2c63cb44efafac317d973c74acedb69a06a128cb` |
+| Database and booking site | Stay PR 156, `claude/pricing-part-two` into `main` | `6fa031b5330ecd2ddb7ae55cb4d041104136be67` |
 | Functions | Stay PR 157, `claude/pricing-part-two-fn` into `codex/cascade-waves-0-1-sol` | `592ae35f5173291710e3a97f4fa27a0c43cf2f22` |
 | Staff app 3.11.10 | cascade-staff PR 71, `claude/pricing-part-two-app` into `main` | `be01ebe523cc38d840def52a9a9aa7610e32f0b9` |
 
@@ -17,7 +17,7 @@ Live before this: Staff 3.11.9 (`37a8fc72`), functions base `cb4daa53`, newest l
 Files of this folder are named F/... below. C = `supabase/releases/pricing_part_two_20270205.release.json` in a worktree of the PR 156 head.
 
 ## 1. Before (nothing live changes)
-1. Worktrees of the three heads. `verify-expand-contract.mjs --release C` prints ok.
+1. Worktrees of the three heads (the `wt-pp-*` ones of the first try hold the old database commit: remove `wt-pp-db` and make it again). `verify-expand-contract.mjs --release C` prints ok. The first try at 17:07 stopped here on a DELETE in the second migration. It is gone: a discount no longer earned is closed, never deleted. The checker passes on this commit.
 2. Fresh backup, restore proof, stamp C locally with `fill-restore-point.mjs` (do not commit the stamp).
 3. Rehearse on that set: `migration-rehearsal-on-host.sh <set> C F/pricing_rehearsal.sql`. Needed: 2 migrations applied, 10 forward checks, `pricing_rehearsal.sql` 18 of 18, leftovers 0. That file compares 400 nights and every booking with and without the change on the restored records, runs the undo, and applies it again. The older suites are not run on the copy: five of them fail there with or without any change (you proved that at 13:33), and the online database check ran them all on this commit.
 4. Drift check from a worktree of `cb4daa53`: `check-deploy-drift.mjs --only` the 11 functions of step 3 below. Differences are fine only in `_shared/cascade-core/facts.ts`, `_shared/cascade-core/pricing.ts`, `messenger-concierge/booking.ts` and `messenger-concierge/persona.ts` (this morning's Cassy wording went to four functions only). Any other file that differs: stop. The old notes on `report-problem` and `admin-ask-cassy` don't count.

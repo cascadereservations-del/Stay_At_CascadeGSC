@@ -870,12 +870,12 @@ begin
   foreach v_yes in array array[false, true] loop
     e := x -> case when v_yes then 'ask' else 'auto' end;
     if e is null then
-      delete from public.booking_discounts where booking_id = b.id and needs_yes = v_yes and adjustment_id is null and status = case when v_yes then 'waiting' else 'due' end;
+      update public.booking_discounts set status = 'closed', updated_at = now() where booking_id = b.id and needs_yes = v_yes and adjustment_id is null and status = case when v_yes then 'waiting' else 'due' end; -- no longer earned; nothing is ever deleted
     else
       insert into public.booking_discounts as d (property_id, booking_id, needs_yes, source, offer_id, tier, label, amount, held, status)
       values (b.property_id, b.id, v_yes, e ->> 'source', (e ->> 'offer_id')::uuid, e ->> 'tier', e ->> 'label', (e ->> 'amount')::numeric, (e ->> 'held')::boolean, case when v_yes then 'waiting' else 'due' end)
-      on conflict (booking_id, needs_yes) do update set source = excluded.source, offer_id = excluded.offer_id, tier = excluded.tier, label = excluded.label, amount = excluded.amount, held = excluded.held, updated_at = now()
-        where d.adjustment_id is null and d.status = excluded.status;
+      on conflict (booking_id, needs_yes) do update set source = excluded.source, offer_id = excluded.offer_id, tier = excluded.tier, label = excluded.label, amount = excluded.amount, held = excluded.held, status = excluded.status, decided_by = null, decided_at = null, updated_at = now()
+        where d.adjustment_id is null and d.status in (excluded.status, 'closed'); -- earned again after it was closed: it comes back
     end if;
   end loop;
 end $$;
@@ -952,6 +952,7 @@ create function public.fn_booking_discount_push() returns trigger
 language plpgsql security definer set search_path to '' as $$
 declare v_secret text;
 begin
+  if tg_op = 'UPDATE' and (old.status <> 'closed' or new.status not in ('waiting', 'due')) then return null; end if; -- only a new one, or one that is earned again
   if to_regnamespace('net') is null or to_regclass('vault.decrypted_secrets') is null then return null; end if;
   begin
     execute $q$select decrypted_secret from vault.decrypted_secrets where name = 'cascade_cron_shared_secret' limit 1$q$ into v_secret;
@@ -965,7 +966,7 @@ begin
   end;
   return null;
 end $$;
-create trigger booking_discount_push after insert on public.booking_discounts for each row execute function public.fn_booking_discount_push();
+create trigger booking_discount_push after insert or update of status on public.booking_discounts for each row execute function public.fn_booking_discount_push();
 
 -- What waits for a yes and what is to be sent back. Owner and admin.
 create function public.booking_discounts_v1(p_property_id uuid default '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd') returns jsonb
@@ -1006,7 +1007,7 @@ begin
     perform public._booking_discounts_refresh_v1(b.id);
     v_was := d;
     select * into d from public.booking_discounts where id = p_id;
-    if d.id is null or b.status not in ('pending', 'confirmed') then return jsonb_build_object('ok', false, 'outcome', 'gone'); end if;
+    if d.id is null or d.status = 'closed' or b.status not in ('pending', 'confirmed') then return jsonb_build_object('ok', false, 'outcome', 'gone'); end if;
     if (d.amount, d.label) is distinct from (coalesce(p_seen, v_was.amount), v_was.label) then return jsonb_build_object('ok', false, 'outcome', 'changed', 'amount', d.amount, 'label', d.label); end if;
   end if;
   if p_answer = 'reopen' then
