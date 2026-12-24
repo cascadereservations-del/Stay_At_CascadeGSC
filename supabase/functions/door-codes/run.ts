@@ -2,14 +2,25 @@
 //   1. door_codes_tick_v1: booking changes, direct stays' codes, the lock work list, the tests to look for, the admin alerts claimed.
 //   2. Every run (also while lock_writes is false): sign in to TTLock and read the lock list (battery). Read-only. The gateway list and the records for
 //      the last entry only when the database says they are due (tick.reads: hourly; the gateway every 15 minutes while it is not online), so the job
-//      stays well under TTLock's free 30,000 calls a month: about 2 x 288 x 31 = 17,856 + 744 + 744 = 19,344, plus lock writes and waiting tests.
-//   3. Only when app_settings door_codes.lock_writes is true: delete / add / change the guest codes, read the lock records for tests.
+//      stays well under TTLock's free 30,000 calls a month: about 2 x 288 x 31 = 17,856 + 744 + 744 = 19,344, plus lock writes and waiting tests,
+//      plus (adopt only, below) the passcode list hourly while a code waits for the lock (the database lists it hourly, or at once when just set): + 744.
+//   3. Only when app_settings door_codes.lock_writes is true: delete / add / change the guest codes.
 //      When it is false no code is written to the lock, whatever the work list says.
+//      ADOPT ONLY (lock_writes false; owner 24 Dec "Yes, live with codes"): the database lists the codes recorded in the app that wait for the lock
+//      (tick.adopt). The lock's passcode list is read (only when that list is not empty). A code whose digits are already on the lock as a timed code
+//      whose name carries this guest's first name goes back as adopted with that passcode's id and the lock's own start/end (hand: true); the
+//      database marks it on the lock and keeps that window (set by hand) until the stay's dates change. Nothing is added, changed or deleted.
+//      Anything else (not there, another name, a permanent code, twice, the list not read) goes back as nothing: the code stays pending.
+//      Tests: the lock records are read for a Test of a code on the lock (read-only, also while lock_writes is false).
+//      Before an add the lock's passcode list is read (once a run, only when there is an add). The same digits already on the lock (set there by hand):
+//        a timed code whose name carries this guest's first name is ADOPTED: kept, no second copy; its start/end move to the stay's window only if
+//        they differ; its id goes back (adopted). Under any other name (another stay, a family or permanent code): CLASH, nothing is added or
+//        changed, no new code is drawn, and the database raises code_clash for admin. When the list cannot be read no add is tried this run.
 //   4. door_codes_report_v1: what TTLock answered and the lock's state (it may claim more alerts: a failure, a refused duplicate, a test not seen,
 //      battery_low at or under 30% once per drop, lock_unreachable after 30 minutes down once, lock_back once on recovery).
 //   5. The alerts, one push per reason to owner/admin phones through notify-staff-inbox; then report which went.
 // Never opens the door. No code, name or phone is logged or returned: counts only.
-import type { Connected, LockRecord } from './ttlock.ts';
+import type { Connected, LockPasscode, LockRecord } from './ttlock.ts';
 
 /** start_ms / end_ms: the window the database worked out (door_code_window_v1, owner 24 Dec: from the earlier of unit ready and the check-in time, never
  *  before the earlier guest's check-out, ready on an earlier day waiting for check-in day 00:00, or at once after Allow check-in now or a cleaner's test;
@@ -20,8 +31,12 @@ export type TestCheck = { id: string; code: string; since_ms: number; expired: b
 export type Nudge = { reason: string; ref: string; stay_uid: string | null };
 /** Which read-only reads this run makes (door_lock_reads_v1). Left out = both (an older database). */
 export type Reads = { gateway?: boolean; entry?: boolean };
-export type Tick = { ok: boolean; enabled: boolean; lock_writes: boolean; jobs: Job[]; tests: TestCheck[]; nudges: Nudge[]; reads?: Reads };
-export type LockResult = { id: string; op: Job['op']; ok: boolean; pwd_id?: number | null; errcode?: number | null; errmsg?: string | null };
+/** A code recorded in the app that waits for the lock, looked for on the lock while lock_writes is false (adopt only). name = its lock name (first name first). */
+export type AdoptCheck = { id: string; code: string; name: string | null };
+export type Tick = { ok: boolean; enabled: boolean; lock_writes: boolean; jobs: Job[]; tests: TestCheck[]; nudges: Nudge[]; reads?: Reads; adopt?: AdoptCheck[] };
+/** hand + start_ms/end_ms: an adopt-only answer (lock_writes false): the lock's own window, kept as set by hand. */
+export type LockResult = { id: string; op: Job['op']; ok: boolean; pwd_id?: number | null; errcode?: number | null; errmsg?: string | null; adopted?: true; clash?: true;
+  hand?: true; start_ms?: number; end_ms?: number };
 /** The lock's state from this run's read-only reads (door_lock_status_put_v1). ok = signed in and the lock read. */
 export type LockStatus = {
   ok: boolean; step?: 'secrets' | 'sign_in' | 'lock'; errcode?: number | null;
@@ -40,7 +55,16 @@ export type Summary = {
   ok: boolean; reason?: string; skipped?: string; lock_writes?: boolean;
   jobs: number; done: number; failed: number; tests: number; tested: number; alerts: number; alerts_sent: number; sign_in?: string;
   connected?: boolean; battery?: number | null;
+  /** adopt only (lock_writes false): codes looked for on the lock, and found there (set by hand) */
+  adopt_checked?: number; adopted?: number;
+  /** when the lock's passcode list was read: how many passcodes, and a short hash of their ids (never digits or names), so runs can be compared */
+  lock_codes?: number; lock_codes_ids?: string;
 };
+/** A short hash of the passcode ids on the lock (sorted), to tell whether the list changed between runs. No digits, no names. */
+export async function idsKey(list: LockPasscode[]): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(list.map((p) => p.id).sort((a, b) => a - b).join(','))));
+  return [...h.slice(0, 6)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 const CODE = /^[0-9]{4,9}$/;
 const empty = (): Summary => ({ ok: true, jobs: 0, done: 0, failed: 0, tests: 0, tested: 0, alerts: 0, alerts_sent: 0 });
@@ -49,6 +73,20 @@ const empty = (): Summary => ({ ok: true, jobs: 0, done: 0, failed: 0, tests: 0,
 export async function nudgeKey(reason: string, refs: string[]): Promise<string> {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode([...refs].sort().join('\n'))));
   return `${reason}:${[...h.slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** Words of a name, lower case, letters only (so "Samuel 18-19 Dec" and "samuel" share "samuel"). */
+const words = (s: string) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+/** A timed code: TTLock's period type (3), or a type that is not one-time (1), permanent (2) or delete (4) with a start and an end (a custom code set
+ *  by hand with a window may list under another type number). */
+const timed = (p: LockPasscode) => p.type === 3 || (![1, 2, 4].includes(p.type) && p.startMs > 0 && p.endMs > p.startMs);
+/** What to do with an add whose digits may already be on the lock: add (not there), adopt (a timed code for this guest), or clash. */
+export function onLockMatch(j: Job, list: LockPasscode[]): { kind: 'add' } | { kind: 'adopt'; p: LockPasscode } | { kind: 'clash' } {
+  const same = list.filter((p) => p.code === j.code);
+  if (!same.length) return { kind: 'add' };
+  const first = words(j.name ?? '')[0];
+  const mine = same.length === 1 && timed(same[0]) && !!first && first !== 'guest' && words(same[0].name).includes(first);
+  return mine ? { kind: 'adopt', p: same[0] } : { kind: 'clash' };
 }
 
 /** A test is seen when the lock reports a successful passcode entry (type 4) with this code at or after the Test tap (a minute of slack). */
@@ -63,9 +101,12 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   if (!t || !t.ok) return { ...out, ok: false, reason: 'tick_failed' };
   if (!t.enabled) return { ...out, skipped: 'off' };
   out.lock_writes = t.lock_writes === true;
-  // lock_writes false: no job and no test reaches TTLock, even if the list is not empty
+  // lock_writes false: no job reaches TTLock, even if the list is not empty
   const jobs = out.lock_writes ? (t.jobs ?? []).filter((j) => j.op === 'delete' ? j.pwd_id != null : j.op === 'change' ? j.pwd_id != null : j.op === 'add' && CODE.test(j.code ?? '')) : [];
-  const tests = out.lock_writes ? (t.tests ?? []).filter((x) => CODE.test(x.code ?? '')) : [];
+  // a Test only reads the lock records (read-only), so it is looked for also while lock_writes is false (a code adopted from the lock can be tested)
+  const tests = (t.tests ?? []).filter((x) => CODE.test(x.code ?? ''));
+  // adopt only: never with lock_writes on (then an add adopts on its own, above the add)
+  const adopt = out.lock_writes ? [] : (t.adopt ?? []).filter((a) => CODE.test(a.code ?? ''));
   jobs.sort((a, b) => (a.op === 'delete' ? 0 : 1) - (b.op === 'delete' ? 0 : 1)); // a code leaves the lock before one is added
   out.jobs = jobs.length; out.tests = tests.length;
 
@@ -90,6 +131,19 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
     out.battery = c.lock.info.battery;
     if (st.gateway_online === false) d.log('guest codes job: the lock gateway is offline');
   }
+  // adopt only (lock_writes false): the lock's passcode list, read once, only when a code waits; nothing is written to the lock here
+  if (adopt.length) {
+    out.adopt_checked = adopt.length; out.adopted = 0;
+    const list = c.ok ? await c.lock.passcodes() : null;
+    if (c.ok && list === null) d.log('guest codes job: the lock passcode list could not be read; the waiting codes stay pending');
+    if (list) { out.lock_codes = list.length; out.lock_codes_ids = await idsKey(list); }
+    if (list) for (const a of adopt) {
+      const m = onLockMatch({ id: a.id, op: 'add', code: a.code, name: a.name, start_ms: 0, end_ms: 0, pwd_id: null }, list);
+      if (m.kind !== 'adopt' || !(m.p.startMs > 0 && m.p.endMs > m.p.startMs)) continue; // stays pending
+      out.adopted++;
+      report.lock!.push({ id: a.id, op: 'add', ok: true, pwd_id: m.p.id, adopted: true, hand: true, start_ms: m.p.startMs, end_ms: m.p.endMs });
+    }
+  }
   // a test whose 5 minutes are over and that could not be looked for (sign-in or the records read failed) still ends: not seen, so test_failed and
   // its alert happen instead of a test that waits for ever
   const notSeen = (why: string) => {
@@ -103,8 +157,26 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
       out.failed = jobs.length;
       notSeen(c.step);
     } else {
+      // the lock's own passcodes, read once, only when a code is to be added
+      const list = jobs.some((j) => j.op === 'add') ? await c.lock.passcodes() : [];
+      if (list === null) d.log('guest codes job: the lock passcode list could not be read; no code is added this run');
+      else if (jobs.some((j) => j.op === 'add')) { out.lock_codes = list.length; out.lock_codes_ids = await idsKey(list); }
       for (const j of jobs) {
         const name = (j.name ?? 'Guest').slice(0, 60);
+        if (j.op === 'add') {
+          if (list === null) { out.jobs--; continue; } // stays pending: tried again on the next pass
+          const m = onLockMatch(j, list);
+          if (m.kind === 'clash') {
+            out.failed++; report.lock!.push({ id: j.id, op: 'add', ok: false, clash: true, errcode: null, errmsg: 'The same digits are on the lock under another name' });
+            continue;
+          }
+          if (m.kind === 'adopt') {
+            const a = m.p.startMs === j.start_ms && m.p.endMs === j.end_ms ? { ok: true as const, pwdId: m.p.id } : await c.lock.change(m.p.id, m.p.name.slice(0, 60) || name, j.start_ms, j.end_ms);
+            if (a.ok) { out.done++; report.lock!.push({ id: j.id, op: 'add', ok: true, pwd_id: m.p.id, adopted: true }); }
+            else { out.failed++; report.lock!.push({ id: j.id, op: 'add', ok: false, errcode: a.errcode, errmsg: a.errmsg }); }
+            continue;
+          }
+        }
         const a = j.op === 'add' ? await c.lock.add(j.code!, name, j.start_ms, j.end_ms)
           : j.op === 'change' ? await c.lock.change(j.pwd_id!, name, j.start_ms, j.end_ms)
           : await c.lock.remove(j.pwd_id!);

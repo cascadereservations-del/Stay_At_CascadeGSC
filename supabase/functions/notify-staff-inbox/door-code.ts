@@ -24,7 +24,8 @@ export function doorCodeBody(reason: DoorCodeReason, n: number): string {
     case 'not_sent_today': return many ? `${n} guests arrive today and their door codes are not sent yet.` : 'A guest arrives today and the door code is not sent yet.';
     case 'lock_failed': return many ? `${n} door codes did not reach the lock. Tap to check.` : 'A door code did not reach the lock. Tap to check.';
     case 'test_failed': return many ? `${n} door code tests: the lock has not reported them yet.` : 'Door code test: the lock has not reported the code yet.';
-    case 'code_clash': return many ? `The lock refused ${n} door codes, so new ones were picked. Send the new codes.` : 'The lock refused a door code, so a new one was picked. Send the new code.';
+    // both kinds: the lock refused a code and a new one was picked, or the digits are already on the lock under another name (nothing was changed)
+    case 'code_clash': return many ? `${n} door codes clash with codes on the lock. Check them before sending.` : 'A door code clashes with a code on the lock. Check it before sending.';
     case 'battery_low': return 'The door lock battery is low. A to-do to replace the batteries is open for the team.';
     case 'lock_unreachable': return 'The door lock cannot be reached for half an hour. Check the gateway and its power.';
     case 'lock_back': return 'The door lock is connected again.';

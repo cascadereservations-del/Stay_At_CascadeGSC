@@ -48,6 +48,7 @@ function harness(w: World, o: { notifyOk?: () => boolean } = {}) {
   const writes: string[] = [], pushes: { reason: string; n: number; at: number }[] = [];
   const lock = (): TTLock => ({
     add: async () => { writes.push('add'); return { ok: true, pwdId: 1 }; },
+    passcodes: async () => { writes.push('passcodes'); return []; },
     change: async () => { writes.push('change'); return { ok: true, pwdId: null }; },
     remove: async () => { writes.push('delete'); return { ok: true, pwdId: null }; },
     records: async () => [],

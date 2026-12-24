@@ -1,7 +1,8 @@
 // door-codes pass with fakes: the switches, the order of lock work, what goes back to the database, tests and alerts. Invented values only.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { type Deps, type Job, nudgeKey, type Report, runDoorCodes, seenAt, type Tick } from './run.ts';
-import type { Connected, LockAnswer, LockEntry, LockInfo, TTLock } from './ttlock.ts';
+import type { Connected, LockAnswer, LockEntry, LockInfo, LockPasscode, TTLock } from './ttlock.ts';
+import { idsKey, onLockMatch } from './run.ts';
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const T0 = Date.UTC(2027, 0, 5, 6, 0, 0);
@@ -13,12 +14,13 @@ const del: Job = { id: C, op: 'delete', code: null, name: 'Zc', start_ms: T0, en
 
 type FakeOpts = {
   connect?: Connected; answers?: Partial<Record<'add' | 'change' | 'remove', LockAnswer>>; records?: unknown; reportNudges?: Tick['nudges']; notifyOk?: boolean;
-  info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null; recordsFail?: boolean;
+  info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null; recordsFail?: boolean; passcodes?: LockPasscode[] | null;
 };
 function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
   const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [], windows: string[] = [];
-  let connects = 0;
+  let connects = 0; let lists = 0;
   const lock: TTLock = {
+    passcodes: async () => { lists++; return o.passcodes === undefined ? [] : o.passcodes; },
     add: async (code, name, s, e) => { lockCalls.push(`add ${code} ${name}`); windows.push(`add ${s} ${e}`); return o.answers?.add ?? { ok: true, pwdId: 777 }; },
     change: async (id, _n, s, e) => { lockCalls.push(`change ${id}`); windows.push(`change ${id} ${s} ${e}`); return o.answers?.change ?? { ok: true, pwdId: null }; },
     remove: async (id) => { lockCalls.push(`delete ${id}`); return o.answers?.remove ?? { ok: true, pwdId: null }; },
@@ -34,12 +36,21 @@ function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
     notify: async (reason, n, key) => { pushes.push({ reason, n, key }); return o.notifyOk ?? true; },
     log: () => {},
   };
-  return { deps, lockCalls, reads, reports, pushes, windows, connects: () => connects };
+  return { deps, lockCalls, reads, reports, pushes, windows, connects: () => connects, lists: () => lists };
 }
 const GOOD = { ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: T0 - 3_600_000, last_entry_type: 'passcode' };
 
+Deno.test('lock_writes false: a Test of a code on the lock reads the records only (read-only), nothing is written', async () => {
+  const f = fake({ lock_writes: false, jobs: [add, change, del], tests: [{ id: A, code: '4821', since_ms: T0, expired: false }] },
+    { records: [{ type: 4, success: true, code: '4821', lockDate: T0 + 30_000 }] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, [`records ${T0}`]);
+  assertEquals(f.reports[0].tests, [{ id: A, seen: true, at_ms: T0 + 30_000 }]);
+  assertEquals([out.jobs, out.done, out.failed, out.tests, out.tested], [0, 0, 0, 1, 1]);
+});
+
 Deno.test('lock_writes false: no code reaches the lock, even with work in the list; only the read-only state reads run', async () => {
-  const f = fake({ lock_writes: false, jobs: [add, change, del], tests: [{ id: A, code: '4821', since_ms: T0, expired: false }] });
+  const f = fake({ lock_writes: false, jobs: [add, change, del] });
   const out = await runDoorCodes(f.deps);
   assertEquals(f.connects(), 1);
   assertEquals(f.lockCalls, []);
@@ -216,4 +227,142 @@ Deno.test('the lock offline at the ready press: the change fails and goes back a
   assertEquals(f.lockCalls, ['change 901']);
   assertEquals(f.reports[0].lock, [{ id: A, op: 'change', ok: false, errcode: -2012, errmsg: 'Gateway offline' }]);
   assertEquals(out.failed, 1);
+});
+
+// ---- a code already set on the lock by hand (before lock_writes): adopt it, never add a second copy; under another name: clash, no redraw
+const byHand = (o: Partial<LockPasscode> = {}): LockPasscode => ({ id: 9001, code: '4821', name: 'Za (by hand)', type: 3, startMs: MNL(4, 0), endMs: MNL(8, 12), ...o });
+
+Deno.test('adopt: the same digits for this guest with the same window: nothing is written, the passcode id goes back as adopted', async () => {
+  const f = fake({ jobs: [add] }, { passcodes: [byHand(), byHand({ id: 12, code: '6034', name: 'Zz family', type: 2, startMs: 0, endMs: 0 })] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lists(), 1);
+  assertEquals(f.lockCalls, [], 'no add, no change');
+  assertEquals(f.reports[0].lock, [{ id: A, op: 'add', ok: true, pwd_id: 9001, adopted: true }]);
+  assertEquals([out.jobs, out.done, out.failed], [1, 1, 0]);
+});
+
+Deno.test('adopt: a different window: one change of that passcode to the stay\'s window, its own name kept', async () => {
+  const f = fake({ jobs: [add] }, { passcodes: [byHand({ startMs: MNL(5, 14), endMs: MNL(9, 12), name: 'ZA Dec' })] });
+  await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, ['change 9001']);
+  assertEquals(f.windows, [`change 9001 ${MNL(4, 0)} ${MNL(8, 12)}`]);
+  assertEquals(f.reports[0].lock, [{ id: A, op: 'add', ok: true, pwd_id: 9001, adopted: true }]);
+});
+
+Deno.test('adopt: the change refused: reported as a failed add (tried again on the next pass), not adopted', async () => {
+  const f = fake({ jobs: [add] }, { passcodes: [byHand({ endMs: MNL(9, 12) })], answers: { change: { ok: false, errcode: -2012, errmsg: 'gateway busy' } } });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.reports[0].lock, [{ id: A, op: 'add', ok: false, errcode: -2012, errmsg: 'gateway busy' }]);
+  assertEquals(out.failed, 1);
+});
+
+Deno.test('clash: the same digits under another name, or on a permanent code: nothing written, no new code drawn here, clash goes back', async () => {
+  for (const p of [byHand({ name: 'Raymond 19-21 Dec' }), byHand({ type: 2, name: 'Za family' }), byHand({ name: '' })]) {
+    const f = fake({ jobs: [add] }, { passcodes: [p] });
+    const out = await runDoorCodes(f.deps);
+    assertEquals(f.lockCalls, [], p.name);
+    assertEquals(f.reports[0].lock, [{ id: A, op: 'add', ok: false, clash: true, errcode: null, errmsg: 'The same digits are on the lock under another name' }]);
+    assertEquals(out.failed, 1);
+  }
+  const two = fake({ jobs: [add] }, { passcodes: [byHand(), byHand({ id: 9002 })] });
+  await runDoorCodes(two.deps);
+  assertEquals(two.reports[0].lock?.[0].clash, true, 'the digits twice on the lock: admin decides');
+});
+
+Deno.test('the passcode list cannot be read: no add this run (it stays pending), the other work still goes', async () => {
+  const f = fake({ jobs: [add, del] }, { passcodes: null });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, ['delete 902']);
+  assertEquals(f.reports[0].lock, [{ id: C, op: 'delete', ok: true, pwd_id: null }]);
+  assertEquals([out.jobs, out.done, out.failed], [1, 1, 0]);
+});
+
+// ---- ADOPT ONLY (lock_writes false): codes recorded in the app that were already put on the lock by hand; the lock is read, never written
+const waitA = { id: A, code: '4821', name: 'Za 5-8 Jan 3F2A' }, waitB = { id: B, code: '5930', name: 'Zb 9-11 Jan 77AB' };
+const WRITES = (f: ReturnType<typeof fake>) => f.lockCalls.filter((c) => /^(add|change|delete)/.test(c));
+
+Deno.test('adopt only: same digits under this guest\'s first name, a timed code: on the lock with the lock\'s own window; no add, change or delete', async () => {
+  const hand = byHand({ name: 'Za', startMs: MNL(4, 12), endMs: MNL(9, 12) }); // set by hand: another window than the stay's, kept as set
+  const f = fake({ lock_writes: false, adopt: [waitA] }, { passcodes: [hand, byHand({ id: 12, code: '6034', name: 'Zz family', type: 2, startMs: 0, endMs: 0 })] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lists(), 1);
+  assertEquals(f.lockCalls, [], 'no add, change, delete or records');
+  assertEquals(f.reports[0].lock, [{ id: A, op: 'add', ok: true, pwd_id: 9001, adopted: true, hand: true, start_ms: MNL(4, 12), end_ms: MNL(9, 12) }]);
+  assertEquals([out.jobs, out.done, out.failed, out.adopt_checked, out.adopted], [0, 0, 0, 1, 1]);
+  assertEquals([out.lock_codes, out.lock_codes_ids], [2, await idsKey([hand, byHand({ id: 12 })])], 'the passcode count and an id hash, never digits');
+  assert(!JSON.stringify(out).includes('4821') && !JSON.stringify(out).includes('6034'), 'no digits in the answer');
+  assertEquals(f.pushes, [], 'no push');
+});
+
+Deno.test('adopt only: anything else stays pending (absent, other digits, other name, permanent, one-time, twice, no window, Guest); nothing written', async () => {
+  for (const list of [[], [byHand({ code: '4822' })], [byHand({ name: 'Zq other' })], [byHand({ type: 2, startMs: 0, endMs: 0 })], [byHand({ type: 1 })],
+                      [byHand(), byHand({ id: 9002 })], [byHand({ type: 9, startMs: 0, endMs: 0 })], [byHand({ name: 'Guest' })]]) {
+    const f = fake({ lock_writes: false, adopt: [waitA] }, { passcodes: list });
+    const out = await runDoorCodes(f.deps);
+    assertEquals(WRITES(f), [], JSON.stringify(list));
+    assertEquals(f.reports[0].lock, undefined, 'nothing goes back: the code stays pending');
+    assertEquals([out.adopted, out.failed], [0, 0]);
+  }
+  const g = fake({ lock_writes: false, adopt: [{ ...waitA, name: 'Guest 5-8 Jan 3F2A' }] }, { passcodes: [byHand({ name: 'Guest' })] });
+  await runDoorCodes(g.deps);
+  assertEquals(g.reports[0].lock, undefined, 'a stay with no first name never adopts');
+});
+
+Deno.test('adopt only: a custom code with a window under another type number is timed; two waiting codes, one found', async () => {
+  const f = fake({ lock_writes: false, adopt: [waitA, waitB] }, { passcodes: [byHand({ type: 14, name: 'ZA' }), byHand({ id: 9003, code: '5931', name: 'Zb' })] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(WRITES(f), []);
+  assertEquals(f.reports[0].lock?.map((x) => [x.id, x.pwd_id, x.hand]), [[A, 9001, true]]);
+  assertEquals([out.adopt_checked, out.adopted], [2, 1]);
+});
+
+Deno.test('adopt only: the list cannot be read, or sign-in fails: nothing goes back, the codes stay pending', async () => {
+  const f = fake({ lock_writes: false, adopt: [waitA] }, { passcodes: null });
+  assertEquals((await runDoorCodes(f.deps)).adopted, 0);
+  assertEquals(f.reports[0].lock, undefined);
+  const g = fake({ lock_writes: false, adopt: [waitA] }, { connect: { ok: false, step: 'sign_in', errcode: 10003, errmsg: 'x' } });
+  assertEquals((await runDoorCodes(g.deps)).adopted, 0);
+  assertEquals(g.lists(), 0);
+  assertEquals(g.reports[0].lock, undefined);
+});
+
+Deno.test('adopt only: no waiting code, no list read; with lock_writes on the adopt list is ignored (an add adopts by itself)', async () => {
+  const f = fake({ lock_writes: false, adopt: [] }, { passcodes: [byHand()] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lists(), 0);
+  assertEquals(out.adopted, undefined);
+  const g = fake({ lock_writes: true, adopt: [waitA] }, { passcodes: [byHand()] });
+  await runDoorCodes(g.deps);
+  assertEquals([g.lists(), g.lockCalls.length], [0, 0]);
+  assertEquals(g.reports[0].lock, undefined);
+});
+
+Deno.test('adopt only, then lock_writes on: the adopted code has its TTLock id (no add in the list), so no second copy; a stay change is one change', async () => {
+  const f = fake({ lock_writes: true, jobs: [{ ...change, id: A, pwd_id: 9001, start_ms: MNL(5, 14), end_ms: MNL(8, 12) }] }, { passcodes: [byHand()] });
+  await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, ['change 9001']);
+  assertEquals(f.lists(), 0, 'no add, so the list is not read');
+});
+
+Deno.test('the passcode list is read only when there is an add, and only with lock_writes on', async () => {
+  const f = fake({ jobs: [change, del] });
+  await runDoorCodes(f.deps);
+  assertEquals(f.lists(), 0);
+  const g = fake({ lock_writes: false, jobs: [add] }, { passcodes: [byHand()] });
+  await runDoorCodes(g.deps);
+  assertEquals([g.lists(), g.lockCalls.length], [0, 0]);
+});
+
+Deno.test('onLockMatch: first-name words, case and accents ignored; "Guest" never adopts', () => {
+  assertEquals(onLockMatch({ ...add, name: 'José 5-8 Jan 3F2A' }, [byHand({ name: 'jose (cleaner set)' })]).kind, 'adopt');
+  assertEquals(onLockMatch({ ...add, name: 'Guest 5-8 Jan 3F2A' }, [byHand({ name: 'Guest' })]).kind, 'clash');
+  assertEquals(onLockMatch({ ...add, name: null }, [byHand()]).kind, 'clash');
+  assertEquals(onLockMatch(add, [byHand({ code: '4822' })]).kind, 'add');
+  assertEquals(onLockMatch(add, []).kind, 'add');
+});
+
+Deno.test('idsKey: the same ids in any order give the same key; another id another key', async () => {
+  assertEquals(await idsKey([byHand({ id: 3 }), byHand({ id: 1 })]), await idsKey([byHand({ id: 1 }), byHand({ id: 3 })]));
+  assert((await idsKey([byHand({ id: 1 })])) !== (await idsKey([byHand({ id: 2 })])));
+  assertEquals((await idsKey([])).length, 12);
 });
