@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/nightly-prune-fix",
-    "commit": "0000000000000000000000000000000000000000"
+    "commit": "3a96492292da008780d252c92288502490ebed88"
   },
   "migrations": [
     "20270209000000_nightly_prune_fix.sql"
@@ -58,7 +58,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": true,
-    "evidence": "PENDING rehearsal"
+    "evidence": "Rehearsed 2026-12-25 on backup cascade-supabase-20261224T165456Z (prefix cascade-migration-rehearsal-b48c82b072c5) with supabase/releases/support/nightly_prune_fix_pre.sql: forward 3/3; pgTAP nightly_prune_fix 9/9, which runs the real command; public tables 195 -> 195; leftovers 0."
   },
   "approvals": {
     "production_required": true,
