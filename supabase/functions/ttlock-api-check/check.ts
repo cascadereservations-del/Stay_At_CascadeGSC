@@ -26,7 +26,11 @@ const json = (d: unknown, status = 200) => new Response(JSON.stringify(d, null, 
 export async function handle(req: Request, env: Env, fetchFn: Fetch, nowMs: () => number): Promise<Response> {
   if (req.method !== 'POST') return json({ ok: false, error: 'post_only' }, 405);
   const bearer = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
-  if (!sameText(bearer, env('SUPABASE_SERVICE_ROLE_KEY') ?? '')) return json({ ok: false, error: 'not_allowed' }, 403);
+  // Run 1 (Dec 24) got 403: the CLI's service role key and the function's own SUPABASE_SERVICE_ROLE_KEY differ (likely new vs legacy key).
+  // So the laptop also sets a one-time random TTLOCK_TEST_TOKEN (32+ chars) for this run and unsets it after.
+  const once = env('TTLOCK_TEST_TOKEN')?.trim() ?? '';
+  const allowed = sameText(bearer, env('SUPABASE_SERVICE_ROLE_KEY') ?? '') || (once.length >= 32 && sameText(bearer, once));
+  if (!allowed) return json({ ok: false, error: 'not_allowed' }, 403);
   const missing = REQUIRED.filter((k) => !env(k)?.trim());
   if (missing.length) return json({ ok: false, step: 'secrets', missing });
   const v = (k: string) => env(k)!.trim();

@@ -24,6 +24,13 @@ Deno.test('only the service role may run it; POST only', async () => {
   assertEquals((await handle(req(''), env({ ...ENV, SUPABASE_SERVICE_ROLE_KEY: '' }), cloud().f, () => 1)).status, 403);
 });
 
+Deno.test('a one-time test token of 32+ characters is accepted; a short one is not', async () => {
+  const tok = 'x'.repeat(40);
+  assertEquals((await handle(req(tok), env({ ...ENV, TTLOCK_TEST_TOKEN: tok }), cloud().f, () => 1)).status, 200);
+  assertEquals((await handle(req('short'), env({ ...ENV, TTLOCK_TEST_TOKEN: 'short' }), cloud().f, () => 1)).status, 403);
+  assertEquals((await handle(req(''), env({ ...ENV, TTLOCK_TEST_TOKEN: '' }), cloud().f, () => 1)).status, 403);
+});
+
 Deno.test('signs in, lists locks, reads records; never unlocks; no secret, token, username or passcode in the answer', async () => {
   const c = cloud();
   const r = await (await handle(req(), env(ENV), c.f, () => 5)).json();
