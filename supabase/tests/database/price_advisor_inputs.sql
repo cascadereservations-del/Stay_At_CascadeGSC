@@ -1,11 +1,11 @@
 -- Session 72, SPEC-35: price_advisor_inputs_v1(property, from, to). Read-only inputs for the price advisor.
 -- Synthetic properties A (data), B (another property: must never leak into A), C (no history at all), an owner (aal2) and a cleaner.
 -- Every expected number is worked by hand in the comment beside the fixture. Inside begin/rollback.
--- Target months are Feb-Mar 2026 so the trailing window (2025-02-01 to 2026-02-01) never moves with the clock; last year is Feb-Mar 2025.
+-- Target months are Feb-Mar 2026 so the expense window (the last three full months, 2025-11-01 to 2026-02-01) never moves with the clock; last year is Feb-Mar 2025.
 -- Reservations are inserted as 'confirmed': the advisor treats confirmed and completed alike, and completed past stays would fire the
 -- income reconciler (ensure_income_transaction), which is not what is under test.
 begin;
-select plan(55);
+select plan(56);
 
 select ok((select p.prosecdef and p.proconfig = array['search_path=""'] from pg_proc p where p.oid = 'public.price_advisor_inputs_v1(uuid,date,date)'::regprocedure), 'security definer with an empty search_path');
 select ok(not has_function_privilege('anon', 'public.price_advisor_inputs_v1(uuid,date,date)', 'execute'), 'anon cannot call it');
@@ -44,17 +44,17 @@ insert into public.calendar_events(property_id, uid, source, status, checkin_dat
   ('e7500000-0000-4000-8000-0000000000a1', 'adv-brown-ty',      'airbnb',  'blocked',   '2026-02-05', '2026-02-07', 'brownout', 'staff'),      -- this year: Feb 2026 held nights 5,6 = 2
   ('e7500000-0000-4000-8000-0000000000a2', 'adv-brown-b',       'airbnb',  'blocked',   '2025-02-24', '2025-02-26', 'brownout', 'auto');       -- property B
 insert into public.acct_settings(property_id, accounting_start) values ('e7500000-0000-4000-8000-0000000000a1', '2025-06-01');
--- Expenses window = 2025-02-01 (inclusive) to 2026-02-01 (exclusive). Counted: E1, E2 (supplies 400 + 600 = 1000, 2 rows), E3, E9 (utilities 1500 + 500 = 2000).
+-- Expenses window = 2025-11-01 (inclusive) to 2026-02-01 (exclusive). Counted: E1, E2 (supplies 400 + 600 = 1000, 2 rows), E3, E9 (utilities 1500 + 500 = 2000).
 insert into public.transactions(id, property_id, txn_type, category, status, source, transaction_date, gross_amount, payee_name, hidden_at) values
-  ('e7700000-0000-4000-8000-0000000000e1', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'supplies',  'confirmed', 'manual', '2025-02-15', 400,  'Zz E1', null),   -- before accounting_start: an estimate
-  ('e7700000-0000-4000-8000-0000000000e2', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'supplies',  'confirmed', 'manual', '2025-06-10', 600,  'Zz E2', null),
+  ('e7700000-0000-4000-8000-0000000000e1', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'supplies',  'confirmed', 'manual', '2025-11-15', 400,  'Zz E1', null),
+  ('e7700000-0000-4000-8000-0000000000e2', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'supplies',  'confirmed', 'manual', '2025-12-10', 600,  'Zz E2', null),
   ('e7700000-0000-4000-8000-0000000000e3', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'utilities', 'confirmed', 'manual', '2025-12-20', 1500, 'Zz E3', null),
-  ('e7700000-0000-4000-8000-0000000000e4', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'supplies',  'void',      'manual', '2025-07-01', 9999, 'Zz E4 void', null),          -- void: ignored
+  ('e7700000-0000-4000-8000-0000000000e4', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'supplies',  'void',      'manual', '2025-12-01', 9999, 'Zz E4 void', null),          -- void: ignored
   ('e7700000-0000-4000-8000-0000000000e5', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'supplies',  'confirmed', 'manual', '2026-02-01', 777,  'Zz E5 after the window', null), -- window end is exclusive
   ('e7700000-0000-4000-8000-0000000000e6', 'e7500000-0000-4000-8000-0000000000a1', 'income',  'direct_income', 'confirmed', 'manual', '2025-03-01', 5000, 'Zz E6 income', null), -- income: ignored
-  ('e7700000-0000-4000-8000-0000000000e7', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'loan',      'confirmed', 'manual', '2025-01-31', 888,  'Zz E7 before the window', null),
-  ('e7700000-0000-4000-8000-0000000000e8', 'e7500000-0000-4000-8000-0000000000a2', 'expense', 'supplies',  'confirmed', 'manual', '2025-03-01', 123,  'Zz E8 property B', null),
-  ('e7700000-0000-4000-8000-0000000000e9', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'utilities', 'confirmed', 'manual', '2025-04-04', 500,  'Zz E9 hidden', now());       -- hidden is display only: still counts
+  ('e7700000-0000-4000-8000-0000000000e7', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'loan',      'confirmed', 'manual', '2025-10-31', 888,  'Zz E7 before the window', null),
+  ('e7700000-0000-4000-8000-0000000000e8', 'e7500000-0000-4000-8000-0000000000a2', 'expense', 'supplies',  'confirmed', 'manual', '2025-12-01', 123,  'Zz E8 property B', null),
+  ('e7700000-0000-4000-8000-0000000000e9', 'e7500000-0000-4000-8000-0000000000a1', 'expense', 'utilities', 'confirmed', 'manual', '2026-01-04', 500,  'Zz E9 hidden', now());       -- hidden is display only: still counts
 
 create function pg_temp.adv(p uuid, f date, t date) returns jsonb language sql as $$ select public.price_advisor_inputs_v1(p, f, t) $$;
 -- month i (0 = Feb 2026, 1 = Mar 2026) field k, as text
@@ -100,16 +100,16 @@ select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['accounting_st
 select is(round(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['airbnb_fee', 'rate'])::numeric, 4), 0.1304::numeric, 'observed Airbnb fee = 1500 / 11500');
 select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['airbnb_fee', 'stays']), '2', 'the fee comes from 2 stays');
 -- Expenses.
-select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'window_start']), '2025-02-01', 'expense window starts 12 months before the first target month');
+select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'window_start']), '2025-11-01', 'expense window starts 3 months before the first target month');
 select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'window_end']), '2026-02-01', 'expense window ends before the first target month');
-select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'months_covered']), '12', 'first expense Feb 2025 to the window end = 12 months');
+select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'months_covered']), '3', 'first expense Nov 2025 to the window end = 3 months');
 select is((select array_agg(c->>'category' order by c->>'category') from jsonb_array_elements(pg_temp.adv('e7500000-0000-4000-8000-0000000000a1', date '2026-02-01', date '2026-03-31')->'expenses'->'categories') c),
   array['supplies', 'utilities'], 'categories: void, income, out-of-window and other-property rows add none (no loan, no direct_income)');
 select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'categories', '0', 'total'])::numeric, 1000::numeric, 'supplies = 400 + 600 (void 9999 and the 2026-02-01 row left out)');
 select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'categories', '1', 'total'])::numeric, 2000::numeric, 'utilities = 1500 + 500 (a hidden row still counts)');
 select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'categories', '0', 'rows']), '2', 'supplies has 2 rows');
-select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'categories', '0', 'estimate_total'])::numeric, 400::numeric, 'supplies before accounting_start (2025-06-01) = 400, an estimate');
-select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'categories', '1', 'estimate_total'])::numeric, 500::numeric, 'utilities before accounting_start = 500 (April 2025)');
+select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'categories', '0', 'estimate_total'])::numeric, 0::numeric, 'nothing before accounting_start (2025-06-01) is in the window: no estimate');
+select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'categories', '1', 'estimate_total'])::numeric, 0::numeric, 'nor for utilities');
 select is((select sum((c->>'total')::numeric) from jsonb_array_elements(pg_temp.adv('e7500000-0000-4000-8000-0000000000a1', date '2026-02-01', date '2026-03-31')->'expenses'->'categories') c), 3000::numeric, 'all categories together = 3000');
 
 -- Property C has no history at all: everything unknown is null, never 0.
@@ -133,5 +133,12 @@ select throws_ok($$select public.price_advisor_inputs_v1('e7500000-0000-4000-800
 select is(jsonb_array_length(pg_temp.adv('e7500000-0000-4000-8000-0000000000a1', date '2026-02-01', date '2027-01-31')->'months'), 12, '12 months are allowed');
 
 reset role;
+-- The books start inside the window: the months before them are left out (they would pull the average down).
+reset role;
+update public.acct_settings set accounting_start = '2025-12-01' where property_id = 'e7500000-0000-4000-8000-0000000000a1';
+set local role authenticated;
+select is(pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'window_start']) || ' ' || pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'months_covered']) || ' ' || pg_temp.g('e7500000-0000-4000-8000-0000000000a1', array['expenses', 'categories', '0', 'total']),
+  '2025-12-01 2 600.00', 'books from December: two months, without the November row');
+
 select * from finish();
 rollback;

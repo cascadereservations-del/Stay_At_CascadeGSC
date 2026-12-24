@@ -16,7 +16,7 @@ do $guard$
 declare v_md5 text;
 begin
   select md5(replace(p.prosrc, chr(13), '')) into v_md5 from pg_proc p where p.oid = to_regprocedure('public.price_advisor_inputs_v1(uuid,date,date)');
-  if v_md5 is null or v_md5 not in ('d37cc091e44d46aae28dcc4da1d1c077', '850f1bdbdc97105d2aab92f835568d6b') then
+  if v_md5 is null or v_md5 not in ('d37cc091e44d46aae28dcc4da1d1c077', '6e033955119cc7bc1b814019ab62551c') then
     raise exception 'advisor evidence: price_advisor_inputs_v1 is not a known body (md5 %): re-cut it from the live body', coalesce(v_md5, 'missing') using errcode = '55000';
   end if;
 end $guard$;
@@ -151,11 +151,11 @@ begin
     group by t.category
   ) x;
 
-  -- The share of the gross Airbnb kept as its fee, over stays that have both figures.
+  -- The share of the gross Airbnb kept as its fee, over a year of stays that have both figures.
   select jsonb_build_object('rate', case when sum(r.host_payout + r.host_service_fee) > 0 then sum(r.host_service_fee) / sum(r.host_payout + r.host_service_fee) end, 'stays', count(*)) into v_fee
   from public.airbnb_reservations r
   where r.property_id = p_property_id and r.status in ('completed', 'confirmed') and r.host_payout is not null and r.host_service_fee is not null
-    and r.checkin_date >= v_win_start and r.checkin_date < v_win_end;
+    and r.checkin_date >= (v_win_end - interval '12 months')::date and r.checkin_date < v_win_end;
 
   return jsonb_build_object(
     'from', v_from, 'to', v_to, 'today', v_today, 'history_start', v_hist, 'accounting_start', v_start,
