@@ -4,20 +4,20 @@
   "phase": "expand",
   "source": {
     "branch": "claude/staff-alerts-db",
-    "commit": "250efaa55922c4ffcd7e99239876f5b2bfc52e18"
+    "commit": "9f918f0f81714732ac20802438c7c4c8f5a05b38"
   },
   "migrations": [
     "20270207000000_staff_alerts.sql"
   ],
   "migration_sha256": {
-    "20270207000000_staff_alerts.sql": "aae6c0b1c7be899bd175b3296408ce595b556bc68f6cff5caaf0f79457497df7"
+    "20270207000000_staff_alerts.sql": "47c2e8a2b0e3e000efae13df4509d8fb0f3cc691ede6911c8cc1df80f925fe6f"
   },
   "backup": {
     "required": true,
     "scope": "production",
     "restore_point": "PLACEHOLDER: fill with scripts/migrations/fill-restore-point.mjs after a fresh backup",
     "verified_at": "2026-12-24T00:00:00.000Z",
-    "production_rule": "Owner, 24 Dec 2026: \"Build it as drawn\" (notifications plan, version 2). DRAFT: applying it needs the owner's own yes. New objects only: one table (RLS on, no grants), 14 functions (three for owner/admin/finance through authenticated, three for the service role, eight internal), the app_settings row staff_alerts (seeded only when absent) with one restrictive anon policy. No cron, edge function or app change is in this release, so nothing buzzes and no task closes until the sender ships.",
+    "production_rule": "Owner, 24 Dec 2026: \"Build it as drawn\" (notifications plan, version 2). DRAFT: applying it needs the owner's own yes. New objects only: one table (RLS on, no grants), 14 functions (three for owner/admin/finance through authenticated, three for the service role, eight internal), the app_settings row staff_alerts (seeded only when absent). No cron, edge function or app change is in this release, so nothing buzzes and no task closes until the sender ships.",
     "notes": "RELEASE ORDER: this migration first; then the sender (edge function plus its cron and job_heartbeats row, a separate migration), which stops the old single pushes for the same causes in the same step; then the Staff app. The sender and app parts are built after Staff 3.11.12 and the door code notices are live."
   },
   "forward_verification": [
@@ -49,7 +49,7 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time: supabase/rollbacks/20270207_staff_alerts.sql drops every function of the release and the anon policy; the table goes when empty and otherwise stays closed. Roll back the Staff app and the sender first, when they are live.",
+    "safe_until": "any time: supabase/rollbacks/20270207_staff_alerts.sql drops every function of the release; the table goes when empty and otherwise stays closed. Roll back the Staff app and the sender first, when they are live.",
     "steps": [
       {
         "name": "revert_release",
