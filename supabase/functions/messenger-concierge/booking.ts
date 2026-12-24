@@ -1,7 +1,7 @@
 // Messenger book intent (booking PRD §A, session 27). Pure functions, no I/O: a code-driven
 // slot-filling flow that index.ts runs BEFORE the model. The model never books; it only answers
 // questions. State is one jsonb on concierge_threads.booking_flow.
-import { cardOn, currentCard, isLongStay, legacyBalance, quote, type Quote, type RateCard } from '../_shared/cascade-core/pricing.ts';
+import { cardOn, currentCard, isLongStay, legacyBalance, ownPrices, quote, type Quote, type RateCard } from '../_shared/cascade-core/pricing.ts';
 // D-268 / D-269: every guest-facing word lives in persona.ts; this file decides the move and seals the facts.
 import { parseEmail, parsePhone } from '../_shared/guest-chat-parse.ts'; // record booking phase 2: parsers live in _shared (guest-facebook-enrich uses them); re-exported below
 import * as P from './persona.ts';
@@ -462,6 +462,9 @@ const php = (v: number) => `PHP ${v.toLocaleString('en-PH')}`;
 /** D-262: promo nights anchored on the standard rate (never a "was" price); a mixed stay names both parts. */
 function promoRateLine(lang: Lang | undefined, x: ReturnType<typeof quoteTotal>, std: number): string {
   const { q } = x, pn = q.nights.filter((n) => n.source === 'promo'), name = q.promo_name!, pr = php(q.promo_rate!);
+  // Only one promotion below the standard, on nights in a row, is told as a promotion. A raised night, or several prices in one stay, is its total.
+  const one = pn.every((n) => n.rate === pn[0].rate && n.promo === pn[0].promo) && q.nights.indexOf(pn[pn.length - 1]) - q.nights.indexOf(pn[0]) === pn.length - 1;
+  if (!one || q.promo_rate! >= std) return q.n === 1 ? P.oneNight(php(q.total), lang) : P.staySum(q.n, php(q.total), lang);
   const when = pn.length === 1 ? dm(pn[0].date) : dmRange(pn[0].date, pn[pn.length - 1].date);
   if (q.promo_nights === q.n) return q.n === 1
     ? P.promoOneNight(pr, name, php(std), lang)
@@ -632,7 +635,7 @@ function cardFacts(flow: Flow, name: string | null, resume: boolean, now: Date):
   return {
     resume, who: flow.name ?? name ?? null, range: dmRange(flow.checkin!, flow.checkout!), nights: q.nights, pax: flow.pax, children: flow.children,
     phone: flow.phone, email: flow.email, total: peso(flow.total ?? q.total),
-    promo: q.q.promo_nights > 0 ? { name: q.q.promo_name!, nights: q.q.promo_nights, rate: peso(q.q.promo_rate!) } : null,
+    promos: ownPrices(q.q).map((p) => ({ ...p, rate: peso(p.rate) })),
     ref: flow.ref, hold: !!flow.hold, until: holdUntil(flow.hold_expires_at), rel: flow.hold_expires_at ? relDay(flow.hold_expires_at, now, flow.lang) : '',
   };
 }
