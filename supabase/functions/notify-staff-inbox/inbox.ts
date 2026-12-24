@@ -7,7 +7,7 @@
 // The lock-screen text carries no guest name, contact, message text or amount, ever. Same four keys as the paid notice: title, body, url, tag.
 import type { PushResult } from '../_shared/C_webpush.ts';
 import { ALERT_PUSH, alertClaimKey, validGuestAt, type AlertKind } from '../_shared/cascade-core/reply-alert.ts';
-import { DOOR_CODE_TAG, DOOR_CODE_URL, doorCodeBody, type DoorCodeEvent, parseDoorCodeEvent } from './door-code.ts';
+import { DOOR_CODE_URL, doorCodeBody, type DoorCodeEvent, doorCodeTag, parseDoorCodeEvent } from './door-code.ts';
 import { dayLabel, hazardBody, hazardKey, HOUSE_PROPERTY_ID, type HazardNoticeRow, isHazardNotice, isImportant, isQuietHour, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
 // XS2 (s84): the same function also tells every active staff phone (topic `notices`) about a scheduled brownout or water interruption (kind `notice`)
 // and about rain during a brownout (kind `rain`); see notices.ts. The inbox kinds above are unchanged.
@@ -52,7 +52,7 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, reason: 'bad_request' };
   const b = raw as Record<string, unknown>;
   if (b.kind === 'notice' || b.kind === 'rain' || b.kind === 'hazard') return parseNoticeEvent(b);
-  if (b.kind === 'door_code') return parseDoorCodeEvent(b); // door_codes_20270206: reason, count and batch key only
+  if (b.kind === 'door_code') return parseDoorCodeEvent(b); // door_codes_20270206: reason, count and batch key; the stay notices also first names and dates
   if (b.kind === 'guide_name') return { ok: true, value: { kind: 'guide_name' } }; // extra fields are ignored, never carried (like the other kinds)
   if (b.kind === 'discount') return typeof b.booking_id === 'string' && UUID.test(b.booking_id) ? { ok: true, value: { kind: 'discount', bookingId: b.booking_id.toLowerCase() } } : { ok: false, reason: 'bad_booking_id' };
   if (b.kind === 'meter_resend') {
@@ -143,8 +143,8 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
     subs = await d.noticeRecipients(n.property_id);
     message = { title: INBOX_TITLE, body: hazardBody(e.template, e.signal), url: NOTICE_URL, tag: NOTICE_TAG };
   } else if (e.kind === 'door_code') {
-    subs = await d.recipients(); // the inbox topic phones: active owner/admin
-    message = { title: INBOX_TITLE, body: doorCodeBody(e.reason, e.n), url: DOOR_CODE_URL, tag: DOOR_CODE_TAG };
+    subs = await d.recipients(); // the inbox topic phones: active owner/admin (by role from the accounts, staff_push_inbox_recipients_v1)
+    message = { title: INBOX_TITLE, body: doorCodeBody(e.reason, e.n, e.stays), url: DOOR_CODE_URL, tag: doorCodeTag(e.reason) };
   } else if (e.kind === 'guide_name') {
     subs = await d.recipients(); // the inbox topic phones: active owner/admin
     message = { title: INBOX_TITLE, body: GUIDE_NAME_BODY, url: GUIDE_NAME_URL, tag: GUIDE_NAME_TAG };

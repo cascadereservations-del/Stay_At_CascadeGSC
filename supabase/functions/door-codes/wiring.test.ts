@@ -82,6 +82,11 @@ Deno.test('deps: the report and the alert go where and how they should', async (
   assertEquals(await d.notify('lock_failed', 1, 'lock_failed:00ff'), true);
   assertEquals(hits[0].path, '/functions/v1/notify-staff-inbox');
   assertEquals(JSON.parse(hits[0].body), { kind: 'door_code', reason: 'lock_failed', n: 1, key: 'lock_failed:00ff' });
+  // door_code_notices_20270206: a stay notice also carries the stay lines (first name and dates, never a code)
+  hits.length = 0;
+  assertEquals(await d.notify('code_update', 1, 'code_update:00ff', [{ first: 'Reven', from: '2027-12-26', to: '2027-12-27', what: 'set' }]), true);
+  assertEquals(JSON.parse(hits[0].body), { kind: 'door_code', reason: 'code_update', n: 1, key: 'code_update:00ff',
+    stays: [{ first: 'Reven', from: '2027-12-26', to: '2027-12-27', what: 'set' }] });
 });
 
 Deno.test('deps: report v2 is missing (not applied yet): the same report goes to v1; any other error stops', async () => {
