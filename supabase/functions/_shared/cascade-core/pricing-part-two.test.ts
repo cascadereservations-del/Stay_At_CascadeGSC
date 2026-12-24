@@ -27,6 +27,12 @@ Deno.test('Automatic: the nights discount comes off the automatic price, and the
   assertEquals(pricing.quote(pricing.SEED_CARD, '2027-01-08', '2027-01-10', NOW).total, 3382, 'a card without the new key prices as before');
 });
 
+Deno.test('half a peso rounds up like in the database, whatever the discount', () => {
+  for (let base = 1000; base < 2600; base++) {
+    for (const pct of [5, 7, 10, 15, 35]) assertEquals(pricing.tierRate({ ...pricing.SEED_CARD, base, tiers: [{ min_nights: 2, pct }] }, 2), Math.floor((base * (100 - pct) + 50) / 100), base + ' less ' + pct + '%');
+  }
+});
+
 Deno.test('Cassy says an automatic stay as its total, never as a rate that "comes down" from the standard', () => {
   const say = rateLine({ checkin: '2027-01-08', checkout: '2027-01-10', lang: 'en' } as Flow, NOW, CARD);
   assertStringIncludes(say, 'PHP 3,724'); assertFalse(/instead of the standard|1,691|1,780/.test(say), say);

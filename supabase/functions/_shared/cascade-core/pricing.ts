@@ -110,7 +110,9 @@ export function tierPct(card: RateCard, n: number): number {
   for (const t of [...card.tiers].sort((a, b) => a.min_nights - b.min_nights)) if (n >= t.min_nights) pct = t.pct;
   return pct;
 }
-export const tierRate = (card: RateCard, n: number) => Math.round(card.base * (1 - tierPct(card, n) / 100));
+// multiplied first: 1 - 0.05 is not exact, and half a peso then rounds the other way than in the database
+const less = (price: number, pct: number) => Math.round((price * (100 - pct)) / 100);
+export const tierRate = (card: RateCard, n: number) => less(card.base, tierPct(card, n));
 export const promoOn = (card: RateCard, date: string) => card.promotions.find((p) => p.first_night <= date && date <= p.last_night) ?? null;
 
 /** The card that prices a stay checking in on `checkin`: the latest upcoming version started by then, else today's.
@@ -127,7 +129,7 @@ export function quote(cardToday: RateCard, checkin: string, checkout: string, no
   const nights: QuoteNight[] = [];
   for (let i = 0; i < n; i++) {
     const date = addDays(checkin, i), p = promoOn(card, date), auto = card.auto?.[date];
-    nights.push(p ? { date, rate: Number(p.nightly_rate), source: 'promo', promo: p.name } : { date, rate: auto ? Math.round(auto * (1 - pct / 100)) : rate, source: 'tier' });
+    nights.push(p ? { date, rate: Number(p.nightly_rate), source: 'promo', promo: p.name } : { date, rate: auto ? less(auto, pct) : rate, source: 'tier' });
   }
   const total = nights.reduce((a, x) => a + x.rate, 0);
   const promo = nights.find((x) => x.source === 'promo');
