@@ -9,10 +9,17 @@
 --   door_codes                  one row per code. One active row (removed_at is null) per stay. The digits of a row never change: a new code is a new row and
 --                               the old one is removed. The digits are wiped (code null) once the code is off the lock (or was never on it).
 --   door_code_events            what happened to a code (set, changed, dates moved, on the lock, tested, sent, removed...). Never the digits.
---   door_code_nudges            the owner/admin alerts already claimed, one per reason and stay (or code), so nothing is said twice.
+--   door_code_nudges            the owner/admin alerts already claimed, one per reason and stay (or code, or lock event), so nothing is said twice.
+--   door_lock_status            one row for the lock (per property; one in practice): battery and when it was read, gateway online, last good read, the
+--                               current outage, the last entry (type and time, never digits). Written by the door-codes job on every run, even with
+--                               lock_writes false: those reads never change the lock (owner, 24 Dec 2026 16:32: battery alert, lost-connection alert,
+--                               stats card on Door code history).
+--   battery to-do               at or under 30%: one open work order "Replace the door lock batteries" for the team (unassigned, so every staff role sees it
+--                               in the task list through tasks_list_v1; no names), once per drop. The job closes it when the battery reads above 30%.
 --   staff RPCs (authenticated)  staff_door_code_v1, staff_door_code_set_v1, staff_door_code_sent_v1, staff_door_code_test_v1, staff_door_code_history_v1.
 --   server RPCs (service_role)  door_codes_tick_v1 (booking changes, direct codes, the lock work list, the tests to check, alerts) and door_codes_report_v1
---                               (what TTLock answered). The edge function door-codes calls them every 5 minutes. It never unlocks.
+--                               (what TTLock answered, and the lock's state). The edge function door-codes calls them every 5 minutes. It never unlocks.
+--   staff_door_lock_stats_v1    owner/admin: the stats card on Door code history (battery, connection, last entry, codes on the lock, the active code).
 -- A stay is calendar_events.uid of a confirmed stay (the same key staff_stay_people_v1 takes). Roles: owner and admin manage; cleaner and supplies (old value
 -- laundry) only test, and see the digits only on the stay's check-in day (Manila) while the code is on the lock and not tested yet. No name is hard-coded.
 
@@ -20,7 +27,7 @@ do $g$
 declare r text;
 begin
   foreach r in array array['public.calendar_events', 'public.app_settings', 'public.staff_access_profiles', 'public.properties', 'public.booking_inquiries',
-                           'public.guests', 'public.guest_profile_details'] loop
+                           'public.guests', 'public.guest_profile_details', 'public.work_orders'] loop
     if to_regclass(r) is null then raise exception 'door codes: % is missing', r using errcode = '55000'; end if;
   end loop;
   foreach r in array array['public.r5_caller_role_v1()', 'public.r5_is_supplies_role(text)', 'public.current_staff_authorized(text,uuid)',
@@ -93,10 +100,11 @@ create index if not exists door_code_events_by_code on public.door_code_events (
 comment on table public.door_code_events is 'door_codes_20270205: what happened to each door code. Never the digits.';
 
 create table if not exists public.door_code_nudges (
-  reason      text not null check (reason in ('airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed', 'test_failed', 'code_clash')),
-  ref         text not null check (char_length(ref) between 1 and 260),  -- the stay uid, or the code id (and the test start) for code alerts
+  reason      text not null check (reason in ('airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed', 'test_failed', 'code_clash',
+                                             'battery_low', 'lock_unreachable', 'lock_back')),
+  ref         text not null check (char_length(ref) between 1 and 260),  -- the stay uid, the code id (and the test start), or battery:/down:<start ms> for the lock
   property_id uuid not null,
-  stay_uid    text not null,
+  stay_uid    text,                                                     -- null for the lock's own alerts
   claimed_at  timestamptz not null default now(),
   sent_at     timestamptz,
   primary key (reason, ref)
@@ -105,8 +113,27 @@ comment on table public.door_code_nudges is 'door_codes_20270205: owner/admin do
 
 alter table public.door_codes enable row level security;
 alter table public.door_code_events enable row level security;
+create table if not exists public.door_lock_status (
+  property_id       uuid primary key references public.properties(id),
+  battery           integer check (battery between 0 and 100),
+  battery_at        timestamptz,
+  battery_low_since timestamptz,                                         -- the current drop at or under 30%; null above 30%
+  battery_todo_id   uuid,                                                -- the team to-do (work_orders) opened for that drop
+  gateway_online    boolean,                                             -- null = not known (the gateway list could not be read)
+  gateway_at        timestamptz,
+  last_ok_at        timestamptz,                                         -- the last run that signed in, read the lock and found the gateway online
+  last_error        text check (char_length(last_error) <= 200),
+  down_since        timestamptz,                                         -- the first failed run of the current outage; null when connected
+  last_entry_at     timestamptz,
+  last_entry_type   text check (last_entry_type ~ '^[a-z ]{2,20}$'),
+  updated_at        timestamptz not null default now()
+);
+comment on table public.door_lock_status is
+  'door_codes_20270205: the lock''s latest state, written by the door-codes job (read-only TTLock reads, also while lock_writes is false). No digits. RLS on, no policy.';
+
 alter table public.door_code_nudges enable row level security;
-revoke all on public.door_codes, public.door_code_events, public.door_code_nudges from public, anon, authenticated, service_role;
+alter table public.door_lock_status enable row level security;
+revoke all on public.door_codes, public.door_code_events, public.door_code_nudges, public.door_lock_status from public, anon, authenticated, service_role;
 
 -- 3. Internal helpers (no client grant) -------------------------------------------------------------------------------------------------------------------
 -- Weak: one digit repeated (0000, 11111) or a straight run up or down (1234, 4321, 0123456).
@@ -544,7 +571,131 @@ begin
   return jsonb_build_object('ok', true, 'enabled', true, 'lock_writes', cfg.lock_writes, 'jobs', v_jobs, 'tests', v_tests, 'nudges', v_nudges);
 end $$;
 
--- door_codes_report_v1(p_report): what the server saw. {lock:[{id, op, ok, pwd_id, errcode, errmsg}], tests:[{id, seen, at_ms}], nudges_sent:[{reason, ref}]}.
+-- The lock's own state (owner, 24 Dec 2026 16:32). The property the lock belongs to: the one given, else the active property with the most confirmed stays.
+create or replace function public.door_lock_property_v1(p_property_id uuid default null)
+returns uuid language sql stable security definer set search_path = '' as $$
+  select coalesce(p_property_id, (select x.id from public.properties x where x.is_active
+                                   order by (select count(*) from public.calendar_events c where c.property_id = x.id and c.status = 'confirmed') desc, x.id limit 1));
+$$;
+
+-- door_lock_status_put_v1: one run's read-only lock reads. p_read {ok (signed in and the lock read), step ('secrets'|'sign_in'|'lock' when not ok), errcode,
+--   battery (0-100), gateway_online (true|false|null), last_entry_at_ms, last_entry_type}. Returns the alerts claimed here: [{reason, ref, stay_uid: null}].
+--   connected = ok and the gateway is not offline. Down (a failed run) for 30 minutes in a row -> lock_unreachable, once per outage. Back -> lock_back,
+--   only when lock_unreachable went out (an alert that never went is dropped instead).
+--   battery at or under 30% -> battery_low and the team to-do, once per drop; above 30% again -> the to-do closes by itself.
+create or replace function public.door_lock_status_put_v1(p_property_id uuid, p_read jsonb, p_now timestamptz default now())
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  s public.door_lock_status%rowtype; v_read_ok boolean; v_gw boolean; v_batt int; v_ok boolean; v_err text; v_down timestamptz;
+  v_entry_at timestamptz; v_entry_type text; v_low timestamptz; v_todo uuid; v_ref text; v_sent timestamptz; v_one jsonb; v_nudges jsonb := '[]'::jsonb;
+begin
+  if p_property_id is null or jsonb_typeof(p_read) is distinct from 'object' then return v_nudges; end if;
+  insert into public.door_lock_status (property_id, updated_at) values (p_property_id, p_now) on conflict (property_id) do nothing;
+  select * into s from public.door_lock_status x where x.property_id = p_property_id for update;
+  v_read_ok := (p_read -> 'ok') = 'true'::jsonb;
+  v_gw := case when (p_read -> 'gateway_online') = 'true'::jsonb then true when (p_read -> 'gateway_online') = 'false'::jsonb then false end;
+  v_batt := case when v_read_ok and p_read ->> 'battery' ~ '^[0-9]{1,3}$' and (p_read ->> 'battery')::int <= 100 then (p_read ->> 'battery')::int end;
+  v_entry_at := case when p_read ->> 'last_entry_at_ms' ~ '^[0-9]{10,15}$' then to_timestamp((p_read ->> 'last_entry_at_ms')::bigint / 1000.0) end;
+  v_entry_type := case when p_read ->> 'last_entry_type' ~ '^[a-z ]{2,20}$' then p_read ->> 'last_entry_type' end;
+  v_ok := v_read_ok and v_gw is distinct from false;
+  v_err := case when v_ok then null when v_read_ok then 'The gateway is offline'
+                else case p_read ->> 'step' when 'secrets' then 'TTLock secrets are missing' when 'sign_in' then 'TTLock sign-in failed' else 'The lock could not be read' end
+                     || case when p_read ->> 'errcode' ~ '^-?[0-9]{1,6}$' then ' (' || (p_read ->> 'errcode') || ')' else '' end end;
+
+  -- connection
+  v_down := s.down_since;
+  if v_ok then
+    if s.down_since is not null then
+      v_ref := 'down:' || ((extract(epoch from s.down_since) * 1000)::bigint)::text;
+      select n.sent_at into v_sent from public.door_code_nudges n where n.reason = 'lock_unreachable' and n.ref = v_ref;
+      if found and v_sent is not null then
+        insert into public.door_code_nudges (reason, ref, property_id, stay_uid, claimed_at) values ('lock_back', v_ref, p_property_id, null, p_now)
+        on conflict do nothing returning jsonb_build_object('reason', reason, 'ref', ref, 'stay_uid', stay_uid) into v_one;
+        v_nudges := v_nudges || coalesce(v_one, '[]'::jsonb); v_one := null;
+      elsif found then
+        delete from public.door_code_nudges n where n.reason = 'lock_unreachable' and n.ref = v_ref;
+      end if;
+    end if;
+    v_down := null;
+  else
+    v_down := coalesce(s.down_since, p_now);
+    if p_now >= v_down + interval '30 minutes' then
+      insert into public.door_code_nudges (reason, ref, property_id, stay_uid, claimed_at)
+      values ('lock_unreachable', 'down:' || ((extract(epoch from v_down) * 1000)::bigint)::text, p_property_id, null, p_now)
+      on conflict do nothing returning jsonb_build_object('reason', reason, 'ref', ref, 'stay_uid', stay_uid) into v_one;
+      v_nudges := v_nudges || coalesce(v_one, '[]'::jsonb); v_one := null;
+    end if;
+  end if;
+
+  -- battery
+  v_low := s.battery_low_since; v_todo := s.battery_todo_id;
+  if v_batt is not null and v_batt <= 30 and s.battery_low_since is null then
+    v_low := p_now;
+    v_ref := 'battery:' || ((extract(epoch from p_now) * 1000)::bigint)::text;
+    insert into public.door_code_nudges (reason, ref, property_id, stay_uid, claimed_at) values ('battery_low', v_ref, p_property_id, null, p_now)
+    on conflict do nothing returning jsonb_build_object('reason', reason, 'ref', ref, 'stay_uid', stay_uid) into v_one;
+    v_nudges := v_nudges || coalesce(v_one, '[]'::jsonb); v_one := null;
+    -- the team to-do: unassigned, no guest, so every staff role sees it in the task list (tasks_list_v1) and can tick it
+    insert into public.work_orders (property_id, source_kind, source_ref, title, description, priority, blocks_arrival, due_at, status, idempotency_key)
+    values (p_property_id, 'manual', 'door_lock_battery', 'Replace the door lock batteries',
+            'The door lock battery read ' || v_batt || '% on ' || to_char(p_now at time zone 'Asia/Manila', 'FMDD Mon YYYY')
+              || '. Put in fresh batteries; this closes by itself once the lock reads above 30%.',
+            'high', false, p_now, 'open', 'door_battery:' || p_property_id::text || ':' || ((extract(epoch from p_now) * 1000)::bigint)::text)
+    on conflict (idempotency_key) do nothing returning id into v_todo;
+  elsif v_batt is not null and v_batt > 30 and s.battery_low_since is not null then
+    update public.work_orders w set status = 'resolved', resolved_at = p_now, updated_at = p_now, version = w.version + 1,
+           resolution = 'Closed by itself: the door lock battery reads ' || v_batt || '%.'
+     where w.id = s.battery_todo_id and w.status in ('open', 'in_progress', 'awaiting_external');
+    -- an alert for that drop that never went out is no longer worth sending
+    delete from public.door_code_nudges n
+     where n.reason = 'battery_low' and n.sent_at is null and n.ref = 'battery:' || ((extract(epoch from s.battery_low_since) * 1000)::bigint)::text;
+    v_low := null; v_todo := null;
+  end if;
+
+  update public.door_lock_status x set
+    battery = coalesce(v_batt, x.battery), battery_at = case when v_batt is not null then p_now else x.battery_at end,
+    battery_low_since = v_low, battery_todo_id = v_todo,
+    gateway_online = case when v_read_ok then coalesce(v_gw, x.gateway_online) else x.gateway_online end,
+    gateway_at = case when v_read_ok and v_gw is not null then p_now else x.gateway_at end,
+    last_ok_at = case when v_ok then p_now else x.last_ok_at end, last_error = v_err, down_since = v_down,
+    last_entry_type = case when v_entry_at > coalesce(x.last_entry_at, '-infinity'::timestamptz) and v_entry_type is not null then v_entry_type else x.last_entry_type end,
+    last_entry_at = case when v_entry_at > coalesce(x.last_entry_at, '-infinity'::timestamptz) and v_entry_type is not null then v_entry_at else x.last_entry_at end,
+    updated_at = p_now
+   where x.property_id = p_property_id;
+  return v_nudges;
+end $$;
+
+-- staff_door_lock_stats_v1(): owner/admin, the card on top of Door code history. {ok, battery, battery_at, gateway_online, connection ('ok'|'down'|'unknown'),
+--   down_since, last_ok_at, last_entry_at, last_entry_type, codes_on_lock, active: {stay_uid, first_name, lock_status, tested_at, sent_at} | null, battery_todo_open}.
+--   connection: unknown until the job has read the lock, or when it has not run for 30 minutes; down after 30 minutes of failed runs (down_since then set).
+--   p_property_id is optional (the app sends none; one lock).
+create or replace function public.staff_door_lock_stats_v1(p_property_id uuid default null)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare v_role text := public.r5_caller_role_v1(); v_prop uuid; s public.door_lock_status%rowtype; d public.door_codes%rowtype; v_now timestamptz := now(); v_conn text;
+begin
+  if auth.uid() is null or v_role is null or v_role not in ('owner', 'admin') then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
+  v_prop := public.door_lock_property_v1(p_property_id);
+  if v_prop is null or not public.current_staff_authorized('read_operations', v_prop) then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
+  if not (select x.enabled from public.door_codes_settings_v1() x) then return jsonb_build_object('ok', false, 'reason', 'off'); end if;
+  select * into s from public.door_lock_status x where x.property_id = v_prop;
+  v_conn := case when s.property_id is null or s.updated_at < v_now - interval '30 minutes' or (s.last_ok_at is null and s.down_since is null) then 'unknown'
+                 when s.down_since is not null and s.down_since <= v_now - interval '30 minutes' then 'down' else 'ok' end;
+  select * into d from public.door_codes x where x.property_id = v_prop and x.removed_at is null and x.valid_to > v_now order by x.valid_from, x.set_at limit 1;
+  return jsonb_build_object('ok', true,
+    'battery', s.battery, 'battery_at', s.battery_at, 'gateway_online', s.gateway_online, 'connection', v_conn,
+    'down_since', case when v_conn = 'down' then s.down_since end, 'last_ok_at', s.last_ok_at,
+    'last_entry_at', s.last_entry_at, 'last_entry_type', s.last_entry_type,
+    'codes_on_lock', (select count(*)::int from public.door_codes x where x.property_id = v_prop and x.ttlock_pwd_id is not null and x.lock_status <> 'removed'),
+    'active', case when d.id is null then null else jsonb_build_object('stay_uid', d.stay_uid,
+                'first_name', (select st.first_name from public.door_code_stay_v1(v_prop, d.stay_uid) st),
+                'lock_status', d.lock_status, 'tested_at', d.tested_at, 'sent_at', d.sent_at) end,
+    'battery_todo_open', coalesce((select w.status in ('open', 'in_progress', 'awaiting_external') from public.work_orders w where w.id = s.battery_todo_id), false));
+end $$;
+
+revoke all on function public.door_lock_property_v1(uuid), public.door_lock_status_put_v1(uuid,jsonb,timestamptz) from public, anon, authenticated, service_role;
+
+-- door_codes_report_v1(p_report): what the server saw. {lock:[{id, op, ok, pwd_id, errcode, errmsg}], tests:[{id, seen, at_ms}], nudges_sent:[{reason, ref}],
+--   status: {ok, step, errcode, battery, gateway_online, last_entry_at_ms, last_entry_type} (door_lock_status_put_v1)}.
 --   add/change ok -> on_lock (event on_lock); delete ok -> removed, digits wiped. Not ok -> failed with "errcode errmsg" (event lock_failed and one
 --   alert the first time); a generated code TTLock refused as a duplicate (-3007) that was never sent is replaced by a new random code (alert code_clash).
 --   test seen -> tested_at (event tested); not seen once the 5 minutes passed -> event test_failed and one alert per Test tap.
@@ -619,6 +770,14 @@ begin
     end if;
   end loop;
 
+  -- the lock's state (read-only reads, every run)
+  if jsonb_typeof(p_report -> 'status') = 'object' then
+    v_nudges := v_nudges || public.door_lock_status_put_v1(
+      public.door_lock_property_v1(case when p_report #>> '{status,property_id}' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                                        then (p_report #>> '{status,property_id}')::uuid end),
+      p_report -> 'status', v_now);
+  end if;
+
   update public.door_code_nudges n set sent_at = v_now
     from jsonb_array_elements(case when jsonb_typeof(p_report -> 'nudges_sent') = 'array' then p_report -> 'nudges_sent' else '[]'::jsonb end) s
    where n.reason = s ->> 'reason' and n.ref = s ->> 'ref' and n.sent_at is null;
@@ -628,10 +787,11 @@ end $$;
 
 -- 6. Grants (stated in full: production default privileges open new functions to anon) ---------------------------------------------------------------------
 revoke all on function public.staff_door_code_v1(text), public.staff_door_code_set_v1(text,text), public.staff_door_code_sent_v1(text,boolean),
-  public.staff_door_code_test_v1(text), public.staff_door_code_history_v1(text), public.door_codes_tick_v1(timestamptz), public.door_codes_report_v1(jsonb)
+  public.staff_door_code_test_v1(text), public.staff_door_code_history_v1(text), public.door_codes_tick_v1(timestamptz), public.door_codes_report_v1(jsonb),
+  public.staff_door_lock_stats_v1(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.staff_door_code_v1(text), public.staff_door_code_set_v1(text,text), public.staff_door_code_sent_v1(text,boolean),
-  public.staff_door_code_test_v1(text), public.staff_door_code_history_v1(text) to authenticated;
+  public.staff_door_code_test_v1(text), public.staff_door_code_history_v1(text), public.staff_door_lock_stats_v1(uuid) to authenticated;
 grant execute on function public.door_codes_tick_v1(timestamptz), public.door_codes_report_v1(jsonb) to service_role;
 
 comment on function public.staff_door_code_v1(text) is 'door_codes_20270205: one stay''s door code for the caller''s role (owner/admin full; cleaner/supplies the test step only).';
@@ -640,4 +800,5 @@ comment on function public.staff_door_code_sent_v1(text,boolean) is 'door_codes_
 comment on function public.staff_door_code_test_v1(text) is 'door_codes_20270205: Test the code (cleaner/supplies on the check-in day; owner/admin any day). Needs the code on the lock.';
 comment on function public.staff_door_code_history_v1(text) is 'door_codes_20270205: owner/admin door code history, this stay first. Never the digits of a removed code.';
 comment on function public.door_codes_tick_v1(timestamptz) is 'door_codes_20270205: the door-codes server pass (service role). Booking changes, direct codes, lock jobs (only with lock_writes), tests, alerts.';
-comment on function public.door_codes_report_v1(jsonb) is 'door_codes_20270205: what TTLock answered (service role).';
+comment on function public.door_codes_report_v1(jsonb) is 'door_codes_20270205: what TTLock answered and the lock''s state: battery, gateway, last entry (service role).';
+comment on function public.staff_door_lock_stats_v1(uuid) is 'door_codes_20270205: owner/admin, the lock stats card on Door code history (battery, connection, last entry, codes on the lock, the active code). No digits.';

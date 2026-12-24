@@ -1,7 +1,7 @@
 -- door_codes_20270205: guest door codes. MADE-UP property, people, stays and codes only (4821 and the like are invented). Inside begin/rollback.
 -- Dates count from today in Manila. The server pass takes its own clock (p_now), so the alerts are tested at fixed Manila hours.
 begin;
-select plan(61);
+select plan(92);
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
@@ -155,6 +155,80 @@ select ok((select count(*) = 1 and bool_and(code is not null and code <> current
             where stay_uid = 'direct:dc700000-0000-4000-8000-0000000000d1' and removed_at is null)
           and (select code is null and removed_reason = 'clash' from public.door_codes where id = current_setting('dc.d')::uuid), 'and another code was picked by itself');
 
+-- 7b. The lock's own state (owner, 24 Dec 16:32): battery, connection, last entry. Read-only reads; lock writes do not matter here.
+select ok((select p.prosecdef and p.proconfig = array['search_path=""'] from pg_proc p where p.oid = 'public.staff_door_lock_stats_v1(uuid)'::regprocedure)
+          and has_function_privilege('authenticated', 'public.staff_door_lock_stats_v1(uuid)', 'execute')
+          and not has_function_privilege('anon', 'public.staff_door_lock_stats_v1(uuid)', 'execute')
+          and not has_function_privilege('service_role', 'public.staff_door_lock_stats_v1(uuid)', 'execute'), 'lock stats: security definer, signed-in people only');
+select ok(not has_function_privilege('service_role', 'public.door_lock_status_put_v1(uuid,jsonb,timestamptz)', 'execute')
+          and not has_function_privilege('authenticated', 'public.door_lock_status_put_v1(uuid,jsonb,timestamptz)', 'execute')
+          and not has_table_privilege('authenticated', 'public.door_lock_status', 'select') and not has_table_privilege('service_role', 'public.door_lock_status', 'select'),
+          'the lock state is written through door_codes_report_v1 only');
+set local role service_role;
+select is(public.door_codes_report_v1(format('{"status": {"property_id": "dc500000-0000-4000-8000-0000000000a1", "ok": true, "battery": 40, "gateway_online": true, "last_entry_at_ms": %s, "last_entry_type": "passcode"}}',
+            (extract(epoch from now() - interval '2 hours') * 1000)::bigint)::jsonb) -> 'nudges', '[]'::jsonb, 'a good read at 40%: no alert');
+reset role;
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select set_config('dc.s1', public.staff_door_lock_stats_v1('dc500000-0000-4000-8000-0000000000a1')::text, true);
+select ok(current_setting('dc.s1')::jsonb @> '{"ok": true, "battery": 40, "gateway_online": true, "connection": "ok", "down_since": null, "last_entry_type": "passcode", "codes_on_lock": 1, "battery_todo_open": false}',
+          'owner: the stats card (40%, online, last entry by passcode, one code on the lock)');
+select ok(current_setting('dc.s1')::jsonb -> 'active' @> '{"stay_uid": "zz-dc-a@test.invalid", "first_name": "Za", "lock_status": "failed"}'
+          and current_setting('dc.s1')::jsonb::text !~ '5937', 'the active code''s state, without its digits');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a3');
+select is(public.staff_door_lock_stats_v1('dc500000-0000-4000-8000-0000000000a1') ->> 'reason', 'not_authorized', 'cleaner: no lock stats');
+reset role;
+
+create function pg_temp.lk(r text, m integer) returns jsonb language sql as $$
+  select public.door_lock_status_put_v1('dc500000-0000-4000-8000-0000000000a1', r::jsonb, now() + make_interval(mins => m)) $$;
+create function pg_temp.why(j jsonb) returns text language sql immutable as $$ select coalesce(string_agg(n ->> 'reason', ',' order by n ->> 'reason'), '') from jsonb_array_elements(j) n $$;
+select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 30, "gateway_online": true}', 5)), 'battery_low', 'battery at 30%: the admins are told');
+select ok((select count(*) = 1 and bool_and(title = 'Replace the door lock batteries' and status = 'open' and assignee_user_id is null and source_kind = 'manual')
+             from public.work_orders where property_id = 'dc500000-0000-4000-8000-0000000000a1' and source_ref = 'door_lock_battery'),
+          'and one team to-do opens (unassigned: every staff role sees it in the task list)');
+select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 25, "gateway_online": true}', 10)), '', 'still low: no second alert');
+select is((select count(*)::int from public.work_orders where source_ref = 'door_lock_battery' and property_id = 'dc500000-0000-4000-8000-0000000000a1'), 1, 'and no second to-do');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
+set local role authenticated;
+select ok(public.staff_door_lock_stats_v1('dc500000-0000-4000-8000-0000000000a1') @> '{"battery": 25, "battery_todo_open": true}', 'admin: the card shows 25% and the open to-do');
+reset role;
+select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 80, "gateway_online": true}', 15)), '', 'new batteries: no alert');
+select ok((select status = 'resolved' and resolution like 'Closed by itself%' from public.work_orders where source_ref = 'door_lock_battery' and property_id = 'dc500000-0000-4000-8000-0000000000a1'),
+          'the to-do closes by itself above 30%');
+select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 28, "gateway_online": true}', 20)), 'battery_low', 'a new drop: told again');
+select is((select count(*) filter (where status = 'open')::int || '/' || count(*)::int from public.work_orders where source_ref = 'door_lock_battery' and property_id = 'dc500000-0000-4000-8000-0000000000a1'),
+          '1/2', 'with a new to-do');
+
+select is(pg_temp.why(pg_temp.lk('{"ok": false, "step": "sign_in", "errcode": 10003}', 25)), '', 'sign-in failed once: no alert yet');
+select is((select last_error from public.door_lock_status where property_id = 'dc500000-0000-4000-8000-0000000000a1'), 'TTLock sign-in failed (10003)', 'the reason is kept');
+select is(pg_temp.why(pg_temp.lk('{"ok": false, "step": "lock"}', 50)), '', 'down 25 minutes: still no alert');
+select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 28, "gateway_online": false}', 55)), 'lock_unreachable', 'gateway offline, 30 minutes down in a row: one alert');
+select is(pg_temp.why(pg_temp.lk('{"ok": false, "step": "sign_in"}', 60)), '', 'no repeat while it stays down');
+select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 28, "gateway_online": true}', 65)), '', 'back before the alert went out: no "connected again"');
+select ok(not exists (select 1 from public.door_code_nudges where reason = 'lock_unreachable' and property_id = 'dc500000-0000-4000-8000-0000000000a1'),
+          'and the alert that never went is dropped');
+select is(pg_temp.why(pg_temp.lk('{"ok": false, "step": "lock"}', 70)), '', 'a second outage');
+select is(pg_temp.why(pg_temp.lk('{"ok": false, "step": "lock"}', 100)), 'lock_unreachable', 'down 30 minutes again: told');
+select set_config('dc.down', (select ref from public.door_code_nudges where reason = 'lock_unreachable' and property_id = 'dc500000-0000-4000-8000-0000000000a1'), true);
+set local role service_role;
+select lives_ok(format($$select public.door_codes_report_v1('{"nudges_sent": [{"reason": "lock_unreachable", "ref": "%s"}]}')$$, current_setting('dc.down')), 'the alert went out');
+reset role;
+select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 28, "gateway_online": true}', 105)), 'lock_back', 'connected again: one note');
+select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 28, "gateway_online": true}', 110)), '', 'once');
+select ok((select bool_and(stay_uid is null) from public.door_code_nudges where reason in ('battery_low', 'lock_unreachable', 'lock_back')), 'the lock alerts name no stay');
+update public.door_lock_status set down_since = now() - interval '40 minutes', updated_at = now(), last_error = 'The lock could not be read'
+ where property_id = 'dc500000-0000-4000-8000-0000000000a1';
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select ok(public.staff_door_lock_stats_v1('dc500000-0000-4000-8000-0000000000a1') @> jsonb_build_object('connection', 'down', 'down_since', now() - interval '40 minutes'),
+          'the card: offline since the outage began');
+reset role;
+update public.door_lock_status set updated_at = now() - interval '2 hours' where property_id = 'dc500000-0000-4000-8000-0000000000a1';
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select is(public.staff_door_lock_stats_v1('dc500000-0000-4000-8000-0000000000a1') ->> 'connection', 'unknown', 'no fresh read for 30 minutes: not known');
+reset role;
+
 -- 8. Cancelled and ended stays
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
 set local role authenticated;
@@ -187,6 +261,7 @@ update public.app_settings set value = value || '{"enabled": false}'::jsonb wher
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
 set local role authenticated;
 select is(public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'reason', 'off', 'off: the app hides the feature');
+select is(public.staff_door_lock_stats_v1('dc500000-0000-4000-8000-0000000000a1') ->> 'reason', 'off', 'off: no lock stats card either');
 reset role;
 set local role service_role;
 select ok(public.door_codes_tick_v1() @> '{"enabled": false, "jobs": [], "nudges": []}', 'off: the server does nothing');
