@@ -13,14 +13,28 @@ export function phDisplay(raw: string): string {
 }
 /** What a reader who is not a verified guest reads in place of the on-ground name and phone (Guide v9.3: staff send it to confirmed stays). */
 export const ONGROUND_HIDDEN = 'our on-ground partner (our team sends the number once a stay is confirmed; give no phone number here)';
-export const DEFAULT_CONTACT: Contact = { name: 'Honey', phone: '+63 991 853 8269' };
+/** No name or number is typed here: with no setting (or no phone) every message simply leaves the on-ground line out. */
+export const DEFAULT_CONTACT: Contact = { name: '', phone: '' };
+/** The Airbnb rating as the booking site shows it (app_settings.airbnb_rating {score, count}); the seed is the listing on 2026-12-23. */
+export type Rating = { stars: string; reviews: number };
+export const SEED_RATING: Rating = { stars: '4.97', reviews: 70 };
 type Db = { from: (t: string) => any };
 
 let current: Contact = DEFAULT_CONTACT;
+let rating: Rating = SEED_RATING;
 let cached: { c: Contact; at: number } | null = null;
 
 /** The contact loaded last on this instance (the default until loadContact runs). */
 export const currentContact = (): Contact => current;
+/** The rating loaded with it (the seed until then). */
+export const currentRating = (): Rating => rating;
+/** Pure: the rating from its app_settings row (an object, or the same as JSON text), checked as the site checks it; else the seed. */
+export function ratingFrom(value: unknown): Rating {
+  let v = value as { score?: unknown; count?: unknown } | null;
+  if (typeof value === 'string') try { v = JSON.parse(value); } catch { v = null; }
+  const score = Number(v?.score), count = Number(v?.count);
+  return score >= 1 && score <= 5 && Number.isInteger(count) && count > 0 ? { stars: score.toFixed(2), reviews: count } : SEED_RATING;
+}
 
 /** Pure: the contact from app_settings rows, then the env fallback, then the default - each field on its own. */
 export function contactFrom(rows: { key: string; value: unknown }[] | null, env: (k: string) => string | undefined = () => undefined): Contact {
@@ -34,7 +48,8 @@ export function contactFrom(rows: { key: string; value: unknown }[] | null, env:
 export async function loadContact(db: Db, nowMs = Date.now()): Promise<Contact> {
   if (cached && nowMs - cached.at < 60_000) return (current = cached.c);
   try {
-    const { data } = await db.from('app_settings').select('key, value').in('key', ['onground_name', 'onground_phone']);
+    const { data } = await db.from('app_settings').select('key, value').in('key', ['onground_name', 'onground_phone', 'airbnb_rating']);
+    rating = ratingFrom(((data ?? []) as { key: string; value: unknown }[]).find((r) => r.key === 'airbnb_rating')?.value);
     cached = { c: contactFrom(data, (k) => Deno.env.get(k)), at: nowMs };
   } catch (e) {
     console.error('contact_load_failed', String(e).slice(0, 200));

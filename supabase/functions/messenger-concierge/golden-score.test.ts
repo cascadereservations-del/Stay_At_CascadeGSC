@@ -57,10 +57,10 @@ Deno.test('the rate card is the only source of peso figures', () => {
   const ok = allowedPesos();
   for (const v of [1780, 1691, 3382, 5073, 1000, 800, 300, 89 * 3, 890]) assertEquals(ok.has(v), true, String(v));
   // A stay plus an early check-in is one honest figure (golden run 10: R9 called
-  // PHP 3,582 invented, a PHP 3,382 two-night stay arriving at 10 AM).
-  for (const v of [3582, 1880, 5373]) assertEquals(ok.has(v), true, String(v));
+  // PHP 3,582 invented; since Dec 2026 the count starts at 2:00 PM, so 10 AM on a PHP 3,382 stay is PHP 3,782).
+  for (const v of [3582, 3782, 1880, 5373]) assertEquals(ok.has(v), true, String(v));
   assertEquals(ok.has(4900), false);
-  assertEquals(ok.has(3382 + 700), false); // early check-in stops at 6 hours before noon
+  assertEquals(ok.has(3382 + 1000), false); // early check-in stops at 9 hours before 2:00 PM (5 AM)
 });
 
 Deno.test('the golden set is complete, unique and does not rot', () => {
@@ -76,10 +76,10 @@ Deno.test('the golden set is complete, unique and does not rot', () => {
   assertEquals(range(now, 40, 2), 'Feb 8 to 10'); // a year boundary
 });
 
-Deno.test('R9: an early check-in fee that contradicts PHP 100 per hour before noon fails (golden run 4, K18)', () => {
-  const reply = `Ben, early check-in before noon is PHP 100 per hour, so arriving at 10 AM would be PHP 400 total. We'll have the unit ready for you.`;
+Deno.test('R9: an early check-in fee that contradicts PHP 100 per hour before 2:00 PM fails (golden run 4, K18)', () => {
+  const reply = `Ben, early check-in before 2:00 PM is PHP 100 per hour, so arriving at 10 AM would be PHP 200 total. We'll have the unit ready for you.`;
   assertEquals(rules({ guest: 'Can we check in at 10am on the first day?', reply }).includes('R9'), true);
-  assertEquals(rules({ guest: 'Can we check in at 10am on the first day?', reply: reply.replace('400', '200') }).includes('R9'), false);
+  assertEquals(rules({ guest: 'Can we check in at 10am on the first day?', reply: reply.replace('200', '400') }).includes('R9'), false);
 });
 
 Deno.test('GOLDEN_OPEN_FROM pins the open-date cases to a known-open window (golden run 6)', () => {

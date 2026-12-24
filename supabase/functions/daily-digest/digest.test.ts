@@ -318,3 +318,12 @@ Deno.test('ops: own times marked early / late, house times for the rest', () => 
   assert(r.lines.some((l) => l.startsWith('📆 Tomorrow: arriving Cy Example (from 2:00 PM); departing Di Example (late check-out 2:00 PM)')), r.lines.join(' | '));
   assertEquals(r.action, 'Coordinate the cleaning window between Ben Example (by 12:00 PM) and Ana Example (2 nights, early check-in 12:00 PM).');
 });
+
+Deno.test('the details reminder reads a confirmed direct booking as well as a request', async () => {
+  const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url));
+  const line = /const directId = \(uid: unknown\) => (.+);/.exec(src);
+  assert(line, 'directId is there');
+  const directId = new Function('uid', `return ${line[1]}`) as (u: string) => string;
+  assertEquals(['direct:b1', 'cascade-direct-b1', '1523-airbnb@airbnb.com'].map(directId), ['b1', 'b1', '']);
+  assert(src.includes('byDir.get(directId(r.uid))'));
+});

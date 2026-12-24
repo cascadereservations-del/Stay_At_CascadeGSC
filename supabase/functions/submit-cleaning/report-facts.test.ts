@@ -85,3 +85,12 @@ Deno.test('meterPhotoUrls: a photo named by meta wins even when it comes second'
   const u = meterPhotoUrls([{ fileId: 'w', url: 'W' }, { fileId: 'e', url: 'E' }], [{ fileId: 'e', meter: 'electric' }]);
   assertEquals(u, { electric: 'E', water: 'W' });
 });
+
+Deno.test('the Apps Script request starts before the response, not inside a background promise (Dec 23)', () => {
+  const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url));
+  const block = src.slice(src.indexOf("const GAS_URL = Deno.env.get('GAS_SCRIPT_URL');"), src.indexOf("return json({ ok: true, status: 'success'"));
+  assertEquals(/const verified = await Promise\.race\(\[\s*factsWork,/.test(block), true, 'the facts are awaited in the handler');
+  assertEquals(/const gasWork = fetch\(GAS_URL, \{/.test(block), true, 'the fetch is issued directly');
+  assertEquals(/\.then\(\(verified\) => fetch\(GAS_URL/.test(block), false, 'no fetch deferred behind the facts promise');
+  assertEquals(block.indexOf('const verified = await') < block.indexOf('const gasWork = fetch(GAS_URL'), true);
+});

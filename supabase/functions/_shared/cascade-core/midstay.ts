@@ -26,7 +26,7 @@ export function midstaySchedule(i: { start: string; end: string; today: string; 
   return none;
 }
 
-/** The mid-stay message (message 4). Moved here from guest-messages/templates.ts, byte for byte. */
+/** The mid-stay message (message 4). Moved here from guest-messages/templates.ts. */
 export function midStayText(first: string): string {
   return `Good morning, ${first} 🌿
 

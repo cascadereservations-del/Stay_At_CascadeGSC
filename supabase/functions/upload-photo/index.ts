@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { requireStaffAccess, staffAuthResponse } from '../_shared/staff-auth.ts';
+import { requireStaffAccess, StaffAuthError, staffAuthResponse } from '../_shared/staff-auth.ts';
 import { withObservability } from '../_shared/observability.ts';
 import { MAX_INVENTORY_BYTES, MAX_UPLOAD_BYTES, parseUploadRequest, type ParsedUpload, safeFileName } from './parse-request.ts';
 import { recordUploadHash, sha256Hex } from './hash.ts';
@@ -85,7 +85,11 @@ Deno.serve(withObservability({ functionName: 'upload-photo', route: 'ops' }, asy
     if (!/^[0-9a-f-]{36}$/i.test(String(submissionId))) {
       return json({ ok: false, error: 'invalid_submission_id' }, 400);
     }
-    const identity = await requireStaffAccess(req, 'submit_cleaning', String(propertyId));
+    // Finance pays staff and bills, so it uploads the payment screenshot; it has approve_payment and not submit_cleaning (audit 22 Dec 2026).
+    const identity = await requireStaffAccess(req, 'submit_cleaning', String(propertyId)).catch((e) => {
+      if (e instanceof StaffAuthError && e.status === 403) return requireStaffAccess(req, 'approve_payment', String(propertyId));
+      throw e;
+    });
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL')!,

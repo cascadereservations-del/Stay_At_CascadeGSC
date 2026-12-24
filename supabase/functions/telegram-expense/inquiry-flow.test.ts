@@ -224,7 +224,7 @@ Deno.test('Cassy reply tap: toast at once, then the synthetic request goes to Ca
   assertStringIncludes(down.r.sent[0].text, 'Cassy could not be reached');
 });
 
-const seedReply = (p: ReturnType<typeof setup>, over: Record<string, unknown> = {}, chat = FIN) => p.pending.push({ id: PID, chat_id: Number(chat), kind: 'inquiry_reply', expires_at: new Date(NOW + 3_600_000).toISOString(), payload: { purpose: 'reply', booking_id: ID, text: 'Ana, early check-in is welcome from 12 noon when no guest checks out that day.', ops_ok: true, ...over } });
+const seedReply = (p: ReturnType<typeof setup>, over: Record<string, unknown> = {}, chat = FIN) => p.pending.push({ id: PID, chat_id: Number(chat), kind: 'inquiry_reply', expires_at: new Date(NOW + 3_600_000).toISOString(), payload: { purpose: 'reply', booking_id: ID, text: 'Ana, early check-in is welcome when no guest checks out that day.', ops_ok: true, ...over } });
 
 Deno.test('Send a Cassy reply: one winner, one audit row keyed by the draft, the card says who sent it; a second tap sends nothing', async () => {
   const p = setup(); seedReply(p);
@@ -239,7 +239,7 @@ Deno.test('Send a Cassy reply: one winner, one audit row keyed by the draft, the
 });
 
 Deno.test('Send from OPS: a draft with money is refused and kept; a money-free draft is sent', async () => {
-  const p = setup(); seedReply(p, { ops_ok: false, text: 'Early check-in is ₱100 per hour before noon.' }, OPS);
+  const p = setup(); seedReply(p, { ops_ok: false, text: 'Early check-in is ₱100 per hour before 2:00 PM.' }, OPS);
   await onIqTap(p.d, cq(IQ.send(PID), { message: { chat: { id: Number(OPS) }, message_id: 901, text: 'draft' } }));
   assertEquals(p.r.fb.length, 0);
   assertStringIncludes(String(p.r.answers.at(-1)!.text), 'mentions amounts');

@@ -221,7 +221,7 @@ Deno.test('a date correction at the contact step is a correction, not the guest 
 });
 
 import { overCapacity } from './booking.ts';
-Deno.test('D-222 P0: one capacity rule (facts: up to 3 adults, 3+1 child, 2+2) at flow start and at the guest step', () => {
+Deno.test('D-222 P0: one capacity rule (up to 3 guests, children included) at flow start and at the guest step', () => {
   const n = new Date('2026-09-24T01:00:00Z');
   const six = start('Is Oct 10 to 12 available for 6 adults?', n);
   assertEquals(six.pax, undefined, 'a party of 6 is not pre-filled into an offer');
@@ -230,7 +230,8 @@ Deno.test('D-222 P0: one capacity rule (facts: up to 3 adults, 3+1 child, 2+2) a
   assertEquals(four.pax, undefined, '4 adults said outright is over the stated capacity');
   const two = start('book Oct 10 to 12 for 2', n);
   assertEquals([two.pax, two.step], [2, 'offer'], 'a party that fits still goes straight to the offer');
-  assertEquals(overCapacity('2 adults and 2 kids', 4), false);
+  assertEquals(overCapacity('2 adults and 1 kid', 3), false);
+  assertEquals(overCapacity('2 adults and 2 kids', 4), true);
   assertEquals(overCapacity('4 adults', 4), true);
   assertEquals(overCapacity('we are 5', 5), true);
   const step = answer({ ...two, step: 'pax', pax: undefined }, '4 adults po kami', n);
@@ -294,7 +295,7 @@ Deno.test('SPEC-39 4.2: a lone "until Nov 30" is the check-out; the check-in is 
 });
 Deno.test('SPEC-39 4.4: children count - "2 adults with 1 kid" is three, the card and the welcome say so', () => {
   assertEquals([parsePax('We are 2 adults with 1 kid only.'), kidsIn('We are 2 adults with 1 kid only.')], [3, 1]);
-  assertEquals([parsePax('2 adults 2 children'), overCapacity('2 adults 2 children', 4)], [4, false]);
+  assertEquals([parsePax('2 adults 2 children'), overCapacity('2 adults 2 children', 4)], [4, true]);
   assertEquals([parsePax('3 adults and 2 kids'), overCapacity('3 adults and 2 kids', 5)], [5, true]);
   assertEquals([parsePax('2 po kami'), kidsIn('2 po kami')], [2, 0]);
   const at = new Date('2026-10-04T03:00:00Z');

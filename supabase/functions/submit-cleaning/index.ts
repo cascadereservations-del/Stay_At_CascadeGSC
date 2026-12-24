@@ -41,6 +41,7 @@ import { withObservability } from '../_shared/observability.ts';
 import { evaluateGasResponse, gasTimeoutMs } from './gas-response.ts';
 import { parseDriveArchive, archiveNotice, tagTakenAt } from './drive-archive.ts';
 import { countUploaded, type PhotoEntry, photoOutsideScope, photoUrl, refreshSignedPhotoUrls } from './photos.ts';
+import { buildPhotoManifest } from './photo-manifest.ts';
 import {
   meterReasons, parseMeterSkip, skipRefusedFromV2, keepDeltas, meterFlagForSkip, meterNoPhotoNotice, pendingBetween,
   flagForOrder, meterBackwardsParts, meterOrderNotice, METER_BLOCKING_TYPES,
@@ -54,7 +55,7 @@ import { meterNeighbours, meterOrderParts, repointNext, stayKey, stayDays, usage
 //   cleaning session is recorded first; work-order failures only warn.
 import { withHeader, autoKeyboard } from '../_shared/cascade-core/format.ts';
 import { feeDueText, payDay } from '../_shared/cleaning-fee.ts';
-import { resolveFee } from './fee.ts';
+import { isNoFee, NO_SECOND_FEE, resolveFee } from './fee.ts';
 import { raiseWorkOrder, suggestFix, workOrderCard } from '../_shared/cascade-core/workorders.ts';
 
 // This recovered function predates generated database types. Keep its helper
@@ -244,13 +245,14 @@ async function dispatchFinanceCard(
   totalPhotoCount: number,
   checkInDate:    string | null,
   checkOutDate:   string | null,
+  noFee:          boolean, // one fee per stay: the database saved this report with fee_amount 0
 ): Promise<void> {
   if (!tgToken || !tgFinanceId) return;
 
   const typeLabel = typeLabelOf(cleaningType);
 
   if (isComplete) {
-    const feeAmount = await resolveFee(supabase, propertyId, cleaningType, payDay({ checkout_date: checkOutDate, checkin_date: checkInDate, cleaned_at: new Date().toISOString() }, cleaningDate));
+    const feeAmount = noFee ? null : await resolveFee(supabase, propertyId, cleaningType, payDay({ checkout_date: checkOutDate, checkin_date: checkInDate, cleaned_at: new Date().toISOString() }, cleaningDate));
 
     const lines = [
       `\uD83E\uDDF9 *Cleaning Complete \u2014 ${unitName}*`,
@@ -260,8 +262,10 @@ async function dispatchFinanceCard(
       `\uD83D\uDCF7 Photos: ${totalPhotoCount} total  (pre:${precleanCount} | after:${aftercleanCount} | meter:${meterCount})`,
       `\u2705 Completion: 100%`,
       ``,
-      `\uD83D\uDCB0 *Fee due: ${feeDueText(feeAmount)}*`,
-      `\u2139\uFE0F Send /payclean to issue payment card.`,
+      ...(feeAmount ? [
+        `\uD83D\uDCB0 *Fee due: ${feeDueText(feeAmount)}*`,
+        `\u2139\uFE0F Send /payclean to issue payment card.`,
+      ] : [NO_SECOND_FEE]),
     ];
     await tgPost(tgToken, 'sendMessage', {
       chat_id:    tgFinanceId,
@@ -634,11 +638,20 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         meter_photos_skipped:   meterPhotosSkipped,
         meter_photo_skip_note:  meterPhotosSkipped ? meterSkipNote : null,
       })
-      .select('id')
+      .select('id, fee_amount')
       .single();
 
     if (sessionErr) throw sessionErr;
     const sessionId: string = session.id;
+
+    // Round 6 set A: the photo list of this report (what was sent, by group, and what the checklist expected but never came),
+    // read by cleaning_report_v1. A separate write so a missing column (function deployed before the migration) or any other
+    // error never loses the report: the report screen then shows the photo folder as before.
+    try {
+      const { error: manifestErr } = await supabase.from('cleaning_sessions')
+        .update({ photo_manifest: buildPhotoManifest(ph, cleaningType, meterPhotosSkipped) }).eq('id', sessionId);
+      if (manifestErr) console.warn('[photo-manifest] not saved (non-fatal):', manifestErr.message);
+    } catch (err) { console.warn('[photo-manifest] threw (non-fatal):', err); }
 
     // Insert diagnostics row (D) - admin-only, non-blocking
     if (payload.diagnostics && propertyId) {
@@ -785,7 +798,7 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         cleanerName, unitName, cleaningDate, cleaningType,
         isComplete, reasons,
         precleanCount, aftercleanCount, meterCount, totalPhotoCount,
-        checkInDate, checkOutDate,
+        checkInDate, checkOutDate, isNoFee(session),
       ).catch(err => console.warn('[finance-card] non-fatal:', err));
     }
 
@@ -861,13 +874,22 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
         }))
         .catch((e) => { console.warn('report facts skipped:', String(e).slice(0, 120)); return null; });
       // A slow read never holds up the report: after 3 s the e-mail goes without the facts.
-      const factsOrNull = Promise.race([factsWork, new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
-      const gasWork = factsOrNull.then((verified) => fetch(GAS_URL, {
+      // Dec 23: the facts are awaited HERE, before the response, so the Apps Script request leaves while this request is
+      // still open, exactly as before the report email upgrade. From Dec 19 the request was started only after the facts
+      // resolved inside a background promise; the Dec 19 and Dec 21 turnovers then never reached Apps Script (no log row,
+      // no e-mail, no Finance alert) while the resend tool, which sends at once, got through.
+      let factsTimer: ReturnType<typeof setTimeout> | undefined;
+      const verified = await Promise.race([
+        factsWork,
+        new Promise<null>((r) => { factsTimer = setTimeout(() => r(null), 3000); }),
+      ]);
+      if (factsTimer !== undefined) clearTimeout(factsTimer);
+      const gasWork = fetch(GAS_URL, {
         method:  'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body:    JSON.stringify({ ...operationalPayload, verified }),
         signal:  AbortSignal.timeout(gasTimeoutMs(t0)),
-      })).then(async (res) => {
+      }).then(async (res) => {
         const bodyText = await res.text().catch(() => '');
         const { failed, reason } = evaluateGasResponse(res.ok, res.status, bodyText);
         if (!failed) {
