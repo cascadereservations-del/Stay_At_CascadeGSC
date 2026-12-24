@@ -15,25 +15,25 @@ const peso = (n: number) => '₱' + Number(n).toLocaleString('en-PH');
 export const CAPTION_MAX = 1024;
 
 /** What the OCR result means against the amount due. `unread` = the OCR itself did not run or failed. */
-export function verdictOf(read: { amount: number | null } | null, expected: number): Verdict {
+export function verdictOf(read: { amount: number | null } | null, expected: number, dep = SECURITY_DEPOSIT_PHP): Verdict {
   if (!read) return 'unread';
   if (read.amount === null) return 'not_proof';
   if (Math.abs(read.amount - expected) < 0.5) return 'match';
-  if (Math.abs(read.amount - (expected + SECURITY_DEPOSIT_PHP)) < 0.5) return 'match_dep';
+  if (Math.abs(read.amount - (expected + dep)) < 0.5) return 'match_dep';
   return read.amount < expected ? 'short' : 'over';
 }
 
 /** The ⚖️ line of the Finance card. s138: when the stored amount due is the whole stay, an exact match means the stay is paid and the
  *  P800 deposit is still due; the stay plus P800 means both are in. A legacy request that still holds the 50% fee keeps the old wording. */
-export function verdictLine(v: Verdict, amount: number | null, expected: number, total: number): string | null {
+export function verdictLine(v: Verdict, amount: number | null, expected: number, total: number, dep = SECURITY_DEPOSIT_PHP): string | null {
   if (amount === null || v === 'not_proof' || v === 'unread') return null;
   const stayFull = total > 0 && expected >= total - 0.5;
-  if (v === 'match') return stayFull ? `⚖️ Amount matches the ${peso(expected)} stay - stay paid; ${peso(SECURITY_DEPOSIT_PHP)} deposit still due` : `⚖️ Amount matches the ${peso(expected)} expected`;
+  if (v === 'match') return stayFull ? `⚖️ Amount matches the ${peso(expected)} stay - stay paid; ${peso(dep)} deposit still due` : `⚖️ Amount matches the ${peso(expected)} expected`;
   // F4: the stay-plus-deposit label is only true when the amount due is the whole stay; a legacy 50% row paid fee + 800 leaves the stay open.
   // F5: the database comparison screen only knows the stay total, so it may show this amount as a mismatch; the line says why.
   if (v === 'match_dep') return stayFull
-    ? `⚖️ ${peso(amount)} = ${peso(expected)} stay + ${peso(SECURITY_DEPOSIT_PHP)} deposit - stay and deposit received (the database comparison may show a mismatch: it does not count the ${peso(SECURITY_DEPOSIT_PHP)} deposit)`
-    : `⚖️ ${peso(amount)} = ${peso(expected)} + ${peso(SECURITY_DEPOSIT_PHP)} - NOT the full stay (${peso(total)}): the stay is not paid in full`;
+    ? `⚖️ ${peso(amount)} = ${peso(expected)} stay + ${peso(dep)} deposit - stay and deposit received (the database comparison may show a mismatch: it does not count the ${peso(dep)} deposit)`
+    : `⚖️ ${peso(amount)} = ${peso(expected)} + ${peso(dep)} - NOT the full stay (${peso(total)}): the stay is not paid in full`;
   return `⚖️ ${peso(Math.abs(amount - expected))} ${amount < expected ? 'SHORT' : 'over'} - expected ${peso(expected)}`;
 }
 

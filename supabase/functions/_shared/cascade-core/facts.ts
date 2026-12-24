@@ -11,7 +11,7 @@
 // pin, WiFi password, door PIN, GCash / UnionBank numbers, on-ground partner's number.
 // SPEC-34 (D-261): the rates are NOT written here any more. The stored rate card (pricing.ts, get_rate_card_v1) is the
 // one source; FACTS and VOICE below are written for the seed card and factsFor / voiceFor refill them from the live one.
-import { DEPOSIT_RETURN_BUSINESS_DAYS, LONG_STAY_NIGHTS, livePromos, pricedNights, SECURITY_DEPOSIT_PHP, SEED_CARD, tierRate, type RateCard } from './pricing.ts';
+import { DEPOSIT_RETURN_BUSINESS_DAYS, EARLY_FEE_PHP, LATE_FEE_PHP, LONG_STAY_NIGHTS, livePromos, pricedNights, SECURITY_DEPOSIT_PHP, SEED_CARD, tierRate, type RateCard } from './pricing.ts';
 import { currentContact, currentRating, ONGROUND_HIDDEN, SEED_RATING, type Contact } from './contact.ts';
 
 // The short link is what the hosts actually send; it resolves to
@@ -386,6 +386,22 @@ export function pricedFacts(card: RateCard, now = new Date()): string {
     `- ${p.first_night === p.last_night ? `The night of ${md(p.first_night)}` : `The nights of ${md(p.first_night)} to ${md(p.last_night)}`}, ${p.last_night.slice(0, 4)}: PHP ${n0(p.nightly_rate)} per night.`).join('\n') +
     `\n- When the guest's dates touch those nights, give this price for them. It is not a promotion or a discount, and the length-of-stay rate does not lower it. For a stay's total use the figures code gives you, never your own arithmetic.` : '';
 }
+/** Promotions a host confirms after the booking (the Staff app's Promotions list), and nights Automatic pricing sets. */
+export function offerFacts(card: RateCard, now = new Date()): string {
+  const today = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }), os = (card.offers ?? []).filter((o) => o.last_night >= today), D = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const auto = Object.keys(card.auto ?? {}).length ? `\n\nNIGHTS THAT COST MORE OR LESS\n- Some nights (weekends, holidays) have their own price. PHP ${n0(card.base)} is the standard rate, not the price of every night: give a stay's total only when the figures come from code for their dates, otherwise ask for the dates.` : '';
+  return auto + (os.length ? `\n\nPROMOTIONS OUR HOST CONFIRMS - direct bookings\n` + os.map((o) =>
+    `- ${o.name}: stays with nights from ${md(o.first_night)} to ${md(o.last_night)}, ${o.last_night.slice(0, 4)}${o.weekdays.length < 7 ? ` (${o.weekdays.map((w) => D[w]).join(', ')} nights)` : ''}${o.min_nights > 1 ? `, ${o.min_nights} nights or more` : ''}.`).join('\n') +
+    `\n- Name it when their dates fit, or when they ask about a promo. They book at the rate shown, and our host confirms it with them after. Never say how much it takes off, never give a lower total, and never promise it.` : '');
+}
+/** The owner's deposit and hourly fees in a text written with the seed's (PHP 800, 100 and 200 an hour). */
+function withFees(t: string): string {
+  const e = EARLY_FEE_PHP, l = LATE_FEE_PHP, d = SECURITY_DEPOSIT_PHP;
+  if (l !== 200) t = t.replaceAll('PHP 200 per hour after 12 noon', `PHP ${n0(l)} per hour after 12 noon`);
+  if (e !== 100) t = t.replaceAll('PHP 100 per hour', `PHP ${n0(e)} per hour`).replace(/(9 AM (?:would be )?)PHP 500/g, `$1PHP ${n0(5 * e)}`).replace(/(12 noon (?:would be )?)PHP 200(?! per hour)/g, `$1PHP ${n0(2 * e)}`).replaceAll('two hours early, so it would be PHP 200', `two hours early, so it would be PHP ${n0(2 * e)}`);
+  return d === SEED_DEPOSIT ? t : t.replaceAll(`PHP ${SEED_DEPOSIT}`, `PHP ${n0(d)}`);
+}
+const SEED_DEPOSIT = SECURITY_DEPOSIT_PHP;
 const SEED_TIER_LINE = tierLine(SEED_CARD), SEED_RANGE = discountRange(SEED_CARD);
 /** FACTS for the live card: the rate lines and every "PHP 1,780" refilled, plus the promotion block. */
 /** contact null = a reader who is not a verified guest: the on-ground phone stays out of the prompt (Guide v9.3, Lloyd 2026-12-16). */
@@ -394,12 +410,12 @@ export function factsFor(card: RateCard, now = new Date(), contact: Contact | nu
   const t = FACTS.replace(SEED_TIER_LINE, tierLine(card)).replace(SEED_RANGE, discountRange(card)).replaceAll('PHP 1,780', `PHP ${n0(card.base)}`)
     .replace('{{ONGROUND}}', contact?.phone ? `our on-ground partner ${contact.name}, ${contact.phone}` : ONGROUND_HIDDEN)
     .replace(`${SEED_RATING.stars} stars from ${SEED_RATING.reviews} reviews`, `${currentRating().stars} stars from ${currentRating().reviews} reviews`);
-  const promo = promoFacts(card, now) + pricedFacts(card, now);
-  return promo ? t.replace('\n\nBOOKING & PAYMENT', `${promo}\n\nBOOKING & PAYMENT`) : t;
+  const promo = promoFacts(card, now) + pricedFacts(card, now) + offerFacts(card, now);
+  return withFees(promo ? t.replace('\n\nBOOKING & PAYMENT', `${promo}\n\nBOOKING & PAYMENT`) : t);
 }
 /** VOICE for the live card and rating: its examples quote the base and the 3-night rate of the seed card, and the seed rating. */
 export function voiceFor(card: RateCard): string {
-  const r3 = tierRate(card, 3), s3 = tierRate(SEED_CARD, 3), voice = VOICE.replaceAll(`${SEED_RATING.stars}-star`, `${currentRating().stars}-star`);
+  const r3 = tierRate(card, 3), s3 = tierRate(SEED_CARD, 3), voice = withFees(VOICE.replaceAll(`${SEED_RATING.stars}-star`, `${currentRating().stars}-star`));
   if (card.base === SEED_CARD.base && r3 === s3) return voice;
   return voice.replaceAll(`PHP ${n0(SEED_CARD.base)}`, `PHP ${n0(card.base)}`).replaceAll(`PHP ${n0(s3)}`, `PHP ${n0(r3)}`).replaceAll(`PHP ${n0(3 * s3)}`, `PHP ${n0(3 * r3)}`);
 }

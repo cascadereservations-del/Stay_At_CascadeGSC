@@ -26,6 +26,8 @@ export type Flow = {
   /** session 28: the guest's register, re-read on every turn - 'tl' = Taglish with "po" (Tagalog or Bisaya guests) */
   lang?: Lang;
   bis_turns?: number; // consecutive Bisaya guest turns (settleLang)
+  /** A tier discount taken off before the guest pays (only in the chat of their own earlier stay). */
+  off?: { label: string; amount: number };
   booking_id?: string; ref?: string; deposit?: number; total?: number; hold?: boolean; hold_expires_at?: string | null;
   receipt_token?: string; receipt_expires_at?: string; started_at: string; updated_at: string;
   /** SPEC-31 s3: a photo reached us outside the upload (lapsed hold, second photo); the host matches it by hand. */
@@ -475,7 +477,7 @@ function promoRateLine(lang: Lang | undefined, x: ReturnType<typeof quoteTotal>,
 export function rateLine(flow: Flow, _now = new Date(), card: RateCard = currentCard()): string {
   if (isLongFlow(flow)) return P.longStayLine(flow.lang); // s138: never a quote for 28+ nights
   const q = quoteTotal(flow.checkin!, flow.checkout!, card), STD_RATE = cardOn(card, flow.checkin!).base; // the standard on the check-in date
-  const body = q.q.promo_nights > 0 ? promoRateLine(flow.lang, q, STD_RATE) : q.nights >= 2
+  const body = q.q.promo_nights > 0 ? promoRateLine(flow.lang, q, STD_RATE) : q.q.auto_nights > 0 ? (q.nights === 1 ? P.oneNight(php(q.total), flow.lang) : P.staySum(q.nights, php(q.total), flow.lang)) : q.nights >= 2
     ? P.nightsPrice(q.nights, php(q.rate), php(STD_RATE), php(q.total), flow.lang)
     : P.oneNight(php(q.rate), flow.lang);
   return body;
@@ -635,7 +637,7 @@ function cardFacts(flow: Flow, name: string | null, resume: boolean, now: Date):
   return {
     resume, who: flow.name ?? name ?? null, range: dmRange(flow.checkin!, flow.checkout!), nights: q.nights, pax: flow.pax, children: flow.children,
     phone: flow.phone, email: flow.email, total: peso(flow.total ?? q.total),
-    promos: ownPrices(q.q).map((p) => ({ ...p, rate: peso(p.rate) })),
+    promos: ownPrices(q.q).map((p) => ({ ...p, rate: peso(p.rate) })), ...(flow.off ? { off: { label: flow.off.label, amount: peso(flow.off.amount) } } : {}),
     ref: flow.ref, hold: !!flow.hold, until: holdUntil(flow.hold_expires_at), rel: flow.hold_expires_at ? relDay(flow.hold_expires_at, now, flow.lang) : '',
   };
 }

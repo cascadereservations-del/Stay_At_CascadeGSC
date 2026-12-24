@@ -10,11 +10,11 @@ export const STAY_PAGE = 'https://cascadereservations-del.github.io/Stay_At_Casc
 type Db = { from: (t: string) => any };
 
 /** The whole deposit is recorded as received (booking_payments, voided rows left out). A part payment is not "paid". */
-export async function depositPaid(db: Db, bookingId: string): Promise<boolean> {
+export async function depositPaid(db: Db, bookingId: string, required: unknown = null): Promise<boolean> {
   try {
     const { data, error } = await db.from('booking_payments').select('amount').eq('booking_id', bookingId).eq('kind', 'security_deposit').eq('direction', 'in').is('voided_at', null);
     if (error) throw new Error(error.message);
-    return ((data ?? []) as { amount: unknown }[]).reduce((n, r) => n + Number(r.amount), 0) >= SECURITY_DEPOSIT_PHP;
+    return ((data ?? []) as { amount: unknown }[]).reduce((n, r) => n + Number(r.amount), 0) >= (required == null ? SECURITY_DEPOSIT_PHP : Number(required));
   } catch (e) { console.error('deposit_read_failed', String(e).slice(0, 200)); return false; }
 }
 
