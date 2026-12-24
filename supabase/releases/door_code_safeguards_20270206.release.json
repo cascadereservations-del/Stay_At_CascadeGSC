@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/door-code-missing-guard",
-    "commit": "0000000000000000000000000000000000000000"
+    "commit": "a1ae9f68f737a72759c0b8bdadc07d812484f6e4"
   },
   "migrations": [
     "20270206000400_door_code_safeguards.sql"
