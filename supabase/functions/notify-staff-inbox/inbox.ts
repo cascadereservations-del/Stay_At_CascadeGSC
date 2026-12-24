@@ -39,7 +39,7 @@ export type AnswerEvent = { kind: AlertKind; psid: string; guestAt: number };
 /** pricing_part_two: a booking earned an extra discount (waiting for a yes, or to send back). Carries the booking id only as the claim. */
 export type DiscountEvent = { kind: 'discount'; bookingId: string };
 export const DISCOUNT_BODY = 'A guest discount needs you. Tap to open.';
-export const DISCOUNT_URL = './#pricing/rates';
+export const DISCOUNT_URL = './#pricing/confirm';
 export const DISCOUNT_TAG = 'discount';
 export type InboxEvent = DiscountEvent | GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent | AnswerEvent;
 export const RESEND_TAG = 'meter-resend';
