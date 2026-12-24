@@ -28,7 +28,7 @@ $deletes = @(
 $adds = @(
   @{ name = '<ADD_1_NAME>'; digits = '<ADD_1_DIGITS>'; start_manila = '<YYYY-MM-DD HH:00>'; end_manila = '<YYYY-MM-DD HH:00>' }
 )
-$probe = (@{ a = $lockAlias; k = $keep; d = $deletes; n = $adds } | ConvertTo-Json -Depth 5 -Compress)
+$probe = (@($lockAlias) + $keep + @($deletes | ForEach-Object { $_.name; $_.digits }) + @($adds | ForEach-Object { $_.name; $_.digits; $_.start_manila; $_.end_manila })) -join '|'
 if ($probe -match '<[A-Z0-9_: -]+>') { throw 'a <placeholder> is still in the values, stop (nothing deployed)' }
 Remove-Variable probe
 $env:SUPABASE_YES = 'true'
