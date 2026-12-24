@@ -103,7 +103,7 @@ begin
 end $events$;
 
 -- ---------------------------------------------------------------- settings
--- Days: 0 = Sunday to 6 = Saturday. It starts with no price idea (owner, 24 Dec 2026: hold the Saturday raise until the closed nights are known); switched on, the raise begins with Saturday. The starting values; the app stores only what someone changes.
+-- Days: 0 = Sunday to 6 = Saturday. Every raise and cut starts switched off (owner, 24 Dec 2026: hold the Saturday raise until the closed nights are known), so Automatic moves no price until he switches one on; the weekend raise then begins with Saturday. The starting values; the app stores only what someone changes.
 create function public._pricing_settings_v1(p_property_id uuid) returns jsonb
 language sql stable security definer set search_path to '' as $$
   select jsonb_build_object(
@@ -111,7 +111,7 @@ language sql stable security definer set search_path to '' as $$
     'tiers', '{"returning":{"on":false,"pct":0},"regular":{"on":true,"pct":3},"vip":{"on":true,"pct":5}}'::jsonb,
     'tier_max', 5, 'auto_tiers', '["vip"]'::jsonb,
     'lo', 1300, 'hi', 2400, 'mode', 'suggest',
-    'weekend', '{"on":false,"pct":10,"days":[6]}'::jsonb, 'holiday', '{"on":true,"pct":0}'::jsonb,
+    'weekend', '{"on":false,"pct":10,"days":[6]}'::jsonb, 'holiday', '{"on":false,"pct":0}'::jsonb,
     'soon', '{"on":false,"pct":10,"days":2}'::jsonb, 'beside', '{"on":false,"pct":5}'::jsonb,
     'holidays', '[{"n":"Christmas","a":"12-24","b":"12-25"},{"n":"New Year","a":"12-30","b":"01-01"},{"n":"Holy Week","k":"easter"}]'::jsonb)
   || coalesce((select s.value from public.pricing_settings s where s.property_id = p_property_id), '{}'::jsonb);

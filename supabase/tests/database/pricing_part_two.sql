@@ -1,7 +1,7 @@
 -- pricing_part_two (20270205000000): promotions, tier discounts, Automatic prices, the owner's yes, what is sent back, and the loss-warning costs.
 -- Made-up bookings; everything rolls back. The peso figures are the ones on the approved rule page.
 begin;
-select plan(93);
+select plan(95);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -247,7 +247,10 @@ select is((public._pricing_costs_v1(pg_temp.h()) ->> 'stay')::numeric, (select (
 insert into public.price_advisor_settings(property_id, settings) values (pg_temp.h(), '{"sup": "75"}') on conflict (property_id) do update set settings = excluded.settings;
 select is(public._pricing_costs_v1(pg_temp.h()) ->> 'stay', '715', 'and the supplies someone typed: 550, 90 and 75');
 delete from public.pricing_settings where property_id = pg_temp.h();
-select is(public.pricing_auto_nights_v1(pg_temp.h(), pg_temp.d(0), pg_temp.d(30), true), '{}'::jsonb, 'it starts with no price idea: no night moves until someone switches a rule on');
+select ok((select not bool_or((v -> k ->> 'on')::boolean) from (select public._pricing_settings_v1(pg_temp.h()) v) q, unnest(array['weekend', 'holiday', 'soon', 'beside']) k), 'every raise and cut starts switched off, Saturday included');
+insert into public.pricing_settings(property_id, value) values (pg_temp.h(), '{"mode": "auto"}');
+select is(public.pricing_auto_nights_v1(pg_temp.h(), (now() at time zone 'Asia/Manila')::date, (now() at time zone 'Asia/Manila')::date + 400), '{}'::jsonb, 'Automatic, with every raise and cut off, moves no night: 400 days with their Saturdays, holidays and last-minute nights');
+select is(public.get_rate_card_v1(pg_temp.h()) -> 'auto', '{}'::jsonb, 'so the site and Cassy keep the standard rate');
 
 select * from finish();
 rollback;
