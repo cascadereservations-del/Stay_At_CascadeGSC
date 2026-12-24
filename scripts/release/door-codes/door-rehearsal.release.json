@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "release_id": "door_codes_rehearsal_only",
+  "phase": "expand",
+  "note": "REHEARSAL ONLY (migration-rehearsal-on-host.sh reads migrations and forward_verification). Never pass it to apply-release-on-host.sh: the two real contracts are supabase/releases/door_codes_20270206.release.json and door_codes_cron_20270206.release.json. The pg_cron job check is left out: rehearsal copies have no pg_cron.",
+  "migrations": [
+    "20270206000000_door_codes.sql",
+    "20270206000100_door_codes_cron.sql"
+  ],
+  "forward_verification": [
+    {
+      "name": "door_codes_switches_seeded",
+      "query": "select (value -> 'lock_writes') = 'false'::jsonb from public.app_settings where key = 'door_codes'",
+      "expect": true
+    },
+    {
+      "name": "door_codes_tables_closed",
+      "query": "select bool_and(c.relrowsecurity and not has_table_privilege('authenticated', c.oid, 'select') and not has_table_privilege('anon', c.oid, 'select')) and count(*) = 4 from pg_class c where c.oid in ('public.door_codes'::regclass, 'public.door_code_events'::regclass, 'public.door_code_nudges'::regclass, 'public.door_lock_status'::regclass)",
+      "expect": true
+    },
+    {
+      "name": "door_codes_staff_functions_authenticated_only",
+      "query": "select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef and p.proconfig @> array['search_path=\"\"']) and count(*) = 7 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_door_code_v1', 'staff_door_code_set_v1', 'staff_door_code_sent_v1', 'staff_door_code_test_v1', 'staff_door_code_history_v1', 'staff_door_lock_stats_v1', 'staff_door_code_allow_v1')",
+      "expect": true
+    },
+    {
+      "name": "door_codes_server_functions_service_role_only",
+      "query": "select bool_and(has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef) and count(*) = 2 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('door_codes_tick_v1', 'door_codes_report_v1')",
+      "expect": true
+    },
+    {
+      "name": "door_codes_heartbeat_row",
+      "query": "select count(*) = 1 and bool_and(expected_interval_seconds = 600 and ops_risk = false) from public.job_heartbeats where job_name = 'door-codes-5m'",
+      "expect": true
+    }
+  ]
+}
