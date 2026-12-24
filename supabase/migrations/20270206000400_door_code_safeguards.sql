@@ -212,7 +212,8 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     from (select 1) one left join public.home_presence h on h.property_id = p_property_id;
 $$;
 
--- What an owner/admin sees before answering about a code (missing booking or a held change): checked in or not, the code's last use, the sensor.
+-- What an owner/admin sees before answering about a code (missing booking, a held change, a held check-out): checked in or not, the code's last use and how
+-- many uses the lock records show for it ('entry' events), the sensor.
 --   checked_in: {yes, how ('guest_in' the mark | 'dates' inside the stay's check-in and check-out moments | null), guest_in_at}
 create or replace function public.door_code_evidence_v1(p_id uuid, p_now timestamptz default now())
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
@@ -230,6 +231,7 @@ begin
     'source', case when f.direct then 'direct' else 'airbnb' end,
     'checked_in', jsonb_build_object('yes', v_in is not null or v_dates, 'how', case when v_in is not null then 'guest_in' when v_dates then 'dates' end, 'guest_in_at', v_in),
     'last_used_at', d.last_used_at,
+    'uses', (select count(*) from public.door_code_events e where e.door_code_id = d.id and e.kind = 'entry')::int,
     'sensor', public.home_presence_state_v1(d.property_id, p_now));
 end $$;
 

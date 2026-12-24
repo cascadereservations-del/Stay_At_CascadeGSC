@@ -456,7 +456,7 @@ set local role authenticated;
 select ok((select x -> 'checkout' @> jsonb_build_object('stay_uid', 'zz-sg-pa@test.invalid', 'first', 'Pa', 'source', 'airbnb', 'on_lock', true)
              and x #> '{checkout,checked_in,yes}' is not null and x #> '{checkout,sensor,state}' is not null
              and (x #>> '{checkout,last_used_at}')::timestamptz = pg_temp.mnl(42, '11:20') and (x #>> '{checkout,held_to}')::timestamptz = pg_temp.mnl(42, '14:00')
-             and (x #>> '{checkout,checkout_was}')::timestamptz = pg_temp.mnl(42, '12:00')
+             and (x #>> '{checkout,checkout_was}')::timestamptz = pg_temp.mnl(42, '12:00') and (x #>> '{checkout,uses}')::int = 0
              from (select public.staff_door_code_v1('zz-sg-pa@test.invalid') x) t),
           'pick 1: the admin''s card: checked in, last code use, sensor, held end');
 select ok((select bool_or(x ->> 'stay_uid' = 'zz-sg-pa@test.invalid') from jsonb_array_elements(public.staff_door_codes_missing_v1() -> 'checkouts') x),
