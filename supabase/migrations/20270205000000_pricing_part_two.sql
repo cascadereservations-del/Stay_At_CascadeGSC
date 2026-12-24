@@ -365,7 +365,7 @@ end $$;
 -- ---------------------------------------------------------------- the discount a booking has earned
 -- Works a booking's discounts out again until someone has answered: when the request comes in, when the guest is recognised, when the dates move.
 create function public._booking_discounts_refresh_v1(p_booking_id uuid) returns void
-language plpgsql security definer set search_path to '' as $$
+language plpgsql security definer set search_path to '' set jit to off as $$ -- compiling the price query takes far longer than running it
 declare b public.booking_inquiries%rowtype; x jsonb; e jsonb; v_yes boolean;
 begin
   select * into b from public.booking_inquiries where id = p_booking_id;
@@ -429,7 +429,7 @@ begin
   begin
     if new.source is distinct from 'direct' then return null; end if;
     v_moved := tg_op = 'UPDATE' and (new.checkin_date is distinct from old.checkin_date or new.checkout_date is distinct from old.checkout_date);
-    if v_folio and not (v_moved and new.status in ('pending', 'confirmed')) then return null; end if;
+    if v_folio and not v_moved and new.status in ('pending', 'confirmed') then return null; end if; -- a folio change that cancels the booking closes its discounts like any other cancel
     if new.status in ('pending', 'confirmed') then
       if v_moved then -- a yes was for the old dates: it is asked again with the new amount. A discount already on the bill follows the bill's own change lines.
         update public.booking_discounts set status = 'waiting', decided_by = null, decided_at = null, updated_at = now() where booking_id = new.id and needs_yes and status = 'due' and adjustment_id is null;
@@ -498,7 +498,8 @@ begin
 end $$;
 
 -- The yes, the no, or "I'll offer it myself". The first answer counts; reopen takes an answer back while no money has moved.
-create function public.booking_discount_decide_v1(p_id uuid, p_answer text) returns jsonb
+-- p_seen: the amount on the screen that asked. When it is not today's amount nothing is given, and the answer carries the new one.
+create function public.booking_discount_decide_v1(p_id uuid, p_answer text, p_seen numeric default null) returns jsonb
 language plpgsql security definer set search_path to '' as $$
 declare d public.booking_discounts%rowtype; v_was public.booking_discounts%rowtype; b public.booking_inquiries%rowtype; v_status text;
 begin
@@ -511,8 +512,8 @@ begin
     perform public._booking_discounts_refresh_v1(b.id);
     v_was := d;
     select * into d from public.booking_discounts where id = p_id;
-    if d.id is null then return jsonb_build_object('ok', false, 'outcome', 'gone'); end if;
-    if (d.amount, d.label) is distinct from (v_was.amount, v_was.label) then return jsonb_build_object('ok', false, 'outcome', 'changed', 'amount', d.amount, 'label', d.label); end if;
+    if d.id is null or b.status not in ('pending', 'confirmed') then return jsonb_build_object('ok', false, 'outcome', 'gone'); end if;
+    if (d.amount, d.label) is distinct from (coalesce(p_seen, v_was.amount), v_was.label) then return jsonb_build_object('ok', false, 'outcome', 'changed', 'amount', d.amount, 'label', d.label); end if;
   end if;
   if p_answer = 'reopen' then
     if not (d.needs_yes and d.status in ('offer', 'declined', 'due') and d.adjustment_id is null and b.status in ('pending', 'confirmed')) then return jsonb_build_object('ok', false, 'outcome', 'already', 'status', d.status); end if;
@@ -631,8 +632,8 @@ end $$;
 revoke all on function public._pricing_settings_v1(uuid), public.pricing_settings_save_v1(jsonb, text, uuid), public._pricing_num_v1(jsonb, numeric, numeric), public._pricing_easter_v1(int), public._pricing_holiday_v1(jsonb, date),
   public.pricing_auto_nights_v1(uuid, date, date, boolean), public._pricing_stay_nights_v1(uuid, date, date), public._pricing_extras_v1(uuid, date, date, text), public.guest_offer_save_v1(jsonb, uuid),
   public.guest_offer_switch_v1(uuid, boolean), public._booking_discounts_refresh_v1(uuid), public._booking_discounts_refresh_open_v1(uuid), public._booking_discount_apply_v1(uuid), public.fn_booking_discounts(), public.fn_booking_discount_push(),
-  public.booking_discounts_v1(uuid), public.booking_discount_decide_v1(uuid, text), public.booking_discount_sent_v1(uuid), public.booking_discount_upfront_v1(uuid, text), public._pricing_costs_v1(uuid), public.pricing_desk_v1(uuid)
+  public.booking_discounts_v1(uuid), public.booking_discount_decide_v1(uuid, text, numeric), public.booking_discount_sent_v1(uuid), public.booking_discount_upfront_v1(uuid, text), public._pricing_costs_v1(uuid), public.pricing_desk_v1(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.pricing_settings_save_v1(jsonb, text, uuid), public.guest_offer_save_v1(jsonb, uuid), public.guest_offer_switch_v1(uuid, boolean), public.booking_discounts_v1(uuid),
-  public.booking_discount_decide_v1(uuid, text), public.booking_discount_sent_v1(uuid), public.pricing_desk_v1(uuid) to authenticated;
+  public.booking_discount_decide_v1(uuid, text, numeric), public.booking_discount_sent_v1(uuid), public.pricing_desk_v1(uuid) to authenticated;
 grant execute on function public.booking_discount_upfront_v1(uuid, text) to service_role;

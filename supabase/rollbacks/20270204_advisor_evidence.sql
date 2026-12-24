@@ -1,6 +1,7 @@
 -- Compensating rollback for advisor_evidence_20270204. price_advisor_inputs_v1 goes back to its body before the release; the two new functions go.
 -- The two tables stay when they hold rows (Airbnb's monthly totals, the shared settings): nothing reads them once the functions are gone, and a re-apply finds them again.
 -- Roll the Staff app back first: a newer app falls back to its old Advisor when price_advisor_evidence_v1 is missing.
+-- Run 20270205_pricing_part_two.sql first when it was applied: its functions read advisor_costs_v1, which goes here.
 begin;
 
 create or replace function public.price_advisor_inputs_v1(p_property_id uuid, p_from date, p_to date)

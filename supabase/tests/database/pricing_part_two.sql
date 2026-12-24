@@ -1,7 +1,7 @@
 -- pricing_part_two (20270205000000): promotions, tier discounts, Automatic prices, the owner's yes, what is sent back, and the loss-warning costs.
 -- Made-up bookings; everything rolls back. The peso figures are the ones on the approved rule page.
 begin;
-select plan(108);
+select plan(112);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -288,6 +288,22 @@ select pg_temp.as_user(pg_temp.id('02'));
 insert into _t select 'rv8', public.booking_discount_decide_v1((x ->> 'id')::uuid, 'refund') from _t, jsonb_array_elements(v -> 'waiting') x where k = 'rv5' and x ->> 'guest' = 'Zz Guest c2';
 reset role;
 select is((select (v ->> 'outcome') || ' ' || (v ->> 'amount')::numeric::int from _t where k = 'rv8') || ', ' || pg_temp.dc('c2', true), 'changed 102, waiting 102', 'an amount that is out of date is corrected and shown again, never paid');
+-- the amount on the screen that asked, and a booking cancelled through a folio change (second review)
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t select 'rv9', public.booking_discount_decide_v1((select (x ->> 'id')::uuid from _t, jsonb_array_elements(v -> 'waiting') x where k = 'rv5' and x ->> 'guest' = 'Zz Guest c2'), 'refund', 153);
+reset role;
+select is((select (v ->> 'outcome') || ' ' || (v ->> 'amount')::numeric::int from _t where k = 'rv9') || ', ' || pg_temp.dc('c2', true), 'changed 102, waiting 102', 'a yes to the 153 an old screen still shows is not a yes to 102');
+insert into _t select 'rv10', jsonb_build_object('id', d.id) from public.booking_discounts d where d.booking_id = pg_temp.id('c2') and d.needs_yes;
+select set_config('cascade.folio_change_id', gen_random_uuid()::text, true) is not null as folio \gset
+update public.booking_inquiries set status = 'cancelled' where id = pg_temp.id('c2');
+select set_config('cascade.folio_change_id', '', true) is not null as folio \gset
+select is(pg_temp.dc('c2', true), 'closed 102', 'a booking cancelled in Edit booking leaves the list');
+update public.booking_discounts set status = 'waiting' where booking_id = pg_temp.id('c2'); -- even if one were left behind
+select pg_temp.as_user(pg_temp.id('02'));
+insert into _t select 'rv11', public.booking_discount_decide_v1((select (v ->> 'id')::uuid from _t where k = 'rv10'), 'refund', 102);
+reset role;
+select is((select v ->> 'outcome' from _t where k = 'rv11'), 'gone', 'and takes no yes');
+select ok((select proconfig @> array['jit=off'] from pg_proc where proname = '_booking_discounts_refresh_v1'), 'working out a discount is not compiled');
 update public.pricing_settings set value = '{"mode": "auto", "hi": 1700, "weekend": {"on": true, "pct": 10, "days": [6]}}' where property_id = pg_temp.h();
 select is(public.pricing_auto_nights_v1(pg_temp.h(), pg_temp.d(140), pg_temp.d(160)), '{}'::jsonb, 'a raise never lowers a night, even with the highest price under the standard rate');
 update public.pricing_settings set value = '{"mode": "auto", "lo": 1900, "soon": {"on": true, "pct": 10, "days": 14}}' where property_id = pg_temp.h();

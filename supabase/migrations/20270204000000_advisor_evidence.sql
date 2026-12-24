@@ -171,7 +171,7 @@ create or replace function public.advisor_costs_v1(p_property_id uuid) returns j
 language plpgsql stable set search_path = '' as $$
 declare v_today date := public.manila_today(); v_rate record; v_sup record; v_a date; v_b date; v_kwh numeric; v_sold integer; v_php numeric;
 begin
-  select c.regular_rate clean, coalesce(c.transport_rate, 0) transport into v_rate from public.cleaner_rate_schedule c
+  select c.regular_rate clean, c.transport_rate transport into v_rate from public.cleaner_rate_schedule c
    where c.property_id = p_property_id and c.effective_from <= v_today order by c.effective_from desc limit 1;
   select round(sum(i.consumption_per_booking * i.unit_cost), 2) php, count(*) filter (where i.unit_cost is null) unpriced into v_sup from public.inventory_items i
    where i.property_id = p_property_id and i.is_active and i.is_consumable and not coalesce(i.is_optional, false) and i.consumption_per_booking > 0;
