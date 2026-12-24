@@ -30,7 +30,8 @@ Deno.serve(async (request) => {
       return only ? json({ ok: true, status: only }) : invalid();
     }
     const now = Date.now();
-    const status = statusView(facts as StatusFacts, now);
+    const { data: dep } = await db.from('booking_inquiries').select('security_deposit_required').eq('id', String((facts as { booking_id: string }).booking_id)).maybeSingle();
+    const status = statusView({ ...(facts as StatusFacts), security_deposit_required: dep?.security_deposit_required }, now);
     if (!status) return invalid();
     // A guest who still owes the reservation payment gets a short-lived receipt-upload token for the existing receipt route.
     const secret = Deno.env.get('BOOKING_RECEIPT_UPLOAD_SECRET');

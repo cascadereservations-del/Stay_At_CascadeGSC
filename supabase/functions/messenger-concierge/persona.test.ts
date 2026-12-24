@@ -113,7 +113,8 @@ const SAMPLES: Record<string, (l: Lang) => string[]> = {
   haggleLine: (l) => [`${P.haggleLine(l)} ${P.discountHostLine(l)}\n\n${P.haggleHold('Oct 26 to 29', l)}`],
   haggleHold: (l) => [P.haggleHold('Oct 26 to 29', l), P.haggleHold(null, l)],
   directBetter: (l) => [P.directBetter(l)],
-  promoLine: (l) => [P.promoLine([PROMO], l), P.promoLine([], l)],
+  hostPromoLine: (l) => [P.hostPromoLine(['Stay 7, pay 6'], l)],
+  promoLine: (l) => [P.promoLine([PROMO], l), P.promoLine([], l), P.promoLine([], l, ['Stay 7, pay 6'])],
   promoFirst: (l) => [P.promoFirst('We completely understand wanting the best value for your stay.', [PROMO], l)],
   warmClause: (l) => [`Our direct rate starts at PHP 1,780 per night. ${P.warmClause(l)}`, `Yes, there is a water dispenser with complimentary drinking water. ${P.warmClause(l, true)}`], // s78: and the booked variant
   payTermsLine: (l) => [P.payTermsLine('Angel', l, { total: '₱5,073', paid: false }), P.payTermsLine(null, l, { total: '₱5,073', paid: true })], // s78

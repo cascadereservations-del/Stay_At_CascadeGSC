@@ -102,7 +102,7 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
       const lockKey = (d.message_key === 'door_code_offer' ? 'door_code' : d.message_key) as Key;
       try {
         const { data: b, error: bErr } = await db.from('booking_inquiries')
-          .select('id,guest_name,guest_email,guest_phone,checkin_date,checkout_date,pax,total_amount,deposit_amount,status').eq('id', d.booking_id).maybeSingle();
+          .select('id,guest_name,guest_email,guest_phone,checkin_date,checkout_date,pax,total_amount,deposit_amount,security_deposit_required,status').eq('id', d.booking_id).maybeSingle();
         // A decline is read on a cancelled booking, never a confirmed one (it must not tell a confirmed guest "no").
         if (bErr || !b || (lockKey === 'declined' ? b.status !== 'cancelled' : b.status !== 'confirmed')) { results.push({ ref, key: lockKey, status: lockKey === 'declined' ? 'not_cancelled' : 'not_confirmed' }); continue; }
         // 'duplicate' sends the guest nothing (the SQL never posts it; this is the second lock).
@@ -111,7 +111,7 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
           if (!dry) { const dt = await threadForBooking(db, d.booking_id); if (dt) await setFlowStep(db, dt, d.booking_id, 'cancelled'); }
           results.push({ ref, key: lockKey, status: 'no_message_for_duplicate' }); continue;
         }
-        const fields: Fields = { ...b, ...reviews, ...house, security_deposit_paid: await depositPaid(db, d.booking_id), onground_name: contact.name, onground_phone: contact.phone,
+        const fields: Fields = { ...b, ...reviews, ...house, security_deposit_paid: await depositPaid(db, d.booking_id, b.security_deposit_required), onground_name: contact.name, onground_phone: contact.phone,
           reason_code: declineReason(body.reason_code), receipt_sent: body.receipt_sent === true };
 
         // Message 3 (D-174, fraud design section 4): never sent, never a PIN. One card to Finance with Show as text only;

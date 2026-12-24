@@ -1,7 +1,7 @@
 // guest-messages controls (Staff 3.4.70, CONTRACT 1.3 / 2 / 3). Pure: no env, no I/O except the rpc function a caller hands in.
 // The owner's settings (SQL due_guest_messages_v2) decide WHICH message is due, in which mode (auto | remind) and whose text
 // (builtin | template); this file turns that row into text and a send/no-send verdict. The server decides and sends, the app only sets.
-import { DEP, atCheckinLine, day, firstName, legacyOf, peso, type Channel, type Fields } from './templates.ts';
+import { atCheckinLine, day, depositOf, firstName, legacyOf, peso, type Channel, type Fields } from './templates.ts';
 import { SITE_URL } from '../_shared/cascade-core/facts.ts';
 import { nightsBetween } from '../_shared/cascade-core/pricing.ts';
 
@@ -69,7 +69,7 @@ export function placeholderValues(f: Fields): Record<string, string | null> {
     // ₱0 only when the stay is proven paid in full (audit S-R1-1): a zero deposit or a new long stay is not a zero balance, so it stays unfilled.
     balance: bal !== null ? peso(bal) : Number(f.total_amount) > 0 && Number(f.deposit_amount) >= Number(f.total_amount) ? peso(0) : null,
     balance_line: atCheckinLine(f),
-    deposit: DEP,
+    deposit: peso(depositOf(f)),
     booking_link: SITE_URL, guide_link: GUIDE, address: ADDRESS, maps_link: MAPS,
     // Phone only: the template text already names the person ("Ms. Honey Grace {onground_contact}").
     onground_contact: f.onground_phone ? String(f.onground_phone).trim() || null : null,

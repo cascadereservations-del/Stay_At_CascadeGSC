@@ -327,3 +327,15 @@ Deno.test('D-472 push: a second ask for the same waiting message sends nothing (
   assertEquals(out.skipped, 'already_sent');
   assertEquals(f.sent.length, 0);
 });
+
+// ---- pricing_part_two: a booking earned an extra discount; one push a booking to the inbox phones, no name or amount ----
+Deno.test('discount: parses with a booking id only, one claim a booking, and the lock screen says no name or amount', async () => {
+  const id = 'AAAAAAAA-0000-4000-8000-000000000001', v = { kind: 'discount' as const, bookingId: id.toLowerCase() };
+  assertEquals(parseEvent({ kind: 'discount', booking_id: id, guest: 'Maria', amount: 153 }), { ok: true, value: v });
+  assertEquals(parseEvent({ kind: 'discount', booking_id: 'x' }), { ok: false, reason: 'bad_booking_id' });
+  assertEquals(claimKey(v, 1), claimKey(v, 9e12));
+  const sent: { body: string; url: string }[] = [];
+  const out = await runInbox(v, { nowMs: () => 0, recipients: () => Promise.resolve([{ id: 's', endpoint: 'e', p256dh: 'p', auth: 'a' }]), noticeRecipients: () => Promise.resolve([]), notice: () => Promise.resolve(undefined), claim: () => Promise.resolve(true),
+    deleteSub: () => Promise.resolve(), touchSub: () => Promise.resolve(), push: (_s, m) => { sent.push(m); return Promise.resolve({ ok: true } as never); }, log: () => {} });
+  assertEquals([out.push.sent, sent[0].body, sent[0].url], [1, 'A guest discount needs you. Tap to open.', './#pricing/rates']);
+});

@@ -27,7 +27,7 @@ import { CONTACT_CHIP, contactHostChip, isStayingNow, postbackText, priorityAnsw
 import { GCASH_QRPH_BASE, qrphWithAmount, qrPng } from '../_shared/cascade-core/qrph.ts';
 import { fbSendImage, fbSendImageBytes, HOST_HOLD_MS, laterOf } from '../_shared/cascade-core/messenger.ts';
 import { AIRBNB_URL, MAYA_FACT, OUTPUT_ANSWER, SITE_URL, factsFor, voiceCompact, voiceFor } from '../_shared/cascade-core/facts.ts';
-import { DEPOSIT_RETURN_BUSINESS_DAYS, SECURITY_DEPOSIT_PHP, currentCard, isLongStay, livePromos, loadCard, tierRate } from '../_shared/cascade-core/pricing.ts';
+import { DEPOSIT_RETURN_BUSINESS_DAYS, SECURITY_DEPOSIT_PHP, currentCard, isLongStay, livePromos, loadCard, tierRate, type RateCard } from '../_shared/cascade-core/pricing.ts';
 import { chatJson, geminiBreaker, orPing, probeScope, probeTotals, setProviderKey } from '../_shared/cascade-core/providers.ts';
 // Session 26 (2026-09-16, Telegram plan §5/§6): OPS cards open with 💬 GUEST; a complaint or safety
 // handoff also raises a work order (guest_report) so the Today page sees it, not just this chat.
@@ -99,6 +99,7 @@ const botReply = (name: string | null, lang: string) => botLine(name, l3Of(lang)
 const peso = (n: number) => 'PHP ' + n.toLocaleString('en-US');
 /** The stay length the guest's words name, in nights (a month is 30, a week 7), or null. SPEC-39 4.1 (live 2026-10-04:
  *  "two months" got the generic 28-night line and no total): number words count too. */
+const autoOn = (c: RateCard) => Object.keys(c.auto ?? {}).length > 0; // with Automatic on, a length without dates has no total to say
 function stayNights(text: string): number | null {
   const m = /\b(\d{1,2})\s*(?:nights?|gabi|days?|araw)\b/i.exec(text);
   if (m) return Number(m[1]);
@@ -111,12 +112,12 @@ function stayNights(text: string): number | null {
 /** D-300.4: the stay TOTAL only, for the price objection - no per-night arithmetic, no saving ('' when no length is named). */
 export function anchorTotal(text: string): string {
   const n = stayNights(text), card = currentCard();
-  if (!n || n < 2 || isLongStay(n)) return '';
+  if (!n || n < 2 || isLongStay(n) || autoOn(card)) return '';
   return `[Their ${n} nights come to ${peso(n * tierRate(card, n))} at the direct rate - the one figure you may say.] `;
 }
 export function stayAnchor(text: string, lang = 'english'): string {
   const n = stayNights(text);
-  if (!n) return '';
+  if (!n || autoOn(currentCard())) return '';
   // SPEC-34: the live card's tier for n nights and its base (the standard every saving is measured from).
   const card = currentCard(), std = card.base, tier = { rate: tierRate(card, n) };
   if (n < 2 || isLongStay(n) || tier.rate >= std) return '';
@@ -810,7 +811,7 @@ export const submitNotes = (psid: string, flow: Flow): string => {
 };
 /** s138 (D-429): the host card for a stay of 28 nights or more - nothing was quoted or held; the host arranges it. */
 const longStayCard = (f: Flow) => ({ risk: 'policy_exception' as RiskCode, note: `Long stay (${Math.round((Date.parse(f.checkout! + 'T00:00:00Z') - Date.parse(f.checkin! + 'T00:00:00Z')) / 86_400_000)} nights, ${dmRange(f.checkin!, f.checkout!)}): not quoted. The host arranges it: first month to confirm, then monthly.`, anyWording: true });
-async function submitFlow(flow: Flow, thread: Thread, psid: string): Promise<{ flow: Flow; reply: string; image: string | null }> {
+async function submitFlow(flow: Flow, thread: Thread, psid: string, db?: Db): Promise<{ flow: Flow; reply: string; image: string | null }> {
   const q = quoteTotal(flow.checkin!, flow.checkout!); // s138: the whole stay is due to confirm; submit-booking stores the same figure
   const body = { guest_name: flow.name ?? thread.guest_name ?? 'Messenger guest', guest_phone: flow.phone, guest_email: flow.email ?? '', checkin_date: flow.checkin, checkout_date: flow.checkout,
     // SPEC-39 4.4: pax is the whole party; the split follows the marker, so the cards (siteNotes) show it.
@@ -822,6 +823,9 @@ async function submitFlow(flow: Flow, thread: Thread, psid: string): Promise<{ f
   if (!j.ok) { console.error('submit_flow_rejected', JSON.stringify(j).slice(0, 200)); return { flow, reply: submitFailed(flow.lang), image: null }; }
   const f: Flow = { ...flow, step: 'await_receipt', booking_id: j.inquiry_id, ref: j.ref, deposit: Number(j.deposit_amount), total: Number(j.total_amount), hold: j.hold === true,
     hold_expires_at: j.hold_expires_at ?? null, receipt_token: j.receipt_upload_token, receipt_expires_at: j.receipt_upload_expires_at, updated_at: new Date().toISOString() };
+  // The highest tier's discount applies by itself in the guest's own chat; the database decides whether this is one (an earlier confirmed stay from the same chat).
+  const up = db ? await db.rpc('booking_discount_upfront_v1', { p_booking_id: f.booking_id, p_psid: psid }).then((x: { data: unknown }) => x.data as { ok?: boolean; label: string; amount: number; total: number; due: number } | null, () => null) : null;
+  if (up?.ok && Number(up.due) > 0) { f.off = { label: up.label, amount: Number(up.amount) }; f.total = Number(up.total); f.deposit = Number(up.due); }
   return { flow: f, reply: submitMessage(f, thread.guest_name), image: QR_URL }; // SPEC-39 3.6b: card + hold + payment, one message
 }
 async function forwardReceipt(flow: Flow, url: string, name: string | null): Promise<{ sent: boolean; reply: string }> {
@@ -962,7 +966,7 @@ type Effects = {
   /** D-472: Cassy's booking card, once per conversation. 'skipped' = already sent, 'failed' = one log line (the reply stands). */
   card(db: Db, psid: string): Promise<'sent' | 'skipped' | 'failed'>;
   handoff(db: Db, thread: Thread, text: string, risk: RiskCode, link: string, note?: string, anyWording?: boolean): Promise<void>;
-  submit(flow: Flow, thread: Thread, psid: string): Promise<{ flow: Flow; reply: string; image: string | null }>;
+  submit(flow: Flow, thread: Thread, psid: string, db?: Db): Promise<{ flow: Flow; reply: string; image: string | null }>;
   receipt(flow: Flow, url: string, name: string | null): Promise<{ sent: boolean; reply: string }>;
   /** SPEC-39 3.6b: a change after the hold reaches the booking row (a corrected count or contact). */
   amend(db: Db, flow: Flow, fields: Record<string, unknown>): Promise<boolean>;
@@ -1341,7 +1345,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
       const said = thread.history.filter((h) => h.role === 'guest');
       const sure = [...said.map((h) => h.route), jev ? { jev: jev.intent, c: jev.confidence } : null].filter((r) => r && Number(r.c) >= 0.8).map((r) => String(r!.jev));
       flow = { ...flow, tone: flow.tone ?? toneOf([...said.map((h) => h.text), text], [...said.filter((h) => h.at >= flow!.started_at).map((h) => h.text), text], sure, flow.lang) };
-      const r = await fx.submit(flow, thread, psid); flow = r.flow; flowReply = r.reply; flowImage = r.image; stayPayTurn = !!r.image;
+      const r = await fx.submit(flow, thread, psid, db); flow = r.flow; flowReply = r.reply; flowImage = r.image; stayPayTurn = !!r.image;
     }
   } else if (g.reply && text && !g.handoff && !flow && g.risk === 'routine' && (startText = bookingStart(text,
       thread.history.filter((h) => h.role === 'guest').map((h) => h.text), thread.history.filter((h) => h.role === 'bot').slice(-1)[0]?.text ?? '', now))) {
@@ -1486,9 +1490,10 @@ Reply in Messenger: ${link}`));
       const pureHaggle = pureShape && !takenLine, takenPure = pureShape && !!takenLine;
       // D-311.1: the promotions this turn's card holds, as sealed facts for the promo answer.
       const promos: PromoFacts[] = livePromos(currentCard(), now).map((p) => ({ name: p.name, when: dmRange(p.first_night, p.last_night), rate: peso(p.nightly_rate), base: peso(currentCard().base) }));
+      const hostPromos = (currentCard().offers ?? []).filter((o) => o.last_night >= dayStr(new Date(now.getTime() + 8 * 3_600_000))).map((o) => o.name);
       const discHint = houseMixed ? `[A house rule is asked (${ruleKind ?? 'pets, parties or guests'}): state it warmly from FACTS, then answer every other question in the message, dates from AVAILABILITY. The host decides exceptions; never grant one.] `
         : haggle && !pureHaggle ? `[The guest also asks for a lower price: code opens the reply with our understanding line and adds the host line. Answer only the rest - their stay figures from the STAY ANCHOR, any other question - never a percentage, a special price or a forward, and do not mention the host.] ${anchor}`
-        : promoAsk ? `[Promo ask: your FIRST sentence names ${promos.length ? promos.map((p) => `our ${p.name}, which brings the nights of ${p.when} to ${p.rate} per night instead of the standard ${p.base}`).join('; ') : 'that booking direct is itself our best price'}; then say booking direct is itself the better price: our direct rates are lower than on Airbnb and the other booking apps, and the nightly rate goes lower the longer the stay. No host, no forwarding: this is answered here. Put the question about which dates they have in mind in "ask". Quote no other number and no other "was" price.] ${anchor}`
+        : promoAsk ? `[Promo ask: your FIRST sentence names ${promos.length ? promos.map((p) => `our ${p.name}, which brings the nights of ${p.when} to ${p.rate} per night instead of the standard ${p.base}`).join('; ') : 'that booking direct is itself our best price'}; then say booking direct is itself the better price: our direct rates are lower than on Airbnb and the other booking apps, and the nightly rate goes lower the longer the stay. No host, no forwarding: this is answered here. Put the question about which dates they have in mind in "ask". ${hostPromos.length ? `Then name ${hostPromos.join(' and ')}: it is on, they book at the rate shown and our host confirms it with them after; never say how much it takes off. ` : ''}Quote no other number and no other "was" price.] ${anchor}`
         : (rateAsked(text) ? anchor : '');
       // SPEC-39 Q2 (default): a nameless first contact with no dates gets the dates question alone - the details step takes the name.
       const nameHint = !thread.guest_name && !followUp && datesKnown.length ? '[Guest name unknown: put one warm question for their name in "ask".] ' : '';
@@ -1609,7 +1614,7 @@ Reply in Messenger: ${link}`));
         return a;
       };
       let answer = guard(out.reply, lang === 'english' || lang === 'english_po');
-      if (promoAsk) answer = promoFirst(answer, promos, l3); // D-311.1: the live promotions and the direct price, first paragraph
+      if (promoAsk) answer = promoFirst(answer, promos, l3, hostPromos); // D-311.1: the live promotions and the direct price, first paragraph
       if (flowFollowUp) { answer = dropPassingRange(answer, flowFollowUp); flowFollowUp = dedupeAvailability(answer, flowFollowUp); } // D-311.5: the dates said open once
       const reviewsShown = thread.history.filter((h) => h.role === 'bot').some((h) => h.text.includes(AIRBNB_URL));
       const quiet = !!heldFlow || stayingNow || hostOpen.length > 0; // s78: a booked guest gets the answer alone, no dates nudge

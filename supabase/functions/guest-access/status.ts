@@ -17,12 +17,13 @@ export type StatusFacts = {
   hold_expires_at: string | null;
   /** true once the deposit is recorded; absent until guest_booking_status_v1 returns it */
   security_deposit_paid?: unknown;
+  /** The deposit this booking was made with; absent on old rows. */
+  security_deposit_required?: unknown;
 };
 
 export type StatusState = 'held' | 'under_review' | 'awaiting_payment' | 'confirmed' | 'released' | 'cancelled';
 
-// s138 (D-430): the refundable security deposit is the one shared figure (pricing.ts, P800), due with the booking or at least one day before check-in.
-export const SECURITY_DEPOSIT = SECURITY_DEPOSIT_PHP;
+// s138 (D-430): the refundable security deposit, due with the booking or at least one day before check-in: the booking's own figure, else the house's (pricing.ts).
 const DAY_MS = 86_400_000;
 
 // Unknown is null, never 0.
@@ -77,7 +78,7 @@ export function statusView(f: StatusFacts, nowMs: number) {
       total,
       reservation_payment: fee,
       balance_due_date: dayBefore(f.checkin_date),
-      security_deposit: SECURITY_DEPOSIT,
+      security_deposit: amount(f.security_deposit_required) ?? SECURITY_DEPOSIT_PHP,
       ...(typeof f.security_deposit_paid === 'boolean' ? { security_deposit_paid: f.security_deposit_paid } : {}),
     },
     timeline: closed ? null : [

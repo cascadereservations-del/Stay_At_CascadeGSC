@@ -5,6 +5,9 @@
 // tier chosen by the STAY length. s138 (D-428..D-430): every direct stay is paid in FULL to confirm, so the amount due
 // to confirm (`deposit`, a name kept for the stored column and the live site) is always the stay total, in code, whatever
 // the card's deposit_pct says. A separate refundable security deposit (SECURITY_DEPOSIT_PHP) is never part of the quote.
+// pricing_part_two_20270204: a night's price is the owner's own, else the Automatic one (card.auto), else the standard rate; the stay
+// discount comes off the last two. The deposit and the hourly fees are the owner's settings and arrive with the card (card.fees). An
+// extra discount (guest tier, promotion) is never in a quote: the database works it out after the booking, and a host confirms it.
 
 export type Promotion = { name: string; first_night: string; last_night: string; nightly_rate: number };
 export type CardVersion = { effective_from: string; base: number; deposit_pct: number; tiers: { min_nights: number; pct: number }[]; version_id?: string | null };
@@ -17,7 +20,13 @@ export type RateCard = {
   /** Versions published to start after today (release rate_card_upcoming_20260926). A stay is priced by the version in
    *  force on its CHECK-IN date; absent = none scheduled. */
   upcoming?: CardVersion[];
+  /** Nights Automatic pricing sets, by date; absent or empty = Automatic is off. */
+  auto?: Record<string, number>;
+  /** Promotions a guest may hear of: which stays, never how much. */
+  offers?: Offer[];
+  fees?: { deposit: number; early: number; late: number };
 };
+export type Offer = { name: string; first_night: string; last_night: string; weekdays: number[]; min_nights: number };
 export type QuoteNight = { date: string; rate: number; source: 'promo' | 'tier'; promo?: string };
 export type Quote = {
   nights: QuoteNight[];
@@ -29,13 +38,17 @@ export type Quote = {
   deposit: number;
   last_minute: boolean;
   promo_nights: number;
+  /** Nights Automatic pricing set: with any, tier_rate is not what every night costs, so a stay is told as its total. */
+  auto_nights: number;
   promo_name: string | null;
   promo_rate: number | null;
 };
 
 /** s138 (D-430): the refundable security deposit, paid with the booking or by the day before check-in. The ONE place
  *  for the amount and the refund window; every other file imports them. */
-export const SECURITY_DEPOSIT_PHP = 800;
+export let SECURITY_DEPOSIT_PHP = 800; // the owner edits it in the Staff app; loadCard sets it here and every importer reads the new figure
+/** Early check-in and late check-out, a started hour. Same source as the deposit. */
+export let EARLY_FEE_PHP = 100, LATE_FEE_PHP = 200;
 export const DEPOSIT_RETURN_BUSINESS_DAYS = 3;
 /** s138 (D-429): a stay of this many nights or more is arranged by the host (first month to confirm, then monthly) and
  *  is never auto-quoted or auto-booked. */
@@ -113,8 +126,8 @@ export function quote(cardToday: RateCard, checkin: string, checkout: string, no
   const pct = tierPct(card, n), rate = tierRate(card, n);
   const nights: QuoteNight[] = [];
   for (let i = 0; i < n; i++) {
-    const date = addDays(checkin, i), p = promoOn(card, date);
-    nights.push(p ? { date, rate: Number(p.nightly_rate), source: 'promo', promo: p.name } : { date, rate, source: 'tier' });
+    const date = addDays(checkin, i), p = promoOn(card, date), auto = card.auto?.[date];
+    nights.push(p ? { date, rate: Number(p.nightly_rate), source: 'promo', promo: p.name } : { date, rate: auto ? Math.round(auto * (1 - pct / 100)) : rate, source: 'tier' });
   }
   const total = nights.reduce((a, x) => a + x.rate, 0);
   const promo = nights.find((x) => x.source === 'promo');
@@ -123,9 +136,24 @@ export function quote(cardToday: RateCard, checkin: string, checkout: string, no
     deposit: total, // s138: paid in full to confirm; independent of card.deposit_pct (see the header)
     last_minute: false, // s138: kept for the live site's reader; there is no last-minute rule any more
     promo_nights: nights.filter((x) => x.source === 'promo').length,
+    auto_nights: nights.filter((x) => x.source === 'tier' && card.auto?.[x.date]).length,
     promo_name: promo?.promo ?? null,
     promo_rate: promo?.rate ?? null,
   };
+}
+
+/** The promotions one stay could earn, by name. Said without an amount: a host confirms it after the booking. */
+export function offersFor(card: RateCard, checkin: string, checkout: string): string[] {
+  const n = span(checkin, checkout);
+  if (n < 1 || isLongStay(n)) return [];
+  return (card.offers ?? []).filter((o) => {
+    if (n < o.min_nights) return false;
+    for (let i = 0; i < n; i++) {
+      const d = addDays(checkin, i);
+      if (!promoOn(card, d) && d >= o.first_night && d <= o.last_night && o.weekdays.includes(new Date(d + 'T00:00:00Z').getUTCDay())) return true;
+    }
+    return false;
+  }).map((o) => o.name);
 }
 
 /** The nights of a stay that have their own price, one entry per name and price (a stay can touch several). */
@@ -157,6 +185,7 @@ function valid(c: unknown): c is RateCard {
   const x = c as RateCard | null;
   return !!x && Number(x.base) > 0 && Number(x.deposit_pct) > 0 && Number(x.deposit_pct) <= 100 && Array.isArray(x.tiers) && Array.isArray(x.promotions);
 }
+const fee = (v: unknown, fallback: number) => v != null && Number(v) >= 0 ? Number(v) : fallback;
 export function normalizeCard(c: RateCard): RateCard {
   return {
     base: Number(c.base), deposit_pct: Number(c.deposit_pct), version_id: c.version_id ?? null,
@@ -165,8 +194,13 @@ export function normalizeCard(c: RateCard): RateCard {
     upcoming: (Array.isArray(c.upcoming) ? c.upcoming : []).filter((u) => Number(u.base) > 0 && Array.isArray(u.tiers)).map((u) => ({
       effective_from: String(u.effective_from), base: Number(u.base), deposit_pct: Number(u.deposit_pct) > 0 ? Number(u.deposit_pct) : 100,
       tiers: u.tiers.map((t) => ({ min_nights: Number(t.min_nights), pct: Number(t.pct) })), version_id: u.version_id ?? null })),
+    auto: Object.fromEntries(Object.entries(c.auto ?? {}).map(([d, v]) => [d, Number(v)] as const).filter(([, v]) => v > 0)),
+    offers: (Array.isArray(c.offers) ? c.offers : []).map((o) => ({ name: String(o.name), first_night: String(o.first_night), last_night: String(o.last_night), weekdays: (o.weekdays ?? []).map(Number), min_nights: Number(o.min_nights) || 1 })),
+    fees: { deposit: fee(c.fees?.deposit, 800), early: fee(c.fees?.early, 100), late: fee(c.fees?.late, 200) },
   };
 }
+
+function setFees(f: { deposit: number; early: number; late: number }) { SECURITY_DEPOSIT_PHP = f.deposit; EARLY_FEE_PHP = f.early; LATE_FEE_PHP = f.late; }
 
 // ponytail: 60 s per-instance cache, so a promo published in the last minute may quote the old price once.
 let cached: { card: RateCard; at: number } | null = null;
@@ -182,6 +216,7 @@ export async function loadCard(db: Rpc, nowMs = Date.now()): Promise<RateCard> {
     const { data, error } = await db.rpc('get_rate_card_v1');
     if (error || !valid(data)) throw new Error(error?.message ?? 'invalid card');
     cached = { card: normalizeCard(data), at: nowMs };
+    setFees(cached.card.fees!);
     return (current = cached.card);
   } catch (e) {
     // Review 2026-09-26: `current` is shared by every request on this instance, so a failed read keeps the last card
@@ -191,4 +226,4 @@ export async function loadCard(db: Rpc, nowMs = Date.now()): Promise<RateCard> {
   }
 }
 /** Tests only. */
-export const _resetCardCache = () => { cached = null; current = SEED_CARD; };
+export const _resetCardCache = () => { cached = null; current = SEED_CARD; setFees({ deposit: 800, early: 100, late: 200 }); };
