@@ -44,6 +44,9 @@ create function pg_temp.lw_guard(p_writes boolean) returns setof text language s
    where to_regprocedure('public.door_code_checkout_info_v1(uuid,timestamptz)') is null
       or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'co_hold_since')
   union all
+  select 'the review fixes are not in the safeguards (door_code_checkout_cap_v1, door_code_kept_covers_v1: tight turnover alert, a missing booking''s code held at its end, no reminders under a kept code)'
+   where to_regprocedure('public.door_code_checkout_cap_v1(uuid,text,timestamptz)') is null or to_regprocedure('public.door_code_kept_covers_v1(uuid,text)') is null
+  union all
   select 'door_codes.window_hand_key is missing'
    where not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'window_hand_key')
   union all
