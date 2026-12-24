@@ -27,7 +27,7 @@ select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']
                             'public.get_admin_overview_v1(uuid)'::regprocedure)),
   'read models: security definer with an empty search_path');
 select is((select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.get_admin_overview_v1(uuid)'::regprocedure),
-  '75e6d785ecd2ea63df87433d34bfe1dd', 'get_admin_overview_v1: the s136 optional-item body is live (the one-clause body was 382132f2b8fc01ac4a3dbf3f79b11ae4)');
+  '4347e6a7266fe98e00cee09db9cb1754', 'get_admin_overview_v1: the figures check body (20270203, on the s136 optional-item one) is live (the one-clause body was 382132f2b8fc01ac4a3dbf3f79b11ae4)');
 
 -- the rule itself (house_times 14:00 / 12:00)
 select is(public.stay_phase_v1('2030-01-03', '2030-01-04', null, null, '2030-01-03 13:59'), 'upcoming', 'phase: 13:59 on arrival day = upcoming');
