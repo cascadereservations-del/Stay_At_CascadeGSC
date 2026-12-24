@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "release_id": "door_code_staff_read_20270206",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/door-code-staff-read",
+    "commit": "c7efe1aa642e60bf1b177fe8d51f74346dc4268a"
+  },
+  "migrations": [
+    "20270206000200_door_code_staff_read.sql"
+  ],
+  "migration_sha256": {
+    "20270206000200_door_code_staff_read.sql": "39b9d68b4c26f3a19df88898f41e1b3d0b8a29aa66dec1756d2651e998e5c5bf"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Owner, 24 Dec 2026: \"note staff should also see the door code for them to be able to test and assist the guest if needed\". DRAFT: applying it needs the owner's own yes. One new function only: staff_door_code_peek_v1(text) (authenticated; cleaner role only; view only), the digits and state of the door code for the stay in the house now or the next arrival (staff_current_next_stays_v1). No table, row, existing function, policy or grant changes.",
+    "notes": "RELEASE ORDER: after door_codes_20270206 (it reads door_codes, door_code_caller_v1, door_codes_settings_v1, door_code_stay_v1; the migration refuses with 55000 when any is missing). Then the Staff app with the cleaner row (Cascade-Staff PR 74, 3.11.12). An app without the row simply never calls it; the app with the row and no function draws no cleaner row. restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). source.commit is the commit the migration was written in; restamp after the last change. The migration carries no begin/commit; the rollback carries its own. pgTAP suite door_code_staff_read (32); door_codes (194) unchanged. Nothing reaches the lock: lock_writes stays as it is."
+  },
+  "forward_verification": [
+    {
+      "name": "door_code_peek_authenticated_only",
+      "query": "select has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute') and p.prosecdef and p.proconfig @> array['search_path=\"\"'] from pg_proc p where p.oid = 'public.staff_door_code_peek_v1(text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "door_code_peek_refuses_without_a_caller",
+      "query": "select public.staff_door_code_peek_v1('no-such-stay') = '{\"ok\": false, \"reason\": \"not_authorized\"}'::jsonb",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270206_door_code_staff_read.sql drops the one function; nothing else changed. The app then draws no cleaner row.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270206_door_code_staff_read.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "door_codes.enabled",
+      "required_state": "unchanged. With it false the peek answers reason 'off' like every door code read; lock_writes is not read for access, only shown (while false the app says Waiting for the lock test)."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: local Postgres 16 pgTAP door_code_staff_read 32/32 and door_codes 194/194; CI database job on this branch (full chain plus pgTAP)."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "door_codes_20270206 is not applied yet",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit"
+  ],
+  "risks": [
+    "A cleaner sees the digits of the two stays on the guest cards from the moment a code is set (also before the check-in day), as the owner asked; every other stay, and every other role but owner and admin, gets none. Each read is one cheap select; the app reads at most two stays per draw, at the usual 60-second freshness."
+  ]
+}
