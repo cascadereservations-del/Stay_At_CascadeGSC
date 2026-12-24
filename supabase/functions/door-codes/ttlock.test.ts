@@ -99,7 +99,8 @@ Deno.test('lock state, read-only: battery from the lock list, gateway online fro
   assert(c.ok);
   assertEquals(c.lock.info, { battery: 28, hasGateway: true });
   assertEquals(await c.lock.gatewayOnline(), true);
-  assertEquals(await c.lock.lastEntry(), { at: NOW - 300_000, type: 'ic card' });
+  // door_code_safeguards: the successful passcode entries of the same read come along (for the codes' last use), newest first
+  assertEquals(await c.lock.lastEntry(), { at: NOW - 300_000, type: 'ic card', uses: [{ code: '4821', at: NOW - 600_000 }] });
   assertEquals(f.calls[2], { path: '/v3/gateway/list', form: { clientId: 'cid-fake', accessToken: 'tok-fake', pageNo: '1', pageSize: '20', date: String(NOW) } });
   assertEquals(f.calls[3], { path: '/v3/lockRecord/list', form: { clientId: 'cid-fake', accessToken: 'tok-fake', lockId: '77', startDate: String(NOW - 86_400_000),
     endDate: String(NOW + 60_000), pageNo: '1', pageSize: '100', date: String(NOW) } });

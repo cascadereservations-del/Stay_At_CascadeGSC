@@ -20,7 +20,8 @@ export type LockPasscode = { id: number; code: string; name: string; type: numbe
 /** What the lock list says of the lock: battery % (electricQuantity) and whether it is bound to a gateway (hasGateway). null = not given. */
 export type LockInfo = { battery: number | null; hasGateway: boolean | null };
 /** The last time the door was opened, and how (passcode, ic card, app...). Never the digits. */
-export type LockEntry = { at: number; type: string };
+/** uses (door_code_safeguards): the successful passcode entries in the same read (one call), newest first, for the codes' last use; never logged. Left out when none. */
+export type LockEntry = { at: number; type: string; uses?: { code: string; at: number }[] };
 /** TTLock record types that mean the door was opened, by what (TTLock's recordType list). Anything else (auto lock, door sensor...) is not an entry. */
 export const ENTRY_TYPES: Readonly<Record<number, string>> = { 1: 'app', 4: 'passcode', 7: 'ic card', 8: 'fingerprint', 10: 'key', 12: 'gateway', 49: 'ic card', 55: 'remote' };
 export interface TTLock {
@@ -140,11 +141,14 @@ export async function connectTTLock(env: Env, fetchFn: Fetch, nowMs: () => numbe
           const r = await post('/v3/lockRecord/list', { ...b, startDate: String(nowMs() - 86_400_000), endDate: String(nowMs() + 60_000), pageNo: '1', pageSize: '100', date: String(nowMs()) });
           if (!Array.isArray(r?.list)) return null;
           let best: LockEntry | null = null;
+          const uses: { code: string; at: number }[] = [];
           for (const x of r!.list as Record<string, unknown>[]) {
             const type = typeof x.recordType === 'number' ? ENTRY_TYPES[x.recordType] : undefined;
             const at = typeof x.lockDate === 'number' ? x.lockDate : 0;
             if (type && x.success === 1 && at > 0 && (!best || at > best.at)) best = { at, type };
+            if (x.recordType === 4 && x.success === 1 && at > 0 && /^[0-9]{4,9}$/.test(String(x.keyboardPwd ?? ''))) uses.push({ code: String(x.keyboardPwd), at });
           }
+          if (best && uses.length) best.uses = uses.sort((a, b) => b.at - a.at);
           return best;
         } catch { return null; }
       },

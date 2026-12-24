@@ -2,13 +2,22 @@
 // The lock-screen words carry no guest name, stay, date or code: only what to look at, and how many.
 export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed', 'test_failed', 'code_clash',
   'battery_low', 'lock_unreachable', 'lock_back', // these three: the lock itself (owner, 24 Dec 16:32), one lock so n is 1
-  'booking_missing'] as const; // door_code_missing_guard_20270206: a booking dropped off the calendar; its door code is kept until someone removes it
+  // door_code_safeguards_20270206 (owner 25 Dec: nothing leaves without an admin): a booking missing or cancelled (code kept until Keep or Remove), a change
+  // held (Apply or Keep), a later check-out not on the lock yet, no code yet (48 h, 24 h, arrival day), a code the pass skipped for an error
+  'booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h', 'no_code_today', 'tick_error'] as const;
 export type DoorCodeReason = (typeof DOOR_CODE_REASONS)[number];
 export type DoorCodeEvent = { kind: 'door_code'; reason: DoorCodeReason; n: number; key: string };
 export const DOOR_CODE_URL = './#home';
 export const DOOR_CODE_TAG = 'door-code';
+/** Reasons a person must act on soon (a guest could be locked out or let in wrongly): each has its own push tag, so a later alert of another reason never
+ *  replaces it on the phone (one tag per reason; the same reason again replaces itself, its daily repeat included). The rest share 'door-code'. */
+export const DOOR_CODE_CRITICAL: readonly DoorCodeReason[] = ['booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_today', 'lock_failed', 'lock_unreachable',
+  'tick_error'];
+export function doorCodeTag(reason: DoorCodeReason): string {
+  return DOOR_CODE_CRITICAL.includes(reason) ? `door-urgent-${reason.replace(/_/g, '-')}` : DOOR_CODE_TAG;
+}
 
-const KEY = /^[a-z_]{1,20}:[0-9a-f]{16}$/;
+const KEY = /^[a-z0-9_]{1,20}:[0-9a-f]{16}$/; // reasons may carry digits (no_code_48h)
 
 export function parseDoorCodeEvent(b: Record<string, unknown>): { ok: true; value: DoorCodeEvent } | { ok: false; reason: string } {
   if (typeof b.reason !== 'string' || !(DOOR_CODE_REASONS as readonly string[]).includes(b.reason)) return { ok: false, reason: 'bad_reason' };
@@ -30,7 +39,15 @@ export function doorCodeBody(reason: DoorCodeReason, n: number): string {
     case 'battery_low': return 'The door lock battery is low. A to-do to replace the batteries is open for the team.';
     case 'lock_unreachable': return 'The door lock cannot be reached for half an hour. Check the gateway and its power.';
     case 'lock_back': return 'The door lock is connected again.';
-    case 'booking_missing': return many ? `${n} bookings dropped off the calendar. Their door codes are kept. Tap Remove if cancelled.`
-      : 'A booking dropped off the calendar. Its door code is kept. Tap Remove if it was really cancelled.';
+    case 'booking_missing': return many ? `${n} bookings are missing or cancelled. Their door codes are kept: Keep or Remove.`
+      : 'A booking is missing or cancelled. Its door code is kept: tap Keep or Remove.';
+    case 'window_hold': return many ? `${n} bookings changed during a stay. The door codes are unchanged: Apply or Keep.`
+      : 'A booking changed during the stay. The door code is unchanged: Apply or Keep.';
+    case 'late_not_on_lock': return many ? `${n} late check-outs are not on the lock yet. Extend them in the TTLock app.`
+      : 'A late check-out is not on the lock yet. The code still ends at the old time.';
+    case 'no_code_48h': return many ? `${n} guests arrive in 2 days without a door code.` : 'A guest arrives in 2 days without a door code.';
+    case 'no_code_24h': return many ? `${n} guests arrive tomorrow without a door code.` : 'A guest arrives tomorrow without a door code.';
+    case 'no_code_today': return many ? `${n} guests arrive today without a door code.` : 'A guest arrives today without a door code.';
+    case 'tick_error': return many ? `${n} door codes could not be checked. Tap to look.` : 'A door code could not be checked. Tap to look.';
   }
 }

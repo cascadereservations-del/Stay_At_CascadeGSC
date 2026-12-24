@@ -13,10 +13,14 @@ export function makeDeps(db: DbLike, env: Env, fetchFn: Fetch, nowMs: () => numb
       return data as Tick;
     },
     // v2 (door_code_staff_read_20270206) adds the adopt and clash answers; while it is not applied the job falls back to v1, which takes the same report
-    // (an adopted add reads as a plain add; a clash reads as a failed add with its words).
+    // (an adopted add reads as a plain add; a clash reads as a failed add with its words). A verified change (lock_writes off) is a plain change ok.
     report: async (r: Report) => {
-      let { data, error } = await db.rpc('door_codes_report_v2', { p_report: r });
-      if (error && (error.code === 'PGRST202' || error.code === '42883')) ({ data, error } = await db.rpc('door_codes_report_v1', { p_report: r }));
+      // v3 (door_code_safeguards_20270206) also takes the code uses (entries); without it they are left out and the rest goes to v2, then v1
+      const gone = (e: { code?: string } | null) => !!e && (e.code === 'PGRST202' || e.code === '42883');
+      const { entries: _entries, ...rest } = r;
+      let { data, error } = await db.rpc('door_codes_report_v3', { p_report: r });
+      if (gone(error)) ({ data, error } = await db.rpc('door_codes_report_v2', { p_report: rest }));
+      if (gone(error)) ({ data, error } = await db.rpc('door_codes_report_v1', { p_report: rest }));
       if (error) { console.error('door_codes_report failed:', error.code); return null; }
       return { nudges: (data?.nudges ?? []) as Nudge[] };
     },

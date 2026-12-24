@@ -1,7 +1,7 @@
 // notify-staff-inbox kind door_code (door_codes_20270206): parsing, the claim key, the lock-screen words and who gets it. Frozen clock, fake phones.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { claimKey, type InboxDeps, parseEvent, runInbox, type Sub } from './inbox.ts';
-import { DOOR_CODE_REASONS, doorCodeBody } from './door-code.ts';
+import { DOOR_CODE_REASONS, doorCodeBody, doorCodeTag } from './door-code.ts';
 
 const NOW = Date.UTC(2027, 0, 5, 3, 0, 0);
 const subs: Sub[] = [{ id: 's1', endpoint: 'https://fcm.googleapis.com/fcm/send/a', p256dh: 'p', auth: 'a' }];
@@ -61,12 +61,35 @@ Deno.test('door_code: the lock alerts (battery, lost connection, back) are accep
   assertEquals(doorCodeBody('battery_low', 1), 'The door lock battery is low. A to-do to replace the batteries is open for the team.');
 });
 
-Deno.test('booking_missing (door_code_missing_guard_20270206): accepted, says the code is kept and how to remove it, no number for one', () => {
+Deno.test('booking_missing (door_code_safeguards_20270206): accepted, says the code is kept and asks Keep or Remove, no number for one', () => {
   const p = parseEvent({ kind: 'door_code', reason: 'booking_missing', n: 1, key: 'booking_missing:0011223344556677', code: '5307' });
   assert(p.ok);
   assertEquals(p.value, { kind: 'door_code', reason: 'booking_missing', n: 1, key: 'booking_missing:0011223344556677' });
   const one = doorCodeBody('booking_missing', 1), many = doorCodeBody('booking_missing', 2);
-  assertEquals(one, 'A booking dropped off the calendar. Its door code is kept. Tap Remove if it was really cancelled.');
+  assertEquals(one, 'A booking is missing or cancelled. Its door code is kept: tap Keep or Remove.');
   assert(!/\d/.test(one), one);
-  assert(many.startsWith('2 bookings dropped off the calendar.') && many.includes('kept'), many);
+  assert(many.startsWith('2 bookings are missing or cancelled.') && many.includes('kept'), many);
+});
+
+Deno.test('safeguards: the new reasons are accepted (keys up to 20 letters), with words and no number for one', () => {
+  for (const reason of ['window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h', 'no_code_today', 'tick_error']) {
+    const p = parseEvent({ kind: 'door_code', reason, n: 1, key: `${reason}:0011223344556677` });
+    assert(p.ok, reason);
+    assert(!/\d{2,}/.test(doorCodeBody(reason as never, 1)), reason);
+  }
+  assertEquals(doorCodeBody('no_code_today', 1), 'A guest arrives today without a door code.');
+  assertEquals(doorCodeBody('late_not_on_lock', 1), 'A late check-out is not on the lock yet. The code still ends at the old time.');
+});
+
+Deno.test('safeguards: a critical door alert has its own push tag per reason (never replaced by another kind); the rest share door-code', async () => {
+  assertEquals(doorCodeTag('booking_missing'), 'door-urgent-booking-missing');
+  assertEquals(doorCodeTag('no_code_today'), 'door-urgent-no-code-today');
+  assertEquals(doorCodeTag('battery_low'), 'door-code');
+  assertEquals(doorCodeTag('no_code_48h'), 'door-code');
+  assertEquals(new Set(DOOR_CODE_REASONS.map(doorCodeTag)).size, 8, 'seven critical tags plus the shared one');
+  const f = fake();
+  const p = parseEvent({ kind: 'door_code', reason: 'booking_missing', n: 1, key: 'booking_missing:0011223344556677' });
+  assert(p.ok);
+  await runInbox(p.value, f.deps);
+  assertEquals(f.sent[0], { title: 'Cascade Staff', body: 'A booking is missing or cancelled. Its door code is kept: tap Keep or Remove.', url: './#home', tag: 'door-urgent-booking-missing' });
 });

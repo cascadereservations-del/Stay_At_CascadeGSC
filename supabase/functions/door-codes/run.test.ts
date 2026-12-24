@@ -73,14 +73,14 @@ Deno.test('no work: one sign-in for the lock state, nothing written', async () =
   assertEquals(f.reports, [{ status: GOOD }]);
 });
 
-Deno.test('a code leaves the lock before another is added; every answer goes back', async () => {
-  const f = fake({ jobs: [add, change, del] });
+Deno.test('safeguards: adds and changes go on the lock before any delete (a guest is never left without a code); every answer goes back', async () => {
+  const f = fake({ jobs: [del, add, change] });
   const out = await runDoorCodes(f.deps);
-  assertEquals(f.lockCalls, ['delete 902', 'add 4821 Za 5-8 Jan 3F2A', 'change 901']);
+  assertEquals(f.lockCalls, ['add 4821 Za 5-8 Jan 3F2A', 'change 901', 'delete 902']);
   assertEquals(f.reports[0].lock, [
-    { id: C, op: 'delete', ok: true, pwd_id: null },
     { id: A, op: 'add', ok: true, pwd_id: 777 },
     { id: B, op: 'change', ok: true, pwd_id: null },
+    { id: C, op: 'delete', ok: true, pwd_id: null },
   ]);
   assertEquals([out.jobs, out.done, out.failed], [3, 3, 0]);
   assert(!JSON.stringify(out).includes('4821'), 'the answer carries no code');
@@ -114,7 +114,7 @@ Deno.test('sign-in fails: every job goes back as failed, no lock call', async ()
   const f = fake({ jobs: [add, del] }, { connect: { ok: false, step: 'sign_in', errcode: 10003, errmsg: 'invalid account' } });
   const out = await runDoorCodes(f.deps);
   assertEquals(f.lockCalls, []);
-  assertEquals(f.reports[0].lock?.map((r) => [r.op, r.ok, r.errcode, r.errmsg]), [['delete', false, 10003, 'Sign-in failed: invalid account'], ['add', false, 10003, 'Sign-in failed: invalid account']]);
+  assertEquals(f.reports[0].lock?.map((r) => [r.op, r.ok, r.errcode, r.errmsg]), [['add', false, 10003, 'Sign-in failed: invalid account'], ['delete', false, 10003, 'Sign-in failed: invalid account']]);
   assertEquals([out.failed, out.sign_in, out.connected], [2, 'sign_in', false]);
   assertEquals(f.reports[0].status, { ok: false, step: 'sign_in', errcode: 10003 });
 });
@@ -365,4 +365,53 @@ Deno.test('idsKey: the same ids in any order give the same key; another id anoth
   assertEquals(await idsKey([byHand({ id: 3 }), byHand({ id: 1 })]), await idsKey([byHand({ id: 1 }), byHand({ id: 3 })]));
   assert((await idsKey([byHand({ id: 1 })])) !== (await idsKey([byHand({ id: 2 })])));
   assertEquals((await idsKey([])).length, 12);
+});
+
+// ---- door_code_safeguards_20270206 ----
+Deno.test('safeguards: the uses of the named codes come from the same records read as the last entry (no extra call); ids and times only', async () => {
+  const uses = [{ code: '4821', at: T0 - 600_000 }, { code: '5937', at: T0 - 900_000 }, { code: '4821', at: T0 - 7_200_000 }];
+  const f = fake({ lock_writes: false, uses: [{ id: A, code: '4821' }, { id: B, code: '7350' }] }, { entry: { at: T0 - 600_000, type: 'passcode', uses } });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.reads, ['gateway', 'entry']);
+  assertEquals(f.lockCalls, []);
+  assertEquals(f.reports[0].entries, [{ id: A, at_ms: T0 - 600_000 }, { id: A, at_ms: T0 - 7_200_000 }]);
+  assertEquals(out.entries, 2);
+  assert(!JSON.stringify(f.reports[0]).includes('4821') && !JSON.stringify(out).includes('4821'), 'no digits go back');
+});
+
+Deno.test('safeguards: no entry read this run (not due), or no named code: no entries', async () => {
+  const f = fake({ lock_writes: false, reads: { gateway: false, entry: false }, uses: [{ id: A, code: '4821' }] }, { entry: { at: T0, type: 'passcode', uses: [{ code: '4821', at: T0 }] } });
+  await runDoorCodes(f.deps);
+  assertEquals(f.reports[0].entries, undefined);
+  const g = fake({ lock_writes: false }, { entry: { at: T0, type: 'passcode', uses: [{ code: '4821', at: T0 }] } });
+  await runDoorCodes(g.deps);
+  assertEquals(g.reports[0].entries, undefined);
+});
+
+Deno.test('safeguards verify (lock_writes off): the passcode id with the window the app now has goes back as a change done; nothing is written', async () => {
+  const end = MNL(8, 13), start = MNL(4, 0);
+  const list: LockPasscode[] = [
+    { id: 901, code: '4821', name: 'Za 5-8 Jan', type: 3, startMs: start, endMs: end + 30_000 },     // extended by hand in the TTLock app (within a minute)
+    { id: 902, code: '5937', name: 'Zb', type: 3, startMs: start, endMs: MNL(8, 12) },               // still the old end
+  ];
+  const f = fake({ lock_writes: false, jobs: [change], verify: [{ id: A, pwd_id: 901, start_ms: start, end_ms: end }, { id: B, pwd_id: 902, start_ms: start, end_ms: end },
+    { id: C, pwd_id: 903, start_ms: start, end_ms: end }] }, { passcodes: list });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, []);
+  assertEquals(f.lists(), 1);
+  assertEquals(f.reports[0].lock, [{ id: A, op: 'change', ok: true, pwd_id: 901, verified: true }]);
+  assertEquals(out.verified, 1);
+});
+
+Deno.test('safeguards verify: one passcode list read for adopt and verify; ignored with lock_writes on; nothing when the list cannot be read', async () => {
+  const v = [{ id: B, pwd_id: 901, start_ms: T0, end_ms: T0 + 3_600_000 }];
+  const f = fake({ lock_writes: false, adopt: [{ id: A, code: '4821', name: 'Za 5-8 Jan 3F2A' }], verify: v }, { passcodes: [] });
+  await runDoorCodes(f.deps);
+  assertEquals(f.lists(), 1);
+  const g = fake({ lock_writes: true, verify: v }, { passcodes: [{ id: 901, code: '4821', name: 'Za', type: 3, startMs: T0, endMs: T0 + 3_600_000 }] });
+  const out = await runDoorCodes(g.deps);
+  assertEquals([g.lists(), out.verified, g.reports[0].lock], [0, undefined, undefined]);
+  const h = fake({ lock_writes: false, verify: v }, { passcodes: null });
+  await runDoorCodes(h.deps);
+  assertEquals(h.reports[0].lock, undefined);
 });
