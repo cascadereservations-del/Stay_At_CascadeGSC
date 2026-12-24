@@ -37,8 +37,9 @@ select case when ok then 'ok    ' else 'FAIL  ' end || n || '. ' || what from s,
   (2, 'at least one run since the switch; every run answered 200, ok, lock_writes true, failed 0',
       (select count(*) from runs) >= 1
       and (select bool_and(status_code = 200 and j ->> 'ok' = 'true' and j ->> 'lock_writes' = 'true' and (j ->> 'failed')::int = 0) from runs)),
-  (3, 'every code that went on the lock since the switch is a direct stay''s code (an add), none held by hand',
-      not exists (select 1 from ev where ev.kind = 'on_lock' and (ev.detail ->> 'op' not in ('add', 'adopt') or ev.source is distinct from 'direct' or ev.window_hand_key is not null))),
+  (3, 'every code that went on the lock since the switch is a direct or Airbnb stay''s code (an add), none held by hand',
+      not exists (select 1 from ev where ev.kind = 'on_lock' and (ev.detail ->> 'op' not in ('add', 'adopt') or ev.source not in ('direct', 'airbnb') or ev.source is null
+                                                                  or ev.window_hand_key is not null))),
   (4, 'nothing was deleted or changed on the lock since the switch (no delete answered, no change, no window moved)',
       not exists (select 1 from public.door_codes d where d.lock_status = 'removed' and d.lock_tried_at >= s.since)
       and not exists (select 1 from ev where ev.kind = 'on_lock' and ev.detail ->> 'op' = 'change')

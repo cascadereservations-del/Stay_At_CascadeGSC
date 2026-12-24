@@ -3,7 +3,8 @@
 --      no trigger or outside call on the door code tables, the codes held by hand on the lock with their TTLock ids, no removed code with a TTLock id);
 --   2. ONE change: app_settings door_codes lock_writes false -> true (enabled and auto_send_direct untouched; auto_send_direct must still read false);
 --   3. the preview again, inside a sub-transaction that is always thrown away (so no alert is claimed here and the cron's own run claims and sends them):
---      every lock job must be OK (an add for a direct stay not yet checked in); any delete, change or other add refuses the whole switch.
+--      every lock job must be OK (an add for a direct or Airbnb stay not yet checked in: owner pick 2, 25 Dec 06:15); any delete, change or other add refuses
+--      the whole switch.
 -- Prints W (the switch time, UTC; after.sql finds it by itself from the setting), S (the setting as committed), the J lines the next run will do
 -- (first names for the screen only: never save this output) and "V SWITCHED <n> job(s) expected". On any refusal: an ERROR and nothing is changed.
 -- Then: kick.sql (one run, exactly as the cron does), wait 30 seconds, after.sql. UNDO: undo.sql (lock_writes false; the lock is not touched).
@@ -29,6 +30,10 @@ create function pg_temp.lw_guard(p_writes boolean) returns setof text language s
   select 'the door code safeguards are not complete (home_presence_report_v1, staff_door_code_keep_v1, door_codes.hold_since)'
    where to_regprocedure('public.home_presence_report_v1(uuid,boolean,timestamptz,text)') is null or to_regprocedure('public.staff_door_code_keep_v1(text)') is null
       or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'hold_since')
+  union all
+  select 'the owner''s two picks are not in the safeguards (door_codes.co_hold_since, door_code_checkout_info_v1)'
+   where to_regprocedure('public.door_code_checkout_info_v1(uuid,timestamptz)') is null
+      or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'co_hold_since')
   union all
   select 'door_codes.window_hand_key is missing'
    where not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'window_hand_key')
@@ -60,15 +65,18 @@ create function pg_temp.lw_jobs(p_t jsonb) returns table(verdict text, line text
       left join lateral public.door_code_stay_v1(d.property_id, d.stay_uid) s on true
       left join lateral (select (s.checkin_date + coalesce(s.checkin_time, public._stay_house_time_v1('in'))) at time zone 'Asia/Manila' checkin_at) e on true),
   k as (
+    -- the owner's pick 2 (25 Dec 06:15 "Build with both picks"): an add for an Airbnb stay not yet checked in is expected too (the code the app made)
     select case when x ->> 'op' = 'add' and (d).id is not null and (d).removed_at is null and (d).window_hand_key is null and (d).ttlock_pwd_id is null
-                     and (s).source = 'direct' and now() < checkin_at then 'OK' else 'STOP' end verdict,
+                     and (s).source in ('direct', 'airbnb') and now() < checkin_at
+                     and public.door_code_guest_in_v1((d).property_id, (d).stay_uid) is null then 'OK' else 'STOP' end verdict,
            case when (d).id is null then 'not a door code row'
                 when x ->> 'op' = 'delete' then 'a delete'
                 when x ->> 'op' = 'change' and (d).window_hand_key is not null then 'a change of a code held by hand'
                 when x ->> 'op' = 'change' then 'a change'
-                when (s).source is distinct from 'direct' then 'an add for an Airbnb stay (or a stay not found)'
-                when now() >= checkin_at then 'an add for a stay already in the house'
+                when (s).source is null then 'an add for a stay not found'
+                when now() >= checkin_at or public.door_code_guest_in_v1((d).property_id, (d).stay_uid) is not null then 'an add for a stay already in the house'
                 when (d).window_hand_key is not null or (d).ttlock_pwd_id is not null then 'an add for a code held by hand'
+                when (s).source = 'airbnb' then 'Airbnb stay not yet checked in: the code the app made is added (check the TTLock app has no hand-set code for it)'
                 else 'direct stay not yet checked in: its proposed code is added' end why,
            x, d, s, checkin_at from j)
   select verdict,
@@ -106,7 +114,7 @@ begin
   end if;
   if v_q1 is distinct from v_q0 then raise exception 'switch refused, nothing changed: the pass queued an outside call' using errcode = '55000'; end if;
   if v_stop > 0 then
-    raise exception 'switch refused, nothing changed: % lock job(s) other than an add for a direct stay not yet checked in (run preview.sql to see them)', v_stop
+    raise exception 'switch refused, nothing changed: % lock job(s) other than an add for a direct or Airbnb stay not yet checked in (run preview.sql to see them)', v_stop
       using errcode = '55000';
   end if;
   create temp table _sw on commit drop as select v_ok ok, coalesce(v_lines, '{}'::text[]) lines;

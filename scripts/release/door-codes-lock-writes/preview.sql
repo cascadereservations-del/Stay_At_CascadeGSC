@@ -7,8 +7,11 @@
 --   Q   pg_net requests queued by the pass inside this transaction: must be 0 (they are thrown away by the rollback anyway)
 --   H   the codes held by hand (adopted from the lock): stay hash, on the lock, TTLock id set, window (Manila)
 --   J   one line per lock job the job WOULD run with lock_writes on: verdict, op, stay hash, source, held, checked in, start/end (Manila), why
---       verdict OK only for: add of a code for a DIRECT stay not yet checked in (its proposed code would be added). Anything else is STOP:
---       any delete, any change (the held codes keep their window), any add for an Airbnb stay or for a stay already in the house.
+--       verdict OK only for: add of a code for a DIRECT or AIRBNB stay not yet checked in (the code the app made would be added; owner pick 2, 25 Dec 06:15).
+--       Anything else is STOP: any delete, any change (the held codes keep their window), any add for a stay already in the house (or marked Guest in).
+--   P   the Airbnb codes the app made by itself (owner pick 2) that wait for the lock, BEFORE this preview's pass: count, then one line each (stay hash, first
+--       name for the screen only, arrives, window); then the codes this preview's pass made (made by source). Look in the TTLock app that none of these
+--       stays already has a code set there by hand (it would get a second code at switch-on).
 --   A   alerts the pass would claim with lock_writes on (counts by reason); airbnb_no_code = an Airbnb stay in the next 30 days without a code (alert only)
 --   N   the lock's passcode count and id hash from the job's last answer that read the list (for after.sql), or "none in the last 6 hours"
 --   V   the verdict: "V PREVIEW OK <n> job(s)" or "V PREVIEW STOP"
@@ -36,6 +39,10 @@ create function pg_temp.lw_guard(p_writes boolean) returns setof text language s
   select 'the door code safeguards are not complete (home_presence_report_v1, staff_door_code_keep_v1, door_codes.hold_since)'
    where to_regprocedure('public.home_presence_report_v1(uuid,boolean,timestamptz,text)') is null or to_regprocedure('public.staff_door_code_keep_v1(text)') is null
       or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'hold_since')
+  union all
+  select 'the owner''s two picks are not in the safeguards (door_codes.co_hold_since, door_code_checkout_info_v1)'
+   where to_regprocedure('public.door_code_checkout_info_v1(uuid,timestamptz)') is null
+      or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'co_hold_since')
   union all
   select 'door_codes.window_hand_key is missing'
    where not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'window_hand_key')
@@ -67,15 +74,18 @@ create function pg_temp.lw_jobs(p_t jsonb) returns table(verdict text, line text
       left join lateral public.door_code_stay_v1(d.property_id, d.stay_uid) s on true
       left join lateral (select (s.checkin_date + coalesce(s.checkin_time, public._stay_house_time_v1('in'))) at time zone 'Asia/Manila' checkin_at) e on true),
   k as (
+    -- the owner's pick 2 (25 Dec 06:15 "Build with both picks"): an add for an Airbnb stay not yet checked in is expected too (the code the app made)
     select case when x ->> 'op' = 'add' and (d).id is not null and (d).removed_at is null and (d).window_hand_key is null and (d).ttlock_pwd_id is null
-                     and (s).source = 'direct' and now() < checkin_at then 'OK' else 'STOP' end verdict,
+                     and (s).source in ('direct', 'airbnb') and now() < checkin_at
+                     and public.door_code_guest_in_v1((d).property_id, (d).stay_uid) is null then 'OK' else 'STOP' end verdict,
            case when (d).id is null then 'not a door code row'
                 when x ->> 'op' = 'delete' then 'a delete'
                 when x ->> 'op' = 'change' and (d).window_hand_key is not null then 'a change of a code held by hand'
                 when x ->> 'op' = 'change' then 'a change'
-                when (s).source is distinct from 'direct' then 'an add for an Airbnb stay (or a stay not found)'
-                when now() >= checkin_at then 'an add for a stay already in the house'
+                when (s).source is null then 'an add for a stay not found'
+                when now() >= checkin_at or public.door_code_guest_in_v1((d).property_id, (d).stay_uid) is not null then 'an add for a stay already in the house'
                 when (d).window_hand_key is not null or (d).ttlock_pwd_id is not null then 'an add for a code held by hand'
+                when (s).source = 'airbnb' then 'Airbnb stay not yet checked in: the code the app made is added (check the TTLock app has no hand-set code for it)'
                 else 'direct stay not yet checked in: its proposed code is added' end why,
            x, d, s, checkin_at from j)
   select verdict,
@@ -100,6 +110,15 @@ select 'H held ' || left(md5(d.stay_uid), 10) || ' ' || d.lock_status || ' id ' 
        || ' ' || to_char(d.valid_from, 'DD Mon HH24:MI') || ' to ' || to_char(d.valid_to, 'DD Mon HH24:MI')
   from public.door_codes d where d.window_hand_key is not null and d.removed_at is null order by d.valid_from;
 select 'H held count ' || count(*) from public.door_codes d where d.window_hand_key is not null and d.removed_at is null;
+-- owner pick 2: the Airbnb codes the app made by itself, waiting for the lock (nothing of theirs reached the lock while lock_writes was off)
+select 'P airbnb made by the app, pending ' || count(*) from public.door_codes d
+ where d.removed_at is null and d.kind = 'generated' and d.set_by is null and d.ttlock_pwd_id is null and d.window_hand_key is null
+   and (select st.source from public.door_code_stay_v1(d.property_id, d.stay_uid) st) = 'airbnb';
+select 'P airbnb ' || left(md5(d.stay_uid), 10) || ' ' || coalesce(st.first_name, '-') || ' in ' || to_char(st.checkin_date, 'DD Mon') || ' '
+       || to_char(d.valid_from, 'DD Mon HH24:MI') || ' to ' || to_char(d.valid_to, 'DD Mon HH24:MI') || ' ' || d.lock_status
+  from public.door_codes d cross join lateral public.door_code_stay_v1(d.property_id, d.stay_uid) st
+ where d.removed_at is null and d.kind = 'generated' and d.set_by is null and d.ttlock_pwd_id is null and d.window_hand_key is null and st.source = 'airbnb'
+ order by d.valid_from;
 
 create temp table _q0 as select pg_temp.lw_queue() n;
 update public.app_settings set value = value || '{"lock_writes": true}'::jsonb
@@ -110,6 +129,7 @@ create temp table _q1 as select pg_temp.lw_queue() n;
 select 'Q pg_net requests queued by the pass ' || case when (select n from _q0) < 0 then 'none (no pg_net queue here)' else ((select n from _q1) - (select n from _q0))::text end;
 select 'S pass answered ok ' || coalesce(t ->> 'ok', '-') || ' enabled ' || coalesce(t ->> 'enabled', '-') || ' lock_writes ' || coalesce(t ->> 'lock_writes', '-')
        || ' jobs ' || jsonb_array_length(coalesce(t -> 'jobs', '[]'::jsonb)) || ' adopt ' || jsonb_array_length(coalesce(t -> 'adopt', '[]'::jsonb)) from _t;
+select 'P made by this pass ' || coalesce((select string_agg(k || ' ' || n, ', ' order by k) from (select x ->> 'source' k, count(*) n from _t, jsonb_array_elements(coalesce(t -> 'made', '[]'::jsonb)) x group by 1) m), 'none');
 select line from pg_temp.lw_jobs((select t from _t));
 select 'A ' || (n ->> 'reason') || ' ' || count(*) from _t, jsonb_array_elements(coalesce(t -> 'nudges', '[]'::jsonb)) n group by n ->> 'reason' order by 1;
 select 'N ' || coalesce((select 'last lock read ' || to_char(r.created, 'DD Mon HH24:MI') || ' lock_codes ' || (r.content::jsonb ->> 'lock_codes') || ' ids ' || (r.content::jsonb ->> 'lock_codes_ids')

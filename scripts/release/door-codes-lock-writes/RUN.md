@@ -8,8 +8,9 @@ set on the lock by hand recorded in the app and held (adopt only). If that run s
 What changes: ONE setting, `lock_writes` false to true. `enabled` stays true and `auto_send_direct` stays false (no guest message is sent by itself).
 From then on the door-codes job (every 5 minutes) may add, change and delete ONLY the passcodes it recorded itself (its own door code rows, the three
 adopted ones included). It never touches a passcode it did not record (the current guest's code, the family and back-up codes), never an IC card.
-Expected: no lock job, or only an ADD of the proposed code of a DIRECT stay not yet checked in. Airbnb stays in the next 30 days without a code get an
-owner/admin alert (airbnb_no_code), nothing on the lock.
+Expected: no lock job, or only an ADD of the code the app made for a DIRECT or AIRBNB stay not yet checked in (owner pick 2, 25 Dec 06:15: Airbnb stays
+get their code by themselves, as direct stays; the safeguards release made them as pending rows while lock_writes was off). An Airbnb stay in the next 30
+days still without a code gets an owner/admin alert (airbnb_no_code), nothing on the lock.
 
 Rules: stop at the first unexpected line and say what you saw. Keep outputs on the laptop (`rb-logs/door-codes-lock-writes`) EXCEPT the preview and
 switch output: their J lines show a first name for your eyes only, so never save those two outputs to a file, git, rb-logs or the vault. Write down the
@@ -28,7 +29,11 @@ No file here has a placeholder: run them as they are.
    - `H held count` and one `H held` line per code held by hand, each `on_lock id true` (3 lines on 25 Dec; fewer only if a window has ended)
    - `Q pg_net requests queued by the pass 0`
    - `S pass answered ok true enabled true lock_writes true ...`
-   - no `J` line, or only `J OK   add ... direct ... held false ... checked_in false ...` lines
+   - `P airbnb made by the app, pending <n>` and one `P airbnb` line per stay (owner pick 2, 25 Dec 06:15 "Build with both picks": Airbnb stays get their
+     code by themselves). Write down the count. Before the switch, look in the TTLock app (look only, change nothing) that none of these stays (by first
+     name and dates) already has a code set there by hand: such a stay would get a second code at switch-on. If one has: stop and report the stay hash.
+   - `P made by this pass ...` (none, or a few made in the last 5 minutes)
+   - no `J` line, or only `J OK   add ... direct|airbnb ... held false ... checked_in false ...` lines (one per pending code arriving later than now)
    - `A` lines: counts only (airbnb_no_code = Airbnb stays in the next 30 days without a code; alert only)
    - `N ...`: the job's last read of the lock's passcode list (count and id hash), or none: write it down
    - `V PREVIEW OK <n> job(s)`
@@ -48,7 +53,8 @@ No file here has a placeholder: run them as they are.
      No R line yet: wait 5 minutes (the cron run) and run after.sql again; still none after 10 minutes: undo, then report.
    - `ok 1.` to `ok 7.` (7 compares the lock's passcode count and id hash, read before any add, with the last read before the switch; n/a when either
      was not read, which is normal when no add was due)
-   - `C` lines: only `on_lock add direct held false` lines, one per J line of step 2.1, same stay hashes; `C deleted on the lock 0`
+   - `C` lines: only `on_lock add direct held false` or `on_lock add airbnb held false` lines, one per J line of step 2.1, same stay hashes;
+     `C deleted on the lock 0`
    - `M held by hand` lines: the same codes and windows as the H lines of step 1.2
    Any FAIL, or any other C line: run `F/undo.sql` at once, then report.
 2. Run after.sql once more after the next 5-minute run (`after-2.txt`): the same, with `jobs 0` on the newer R line.
