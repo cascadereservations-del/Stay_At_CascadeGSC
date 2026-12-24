@@ -58,7 +58,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
     const c = await d.connect();
     if (!c.ok) {
       out.sign_in = c.step;
-      d.log(`door-codes: TTLock ${c.step} failed (${c.errcode ?? 'no code'})`);
+      d.log(`guest codes job: TTLock ${c.step} failed (${c.errcode ?? 'no code'})`);
       for (const j of jobs) report.lock!.push({ id: j.id, op: j.op, ok: false, errcode: c.errcode, errmsg: `${c.step === 'lock' ? 'Lock' : 'Sign-in'} failed${c.errmsg ? `: ${c.errmsg}` : ''}` });
       out.failed = jobs.length;
     } else {
@@ -72,7 +72,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
       }
       if (tests.length) {
         const recs = await c.lock.records(Math.min(...tests.map((x) => x.since_ms)));
-        if (recs === null) d.log('door-codes: lock records read failed');
+        if (recs === null) d.log('guest codes job: lock records read failed');
         else for (const x of tests) {
           const at = seenAt(x, recs);
           if (at !== null) { out.tested++; report.tests!.push({ id: x.id, seen: true, at_ms: at }); }
@@ -97,7 +97,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   for (const [reason, list] of byReason) {
     const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref))).catch(() => false);
     if (pushed) for (const n of list) sent.push({ reason, ref: n.ref });
-    else d.log(`door-codes: alert ${reason} not sent; it is tried again in an hour`);
+    else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);
   }
   out.alerts_sent = sent.length;
   if (sent.length && !(await d.report({ nudges_sent: sent }))) return { ...out, ok: false, reason: 'report_failed' };

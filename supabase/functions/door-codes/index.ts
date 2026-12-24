@@ -26,7 +26,7 @@ Deno.serve(withObservability({ functionName: 'door-codes', route: 'ops' }, async
     await beat(out.ok ? 'succeeded' : 'failed', out.ok ? null : 'DOOR_CODES_FAILED');
     return reply(out.ok ? 200 : 502, out);
   } catch (e) {
-    console.error('door-codes threw:', e instanceof Error ? e.name : 'unknown');
+    console.error('guest codes job threw:', e instanceof Error ? e.name : 'unknown');
     await beat('failed', 'DOOR_CODES_THREW');
     return reply(500, { ok: false, error: 'failed' });
   }
