@@ -1,14 +1,28 @@
--- Compensating rollback for door_code_missing_guard_20270206. It drops the release's new functions, puts door_codes_tick_v1 back as
+-- Compensating rollback for door_code_safeguards_20270206. It drops the release's new functions and the home_presence table, puts door_codes_tick_v1 back as
 -- door_code_staff_read_20270206 had it and staff_door_code_v1 as door_codes_20270206 had it (word for word, with their grants and comments), removes the
--- booking_missing alerts and the booking_missing / booking_back history rows, puts the two checks back as they were, and drops door_codes.missing_since.
--- Roll back the Staff app first (or leave it: with the two functions missing the app draws no missing row and no Remove).
--- WARNING: a code kept for a missing booking is active again under the old pass, which removes it on its next run (removed_reason cancelled) and, with
--- lock_writes on, the door-codes job deletes it from the lock. Before rolling back with lock_writes on, look at the missing list (staff_door_codes_missing_v1)
--- and confirm each with the owner.
+-- release's alerts (booking_missing, window_hold, late_not_on_lock, no_code_48h, no_code_24h, no_code_today, tick_error) and history rows (booking_missing,
+-- booking_back, missing_kept, window_held, window_kept, window_applied, late_checkout, moved_uid; 'entry' rows stay, that kind is older), puts the two
+-- checks back as they were and drops the twelve door_codes columns. job_heartbeats door-codes-5m ops_risk goes back to false (door_codes_cron_20270206).
+-- Roll back the Staff app first (or leave it: with the functions missing the app draws no missing row, no Keep/Remove, no late check-out).
+-- REFUSES while lock_writes is true (55000): the old pass removes a kept code at once and, with lock_writes on, the job would delete it from the lock.
+-- Turn automatic codes off first (scripts/release/door-codes-lock-writes/undo.sql), look at staff_door_codes_missing_v1 with the owner, then roll back.
+-- A code kept for a missing booking is removed by the old pass on its next run (in the app only, with lock_writes off).
 begin;
+
+do $g$
+begin
+  if to_regprocedure('public.door_codes_settings_v1()') is not null and (select s.lock_writes from public.door_codes_settings_v1() s) then
+    raise exception 'rollback refused: lock_writes is on. Turn automatic door codes off first (undo.sql), then roll back.' using errcode = '55000';
+  end if;
+end $g$;
 
 drop function if exists public.staff_door_code_remove_v1(text);
 drop function if exists public.staff_door_codes_missing_v1();
+drop function if exists public.staff_door_code_keep_v1(text);
+drop function if exists public.staff_door_code_hold_answer_v1(text, boolean);
+drop function if exists public.staff_door_code_late_v1(text, integer);
+drop function if exists public.door_codes_report_v3(jsonb);
+drop function if exists public.home_presence_report_v1(uuid, boolean, timestamptz, text);
 
 -- door_codes_tick_v1 as door_code_staff_read_20270206 had it (supabase/migrations/20270206000200_door_code_staff_read.sql, word for word)
 create or replace function public.door_codes_tick_v1(p_now timestamptz default now())
@@ -172,19 +186,37 @@ revoke all on function public.staff_door_code_v1(text) from public, anon, authen
 grant execute on function public.staff_door_code_v1(text) to authenticated;
 comment on function public.staff_door_code_v1(text) is 'door_codes_20270206: one stay''s door code for the caller''s role (owner/admin full; cleaner/supplies the test step only).';
 
+drop function if exists public.door_code_late_info_v1(uuid, text, timestamptz);
+drop function if exists public.door_code_new_uid_v1(uuid, text);
+drop function if exists public.door_code_hold_info_v1(uuid, timestamptz);
+drop function if exists public.door_code_missing_info_v1(uuid, timestamptz);
+drop function if exists public.door_code_evidence_v1(uuid, timestamptz);
+drop function if exists public.home_presence_state_v1(uuid, timestamptz);
+drop function if exists public.door_code_guest_in_v1(uuid, text);
+drop function if exists public.door_code_repeat_v1(text, uuid, timestamptz, uuid, text, timestamptz);
 drop function if exists public.door_code_missing_resolve_v1(uuid, timestamptz);
 drop function if exists public.door_code_missing_ref_v1(uuid, timestamptz);
 drop function if exists public.door_code_missing_facts_v1(uuid, text, timestamptz);
 drop function if exists public.door_code_first_v1(text);
+drop table if exists public.home_presence;
+drop index if exists public.door_code_events_entry_at;
 
-delete from public.door_code_nudges where reason = 'booking_missing';
-delete from public.door_code_events where kind in ('booking_missing', 'booking_back');
+delete from public.door_code_nudges where reason in ('booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h', 'no_code_today', 'tick_error');
+delete from public.door_code_events where kind in ('booking_missing', 'booking_back', 'missing_kept', 'window_held', 'window_kept', 'window_applied', 'late_checkout', 'moved_uid');
 alter table public.door_code_nudges drop constraint if exists door_code_nudges_reason_check;
 alter table public.door_code_nudges add constraint door_code_nudges_reason_check check (reason in ('airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed', 'test_failed', 'code_clash',
                                              'battery_low', 'lock_unreachable', 'lock_back'));
 alter table public.door_code_events drop constraint if exists door_code_events_kind_check;
 alter table public.door_code_events add constraint door_code_events_kind_check check (kind in ('set', 'changed', 'dates_moved', 'on_lock', 'lock_failed', 'test_started', 'tested', 'test_failed',
                                              'sent', 'unsent', 'removed', 'entry', 'start_moved', 'allowed_early'));
-alter table public.door_codes drop column if exists missing_since;
+alter table public.door_codes drop column if exists missing_since, drop column if exists missing_answer_at, drop column if exists missing_answer_by,
+  drop column if exists hold_from, drop column if exists hold_to, drop column if exists hold_since, drop column if exists hold_answer_at,
+  drop column if exists hold_answer_by, drop column if exists hand_start, drop column if exists last_used_at, drop column if exists lock_end_was,
+  drop column if exists ext_since;
+do $h$ begin
+  if to_regclass('public.job_heartbeats') is not null then
+    update public.job_heartbeats set ops_risk = false, updated_at = now() where job_name = 'door-codes-5m' and ops_risk;
+  end if;
+end $h$;
 
 commit;

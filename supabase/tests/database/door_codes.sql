@@ -570,12 +570,12 @@ update public.calendar_events set status = 'cancelled' where uid = 'zz-dc-b@test
 set local role service_role;
 select lives_ok($$select public.door_codes_tick_v1()$$, 'a pass after the cancellation');
 reset role;
--- door_code_missing_guard_20270206: an Airbnb booking that drops off the calendar keeps its code (missing) until the cancellation is confirmed
+-- door_code_safeguards_20270206: a booking that drops off the calendar keeps its code (missing) until an owner or admin answers (here: Remove code)
 select ok((select removed_at is null and missing_since is not null and code is not null from public.door_codes where stay_uid = 'zz-dc-b@test.invalid'),
-          'cancelled on the calendar: the code is kept, marked missing (missing guard)');
-update public.door_codes set missing_since = now() - interval '25 hours' where stay_uid = 'zz-dc-b@test.invalid' and removed_at is null;
-set local role service_role;
-select lives_ok($$select public.door_codes_tick_v1()$$, 'a pass once the booking has been missing for a day');
+          'cancelled on the calendar: the code is kept, marked missing (safeguards)');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
+set local role authenticated;
+select ok(public.staff_door_code_remove_v1('zz-dc-b@test.invalid') @> '{"ok": true, "on_lock": false}', 'admin: Remove code (the app asked once)');
 reset role;
 select ok((select removed_reason = 'cancelled' and lock_status = 'removed' and code is null from public.door_codes where stay_uid = 'zz-dc-b@test.invalid'),
           'cancelled: removed, never on the lock, digits wiped');

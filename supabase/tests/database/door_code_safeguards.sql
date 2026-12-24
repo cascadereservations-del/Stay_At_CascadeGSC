@@ -1,0 +1,391 @@
+-- door_code_safeguards_20270206: no door code leaves without an owner/admin (missing, cancelled, changed), late check-out, evidence, alerts that repeat.
+-- MADE-UP property, people, stays, codes and booking codes only (5307, 6150, 7064, 8172, 2935, 4613, 3826, 5719, 6482, 7153, 5162, 8394, 6247, 4718, 2846,
+-- HMZZTEST01 and HMZZTEST02 are invented). Inside begin/rollback. Dates count from today in Manila; passes far ahead run inside savepoints.
+begin;
+select plan(116);
+
+-- 1. Shape and rights
+select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
+  'public.staff_door_code_remove_v1(text)'::regprocedure, 'public.staff_door_codes_missing_v1()'::regprocedure, 'public.staff_door_code_v1(text)'::regprocedure,
+  'public.staff_door_code_keep_v1(text)'::regprocedure, 'public.staff_door_code_hold_answer_v1(text,boolean)'::regprocedure,
+  'public.staff_door_code_late_v1(text,integer)'::regprocedure, 'public.door_codes_tick_v1(timestamptz)'::regprocedure,
+  'public.door_codes_report_v3(jsonb)'::regprocedure, 'public.home_presence_report_v1(uuid,boolean,timestamptz,text)'::regprocedure,
+  'public.door_code_missing_facts_v1(uuid,text,timestamptz)'::regprocedure, 'public.door_code_evidence_v1(uuid,timestamptz)'::regprocedure)),
+  'security definer with an empty search_path');
+select ok((select bool_and(has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute') and not has_function_privilege('service_role', f, 'execute'))
+             from unnest(array['public.staff_door_code_remove_v1(text)', 'public.staff_door_codes_missing_v1()', 'public.staff_door_code_v1(text)',
+                               'public.staff_door_code_keep_v1(text)', 'public.staff_door_code_hold_answer_v1(text,boolean)', 'public.staff_door_code_late_v1(text,integer)']) f),
+          'the staff taps and reads: signed-in people only');
+select ok((select bool_and(has_function_privilege('service_role', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'))
+             from unnest(array['public.door_codes_tick_v1(timestamptz)', 'public.door_codes_report_v3(jsonb)', 'public.home_presence_report_v1(uuid,boolean,timestamptz,text)']) f),
+          'the pass, the report and the sensor: the service role only');
+select ok((select bool_and(not has_function_privilege(r, f, 'execute')) from unnest(array['authenticated', 'service_role', 'anon']) r,
+             unnest(array['public.door_code_missing_facts_v1(uuid,text,timestamptz)', 'public.door_code_missing_ref_v1(uuid,timestamptz)',
+                          'public.door_code_missing_resolve_v1(uuid,timestamptz)', 'public.door_code_first_v1(text)', 'public.door_code_repeat_v1(text,uuid,timestamptz,uuid,text,timestamptz)',
+                          'public.door_code_guest_in_v1(uuid,text)', 'public.home_presence_state_v1(uuid,timestamptz)', 'public.door_code_evidence_v1(uuid,timestamptz)',
+                          'public.door_code_missing_info_v1(uuid,timestamptz)', 'public.door_code_hold_info_v1(uuid,timestamptz)', 'public.door_code_new_uid_v1(uuid,text)',
+                          'public.door_code_late_info_v1(uuid,text,timestamptz)']) f), 'the helpers are internal');
+select ok((select count(*) = 12 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and is_nullable = 'YES'
+             and column_name in ('missing_since', 'missing_answer_at', 'missing_answer_by', 'hold_from', 'hold_to', 'hold_since', 'hold_answer_at', 'hold_answer_by',
+                                 'hand_start', 'last_used_at', 'lock_end_was', 'ext_since')), 'door_codes: twelve new nullable columns');
+select ok((select relrowsecurity from pg_class where oid = 'public.home_presence'::regclass)
+          and not has_table_privilege('authenticated', 'public.home_presence', 'select') and not has_table_privilege('anon', 'public.home_presence', 'select')
+          and not has_table_privilege('service_role', 'public.home_presence', 'insert'), 'home_presence: RLS on, no table rights (written only by its function)');
+
+-- 2. Fixture
+create function pg_temp.mnl(d integer, t time) returns timestamptz language sql stable as $$ select ((public.manila_today() + d) + t) at time zone 'Asia/Manila' $$;
+insert into public.properties(id, name, is_active) values ('db500000-0000-4000-8000-0000000000a1', 'Synthetic Safeguards', true);
+insert into auth.users(id) select ('db600000-0000-4000-8000-0000000000a' || n)::uuid from generate_series(1, 4) n;
+insert into public.staff_access_profiles(user_id, role) values ('db600000-0000-4000-8000-0000000000a1', 'owner'), ('db600000-0000-4000-8000-0000000000a2', 'admin'),
+  ('db600000-0000-4000-8000-0000000000a3', 'cleaner'), ('db600000-0000-4000-8000-0000000000a4', 'supplies');
+insert into public.staff_property_access(user_id, property_id)
+select ('db600000-0000-4000-8000-0000000000a' || n)::uuid, 'db500000-0000-4000-8000-0000000000a1' from generate_series(2, 4) n;
+insert into public.airbnb_reservations(id, property_id, confirmation_code, checkin_date, checkout_date) values
+  ('db800000-0000-4000-8000-0000000000c1', 'db500000-0000-4000-8000-0000000000a1', 'HMZZTEST01', public.manila_today() + 5, public.manila_today() + 7),
+  ('db800000-0000-4000-8000-0000000000c2', 'db500000-0000-4000-8000-0000000000a1', 'HMZZTEST02', public.manila_today() + 15, public.manila_today() + 17);
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, checkin_time, guest_name, linked_reservation_id)
+select 'db500000-0000-4000-8000-0000000000a1', v.uid, v.src, 'confirmed', public.manila_today() + v.a, public.manila_today() + v.b, v.cit, v.name, v.res
+from (values
+  ('zz-sg-a@test.invalid', 'airbnb', -1, 2, null::time, 'Sa Alpha', null::uuid),                     -- in the house: drops off the calendar
+  ('zz-sg-b@test.invalid', 'airbnb',  3, 5, null, 'Sb Bravo', null),                                 -- arrives in 3 days: drops off
+  ('zz-sg-c@test.invalid', 'airbnb',  5, 7, null, 'Sc Charlie', 'db800000-0000-4000-8000-0000000000c1'), -- Airbnb's cancellation e-mail
+  ('zz-sg-d@test.invalid', 'airbnb',  4, 6, null, 'Sd Delta', null),                                 -- never on the lock: Remove
+  ('zz-sg-e@test.invalid', 'airbnb',  6, 8, null, 'Se Echo', null),                                  -- drops off and comes back
+  ('direct:db700000-0000-4000-8000-0000000000d1', 'direct', 3, 4, null, 'Sf Foxtrot', null),       -- direct, cancelled in the app
+  ('zz-sg-g@test.invalid', 'airbnb', -1, 2, null, 'Sg Golf', null),                                  -- in the house: check-out moved earlier
+  ('zz-sg-h@test.invalid', 'airbnb', -2, 1, null, 'Sh Hotel', null),                                 -- in the house: late check-out
+  ('zz-sg-i@test.invalid', 'airbnb',  1, 3, time '13:30', 'Si India', null),                         -- arrives the day H leaves, at 1:30 PM
+  ('zz-sg-k@test.invalid', 'airbnb', -1, 3, null, 'Sk Kilo', null),                                  -- in the house: check-in moved later
+  ('zz-sg-l@test.invalid', 'airbnb', 10, 12, null, 'Sl Lima', null),                                 -- not started: dates follow
+  ('zz-sg-m@test.invalid', 'airbnb', 12, 14, null, 'Sm Mike', null),                                 -- Change the code: add before delete
+  ('zz-sg-n@test.invalid', 'airbnb', 15, 17, null, 'Sn November', 'db800000-0000-4000-8000-0000000000c2'), -- Airbnb re-issues it under a new uid
+  ('zz-sg-p@test.invalid', 'airbnb', 20, 22, null, 'Sp Papa', null),                                 -- adopted from the lock (hand start)
+  ('zz-sg-q@test.invalid', 'airbnb', 24, 26, null, 'Sq Quebec', null),                               -- its row fails in the pass
+  ('zz-sg-t@test.invalid', 'airbnb',  0, 2, time '23:00', 'St Tango', null)                         -- no code, already in (Guest in); S (no code) comes in 14
+) v(uid, src, a, b, cit, name, res);
+
+create function pg_temp.who(u text) returns text language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated', 'aal', 'aal2', 'iat', extract(epoch from now())::bigint)::text, true) $$;
+create function pg_temp.pass(p_at timestamptz) returns jsonb language plpgsql as $$
+declare v jsonb; begin set local role service_role; v := public.door_codes_tick_v1(p_at); reset role; return v; end $$;
+create function pg_temp.report(p jsonb) returns jsonb language plpgsql as $$
+declare v jsonb; begin set local role service_role; v := public.door_codes_report_v3(p); reset role; return v; end $$;
+create function pg_temp.dc(u text) returns public.door_codes language sql as $$ select * from public.door_codes where stay_uid = u order by removed_at nulls first, set_at desc limit 1 $$;
+create function pg_temp.jobs(j jsonb, u text) returns text language sql as $$
+  select coalesce(string_agg(x ->> 'op', ',' order by x ->> 'op'), '') from jsonb_array_elements(j -> 'jobs') x
+   where x ->> 'id' in (select d.id::text from public.door_codes d where d.stay_uid = u) $$;
+create function pg_temp.alerts(j jsonb, p_reason text) returns jsonb language sql as $$
+  select coalesce(jsonb_agg(x order by x ->> 'stay_uid', x ->> 'ref'), '[]'::jsonb) from jsonb_array_elements(j -> 'nudges') x
+   where x ->> 'reason' = p_reason and (x ->> 'stay_uid' like 'zz-sg-%' or x ->> 'stay_uid' like 'direct:db7%') $$;
+create function pg_temp.uids(j jsonb, p_reason text) returns text language sql as $$
+  select coalesce(string_agg(distinct x ->> 'stay_uid', ','), '') from jsonb_array_elements(pg_temp.alerts(j, p_reason)) x $$;
+
+-- the owner sets the codes; all but D go on the lock as if the job had put them there; then the lock takes codes (lock_writes on)
+select pg_temp.who('db600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select ok((select bool_and((public.staff_door_code_set_v1(u, c) ->> 'ok')::boolean) from (values ('zz-sg-a@test.invalid', '5307'), ('zz-sg-b@test.invalid', '6150'),
+            ('zz-sg-c@test.invalid', '7064'), ('zz-sg-d@test.invalid', '8172'), ('zz-sg-e@test.invalid', '2935'), ('direct:db700000-0000-4000-8000-0000000000d1', '4613'),
+            ('zz-sg-g@test.invalid', '3826'), ('zz-sg-h@test.invalid', '5719'), ('zz-sg-k@test.invalid', '6482'), ('zz-sg-l@test.invalid', '7153'),
+            ('zz-sg-m@test.invalid', '5162'), ('zz-sg-n@test.invalid', '6247'), ('zz-sg-p@test.invalid', '4718'), ('zz-sg-q@test.invalid', '2846')) v(u, c)),
+          'fourteen codes set (four are for stays already in)');
+reset role;
+update public.door_codes set lock_status = 'on_lock', on_lock_at = now(), ttlock_pwd_id = 900000 + code::int
+ where (stay_uid like 'zz-sg-%' and stay_uid <> 'zz-sg-d@test.invalid') or stay_uid like 'direct:db7%';
+update public.app_settings set value = value || '{"lock_writes": true}'::jsonb where key = 'door_codes';
+select set_config('sg.p0', pg_temp.pass(now())::text, true);
+select is(pg_temp.jobs(current_setting('sg.p0')::jsonb, 'zz-sg-d@test.invalid'), 'add', 'all on the calendar: the code never on the lock is added');
+select ok(exists (select 1 from public.job_heartbeats h where h.job_name = 'door-codes-5m' and h.ops_risk), 'lock_writes on: the job''s heartbeat is an OPS risk');
+
+-- 3. NO DELETE WITHOUT AN ADMIN: the feed leaves out A, B, C, D, E; Airbnb's cancellation e-mail for C; the direct booking F is cancelled in the app
+update public.calendar_events set status = 'cancelled'
+ where uid in ('zz-sg-a@test.invalid', 'zz-sg-b@test.invalid', 'zz-sg-c@test.invalid', 'zz-sg-d@test.invalid', 'zz-sg-e@test.invalid', 'direct:db700000-0000-4000-8000-0000000000d1');
+insert into public.airbnb_email_events(property_id, gmail_message_id, email_type, email_date, raw_payload)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-mail-1', 'cancellation', now(), '{"cancelled_code": "HMZZTEST01"}');
+select set_config('sg.p1', pg_temp.pass(now())::text, true);
+select ok((select count(*) = 6 from public.door_codes where missing_since is not null and removed_at is null
+             and stay_uid in ('zz-sg-a@test.invalid', 'zz-sg-b@test.invalid', 'zz-sg-c@test.invalid', 'zz-sg-d@test.invalid', 'zz-sg-e@test.invalid', 'direct:db700000-0000-4000-8000-0000000000d1')),
+          'glitch, cancellation e-mail, direct cancellation, in the house or not: all six codes kept, marked missing');
+select ok((select removed_at is null and code = '7064' from pg_temp.dc('zz-sg-c@test.invalid')), 'Airbnb''s cancellation e-mail no longer removes a code by itself');
+select ok((select removed_at is null and code = '4613' from pg_temp.dc('direct:db700000-0000-4000-8000-0000000000d1')), 'a direct booking cancelled in the app: kept and asked (was: removed at once)');
+select is(pg_temp.jobs(current_setting('sg.p1')::jsonb, 'zz-sg-a@test.invalid') || pg_temp.jobs(current_setting('sg.p1')::jsonb, 'zz-sg-c@test.invalid')
+          || pg_temp.jobs(current_setting('sg.p1')::jsonb, 'zz-sg-d@test.invalid') || pg_temp.jobs(current_setting('sg.p1')::jsonb, 'direct:db700000-0000-4000-8000-0000000000d1'), '',
+          'no lock job for a missing booking (no delete, no add)');
+select is(pg_temp.uids(current_setting('sg.p1')::jsonb, 'booking_missing'),
+          'direct:db700000-0000-4000-8000-0000000000d1,zz-sg-a@test.invalid,zz-sg-b@test.invalid,zz-sg-c@test.invalid,zz-sg-d@test.invalid,zz-sg-e@test.invalid',
+          'one booking_missing alert per kept code');
+select ok((select x @> jsonb_build_object('first', 'Sa', 'from', public.manila_today() - 1, 'to', public.manila_today() + 2)
+             from jsonb_array_elements(pg_temp.alerts(current_setting('sg.p1')::jsonb, 'booking_missing')) x where x ->> 'stay_uid' = 'zz-sg-a@test.invalid'),
+          'the first alert carries the first name and dates');
+select ok((current_setting('sg.p1')::jsonb -> 'nudges')::text !~ '5307|6150|7064|8172|2935|4613', 'no alert carries a code');
+select ok(exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-c@test.invalid')).id and e.kind = 'booking_missing'
+                    and e.detail = '{"source": "airbnb", "cancel_mail": true, "cancelled_in_app": false}')
+          and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('direct:db700000-0000-4000-8000-0000000000d1')).id and e.kind = 'booking_missing'
+                    and e.detail = '{"source": "direct", "cancel_mail": false, "cancelled_in_app": true}'), 'history: booking_missing with what was known');
+select is(jsonb_array_length(pg_temp.alerts(pg_temp.pass(now() + interval '1 minute'), 'booking_missing')), 0, 'the next pass: no second alert the same day');
+
+-- 4. Days later: still kept (no 24-hour rule), one repeat a day until answered
+savepoint s_days;
+select set_config('sg.p2', pg_temp.pass(now() + interval '25 hours')::text, true);
+select ok((select count(*) = 6 from public.door_codes where missing_since is not null and removed_at is null), 'missing for 25 hours, before arrival too: nothing removed by itself');
+select is(pg_temp.uids(current_setting('sg.p2')::jsonb, 'booking_missing'),
+          'direct:db700000-0000-4000-8000-0000000000d1,zz-sg-a@test.invalid,zz-sg-b@test.invalid,zz-sg-c@test.invalid,zz-sg-d@test.invalid,zz-sg-e@test.invalid',
+          'a day on: the alert again, for each unanswered code');
+select ok((select bool_and(x ->> 'ref' like '%:d1') from jsonb_array_elements(pg_temp.alerts(current_setting('sg.p2')::jsonb, 'booking_missing')) x), 'the repeat is day 1 (ref :d1)');
+select is(jsonb_array_length(pg_temp.alerts(pg_temp.pass(now() + interval '25 hours 30 minutes'), 'booking_missing')), 0, 'not again the same day');
+select set_config('sg.p3', pg_temp.pass(now() + interval '49 hours')::text, true);
+select ok((select bool_and(x ->> 'ref' like '%:d2') from jsonb_array_elements(pg_temp.alerts(current_setting('sg.p3')::jsonb, 'booking_missing')) x)
+          and jsonb_array_length(pg_temp.alerts(current_setting('sg.p3')::jsonb, 'booking_missing')) = 6, 'day 2: again (the unsent day 1 is dropped)');
+-- the routine end still removes it by itself: B's window ends at check-out
+select set_config('sg.p4', pg_temp.pass(pg_temp.mnl(5, '12:01'))::text, true);
+select ok((select removed_reason = 'ended' from pg_temp.dc('zz-sg-b@test.invalid')), 'a missing code still ends at its own end (check-out), as today');
+select is(pg_temp.jobs(current_setting('sg.p4')::jsonb, 'zz-sg-b@test.invalid'), 'delete', 'then it goes off the lock');
+rollback to savepoint s_days;
+
+-- 5. What the owner/admin sees: checked in or not, the last use of the code, the sensor, the information lines
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-atestinvalid', 'checked_in', 'stay', 'yes', 'db600000-0000-4000-8000-0000000000a2');
+select is(pg_temp.report(jsonb_build_object('entries', jsonb_build_array(
+            jsonb_build_object('id', (pg_temp.dc('zz-sg-a@test.invalid')).id, 'at_ms', (extract(epoch from now() - interval '3 hours') * 1000)::bigint),
+            jsonb_build_object('id', (pg_temp.dc('zz-sg-a@test.invalid')).id, 'at_ms', (extract(epoch from now() - interval '40 minutes') * 1000)::bigint)))) ->> 'ok', 'true',
+          'the job reports two uses of A''s code (report v3)');
+select is(pg_temp.report(jsonb_build_object('entries', jsonb_build_array(
+            jsonb_build_object('id', (pg_temp.dc('zz-sg-a@test.invalid')).id, 'at_ms', (extract(epoch from now() - interval '40 minutes') * 1000)::bigint)))) ->> 'ok', 'true',
+          'the same use reported again');
+select is((select count(*)::int from public.door_code_events where door_code_id = (pg_temp.dc('zz-sg-a@test.invalid')).id and kind = 'entry'), 2, 'one entry event per use, never twice');
+select ok((select last_used_at between now() - interval '41 minutes' and now() - interval '39 minutes' from pg_temp.dc('zz-sg-a@test.invalid')), 'last_used_at: the latest use');
+select ok((select bool_and(detail = '{"via": "passcode"}') from public.door_code_events where door_code_id = (pg_temp.dc('zz-sg-a@test.invalid')).id and kind = 'entry'), 'no digits in an entry');
+select is(pg_temp.report(jsonb_build_object('entries', jsonb_build_array(jsonb_build_object('id', (pg_temp.dc('zz-sg-a@test.invalid')).id,
+            'at_ms', (extract(epoch from now() + interval '2 hours') * 1000)::bigint)))) ->> 'ok', 'true', 'a use in the future is ignored');
+select is((select count(*)::int from public.door_code_events where door_code_id = (pg_temp.dc('zz-sg-a@test.invalid')).id and kind = 'entry'), 2, 'still two');
+select pg_temp.who('db600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select set_config('sg.l', public.staff_door_codes_missing_v1()::text, true);
+select is((select string_agg(x ->> 'stay_uid', ',' order by x ->> 'stay_uid') from jsonb_array_elements(current_setting('sg.l')::jsonb -> 'stays') x where x ->> 'stay_uid' like 'zz-sg-%' or x ->> 'stay_uid' like 'direct:db7%'),
+          'direct:db700000-0000-4000-8000-0000000000d1,zz-sg-a@test.invalid,zz-sg-b@test.invalid,zz-sg-c@test.invalid,zz-sg-d@test.invalid,zz-sg-e@test.invalid', 'the list: the six kept codes');
+select ok((select x @> '{"first": "Sa", "in_house": true, "checked_in": {"yes": true, "how": "guest_in"}, "sensor": {"state": "not_connected"}, "cancel_mail": false, "hours_missing": 0}'
+                  and (x ->> 'last_used_at') is not null
+             from jsonb_array_elements(current_setting('sg.l')::jsonb -> 'stays') x where x ->> 'stay_uid' = 'zz-sg-a@test.invalid'),
+          'A: checked in (the Guest in mark), its last use, the sensor not connected');
+select ok((select x @> '{"first": "Sc", "in_house": false, "checked_in": {"yes": false}, "cancel_mail": true, "on_lock": true}' and x -> 'last_used_at' = 'null'::jsonb
+             from jsonb_array_elements(current_setting('sg.l')::jsonb -> 'stays') x where x ->> 'stay_uid' = 'zz-sg-c@test.invalid'),
+          'C: not checked in, never used, Airbnb''s cancellation e-mail as information');
+select ok((select x @> '{"source": "direct", "cancelled_in_app": true}' from jsonb_array_elements(current_setting('sg.l')::jsonb -> 'stays') x
+            where x ->> 'stay_uid' = 'direct:db700000-0000-4000-8000-0000000000d1'), 'F: cancelled in the app, as information');
+select ok(current_setting('sg.l') !~ '5307|6150|7064|8172|2935|4613', 'the list carries no code');
+select ok(public.staff_door_code_v1('zz-sg-a@test.invalid') @> '{"ok": true, "code": "5307"}' and public.staff_door_code_v1('zz-sg-a@test.invalid') -> 'missing' @> '{"first": "Sa"}',
+          'owner: the missing stay''s own card reads its code and the evidence');
+reset role;
+-- the sensor: Home Assistant (service role) reports; nobody else can
+set local role service_role;
+select is(public.home_presence_report_v1('db500000-0000-4000-8000-0000000000a1', true, now() - interval '2 minutes', 'ha.binary_sensor.presence'),
+          '{"ok": true, "stored": true}'::jsonb, 'Home Assistant: one reading');
+select is(public.home_presence_report_v1('db500000-0000-4000-8000-0000000000a1', false, now() - interval '30 minutes', 'ha.binary_sensor.presence'),
+          '{"ok": true, "stored": false}'::jsonb, 'an older reading does not replace a newer one');
+select is(public.home_presence_report_v1('db500000-0000-4000-8000-0000000000a1', true, now() + interval '1 hour', 'ha'), '{"ok": false, "reason": "bad_time"}'::jsonb,
+          'a reading from the future: refused');
+select is(public.home_presence_report_v1('db500000-0000-4000-8000-0000000000a1', true, now(), 'Bad Source!'), '{"ok": false, "reason": "invalid_input"}'::jsonb, 'a bad source: refused');
+reset role;
+select pg_temp.who('db600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select throws_ok($$select public.home_presence_report_v1(null, true, now(), 'x')$$, '42501', null, 'a signed-in person cannot write the sensor');
+select ok((select x -> 'sensor' @> '{"state": "present", "source": "ha.binary_sensor.presence"}' from jsonb_array_elements(public.staff_door_codes_missing_v1() -> 'stays') x
+            where x ->> 'stay_uid' = 'zz-sg-a@test.invalid'), 'the card: someone inside, with when it was seen');
+reset role;
+select is(public.home_presence_state_v1('db500000-0000-4000-8000-0000000000a1', now() + interval '20 minutes') ->> 'state', 'unknown', 'a reading older than 15 minutes: unknown');
+select ok((select removed_at is null from pg_temp.dc('zz-sg-a@test.invalid')), 'the sensor never removes or keeps a code by itself');
+
+-- 6. The answers: Keep code, Remove code (owner/admin only)
+select pg_temp.who('db600000-0000-4000-8000-0000000000a3');
+set local role authenticated;
+select is(public.staff_door_codes_missing_v1(), '{"ok": false, "reason": "not_authorized"}'::jsonb, 'cleaner: no list');
+select is(public.staff_door_code_keep_v1('zz-sg-a@test.invalid'), '{"ok": false, "reason": "not_authorized"}'::jsonb, 'cleaner: no Keep');
+select is(public.staff_door_code_remove_v1('zz-sg-a@test.invalid'), '{"ok": false, "reason": "not_authorized"}'::jsonb, 'cleaner: no Remove');
+select pg_temp.who('db600000-0000-4000-8000-0000000000a4');
+select is(public.staff_door_code_remove_v1('zz-sg-a@test.invalid'), '{"ok": false, "reason": "not_authorized"}'::jsonb, 'supplies: no Remove');
+select pg_temp.who('db600000-0000-4000-8000-0000000000a2');
+select ok(public.staff_door_code_keep_v1('zz-sg-a@test.invalid') @> '{"ok": true, "missing": {"kept_by_role": "admin"}}', 'admin: Keep code for A (still staying)');
+select is(public.staff_door_code_keep_v1('zz-sg-g@test.invalid'), '{"ok": false, "reason": "not_missing"}'::jsonb, 'Keep on a booking on the calendar: not_missing');
+select is(public.staff_door_code_remove_v1('zz-sg-d@test.invalid'), '{"ok": true, "on_lock": false, "lock_delete": false}'::jsonb, 'admin: Remove code for D (never on the lock)');
+select is(public.staff_door_code_remove_v1('zz-sg-c@test.invalid'), '{"ok": true, "on_lock": true, "lock_delete": true}'::jsonb, 'admin: Remove code for C (on the lock: the job deletes it)');
+reset role;
+select ok((select removed_reason = 'cancelled' and lock_status = 'removed' and code is null from pg_temp.dc('zz-sg-d@test.invalid')), 'D: removed and wiped at once');
+select ok(exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-a@test.invalid')).id and e.kind = 'missing_kept'
+                    and e.by_user = 'db600000-0000-4000-8000-0000000000a2'), 'history: kept by the admin');
+select ok((select bool_and(claimed_at = '-infinity') from public.door_code_nudges where reason = 'booking_missing' and stay_uid in ('zz-sg-a@test.invalid', 'zz-sg-d@test.invalid') and sent_at is null),
+          'their unsent alerts are resolved');
+savepoint s_ans;
+select set_config('sg.p5', pg_temp.pass(now() + interval '25 hours')::text, true);
+select ok(pg_temp.uids(current_setting('sg.p5')::jsonb, 'booking_missing') !~ 'zz-sg-a@|zz-sg-c@|zz-sg-d@', 'answered: no more repeats for A, C, D');
+select ok(pg_temp.uids(current_setting('sg.p5')::jsonb, 'booking_missing') ~ 'zz-sg-b@', 'unanswered B: repeated');
+rollback to savepoint s_ans;
+select is(pg_temp.jobs(pg_temp.pass(now() + interval '1 minute'), 'zz-sg-c@test.invalid'), 'delete', 'C: the delete job');
+select ok((select removed_at is null and code = '5307' from pg_temp.dc('zz-sg-a@test.invalid')), 'A: kept, its code still on the lock');
+
+-- 7. The booking comes back; Airbnb re-issues one under a new uid
+update public.calendar_events set status = 'confirmed' where uid = 'zz-sg-e@test.invalid';
+select set_config('sg.e', (pg_temp.dc('zz-sg-e@test.invalid')).id::text || '|' || public.door_code_missing_ref_v1((pg_temp.dc('zz-sg-e@test.invalid')).id, (pg_temp.dc('zz-sg-e@test.invalid')).missing_since), true);
+select set_config('sg.p6', pg_temp.pass(now() + interval '2 minutes')::text, true);
+select ok((select id::text = split_part(current_setting('sg.e'), '|', 1) and removed_at is null and missing_since is null and code = '2935' and lock_status = 'on_lock'
+             from pg_temp.dc('zz-sg-e@test.invalid')), 'back on the calendar: the same code, never removed, missing cleared');
+select ok((select claimed_at = '-infinity' from public.door_code_nudges where reason = 'booking_missing' and ref = split_part(current_setting('sg.e'), '|', 2)), 'its unsent alert is resolved');
+update public.calendar_events set status = 'cancelled' where uid = 'zz-sg-n@test.invalid';
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name, linked_reservation_id)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-n2@test.invalid', 'airbnb', 'confirmed', public.manila_today() + 15, public.manila_today() + 17, 'Sn November', 'db800000-0000-4000-8000-0000000000c2');
+select set_config('sg.n', (pg_temp.dc('zz-sg-n@test.invalid')).id::text, true);
+select set_config('sg.p7', pg_temp.pass(now() + interval '3 minutes')::text, true);
+select ok((select stay_uid = 'zz-sg-n2@test.invalid' and removed_at is null and missing_since is null and code = '6247' from public.door_codes where id = current_setting('sg.n')::uuid),
+          'a new uid for the same reservation: the code moves to it (never missing, never removed)');
+select ok(exists (select 1 from public.door_code_events where door_code_id = current_setting('sg.n')::uuid and kind = 'moved_uid'), 'history: moved_uid');
+select ok(pg_temp.uids(current_setting('sg.p7')::jsonb, 'booking_missing') !~ 'zz-sg-n', 'no missing alert for it');
+
+-- 8. A change that would end a started code earlier, or start it later, is held for the owner/admin
+update public.calendar_events set checkout_date = public.manila_today() + 1 where uid = 'zz-sg-g@test.invalid';
+update public.calendar_events set checkin_date = public.manila_today() + 1 where uid = 'zz-sg-k@test.invalid';
+update public.calendar_events set checkin_date = public.manila_today() + 11 where uid = 'zz-sg-l@test.invalid';
+select set_config('sg.p8', pg_temp.pass(now() + interval '4 minutes')::text, true);
+select ok((select valid_to = pg_temp.mnl(2, '12:00') and hold_to = pg_temp.mnl(1, '12:00') and hold_since is not null and lock_status = 'on_lock' from pg_temp.dc('zz-sg-g@test.invalid')),
+          'G in the house, check-out moved a day earlier: the code keeps its end; the new end waits (hold_to)');
+select ok((select valid_from = pg_temp.mnl(-1, '14:00') and hold_from = pg_temp.mnl(1, '14:00') and lock_status = 'on_lock' from pg_temp.dc('zz-sg-k@test.invalid')),
+          'K in the house, check-in moved later: the code keeps its start; the new start waits (hold_from)');
+select ok((select valid_from = pg_temp.mnl(11, '14:00') and hold_since is null and lock_status = 'pending' from pg_temp.dc('zz-sg-l@test.invalid')),
+          'L not started: its window follows the booking as before (no hold)');
+select is(pg_temp.uids(current_setting('sg.p8')::jsonb, 'window_hold'), 'zz-sg-g@test.invalid,zz-sg-k@test.invalid', 'one window_hold alert each');
+select is(pg_temp.jobs(current_setting('sg.p8')::jsonb, 'zz-sg-g@test.invalid') || pg_temp.jobs(current_setting('sg.p8')::jsonb, 'zz-sg-k@test.invalid'), '', 'no lock change for a held code');
+select pg_temp.who('db600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select ok((select x @> '{"stay_uid": "zz-sg-g@test.invalid", "first": "Sg", "checked_in": {"yes": true, "how": "dates"}}' from jsonb_array_elements(public.staff_door_codes_missing_v1() -> 'changes') x
+            where x ->> 'stay_uid' = 'zz-sg-g@test.invalid'), 'the list: the held change, with checked in');
+select ok(public.staff_door_code_hold_answer_v1('zz-sg-g@test.invalid', false) -> 'hold' @> '{"kept_by_role": "owner"}', 'owner: Keep (the code keeps its end)');
+select ok(public.staff_door_code_hold_answer_v1('zz-sg-k@test.invalid', true) @> '{"ok": true, "hold": null}', 'owner: Apply (the code takes the later start)');
+select is(public.staff_door_code_hold_answer_v1('zz-sg-l@test.invalid', true), '{"ok": false, "reason": "no_hold"}'::jsonb, 'nothing held: no_hold');
+reset role;
+select ok((select valid_from = pg_temp.mnl(1, '14:00') and lock_status = 'pending' and hold_since is null from pg_temp.dc('zz-sg-k@test.invalid')), 'K: the later start, one change for the lock');
+savepoint s_hold;
+select set_config('sg.p9', pg_temp.pass(now() + interval '25 hours')::text, true);
+select is(pg_temp.uids(current_setting('sg.p9')::jsonb, 'window_hold'), '', 'answered: no repeat');
+select ok((select valid_to = pg_temp.mnl(2, '12:00') and hold_answer_at is not null from pg_temp.dc('zz-sg-g@test.invalid')), 'G: still its old end, answered');
+rollback to savepoint s_hold;
+
+-- 9. Change the code: the new one goes on the lock before the old one comes off
+select pg_temp.who('db600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select ok(public.staff_door_code_set_v1('zz-sg-m@test.invalid', '8394') @> '{"ok": true, "code": "8394"}', 'owner: Change the code for M');
+reset role;
+select set_config('sg.m', (select id::text from public.door_codes where stay_uid = 'zz-sg-m@test.invalid' and code = '5162'), true);
+select set_config('sg.p10', pg_temp.pass(now() + interval '5 minutes')::text, true);
+select is(pg_temp.jobs(current_setting('sg.p10')::jsonb, 'zz-sg-m@test.invalid'), 'add', 'first only the add of the new code (the old one stays on the lock)');
+select ok((select coalesce(max(o) filter (where x ->> 'op' <> 'delete'), 0) < coalesce(min(o) filter (where x ->> 'op' = 'delete'), 1000000)
+             from jsonb_array_elements(current_setting('sg.p10')::jsonb -> 'jobs') with ordinality t(x, o)), 'adds and changes come before deletes');
+select is(pg_temp.report(jsonb_build_object('lock', jsonb_build_array(jsonb_build_object('id', (pg_temp.dc('zz-sg-m@test.invalid')).id, 'op', 'add', 'ok', true, 'pwd_id', 908394)))) ->> 'ok', 'true',
+          'the lock took the new code');
+select ok(exists (select 1 from jsonb_array_elements(pg_temp.pass(now() + interval '6 minutes') -> 'jobs') x where x ->> 'id' = current_setting('sg.m') and x ->> 'op' = 'delete'),
+          'only then the old one is deleted');
+
+-- 10. Late check-out: +1 h / +2 h on the door code card (the admin)
+select pg_temp.who('db600000-0000-4000-8000-0000000000a2');
+set local role authenticated;
+select ok(public.staff_door_code_v1('zz-sg-h@test.invalid') -> 'late' @> '{"options": [{"hours": 1, "to": "13:00", "ok": true}, {"hours": 2, "to": "14:00", "ok": false, "why": "next_guest"}]}',
+          'H: +1 h fits; +2 h runs past the next guest''s 1:30 PM check-in');
+select is(public.staff_door_code_late_v1('zz-sg-h@test.invalid', 2) ->> 'reason', 'next_guest', '+2 h: refused (next_guest)');
+select is(public.staff_door_code_late_v1('zz-sg-l@test.invalid', 1) ->> 'reason', 'not_started', 'a stay not started: refused');
+select is(public.staff_door_code_late_v1('zz-sg-h@test.invalid', 3) ->> 'reason', 'invalid_input', 'only 1 or 2 hours');
+select ok(public.staff_door_code_late_v1('zz-sg-h@test.invalid', 1) @> '{"ok": true, "saved_to": "13:00"}', 'admin: +1 h saved');
+select pg_temp.who('db600000-0000-4000-8000-0000000000a3');
+select is(public.staff_door_code_late_v1('zz-sg-h@test.invalid', 1) ->> 'reason', 'not_authorized', 'cleaner: no late check-out');
+reset role;
+select ok((select checkout_time = '13:00' from public.calendar_events where uid = 'zz-sg-h@test.invalid'), 'the agreed check-out on the booking: 1 PM (booking_times_set_v1)');
+select ok(exists (select 1 from public.door_code_events where door_code_id = (pg_temp.dc('zz-sg-h@test.invalid')).id and kind = 'late_checkout' and detail = '{"to": "13:00", "hours": 1}'),
+          'history: late check-out');
+select set_config('sg.p11', pg_temp.pass(now() + interval '7 minutes')::text, true);
+select ok((select valid_to = pg_temp.mnl(1, '13:00') and lock_status = 'pending' and lock_end_was = pg_temp.mnl(1, '12:00') from pg_temp.dc('zz-sg-h@test.invalid')),
+          'the code follows: ends 1 PM; the lock still has noon until it takes the change');
+select is(pg_temp.jobs(current_setting('sg.p11')::jsonb, 'zz-sg-h@test.invalid'), 'change', 'lock_writes on: one change for the lock');
+select is(pg_temp.uids(pg_temp.pass(now() + interval '18 minutes'), 'late_not_on_lock'), 'zz-sg-h@test.invalid', 'not on the lock 10 minutes on: late_not_on_lock');
+select is(pg_temp.uids(pg_temp.pass(now() + interval '30 minutes'), 'late_not_on_lock'), '', 'not again within the hour');
+select is(pg_temp.uids(pg_temp.pass(now() + interval '80 minutes'), 'late_not_on_lock'), 'zz-sg-h@test.invalid', 'the next hour: again');
+savepoint s_off;
+update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes';
+select set_config('sg.p13', pg_temp.pass(now() + interval '81 minutes')::text, true);
+select ok(current_setting('sg.p13')::jsonb -> 'verify' @> jsonb_build_array(jsonb_build_object('id', (pg_temp.dc('zz-sg-h@test.invalid')).id, 'pwd_id', 905719,
+            'end_ms', (extract(epoch from pg_temp.mnl(1, '13:00')) * 1000)::bigint)) and current_setting('sg.p13')::jsonb -> 'jobs' = '[]'::jsonb,
+          'lock_writes off: no job; the job is asked to look for the new end on the lock (set by hand in the TTLock app)');
+select ok(exists (select 1 from public.job_heartbeats h where h.job_name = 'door-codes-5m' and not h.ops_risk), 'lock_writes off: the heartbeat is no OPS risk');
+rollback to savepoint s_off;
+select is(pg_temp.report(jsonb_build_object('lock', jsonb_build_array(jsonb_build_object('id', (pg_temp.dc('zz-sg-h@test.invalid')).id, 'op', 'change', 'ok', true, 'pwd_id', 905719)))) ->> 'ok', 'true',
+          'the lock has the new end');
+select set_config('sg.p14', pg_temp.pass(now() + interval '140 minutes')::text, true);
+select ok((select lock_status = 'on_lock' and lock_end_was is null from pg_temp.dc('zz-sg-h@test.invalid')) and pg_temp.uids(current_setting('sg.p14')::jsonb, 'late_not_on_lock') = '',
+          'on the lock: the alert stops (the unsent ones are dropped)');
+
+-- 11. An ended code stays 12 hours in the app; a later check-out saved then brings it back
+savepoint s_revive;
+select pg_temp.pass(pg_temp.mnl(1, '14:00')) is not null as passed;
+select ok((select removed_at is null from pg_temp.dc('zz-sg-h@test.invalid')), 'an hour after its end (on the lock with that end): still in the app');
+update public.calendar_events set checkout_time = '15:00' where uid = 'zz-sg-h@test.invalid';
+select set_config('sg.p16', pg_temp.pass(pg_temp.mnl(1, '14:05'))::text, true);
+select ok((select removed_at is null and valid_to = pg_temp.mnl(1, '15:00') and lock_status = 'pending' and lock_end_was = pg_temp.mnl(1, '13:00') from pg_temp.dc('zz-sg-h@test.invalid')),
+          'a later check-out saved after the end: the code comes back (one change for the lock)');
+select is(pg_temp.jobs(current_setting('sg.p16')::jsonb, 'zz-sg-h@test.invalid'), 'change', 'its change job');
+rollback to savepoint s_revive;
+savepoint s_end;
+select pg_temp.pass(pg_temp.mnl(2, '01:01')) is not null as passed;
+select ok((select removed_reason = 'ended' from pg_temp.dc('zz-sg-h@test.invalid')), '12 hours after its end: removed, as before');
+rollback to savepoint s_end;
+
+-- 12. A code adopted from the lock keeps its earlier start when its hold goes
+update public.door_codes set window_hand_key = public.door_code_stay_key_v1('db500000-0000-4000-8000-0000000000a1', 'zz-sg-p@test.invalid'),
+       valid_from = pg_temp.mnl(20, '10:00') where stay_uid = 'zz-sg-p@test.invalid' and removed_at is null;
+update public.calendar_events set checkout_time = '11:00' where uid = 'zz-sg-p@test.invalid';
+select pg_temp.pass(now() + interval '8 minutes') is not null as passed;
+select ok((select window_hand_key is null and hand_start = pg_temp.mnl(20, '10:00') and valid_from = pg_temp.mnl(20, '10:00') and valid_to = pg_temp.mnl(22, '11:00')
+             from pg_temp.dc('zz-sg-p@test.invalid')), 'adopted code: the hold goes with the new check-out; its start stays the hand-set 10 AM');
+
+-- 13. One code's error never stops the pass
+create function public.zz_sg_fail() returns trigger language plpgsql as $$ begin raise exception 'zz test failure'; end $$;
+create trigger zz_sg_fail before update on public.door_codes for each row when (old.stay_uid = 'zz-sg-q@test.invalid') execute function public.zz_sg_fail();
+update public.calendar_events set checkout_date = public.manila_today() + 27 where uid = 'zz-sg-q@test.invalid';
+update public.calendar_events set checkout_date = public.manila_today() + 13 where uid = 'zz-sg-l@test.invalid';
+select set_config('sg.p18', pg_temp.pass(now() + interval '9 minutes')::text, true);
+select ok((current_setting('sg.p18')::jsonb ->> 'errors')::int >= 1 and pg_temp.uids(current_setting('sg.p18')::jsonb, 'tick_error') = 'zz-sg-q@test.invalid',
+          'Q''s row fails: counted, tick_error for it');
+select ok((select valid_to = pg_temp.mnl(13, '12:00') from pg_temp.dc('zz-sg-l@test.invalid')), 'the pass went on: L still follows its booking');
+select is(pg_temp.uids(pg_temp.pass(now() + interval '10 minutes'), 'tick_error'), '', 'tick_error once a day per code');
+drop trigger zz_sg_fail on public.door_codes;
+drop function public.zz_sg_fail();
+
+-- 14. No code yet: reminders 48 h and 24 h before check-in and from 8 AM on the check-in day; never once the guest is in
+savepoint s_rem;
+-- S (no code) is booked now, so the reminders below are its first
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-s@test.invalid', 'airbnb', 'confirmed', public.manila_today() + 2, public.manila_today() + 3, 'Ss Sierra');
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-ttestinvalid', 'checked_in', 'stay', 'yes', 'db600000-0000-4000-8000-0000000000a2');
+select set_config('sg.p19', pg_temp.pass(pg_temp.mnl(0, '08:05'))::text, true);
+select is(pg_temp.uids(current_setting('sg.p19')::jsonb, 'no_code_today') || pg_temp.uids(current_setting('sg.p19')::jsonb, 'no_code_24h'), '', 'T already in (Guest in): no reminder');
+select set_config('sg.p20', pg_temp.pass(pg_temp.mnl(0, '14:01'))::text, true);
+select is(pg_temp.uids(current_setting('sg.p20')::jsonb, 'no_code_48h'), 'zz-sg-s@test.invalid', '48 hours before S''s check-in: no_code_48h');
+select set_config('sg.p21', pg_temp.pass(pg_temp.mnl(1, '14:01'))::text, true);
+select is(pg_temp.uids(current_setting('sg.p21')::jsonb, 'no_code_24h'), 'zz-sg-s@test.invalid', '24 hours before: no_code_24h');
+select set_config('sg.p22', pg_temp.pass(pg_temp.mnl(2, '08:01'))::text, true);
+select is(pg_temp.uids(current_setting('sg.p22')::jsonb, 'no_code_today'), 'zz-sg-s@test.invalid', '8 AM on the check-in day: no_code_today');
+select pg_temp.who('db600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select ok(public.staff_door_code_set_v1('zz-sg-s@test.invalid', null) ->> 'ok' = 'true', 'S gets its code');
+reset role;
+select pg_temp.pass(pg_temp.mnl(2, '08:10')) is not null as passed;
+select ok((select claimed_at = '-infinity' from public.door_code_nudges where reason = 'no_code_today' and stay_uid = 'zz-sg-s@test.invalid'), 'an unsent reminder is dropped once the stay has a code');
+rollback to savepoint s_rem;
+-- S (no code) is booked now, so the reminders below are its first
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-s@test.invalid', 'airbnb', 'confirmed', public.manila_today() + 2, public.manila_today() + 3, 'Ss Sierra');
+
+-- 15. The feature switch
+update public.app_settings set value = value || '{"enabled": false}'::jsonb where key = 'door_codes';
+select pg_temp.who('db600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select is(public.staff_door_codes_missing_v1() ->> 'reason', 'off', 'off: no list');
+select is(public.staff_door_code_keep_v1('zz-sg-b@test.invalid') ->> 'reason', 'off', 'off: no Keep');
+reset role;
+
+select * from finish();
+rollback;

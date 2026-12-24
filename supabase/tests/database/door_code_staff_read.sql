@@ -286,10 +286,11 @@ select ok(not exists (select 1 from jsonb_array_elements(current_setting('dp.t3'
 -- it ends at the lock's own end (also when that is after the stay's check-out)
 savepoint s_end;
 select set_config('role', 'service_role', true);
-select public.door_codes_tick_v1(to_timestamp(current_setting('dp.le')::bigint / 1000.0) + interval '1 minute');
+select public.door_codes_tick_v1(to_timestamp(current_setting('dp.le')::bigint / 1000.0) + interval '12 hours 1 minute');
 reset role;
+-- door_code_safeguards_20270206: the lock stops it at its own end; the app keeps the row 12 hours more (a later check-out saved then brings it back)
 select ok((select removed_reason = 'ended' and lock_status = 'on_lock' from public.door_codes where id = current_setting('dp.l')::uuid),
-          'held: it ends at the lock''s own end; with lock_writes on the job then deletes that passcode');
+          'held: it ends at the lock''s own end (removed in the app 12 hours after it); with lock_writes on the job then deletes that passcode');
 rollback to savepoint s_end;
 savepoint s_end2;
 select set_config('role', 'service_role', true);

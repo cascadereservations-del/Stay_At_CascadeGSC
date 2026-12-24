@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "release_id": "door_code_safeguards_20270206",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/door-code-missing-guard",
+    "commit": "0000000000000000000000000000000000000000"
+  },
+  "migrations": [
+    "20270206000400_door_code_safeguards.sql"
+  ],
+  "migration_sha256": {
+    "20270206000400_door_code_safeguards.sql": "3d4ae6c494dff806d3fa89925f2203f7441a92a0cac00db1cb64b8b58ffb2875"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "DRAFT: applying it needs the owner's own yes, and it must be applied while lock_writes is off (the migration refuses with 55000 otherwise; the lock-writes switch refuses until this release is in the ledger). The door code safeguards (owner, 25 Dec 2026 01:07): no code leaves without an owner/admin answer when a booking is missing or cancelled (Airbnb glitch, cancellation e-mail, direct cancellation; Keep code / Remove code, the alert repeated daily); a change that would end a started code earlier or start it later is held (Apply / Keep, daily); the new code is added before the old is deleted; late check-out +1/+2 h (booking_times_set_v1) with a 12-hour revive and an hourly alert while the lock lacks the new end; evidence (Guest in mark or dates, last code use from the lock records, a human presence slot home_presence for Home Assistant: 'Sensor not connected' until it reports, never acting by itself); per-row error catch, no-code reminders 48 h / 24 h / 8 AM, heartbeat ops_risk while lock_writes is on; a re-issued Airbnb uid takes the code. door_codes_tick_v1 and staff_door_code_v1 are replaced (their bodies plus the marked parts). Nothing is written to the lock by this release.",
+    "notes": "RELEASE ORDER: after door_code_staff_read_20270206 (it replaces that release's door_codes_tick_v1; the migration refuses with 55000 when its functions or booking_times_set_v1 / staff_stay_marks are missing). door_code_notices_20270206 (draft PR 163, migration 20270206000300) also replaces door_codes_tick_v1 and the door_code_nudges reason check: whichever goes second must carry the other's parts (rebase before apply). Then the functions draft (door-codes: entries, verify, add-before-delete order; notify-staff-inbox: the new reasons and their own push tags) and the Staff app (Keep/Remove, later the confirm card and the late check-out buttons from the mock pictures). Without the functions draft the new alerts are refused bad_reason (retried hourly for a day) and the codes are kept either way. restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). source.commit is the commit the migration was written in; restamp after the last change. The migration carries no begin/commit; the rollback carries its own. pgTAP: door_code_safeguards (116), door_codes (196: its cancelled-stay check is now an admin Remove), door_code_staff_read (82: the hand-held end is removed in the app 12 hours after it)."
+  },
+  "forward_verification": [
+    {
+      "name": "door_codes_safeguard_columns",
+      "query": "select count(*) = 12 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and is_nullable = 'YES' and column_name in ('missing_since', 'missing_answer_at', 'missing_answer_by', 'hold_from', 'hold_to', 'hold_since', 'hold_answer_at', 'hold_answer_by', 'hand_start', 'last_used_at', 'lock_end_was', 'ext_since')",
+      "expect": true
+    },
+    {
+      "name": "door_code_tick_safeguards_service_only",
+      "query": "select pg_get_functiondef(p.oid) like '%door_code_repeat_v1%' and pg_get_functiondef(p.oid) like '%''adopt'', v_adopt%' and pg_get_functiondef(p.oid) like '%window_hand_key%' and pg_get_functiondef(p.oid) like '%late_not_on_lock%' and has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') from pg_proc p where p.oid = 'public.door_codes_tick_v1(timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "door_code_staff_taps_authenticated_only",
+      "query": "select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute') and p.prosecdef and p.proconfig @> array['search_path=\"\"']) from pg_proc p where p.oid in ('public.staff_door_code_remove_v1(text)'::regprocedure, 'public.staff_door_codes_missing_v1()'::regprocedure, 'public.staff_door_code_v1(text)'::regprocedure, 'public.staff_door_code_keep_v1(text)'::regprocedure, 'public.staff_door_code_hold_answer_v1(text,boolean)'::regprocedure, 'public.staff_door_code_late_v1(text,integer)'::regprocedure)",
+      "expect": true
+    },
+    {
+      "name": "door_code_server_functions_service_only",
+      "query": "select bool_and(has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')) from pg_proc p where p.oid in ('public.door_codes_report_v3(jsonb)'::regprocedure, 'public.home_presence_report_v1(uuid,boolean,timestamptz,text)'::regprocedure)",
+      "expect": true
+    },
+    {
+      "name": "door_code_taps_refuse_without_a_caller",
+      "query": "select public.staff_door_code_remove_v1('no-such-stay') = '{\"ok\": false, \"reason\": \"not_authorized\"}'::jsonb and public.staff_door_codes_missing_v1() = '{\"ok\": false, \"reason\": \"not_authorized\"}'::jsonb and public.staff_door_code_keep_v1('no-such-stay') = '{\"ok\": false, \"reason\": \"not_authorized\"}'::jsonb and public.staff_door_code_late_v1('no-such-stay', 1) = '{\"ok\": false, \"reason\": \"not_authorized\"}'::jsonb",
+      "expect": true
+    },
+    {
+      "name": "door_code_safeguard_helpers_internal",
+      "query": "select bool_and(not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.oid in ('public.door_code_missing_facts_v1(uuid,text,timestamptz)'::regprocedure, 'public.door_code_missing_ref_v1(uuid,timestamptz)'::regprocedure, 'public.door_code_missing_resolve_v1(uuid,timestamptz)'::regprocedure, 'public.door_code_first_v1(text)'::regprocedure, 'public.door_code_repeat_v1(text,uuid,timestamptz,uuid,text,timestamptz)'::regprocedure, 'public.door_code_guest_in_v1(uuid,text)'::regprocedure, 'public.home_presence_state_v1(uuid,timestamptz)'::regprocedure, 'public.door_code_evidence_v1(uuid,timestamptz)'::regprocedure, 'public.door_code_missing_info_v1(uuid,timestamptz)'::regprocedure, 'public.door_code_hold_info_v1(uuid,timestamptz)'::regprocedure, 'public.door_code_new_uid_v1(uuid,text)'::regprocedure, 'public.door_code_late_info_v1(uuid,text,timestamptz)'::regprocedure)",
+      "expect": true
+    },
+    {
+      "name": "home_presence_closed",
+      "query": "select c.relrowsecurity and not has_table_privilege('authenticated', c.oid, 'select') and not has_table_privilege('anon', c.oid, 'select') and not has_table_privilege('service_role', c.oid, 'insert') from pg_class c where c.oid = 'public.home_presence'::regclass",
+      "expect": true
+    },
+    {
+      "name": "door_code_checks_take_the_new_words",
+      "query": "select pg_get_constraintdef(n.oid) like '%window_hold%' and pg_get_constraintdef(n.oid) like '%no_code_today%' and pg_get_constraintdef(e.oid) like '%moved_uid%' and pg_get_constraintdef(e.oid) like '%late_checkout%' from pg_constraint n, pg_constraint e where n.conname = 'door_code_nudges_reason_check' and n.conrelid = 'public.door_code_nudges'::regclass and e.conname = 'door_code_events_kind_check' and e.conrelid = 'public.door_code_events'::regclass",
+      "expect": true
+    },
+    {
+      "name": "lock_writes_still_off",
+      "query": "select not (select s.lock_writes from public.door_codes_settings_v1() s)",
+      "expect": true
+    },
+    {
+      "name": "no_code_missing_right_after_apply",
+      "query": "select count(*) = 0 from public.door_codes where missing_since is not null or hold_since is not null",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time while lock_writes is off: supabase/rollbacks/20270206_door_code_safeguards.sql refuses (55000) while lock_writes is true. It drops the new functions and home_presence, puts door_codes_tick_v1 (door_code_staff_read_20270206) and staff_door_code_v1 (door_codes_20270206) back word for word, deletes the release's alerts and history kinds (entry rows stay), restores the two checks, drops the twelve columns and sets the heartbeat's ops_risk back to false (rehearsed locally: refused with lock_writes on; with a kept code, a hold, a presence reading and the new alerts present it runs; schema fingerprint equal). A code kept for a missing booking is then removed by the old pass on its next run (in the app only, lock_writes off): look at the missing list first.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270206_door_code_safeguards.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "door_codes.enabled",
+      "required_state": "unchanged. With it false the lists and taps answer reason 'off' and the pass does nothing, as before."
+    },
+    {
+      "name": "door_codes.lock_writes",
+      "required_state": "false at apply (the migration refuses otherwise). Read only here: Remove says lock_delete true when lock_writes is on; the heartbeat's ops_risk follows it."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "local Postgres 16 (stubs plus door_codes_20270206 and door_code_staff_read_20270206): pgTAP door_code_safeguards 116/116, door_codes 196/196, door_code_staff_read 82/82; rollback rehearsed (refused with lock_writes on; with data; schema fingerprint equal). CI database job on this branch (full chain plus pgTAP)."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "door_code_staff_read_20270206 is not applied yet",
+    "lock_writes is on (the migration refuses; turn it off with undo.sql first)",
+    "door_code_notices_20270206 is applied and this branch was not rebased onto it (the pass would lose its notices part)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit"
+  ],
+  "risks": [
+    "A booking really cancelled keeps its code until an owner/admin answers Remove code (or its check-out); during that time the code still opens the door. The daily alert is the safeguard.",
+    "A held change keeps the code's old window until someone answers Apply or Keep; a guest who really left early keeps a working code until then (or its old end).",
+    "With lock_writes on, the old code of a Change the code stays on the lock until the new one is confirmed there; if the new one never reaches the lock, both the lock_failed alert and the old code remain.",
+    "A code on the lock stays in the app 12 hours after its end (its digits are not offered to another stay meanwhile); the lock itself stops it at its end, as today.",
+    "The no-code reminders start for every stay arriving within 2 days once this is applied, also while lock_writes is off (owner/admin pushes).",
+    "The new-uid move relies on the new calendar row being linked to the same Airbnb reservation; an unlinked re-issue shows as missing (kept, asked) instead."
+  ]
+}
