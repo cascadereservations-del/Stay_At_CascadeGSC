@@ -1,7 +1,7 @@
 -- door_codes_20270206: guest door codes. MADE-UP property, people, stays and codes only (4821 and the like are invented). Inside begin/rollback.
 -- Dates count from today in Manila. The server pass takes its own clock (p_now), so the alerts are tested at fixed Manila hours.
 begin;
-select plan(194);
+select plan(196);
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
@@ -569,6 +569,13 @@ reset role;
 update public.calendar_events set status = 'cancelled' where uid = 'zz-dc-b@test.invalid';
 set local role service_role;
 select lives_ok($$select public.door_codes_tick_v1()$$, 'a pass after the cancellation');
+reset role;
+-- door_code_missing_guard_20270206: an Airbnb booking that drops off the calendar keeps its code (missing) until the cancellation is confirmed
+select ok((select removed_at is null and missing_since is not null and code is not null from public.door_codes where stay_uid = 'zz-dc-b@test.invalid'),
+          'cancelled on the calendar: the code is kept, marked missing (missing guard)');
+update public.door_codes set missing_since = now() - interval '25 hours' where stay_uid = 'zz-dc-b@test.invalid' and removed_at is null;
+set local role service_role;
+select lives_ok($$select public.door_codes_tick_v1()$$, 'a pass once the booking has been missing for a day');
 reset role;
 select ok((select removed_reason = 'cancelled' and lock_status = 'removed' and code is null from public.door_codes where stay_uid = 'zz-dc-b@test.invalid'),
           'cancelled: removed, never on the lock, digits wiped');
