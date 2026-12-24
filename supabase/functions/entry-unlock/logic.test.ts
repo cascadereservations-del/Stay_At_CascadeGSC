@@ -9,8 +9,8 @@ type Opts = { auth?: 'ok' | 'none' | 'denied'; gate?: Record<string, unknown>;
   ready?: boolean; opened?: boolean; adapterThrows?: boolean; linkPage?: string; frameable?: boolean; overview?: Record<string, unknown>; paused?: Record<string, unknown>; setGrant?: Record<string, unknown>; setStaff?: Record<string, unknown> };
 
 function fake(o: Opts = {}) {
-  const calls: { rpc: [string, Record<string, unknown>][]; alerts: { owner: string | null; title: string; body: string }[]; unlocks: string[]; adapterKinds: string[]; inspected: string[]; logs: string[]; framed: string[] } =
-    { rpc: [], alerts: [], unlocks: [], adapterKinds: [], inspected: [], logs: [], framed: [] };
+  const calls: { rpc: [string, Record<string, unknown>][]; alerts: { owner: string | null; title: string; body: string }[]; unlocks: string[]; adapterKinds: string[]; inspected: string[]; logs: string[]; framed: string[]; apiChecks: number } =
+    { rpc: [], alerts: [], unlocks: [], adapterKinds: [], inspected: [], logs: [], framed: [], apiChecks: 0 };
   const adapter: Adapter = {
     ready: () => o.ready ?? true,
     unlock: (k) => { calls.unlocks.push(k); if (o.adapterThrows) throw new Error('x'); if (o.linkPage !== undefined) return Promise.resolve({ opened: false, code: 'link_page', url: o.linkPage }); return Promise.resolve({ opened: o.opened ?? true, code: (o.opened ?? true) ? 'opened' : 'not_opened' }); },
@@ -31,6 +31,7 @@ function fake(o: Opts = {}) {
     adapter: (k) => { calls.adapterKinds.push(k); return adapter; },
     keyNames: () => ['key_a', 'key_b'],
     secrets: () => ({ links: [{ key: 'key_a', set: true, host: 'e.example.test' }, { key: 'key_b', set: false, host: null }], api: { set: false } }),
+    apiCheck: () => { calls.apiChecks++; return Promise.resolve({ locks: 1, lock: { alias: 'Front door', battery: 81, gateway: true }, chosen: 'only' as const }); },
     inspect: (k) => { calls.inspected.push(k); return Promise.resolve({ host: 'e.example.test', status: 200, title: 'eKey', scripts: [], hints: [] }); },
     frameable: (l) => { calls.framed.push(l); return Promise.resolve(o.frameable ?? false); },
     alert: (owner, a) => { calls.alerts.push({ owner, ...a }); return Promise.resolve(); },
@@ -217,4 +218,14 @@ Deno.test('link page: in_app comes from the host check; a failing check means th
   f = fake({ linkPage: FAKE_PAGE });
   f.deps.frameable = () => Promise.reject(new Error('x'));
   assertEquals((await (await handle(press(), f.deps)).json()).in_app, false);
+});
+
+Deno.test('api_check: the settings owner only; read-only, never a press', async () => {
+  let f = fake({ overview: { ok: false, reason: 'not_owner' } });
+  assertEquals((await (await handle(post({ action: 'api_check' }), f.deps)).json()).error, 'not_owner');
+  assertEquals(f.calls.apiChecks, 0);
+  f = fake();
+  assertEquals(await (await handle(post({ action: 'api_check' }), f.deps)).json(), { ok: true, api: { locks: 1, lock: { alias: 'Front door', battery: 81, gateway: true }, chosen: 'only' } });
+  assertEquals(f.calls.unlocks, []); assertEquals(f.calls.alerts, []);
+  assert(!f.calls.rpc.some(([fn]) => fn === 'entry_unlock_gate_v1'));
 });

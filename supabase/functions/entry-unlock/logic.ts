@@ -7,6 +7,7 @@
 //   pause / resume                                                        the settings owner only
 //   staff     { on } -> { ok, staff_on }                            owner or admin (entry_set_staff_v1): staff door access on or off
 //   (2026-12-19: keys come by role default unless the owner set one; mine also answers staff_on and can_switch.)
+//   api_check -> { ok, api: { locks, lock: { alias, battery, gateway }, chosen } }   the settings owner only; read-only TTLock API check
 //   inspect   { key } -> { ok, page }                                     the settings owner only; the page's shape, never its link (adapters.ts)
 // Order for unlock: session + role (requireStaffAccess, read_operations) -> gate (entry_unlock_gate_v1: grant, pause, limits; writes 'pending')
 // -> key set? -> adapter -> finish the log line -> alert the owner (push + Telegram). There are no hours: a button works at any time,
@@ -14,7 +15,7 @@
 // The signed-in session is the only check of the person: anyone holding a signed-in phone can press. A pin sent by an older app is ignored.
 // Logs carry codes only, never a link, a token or a name.
 import { staffAuthResponse } from '../_shared/staff-auth.ts';
-import { type Adapter, type AdapterKind, KEY_RE, type KeyName, type PageShape } from './adapters.ts';
+import { type Adapter, type AdapterKind, type ApiCheck, KEY_RE, type KeyName, type PageShape } from './adapters.ts';
 
 export const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -35,6 +36,8 @@ export interface Deps {
   keyNames(): KeyName[];
   secrets(): unknown;
   inspect(key: KeyName): Promise<PageShape | { error: string }>;
+  /** Read-only TTLock API check (adapters.apiCheck): sign-in and lock list, never an unlock. */
+  apiCheck(): Promise<ApiCheck | { error: string }>;
   /** May the key page be shown inside the app? Asks the host's root page only (adapters.pageFrameable). Never throws. */
   frameable(link: string): Promise<boolean>;
   /** Push to every phone of that user, then Telegram to the owner's chat. Never throws. */
@@ -105,6 +108,14 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       if (!own.ok) return no(own.reason ?? 'not_owner');
       const page = await deps.inspect(body.key);
       return 'error' in page ? no(page.error) : json({ ok: true, page });
+    }
+    case 'api_check': {
+      // The settings owner only. Signs in to TTLock and reads the lock list; it never unlocks.
+      const own = await rpcObj<{ ok: boolean; reason?: string }>(deps, 'entry_owner_overview_v1', { p_actor: userId });
+      if (!own) return no('unavailable');
+      if (!own.ok) return no(own.reason ?? 'not_owner');
+      const c = await deps.apiCheck();
+      return 'error' in c ? no(c.error) : json({ ok: true, api: c });
     }
     case 'grant':
       return grant(body, userId, deps);
