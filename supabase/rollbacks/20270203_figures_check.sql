@@ -1,4 +1,4 @@
--- Rollback of 20270203000000_figures_check.sql: the eight read functions go back to their earlier bodies. No data changes. One transaction.
+-- Rollback of 20270203000000_figures_check.sql: the nine read functions go back to their earlier bodies. No data changes. One transaction.
 begin;
 do $patch$
 declare r record; v_def text; v_md5 text; v_e integer;
@@ -95,7 +95,14 @@ $b$      from public.transactions t
    where t.property_id = p_property_id and t.status = 'pending_review' and not (t.source in ('airbnb', 'airbnb_email') and t.transaction_date > public.manila_today() - 2) and not (t.source = 'direct_booking' and t.booking_id is not null)$a$,
 $b$into v_count, v_total
     from public.transactions t
-   where t.property_id = p_property_id and t.status = 'pending_review' and not (t.source = 'direct_booking' and t.booking_id is not null)$b$]])
+   where t.property_id = p_property_id and t.status = 'pending_review' and not (t.source = 'direct_booking' and t.booking_id is not null)$b$]]),
+    ('public.staff_pay_my_requests_v1()', '824c99d7748b570a6a33d68d07991541', 'a966f5149b50bee604b2a5851a256259', array[
+[$a$      'date_to', (select max((l ->> 'date')::date) from jsonb_array_elements(q.lines) l),
+      -- figures check: the pesos of this request by the month the work was done, so "earned in December" is December's work, whenever it was asked for or paid
+      'months', (select jsonb_object_agg(x.m, x.amt) from (select left(l ->> 'date', 7) m, sum((l ->> 'amount')::numeric) amt from jsonb_array_elements(q.lines) l where l ->> 'date' is not null group by 1) x),
+$a$,
+$b$      'date_to', (select max((l ->> 'date')::date) from jsonb_array_elements(q.lines) l),
+$b$]])
   ) as t(fn, md5_from, md5_to, edits) loop
     select md5(replace(p.prosrc, chr(13), '')), replace(pg_get_functiondef(p.oid), chr(13), '') into v_md5, v_def from pg_proc p where p.oid = to_regprocedure(r.fn);
     continue when v_md5 = r.md5_to; -- already done

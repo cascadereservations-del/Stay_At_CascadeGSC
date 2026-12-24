@@ -1,5 +1,5 @@
 -- figures_check_20270203: the figures that came out wrong when every figure in the apps was worked out again from the records (owner, 24 Dec 2026: "verify that all kpis and calculations are correct").
--- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction. Eight read functions change; no table, row, policy, grant or signature changes.
+-- No begin/commit here: the apply runner wraps the file and the ledger row in one transaction. Nine read functions change; no table, row, policy, grant or signature changes.
 --
 --   utility_cycle_php_v1        a cycle whose last reading is before its end is estimated to its end (was: only the days with a reading, so the bill opened too low)
 --   utility_last_bill_v1        between the reading day and the day the bill row opens, the ended cycle is the last bill (was: shown nowhere for those days)
@@ -7,6 +7,7 @@
 --   hospitality_metrics_core_v1 cancellation rate without direct requests that never were bookings; returning guests also when they came back inside the period; future nights with the stay under way
 --   admin_stays_v1, kpi_recompute_v1  a stay changed after booking counts what its payout came to (was: the first price)
 --   get_admin_overview_v1, admin_review_queue_v1  'to review' without the estimates of coming Airbnb payouts, which no person reviews
+--   staff_pay_my_requests_v1    + months {"YYYY-MM": pesos}: a request's amount by the month the work was done (an app that does not know the key ignores it)
 -- Guard (55000, nothing changes): every function must be the known live body or this release's.
 -- Rollback: supabase/rollbacks/20270203_figures_check.sql
 
@@ -105,7 +106,14 @@ $b$into v_count, v_total
 [$a$      from public.transactions t
      where t.property_id = p_property_id and t.status = 'pending_review' and not (t.source = 'direct_booking' and t.booking_id is not null)$a$,
 $b$      from public.transactions t
-     where t.property_id = p_property_id and t.status = 'pending_review' and not (t.source in ('airbnb', 'airbnb_email') and t.transaction_date > public.manila_today() - 2) and not (t.source = 'direct_booking' and t.booking_id is not null)$b$]])
+     where t.property_id = p_property_id and t.status = 'pending_review' and not (t.source in ('airbnb', 'airbnb_email') and t.transaction_date > public.manila_today() - 2) and not (t.source = 'direct_booking' and t.booking_id is not null)$b$]]),
+    ('public.staff_pay_my_requests_v1()', 'a966f5149b50bee604b2a5851a256259', '824c99d7748b570a6a33d68d07991541', array[
+[$a$      'date_to', (select max((l ->> 'date')::date) from jsonb_array_elements(q.lines) l),
+$a$,
+$b$      'date_to', (select max((l ->> 'date')::date) from jsonb_array_elements(q.lines) l),
+      -- figures check: the pesos of this request by the month the work was done, so "earned in December" is December's work, whenever it was asked for or paid
+      'months', (select jsonb_object_agg(x.m, x.amt) from (select left(l ->> 'date', 7) m, sum((l ->> 'amount')::numeric) amt from jsonb_array_elements(q.lines) l where l ->> 'date' is not null group by 1) x),
+$b$]])
   ) as t(fn, md5_from, md5_to, edits) loop
     select md5(replace(p.prosrc, chr(13), '')), replace(pg_get_functiondef(p.oid), chr(13), '') into v_md5, v_def from pg_proc p where p.oid = to_regprocedure(r.fn);
     continue when v_md5 = r.md5_to; -- already done

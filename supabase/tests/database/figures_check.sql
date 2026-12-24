@@ -1,6 +1,6 @@
--- figures_check_20270203: the eight read functions of 20270203000000_figures_check.sql. Synthetic rows on their own properties; everything rolls back.
+-- figures_check_20270203: the nine read functions of 20270203000000_figures_check.sql. Synthetic rows on their own properties; everything rolls back.
 begin;
-select plan(17);
+select plan(19);
 
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt() to anon, authenticated, service_role;
@@ -63,6 +63,18 @@ insert into public.transactions(property_id, txn_type, category, status, source,
 select is((select (public.kpi_tab_v1(pg_temp.id('b3'), pg_temp.m(0)) #>> '{admin,target,costs_basis}')::numeric), 2000::numeric, 'the target''s monthly costs leave out the one-time catch-up entry');
 select is((select public.get_admin_overview_v1(pg_temp.id('b3')) #>> '{finance,pendingReviewCount}'), '2', 'to review: the receipt and the overdue payout, not the estimate of a coming one');
 select ok((select q ->> 'count' = '2' and (q ->> 'total')::numeric = 950 and (select public.get_admin_overview_v1(pg_temp.id('b3')) #>> '{finance,pendingReviewAmount}')::numeric = 950 from (select public.admin_review_queue_v1(pg_temp.id('b3')) q) x), 'the queue and Today give the same count and amount');
+
+-- 4. a person's own pay by the month of the work ----------------------------------------------------------------------------------------------
+insert into auth.users(id, email) values (pg_temp.id('02'), 'zz-figures-cleaner@example.com');
+insert into public.staff_access_profiles(user_id, role) values (pg_temp.id('02'), 'cleaner');
+insert into public.properties(id, name, is_active) values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'Zz House', true) on conflict do nothing; -- the pay functions serve this one house
+insert into public.staff_property_access(user_id, property_id) values (pg_temp.id('02'), '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd');
+select set_config('request.jwt.claims', json_build_object('sub', pg_temp.id('02'), 'role', 'authenticated', 'aal', 'aal1', 'iat', extract(epoch from now())::bigint - 60)::text, true);
+insert into public.staff_pay_requests(property_id, payee_user_id, payee_name, status, total_amount, lines, idempotency_key)
+values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', pg_temp.id('02'), 'Zz Cleaner', 'requested', 1950, '[{"kind":"clean","date":"2026-11-29","amount":650},{"kind":"clean","date":"2026-11-30","amount":650},{"kind":"clean","date":"2026-12-05","amount":650}]'::jsonb, 'zz-figures-request-0001');
+create temp table _r as select public.staff_pay_my_requests_v1() v;
+select is((select v -> 'requests' -> 0 -> 'months' from _r), '{"2026-11": 1300, "2026-12": 650}'::jsonb, 'a request over a month end is split by the day of each piece of work');
+select ok((select (v -> 'requests' -> 0 ->> 'total')::numeric = 1950 and v -> 'requests' -> 0 ->> 'date_from' = '2026-11-29' from _r), 'its total and dates stay as they were');
 
 select * from finish();
 rollback;
