@@ -60,3 +60,13 @@ Deno.test('door_code: the lock alerts (battery, lost connection, back) are accep
   }
   assertEquals(doorCodeBody('battery_low', 1), 'The door lock battery is low. A to-do to replace the batteries is open for the team.');
 });
+
+Deno.test('booking_missing (door_code_missing_guard_20270206): accepted, says the code is kept and how to remove it, no number for one', () => {
+  const p = parseEvent({ kind: 'door_code', reason: 'booking_missing', n: 1, key: 'booking_missing:0011223344556677', code: '5307' });
+  assert(p.ok);
+  assertEquals(p.value, { kind: 'door_code', reason: 'booking_missing', n: 1, key: 'booking_missing:0011223344556677' });
+  const one = doorCodeBody('booking_missing', 1), many = doorCodeBody('booking_missing', 2);
+  assertEquals(one, 'A booking dropped off the calendar. Its door code is kept. Tap Remove if it was really cancelled.');
+  assert(!/\d/.test(one), one);
+  assert(many.startsWith('2 bookings dropped off the calendar.') && many.includes('kept'), many);
+});

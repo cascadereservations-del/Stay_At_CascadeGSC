@@ -1,7 +1,8 @@
 // door_codes_20270206: the door-codes function asks for one push per alert reason (kind door_code). Owner/admin inbox phones only.
 // The lock-screen words carry no guest name, stay, date or code: only what to look at, and how many.
 export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed', 'test_failed', 'code_clash',
-  'battery_low', 'lock_unreachable', 'lock_back'] as const; // the last three: the lock itself (owner, 24 Dec 16:32), one lock so n is 1
+  'battery_low', 'lock_unreachable', 'lock_back', // these three: the lock itself (owner, 24 Dec 16:32), one lock so n is 1
+  'booking_missing'] as const; // door_code_missing_guard_20270206: a booking dropped off the calendar; its door code is kept until someone removes it
 export type DoorCodeReason = (typeof DOOR_CODE_REASONS)[number];
 export type DoorCodeEvent = { kind: 'door_code'; reason: DoorCodeReason; n: number; key: string };
 export const DOOR_CODE_URL = './#home';
@@ -29,5 +30,7 @@ export function doorCodeBody(reason: DoorCodeReason, n: number): string {
     case 'battery_low': return 'The door lock battery is low. A to-do to replace the batteries is open for the team.';
     case 'lock_unreachable': return 'The door lock cannot be reached for half an hour. Check the gateway and its power.';
     case 'lock_back': return 'The door lock is connected again.';
+    case 'booking_missing': return many ? `${n} bookings dropped off the calendar. Their door codes are kept. Tap Remove if cancelled.`
+      : 'A booking dropped off the calendar. Its door code is kept. Tap Remove if it was really cancelled.';
   }
 }
