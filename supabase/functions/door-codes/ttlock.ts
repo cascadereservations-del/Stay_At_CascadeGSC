@@ -1,6 +1,7 @@
 // door-codes: the TTLock Open API calls this function may make, and no others. Sign-in as ttlock-api-check (proven 24 Dec 2026); add, change and
 // delete as ttlock-code-proof; the lock records read as both. It can only add, change and delete timed guest codes and read records.
-// Read-only, before an add only (lock_writes on): the lock's passcode list, so digits already set on the lock by hand are kept, never added twice.
+// Read-only, before an add (lock_writes on) or for a code waiting in the app (adopt only, lock_writes off): the lock's passcode list, so digits already
+// set on the lock by hand are kept, never added twice. The lock records are read for a Test (read-only).
 // Read-only, on every run (owner, 24 Dec 16:32): the battery (lock list electricQuantity), the gateway (gateway list isOnline) and the last entry.
 // There is no open-the-door call here, and post() refuses any path outside PATHS, so none can be added by mistake.
 import { crypto as stdCrypto } from 'jsr:@std/crypto@1';

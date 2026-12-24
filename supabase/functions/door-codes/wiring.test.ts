@@ -25,7 +25,8 @@ globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) =>
   hits.push({ host: u.host, path: u.pathname, body: await req.text() });
   if (u.host === 'euapi.ttlock.com') {
     const tt: Record<string, unknown> = { '/oauth2/token': { access_token: 'tok-fake' }, '/v3/lock/list': { list: [{ lockId: 77, electricQuantity: 40, hasGateway: 1 }] },
-      '/v3/gateway/list': { list: [{ gatewayId: 5, isOnline: 1 }] }, '/v3/lockRecord/list': { list: [] } };
+      '/v3/gateway/list': { list: [{ gatewayId: 5, isOnline: 1 }] }, '/v3/lockRecord/list': { list: [] },
+      '/v3/lock/listKeyboardPwd': { list: [{ keyboardPwdId: 9001, keyboardPwd: '4821', keyboardPwdName: 'Za', keyboardPwdType: 3, startDate: 1_000_000_000_000, endDate: 1_000_086_400_000 }] } };
     return new Response(JSON.stringify(tt[u.pathname] ?? { errcode: -1 }), { headers: { 'Content-Type': 'application/json' } });
   }
   if (u.pathname === '/rest/v1/rpc/door_codes_tick_v1') return new Response(JSON.stringify(tickAnswer), { headers: { 'Content-Type': 'application/json' } });
@@ -46,8 +47,7 @@ Deno.test('a caller without the cron secret or the service key gets 401 and noth
 Deno.test('lock_writes false: TTLock sees only the read-only state reads; the state goes back to the database', async () => {
   hits.length = 0;
   tickAnswer = { ok: true, enabled: true, lock_writes: false, nudges: [],
-    jobs: [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', op: 'add', code: '4821', name: 'Za', start_ms: 1, end_ms: 2, pwd_id: null }],
-    tests: [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', code: '4821', since_ms: 1, expired: true }] };
+    jobs: [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', op: 'add', code: '4821', name: 'Za', start_ms: 1, end_ms: 2, pwd_id: null }], tests: [] };
   const r = await post({ 'x-cascade-cron-secret': ENV.CASCADE_CRON_SHARED_SECRET });
   assertEquals(r.status, 200);
   const out = await r.json();
@@ -61,6 +61,21 @@ Deno.test('lock_writes false: TTLock sees only the read-only state reads; the st
   assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_tick_v1'))!.body), {});
   assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v2'))!.body),
     { p_report: { status: { ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: null, last_entry_type: null } } });
+});
+
+Deno.test('adopt only (lock_writes false): the passcode list is read, the code found there goes back with its id and window; nothing is written', async () => {
+  hits.length = 0;
+  tickAnswer = { ok: true, enabled: true, lock_writes: false, nudges: [], jobs: [], tests: [], reads: { gateway: false, entry: false },
+    adopt: [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', code: '4821', name: 'Za 5-8 Jan 3F2A' }] };
+  const r = await post({ 'x-cascade-cron-secret': ENV.CASCADE_CRON_SHARED_SECRET });
+  assertEquals(r.status, 200);
+  const out = await r.json();
+  assertEquals([out.ok, out.lock_writes, out.jobs, out.done, out.failed, out.adopt_checked, out.adopted], [true, false, 0, 0, 0, 1, 1]);
+  assertEquals(hits.filter((h) => h.host === 'euapi.ttlock.com').map((h) => h.path), ['/oauth2/token', '/v3/lock/list', '/v3/lock/listKeyboardPwd'],
+    'sign-in and reads only: no keyboardPwd add, change or delete');
+  assert(!hits.some((h) => h.host === 'euapi.ttlock.com' && h.body.includes('4821')), 'the digits are never sent to TTLock');
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v2'))!.body).p_report.lock,
+    [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', op: 'add', ok: true, pwd_id: 9001, adopted: true, hand: true, start_ms: 1_000_000_000_000, end_ms: 1_000_086_400_000 }]);
 });
 
 Deno.test('TTLock call budget: with nothing due, a run is the sign-in and the lock list only', async () => {
