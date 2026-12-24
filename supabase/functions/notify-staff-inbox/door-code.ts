@@ -6,7 +6,9 @@ export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_to
   // held (Apply or Keep), a later check-out not on the lock yet, no code yet (48 h, 24 h, arrival day), a code the pass skipped for an error
   'booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h', 'no_code_today', 'tick_error',
   // the owner's pick 1 (25 Dec 06:15 "Build with both picks"): a code used in the hour before check-out is held at check-out (Keep or Remove), asked hourly
-  'checkout_recent_use'] as const;
+  'checkout_recent_use',
+  // review fix: a code used in the hour before check-out with the next guest arriving within the hour (no hold possible; it ended on time)
+  'checkout_tight'] as const;
 export type DoorCodeReason = (typeof DOOR_CODE_REASONS)[number];
 export type DoorCodeEvent = { kind: 'door_code'; reason: DoorCodeReason; n: number; key: string };
 export const DOOR_CODE_URL = './#home';
@@ -14,7 +16,7 @@ export const DOOR_CODE_TAG = 'door-code';
 /** Reasons a person must act on soon (a guest could be locked out or let in wrongly): each has its own push tag, so a later alert of another reason never
  *  replaces it on the phone (one tag per reason; the same reason again replaces itself, its daily repeat included). The rest share 'door-code'. */
 export const DOOR_CODE_CRITICAL: readonly DoorCodeReason[] = ['booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_today', 'lock_failed', 'lock_unreachable',
-  'tick_error', 'checkout_recent_use'];
+  'tick_error', 'checkout_recent_use', 'checkout_tight'];
 export function doorCodeTag(reason: DoorCodeReason): string {
   return DOOR_CODE_CRITICAL.includes(reason) ? `door-urgent-${reason.replace(/_/g, '-')}` : DOOR_CODE_TAG;
 }
@@ -53,6 +55,8 @@ export function doorCodeBody(reason: DoorCodeReason, n: number): string {
     case 'no_code_today': return many ? `${n} guests arrive today without a door code on the lock.` : 'A guest arrives today without a door code on the lock.';
     case 'checkout_recent_use': return many ? `${n} guests used their door code in the hour before check-out. The codes still work: Keep or Remove.`
       : 'A guest used the door code in the hour before check-out. It still works: tap Keep or Remove.';
+    case 'checkout_tight': return many ? `${n} door codes were used just before check-out, with the next guests right after. They ended on time.`
+      : 'A door code was used just before check-out, with the next guest right after. It ended on time.';
     case 'tick_error': return many ? `${n} door codes could not be checked. Tap to look.` : 'A door code could not be checked. Tap to look.';
   }
 }

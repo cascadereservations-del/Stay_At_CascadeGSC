@@ -415,3 +415,46 @@ Deno.test('safeguards verify: one passcode list read for adopt and verify; ignor
   await runDoorCodes(h.deps);
   assertEquals(h.reports[0].lock, undefined);
 });
+
+Deno.test('lockout guard: an add that adopts the passcode a removed row of the same stay is about to delete takes it over; that delete never reaches TTLock', async () => {
+  // the stay's old row was removed (its delete waits) and a new row for the same stay has the same digits: the lock keeps passcode 902 for the new row
+  const old: Job = { id: C, op: 'delete', code: null, name: 'Za 5-8 Jan 3F2A', start_ms: add.start_ms, end_ms: add.end_ms, pwd_id: 902 };
+  const lp: LockPasscode = { id: 902, code: '4821', name: 'Za 5-8 Jan 3F2A', type: 3, startMs: add.start_ms, endMs: add.end_ms };
+  const f = fake({ jobs: [old, add] }, { passcodes: [lp] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, []); // no add (adopted, same window), and no delete of the adopted passcode
+  assertEquals(f.reports[0].lock, [
+    { id: A, op: 'add', ok: true, pwd_id: 902, adopted: true },
+    { id: C, op: 'delete', ok: true, pwd_id: null },
+  ]);
+  assertEquals([out.jobs, out.done, out.failed], [2, 2, 0]);
+});
+
+Deno.test('lockout guard: the adopt needs a window change and it fails: the delete waits too (the old code stays on the lock), both tried next pass', async () => {
+  const old: Job = { id: C, op: 'delete', code: null, name: 'Za 5-8 Jan 3F2A', start_ms: T0, end_ms: T0 + 1, pwd_id: 902 };
+  const lp: LockPasscode = { id: 902, code: '4821', name: 'Za 5-8 Jan 3F2A', type: 3, startMs: T0, endMs: T0 + 3_600_000 };
+  const f = fake({ jobs: [old, add] }, { passcodes: [lp], answers: { change: { ok: false, errcode: -2012, errmsg: 'Gateway busy' } } });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, ['change 902']);
+  assertEquals(f.reports[0].lock, [{ id: A, op: 'add', ok: false, errcode: -2012, errmsg: 'Gateway busy' }]);
+  assertEquals([out.jobs, out.done, out.failed], [1, 0, 1]);
+});
+
+Deno.test('lockout guard: a delete for another passcode still runs after the adopt', async () => {
+  const lp: LockPasscode = { id: 950, code: '4821', name: 'Za 5-8 Jan 3F2A', type: 3, startMs: add.start_ms, endMs: add.end_ms };
+  const f = fake({ jobs: [del, add] }, { passcodes: [lp] });
+  await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, ['delete 902']);
+  assertEquals(f.reports[0].lock, [{ id: A, op: 'add', ok: true, pwd_id: 950, adopted: true }, { id: C, op: 'delete', ok: true, pwd_id: null }]);
+});
+
+Deno.test('a tight turnover\'s checkout_recent_use (ref :tight) pushes as checkout_tight; it goes back as sent under its own reason', async () => {
+  const tight = { reason: 'checkout_recent_use', ref: `${A}:1801807200000:tight`, stay_uid: 'zz-a' };
+  const held = { reason: 'checkout_recent_use', ref: `${B}:1801807200000`, stay_uid: 'zz-b' };
+  const f = fake({ nudges: [tight, held] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.pushes.map((x) => [x.reason, x.n]), [['checkout_tight', 1], ['checkout_recent_use', 1]]);
+  assert(f.pushes[0].key.startsWith('checkout_tight:'));
+  assertEquals(f.reports[1].nudges_sent, [{ reason: 'checkout_recent_use', ref: tight.ref }, { reason: 'checkout_recent_use', ref: held.ref }]);
+  assertEquals(out.alerts_sent, 2);
+});

@@ -86,7 +86,7 @@ Deno.test('safeguards: a critical door alert has its own push tag per reason (ne
   assertEquals(doorCodeTag('no_code_today'), 'door-urgent-no-code-today');
   assertEquals(doorCodeTag('battery_low'), 'door-code');
   assertEquals(doorCodeTag('no_code_48h'), 'door-code');
-  assertEquals(new Set(DOOR_CODE_REASONS.map(doorCodeTag)).size, 9, 'eight critical tags plus the shared one');
+  assertEquals(new Set(DOOR_CODE_REASONS.map(doorCodeTag)).size, 10, 'nine critical tags plus the shared one');
   const f = fake();
   const p = parseEvent({ kind: 'door_code', reason: 'booking_missing', n: 1, key: 'booking_missing:0011223344556677' });
   assert(p.ok);
@@ -104,4 +104,16 @@ Deno.test('checkout_recent_use (owner pick 1, 25 Dec): accepted, its own urgent 
   const f = fake();
   await runInbox(p.value, f.deps);
   assertEquals((f.sent[0] as { tag: string }).tag, 'door-urgent-checkout-recent-use');
+});
+
+Deno.test('checkout_tight (review fix): a tight turnover\'s recent use: accepted, its own urgent tag, says the code ended on time; no name, no number for one', async () => {
+  const p = parseEvent({ kind: 'door_code', reason: 'checkout_tight', n: 1, key: 'checkout_tight:0011223344556677' });
+  assert(p.ok);
+  const one = doorCodeBody('checkout_tight', 1), many = doorCodeBody('checkout_tight', 2);
+  assert(one.includes('ended on time') && !one.includes('Keep or Remove') && !/\d/.test(one), one);
+  assert(many.startsWith('2 door codes were used'), many);
+  assertEquals(doorCodeTag('checkout_tight'), 'door-urgent-checkout-tight');
+  const f = fake();
+  await runInbox(p.value, f.deps);
+  assertEquals((f.sent[0] as { tag: string }).tag, 'door-urgent-checkout-tight');
 });

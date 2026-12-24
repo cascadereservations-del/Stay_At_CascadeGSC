@@ -24,6 +24,8 @@
 //   uses of the codes the database names (tick.uses: entries back as {id, at_ms}, door_codes_report_v3; no extra call); while lock_writes is off a
 //   code whose window changed in the app (a later check-out set by hand in the TTLock app) is looked for in the passcode list (tick.verify) and goes
 //   back as a change done when the lock has that window. The report goes to v3, then v2, then v1 (whichever is applied).
+//   An add that adopts a passcode whose delete (a removed row of the same stay, same digits) waits in the same run takes it over: that delete goes back as
+//   done with no TTLock call, so the adopted code is never deleted straight after (no lockout).
 // Never opens the door. No code, name or phone is logged or returned: counts only.
 import type { Connected, LockPasscode, LockRecord } from './ttlock.ts';
 
@@ -103,6 +105,9 @@ export function onLockMatch(j: Job, list: LockPasscode[]): { kind: 'add' } | { k
   const mine = same.length === 1 && timed(same[0]) && !!first && first !== 'guest' && words(same[0].name).includes(first);
   return mine ? { kind: 'adopt', p: same[0] } : { kind: 'clash' };
 }
+
+/** The push reason of an alert: a tight turnover's checkout_recent_use (ref ending :tight) pushes as checkout_tight (its own words); the rest as they are. */
+export const pushReason = (n: Nudge): string => (n.reason === 'checkout_recent_use' && n.ref.endsWith(':tight') ? 'checkout_tight' : n.reason);
 
 /** A test is seen when the lock reports a successful passcode entry (type 4) with this code at or after the Test tap (a minute of slack). */
 export function seenAt(t: TestCheck, records: LockRecord[]): number | null {
@@ -199,7 +204,13 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
       const list = jobs.some((j) => j.op === 'add') ? await c.lock.passcodes() : [];
       if (list === null) d.log('guest codes job: the lock passcode list could not be read; no code is added this run');
       else if (jobs.some((j) => j.op === 'add')) { out.lock_codes = list.length; out.lock_codes_ids = await idsKey(list); }
+      // LOCKOUT GUARD: a removed row's delete still waiting in this run for the very passcode an add adopts (the same digits, the same guest) must not
+      // run after the adopt, or the lock is left with no code while the app says on the lock. The new row takes the passcode over; that delete goes back
+      // as done without a TTLock call. If the adopt fails, the delete waits too (the old code stays on the lock; both are tried again next pass).
+      const delByPwd = new Map(jobs.filter((j) => j.op === 'delete').map((j) => [j.pwd_id!, j]));
+      const settled = new Set<string>();
       for (const j of jobs) {
+        if (settled.has(j.id)) continue;
         const name = (j.name ?? 'Guest').slice(0, 60);
         if (j.op === 'add') {
           if (list === null) { out.jobs--; continue; } // stays pending: tried again on the next pass
@@ -210,8 +221,15 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
           }
           if (m.kind === 'adopt') {
             const a = m.p.startMs === j.start_ms && m.p.endMs === j.end_ms ? { ok: true as const, pwdId: m.p.id } : await c.lock.change(m.p.id, m.p.name.slice(0, 60) || name, j.start_ms, j.end_ms);
-            if (a.ok) { out.done++; report.lock!.push({ id: j.id, op: 'add', ok: true, pwd_id: m.p.id, adopted: true }); }
-            else { out.failed++; report.lock!.push({ id: j.id, op: 'add', ok: false, errcode: a.errcode, errmsg: a.errmsg }); }
+            const old = delByPwd.get(m.p.id);
+            if (old) settled.add(old.id);
+            if (a.ok) {
+              out.done++; report.lock!.push({ id: j.id, op: 'add', ok: true, pwd_id: m.p.id, adopted: true });
+              if (old) { out.done++; report.lock!.push({ id: old.id, op: 'delete', ok: true, pwd_id: null }); }
+            } else {
+              out.failed++; report.lock!.push({ id: j.id, op: 'add', ok: false, errcode: a.errcode, errmsg: a.errmsg });
+              if (old) out.jobs--; // stays pending, as the add
+            }
             continue;
           }
         }
@@ -242,12 +260,13 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   out.alerts = nudges.length;
   if (!nudges.length) return out;
 
+  // one push per reason; a checkout_recent_use for a tight turnover (ref ...:tight: no hold, the code ended on the clock) has its own words
   const byReason = new Map<string, Nudge[]>();
-  for (const n of nudges) byReason.set(n.reason, [...(byReason.get(n.reason) ?? []), n]);
+  for (const n of nudges) { const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]); }
   const sent: { reason: string; ref: string }[] = [];
   for (const [reason, list] of byReason) {
     const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref))).catch(() => false);
-    if (pushed) for (const n of list) sent.push({ reason, ref: n.ref });
+    if (pushed) for (const n of list) sent.push({ reason: n.reason, ref: n.ref });
     else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);
   }
   out.alerts_sent = sent.length;
