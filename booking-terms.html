@@ -65,7 +65,7 @@
   <p>After sending payment, attach a screenshot or receipt in the booking form or on your private booking page. We need it before your stay is confirmed. We review payment proof personally; screenshots are stored privately and are not publicly accessible.</p>
 
   <h2 id="security-deposit">Security deposit</h2>
-  <p>A separate, refundable security deposit of <span data-nosnippet>&#x20B1;800</span> is paid with your booking or by the day before check-in. It is not part of the stay amount. It covers damage, excess cleaning, or policy violations. To keep the property secure, your door PIN is sent once your payment, IDs and the deposit are in. You may send the deposit together with your payment (the stay total plus <span data-nosnippet>&#x20B1;800</span>) or on its own.</p>
+  <p>A separate, refundable security deposit of <span data-nosnippet data-deposit>&#x20B1;800</span> is paid with your booking or by the day before check-in. It is not part of the stay amount. It covers damage, excess cleaning, or policy violations. To keep the property secure, your door PIN is sent once your payment, IDs and the deposit are in. You may send the deposit together with your payment (the stay total plus <span data-nosnippet data-deposit>&#x20B1;800</span>) or on its own.</p>
   <p>The deposit is returned as soon as possible, within 3 business days of check-out, to the same account or payment mode it came from. Airbnb bookings carry no security deposit through this site.</p>
 
   <h2 id="cancellation-and-refunds">Cancellation and refunds</h2>
@@ -88,5 +88,11 @@
     </div>
   </div>
 </main>
+<script>
+/* The deposit is edited in the Staff app; the page keeps the amount above when the price service does not answer. */
+fetch('https://qkgfhsdppslwunarczeq.supabase.co/functions/v1/rate-card').then(function (r) { return r.json(); }).then(function (j) {
+  var d = Number(j.security_deposit); if (d > 0) document.querySelectorAll('[data-deposit]').forEach(function (n) { n.textContent = '\u20b1' + d.toLocaleString('en-PH'); });
+}).catch(function () {});
+</script>
 </body>
 </html>

@@ -39,7 +39,7 @@ test('guests reach us on Messenger, Facebook and email: no phone number and no W
 
 test('the deposit is never the price a search engine can quote, and the page never offers free early check-in', async () => {
   const terms = await readFile(new URL('../booking-terms.html', import.meta.url), 'utf8'), out = html.replace(/<section class="\{\{ panelC \}\}"[^>]*data-nosnippet[\s\S]*?<\/section>/, '');
-  assert.notEqual(out, html); assert.doesNotMatch(out, /₱\s?800|&#x20B1;800/); assert.doesNotMatch(terms.replace(/<span data-nosnippet>[^<]*<\/span>/g, ''), /(?:₱|&#x20B1;)\s?800/);
+  assert.notEqual(out, html); assert.doesNotMatch(out, /₱\s?800|&#x20B1;800/); assert.doesNotMatch(terms.replace(/<span data-nosnippet[^>]*>[^<]*<\/span>/g, ''), /(?:₱|&#x20B1;)\s?800/);
   assert.match(html, /"priceRange": "From ₱[\d,]+ a night/); assert.doesNotMatch(html + js, /free from 12 noon|12 noon is free|[Ee]arly check-in/);
 });
 

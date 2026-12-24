@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "release_id": "pricing_part_two_20270205",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/pricing-part-two",
+    "commit": "e155804fc9b14eac354f34bd5d3b8d60dc6f7d77"
+  },
+  "migrations": [
+    "20270204000000_advisor_evidence.sql",
+    "20270205000000_pricing_part_two.sql"
+  ],
+  "migration_sha256": {
+    "20270204000000_advisor_evidence.sql": "2489c534d8f3a8161cfd91ac8ec827380a4bc246240124d5afea740ac2f2ccff",
+    "20270205000000_pricing_part_two.sql": "cd2e8d03df09ada3972ce0f46cd96acc003fd05f40a5ae7588d35e5244d02fc0"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Owner, 24 Dec 2026: promotions, guest tier discounts he confirms booking by booking, Automatic pricing, editable fees and loss warnings, and the price Advisor working from the stays on record. New tables closed to every app role, new functions, and three functions replaced behind md5 guards. No booking, payment or price changes when it is applied: the pricing mode starts at Suggest with no price idea switched on, and there is no promotion until one is made.",
+    "notes": "restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migrations carry no begin/commit. Order: 20270203 figures check (live), 20270204 advisor evidence, 20270205 pricing part two, then the edge functions (branch claude/pricing-part-two-fn), then the site, then the Staff app. The owner's own figures for the Advisor are loaded privately afterwards, on his own yes. Rehearse with pgTAP pricing_part_two.sql (114) and advisor_evidence.sql (40), price_advisor_inputs.sql (56), pricing_review.sql (29)."
+  },
+  "forward_verification": [
+    {
+      "name": "pricing_card_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '9c47b34d9dc05d81c5f4bcf09c7fb4a1' from pg_proc where oid = 'public.get_rate_card_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "pricing_added_night_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '8588f6edb89d305ca0f0b2b475618405' from pg_proc where oid = 'public._folio_night_price_v1(uuid,date)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "pricing_card_price_unchanged",
+      "query": "select (public.get_rate_card_v1() ->> 'base')::numeric = (select r.nightly_rate from public.booking_rate_policy_versions r where r.property_id = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd' and r.effective_from <= (now() at time zone 'Asia/Manila')::date order by r.effective_from desc limit 1) and public.get_rate_card_v1() -> 'auto' = '{}'::jsonb and public.get_rate_card_v1() -> 'offers' = '[]'::jsonb",
+      "expect": true
+    },
+    {
+      "name": "pricing_authenticated_only",
+      "query": "select count(*) = 7 and bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('pricing_settings_save_v1', 'guest_offer_save_v1', 'guest_offer_switch_v1', 'booking_discounts_v1', 'booking_discount_decide_v1', 'booking_discount_sent_v1', 'pricing_desk_v1')",
+      "expect": true
+    },
+    {
+      "name": "pricing_tables_closed",
+      "query": "select not bool_or(has_table_privilege(r, t, 'select, insert, update, delete')) from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['public.pricing_settings', 'public.guest_offers', 'public.booking_discounts']) t",
+      "expect": true
+    },
+    {
+      "name": "advisor_inputs_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '6e033955119cc7bc1b814019ab62551c' from pg_proc where oid = 'public.price_advisor_inputs_v1(uuid,date,date)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "advisor_closed_to_clients",
+      "query": "select not bool_or(has_function_privilege(r, f, 'execute')) from unnest(array['anon', 'authenticated']) r, unnest(array['public.advisor_stays_v1(uuid)', 'public.advisor_costs_v1(uuid)', 'public._pricing_costs_v1(uuid)', 'public._pricing_review_v1(uuid)']) f",
+      "expect": true
+    },
+    {
+      "name": "advisor_tables_closed",
+      "query": "select not bool_or(has_table_privilege(r, t, 'select, insert, update, delete')) from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['public.airbnb_month_reports', 'public.price_advisor_settings']) t",
+      "expect": true
+    },
+    {
+      "name": "advisor_reads_signed_in_only",
+      "query": "select has_function_privilege('authenticated', 'public.price_advisor_evidence_v1(uuid)', 'execute') and has_function_privilege('authenticated', 'public.price_advisor_settings_save_v1(uuid,jsonb)', 'execute') and not has_function_privilege('anon', 'public.price_advisor_evidence_v1(uuid)', 'execute') and not has_function_privilege('anon', 'public.price_advisor_settings_save_v1(uuid,jsonb)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "pricing_review_signed_in_only",
+      "query": "select has_function_privilege('authenticated', 'public.pricing_review_v1(uuid)', 'execute') and has_function_privilege('authenticated', 'public.pricing_review_save_v1(jsonb,uuid)', 'execute') and not has_function_privilege('anon', 'public.pricing_review_v1(uuid)', 'execute') and not has_function_privilege('anon', 'public.pricing_review_save_v1(jsonb,uuid)', 'execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270205_pricing_part_two.sql first, then 20270204_advisor_evidence.sql. They put the three functions back and take the new ones away. Put the Staff app, the site and the edge functions back first. Discounts already taken off a booking stay on it; tables with records stay, closed to everyone.",
+    "steps": [
+      {
+        "name": "revert_pricing",
+        "action": "apply supabase/rollbacks/20270205_pricing_part_two.sql with run-sql-on-host.sh"
+      },
+      {
+        "name": "revert_advisor",
+        "action": "then apply supabase/rollbacks/20270204_advisor_evidence.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "app_feature_detects",
+      "required_state": "The Staff app works against the database before and after this change: without pricing_desk_v1 the Pricing tab keeps its limits on the phone and shows no offers."
+    },
+    {
+      "name": "automatic_pricing",
+      "required_state": "off: the mode starts at Suggest. Only an owner or admin turns Automatic on in the app."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: CI database job on this branch (full chain plus pgTAP). Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit",
+    "20270203 is not applied yet"
+  ],
+  "risks": [
+    "Once a tier or a promotion is on, every new booking request can put a discount on the owner's list. Nothing is taken off or paid back without a yes, except the tiers he lists as applying by themselves (VIP at the start).",
+    "Automatic changes what the site and Cassy charge for a night. It never goes past his lowest and highest price, and a night with his own price is left alone."
+  ]
+}

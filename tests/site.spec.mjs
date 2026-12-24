@@ -19,7 +19,7 @@ async function open(page, o = {}) {
     if (/rate-card/.test(u)) {
       if (net.quoteFails > 0) { net.quoteFails--; return json({ error: 'x' }, 500); }
       const q = new URL(u).searchParams, n = Math.round((Date.parse(q.get('checkout')) - Date.parse(q.get('checkin'))) / DAY), pct = Math.max(0, ...TIERS.filter((t) => n >= t[0]).map((t) => t[1])), rate = Math.round(1780 * (1 - pct / 100));
-      return json({ card: { tiers: TIERS.map(([min_nights, p]) => ({ min_nights, pct: p })) }, security_deposit: o.deposit || 800, long_stay: n >= 28, quote: { total: rate * n, tier_rate: rate, tier_pct: pct, promo_nights: 0 } });
+      return json({ card: { tiers: TIERS.map(([min_nights, p]) => ({ min_nights, pct: p })) }, offers: o.offers || [], security_deposit: o.deposit || 800, long_stay: n >= 28, quote: { total: rate * n, tier_rate: rate, tier_pct: pct, promo_nights: 0, auto_nights: o.auto || 0 } });
     }
     if (/submit-booking/.test(u)) {
       const body = route.request().postDataJSON(); net.book.push(body);
@@ -49,6 +49,11 @@ async function toPay(page, a, b) {
 const receipt = async (page) => { await page.setInputFiles('#rcf', PNG); await expect(page.getByRole('heading', { name: 'All set to send?' })).toBeVisible(); await cta(page).click(); };
 
 test.describe('booking', () => {
+  test('a promotion is named under the total without an amount, Automatic nights show no nightly rate, and the deposit follows the settings', async ({ page }) => {
+    await open(page, { offers: ['Stay 7, pay 6'], auto: 2, deposit: 1000 }); await page.goto('/#reserve'); await expect(page.locator('.card .grid')).toBeVisible(); await expect(page.locator('.ofr')).toHaveCount(0);
+    await pick(page, 11); await pick(page, 18); await expect(page.locator('.ofr')).toHaveText('Stay 7, pay 6 is on. Your host confirms it after you book.'); await expect(page.locator('.ofr')).not.toContainText('₱');
+    await cta(page).click(); await expect(page.locator('.card')).toContainText('₱1,000'); await expect(page.locator('.card')).not.toContainText('₱800'); await expect(page.locator('.card .ln.top').first()).toContainText('7 nights'); await expect(page.locator('.card .ln.top').first()).not.toContainText('×');
+  });
   test('five days or more ahead: the dates are saved when the guest goes to pay, then one receipt, one booking', async ({ page }) => {
     const net = await open(page); await toPay(page, 11, 14);
     await expect(page.locator('.amt strong')).toHaveText('₱5,073'); await expect(page.locator('.amt p')).toContainText('You save about ₱440');
