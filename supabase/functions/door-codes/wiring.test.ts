@@ -57,9 +57,9 @@ Deno.test('lock_writes false: TTLock sees only the read-only state reads; the st
     'sign-in and reads only: no code is added, changed or deleted');
   assert(!hits.some((h) => h.body.includes('4821')), 'the code never leaves the database');
   assertEquals(hits.filter((h) => h.path.startsWith('/rest/v1/rpc/')).map((h) => h.path.slice(13)),
-    ['record_job_heartbeat', 'door_codes_tick_v1', 'door_codes_report_v1', 'record_job_heartbeat']);
+    ['record_job_heartbeat', 'door_codes_tick_v1', 'door_codes_report_v2', 'record_job_heartbeat']);
   assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_tick_v1'))!.body), {});
-  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v1'))!.body),
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v2'))!.body),
     { p_report: { status: { ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: null, last_entry_type: null } } });
 });
 
@@ -69,7 +69,7 @@ Deno.test('TTLock call budget: with nothing due, a run is the sign-in and the lo
   const r = await post({ 'x-cascade-cron-secret': ENV.CASCADE_CRON_SHARED_SECRET });
   assertEquals(r.status, 200);
   assertEquals(hits.filter((h) => h.host === 'euapi.ttlock.com').map((h) => h.path), ['/oauth2/token', '/v3/lock/list']);
-  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v1'))!.body), { p_report: { status: { ok: true, battery: 40 } } });
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v2'))!.body), { p_report: { status: { ok: true, battery: 40 } } });
 });
 
 Deno.test('deps: the report and the alert go where and how they should', async () => {
@@ -78,13 +78,25 @@ Deno.test('deps: the report and the alert go where and how they should', async (
   const d = makeDeps({ rpc: (fn, args) => { calls.push([fn, args]); return Promise.resolve({ data: { ok: true, nudges: [] }, error: null }); } },
     (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
   await d.report({ nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] });
-  assertEquals(calls, [['door_codes_report_v1', { p_report: { nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] } }]]);
+  assertEquals(calls, [['door_codes_report_v2', { p_report: { nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] } }]]);
   assertEquals(await d.notify('lock_failed', 1, 'lock_failed:00ff'), true);
   assertEquals(hits[0].path, '/functions/v1/notify-staff-inbox');
   assertEquals(JSON.parse(hits[0].body), { kind: 'door_code', reason: 'lock_failed', n: 1, key: 'lock_failed:00ff' });
 });
 
-Deno.test('no file of the function can open the door, and TTLock paths are only the seven allowed', async () => {
+Deno.test('deps: report v2 is missing (not applied yet): the same report goes to v1; any other error stops', async () => {
+  const calls: string[] = [];
+  const d = makeDeps({ rpc: (fn) => { calls.push(fn); return Promise.resolve(fn === 'door_codes_report_v2' ? { data: null, error: { code: 'PGRST202' } } : { data: { ok: true, nudges: [{ reason: 'lock_failed', ref: 'y', stay_uid: null }] }, error: null }); } },
+    (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
+  assertEquals(await d.report({ lock: [{ id: 'x', op: 'add', ok: true, pwd_id: 1, adopted: true }] }), { nudges: [{ reason: 'lock_failed', ref: 'y', stay_uid: null }] });
+  assertEquals(calls, ['door_codes_report_v2', 'door_codes_report_v1']);
+  const e = makeDeps({ rpc: (fn) => { calls.push(fn); return Promise.resolve({ data: null, error: { code: '42501' } }); } }, (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
+  calls.length = 0;
+  assertEquals(await e.report({}), null);
+  assertEquals(calls, ['door_codes_report_v2']);
+});
+
+Deno.test('no file of the function can open the door, and TTLock paths are only the eight allowed', async () => {
   const dir = new URL('.', import.meta.url);
   const needle = ['un', 'lock'].join('');
   for await (const e of Deno.readDir(dir)) {
@@ -94,7 +106,7 @@ Deno.test('no file of the function can open the door, and TTLock paths are only 
     for (const m of src.matchAll(/'(\/(?:v3|oauth2)\/[A-Za-z0-9/]+)'/g)) assert((PATHS as readonly string[]).includes(m[1]), `${e.name}: ${m[1]} is not allowed`);
   }
   assertEquals([...PATHS].sort(), ['/oauth2/token', '/v3/gateway/list', '/v3/keyboardPwd/add', '/v3/keyboardPwd/change', '/v3/keyboardPwd/delete', '/v3/lock/list',
-    '/v3/lockRecord/list']);
+    '/v3/lock/listKeyboardPwd', '/v3/lockRecord/list']);
 });
 
 Deno.test('config.toml: door-codes runs without a JWT check, like the other cron functions', async () => {

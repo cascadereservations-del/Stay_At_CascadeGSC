@@ -120,3 +120,22 @@ Deno.test('lock state: no gateway bound means offline without asking; an unreada
   assertEquals(await d.lock.gatewayOnline(), null);
   assertEquals(await d.lock.lastEntry(), null);
 });
+
+Deno.test('the passcode list (read-only, before an add): the exact fields, every page, and null when it cannot be read whole', async () => {
+  const one = { keyboardPwdId: 9001, keyboardPwd: '4821', keyboardPwdName: 'Za by hand', keyboardPwdType: 3, startDate: NOW, endDate: NOW + 3_600_000 };
+  const f = fakeTT({ '/v3/lock/listKeyboardPwd': { list: [one, { keyboardPwd: '1111' }] } });
+  const c = await connectTTLock((k) => ENV[k], f.fetchFn, () => NOW);
+  assert(c.ok);
+  assertEquals(await c.lock.passcodes(), [{ id: 9001, code: '4821', name: 'Za by hand', type: 3, startMs: NOW, endMs: NOW + 3_600_000 }], 'a row without an id is left out');
+  assertEquals(f.calls[2], { path: '/v3/lock/listKeyboardPwd', form: { clientId: 'cid-fake', accessToken: 'tok-fake', lockId: '77', pageNo: '1', pageSize: '100', orderBy: '1', date: String(NOW) } });
+  let page = 0;
+  const full = Array.from({ length: 100 }, (_, i) => ({ ...one, keyboardPwdId: i, keyboardPwd: String(5000 + i) }));
+  const g = fakeTT({ '/v3/lock/listKeyboardPwd': { get list() { page++; return page === 1 ? full : [one]; } } });
+  const c2 = await connectTTLock((k) => ENV[k], g.fetchFn, () => NOW);
+  assert(c2.ok);
+  assertEquals((await c2.lock.passcodes())?.length, 101, 'two pages');
+  const h = fakeTT({ '/v3/lock/listKeyboardPwd': { errcode: -1, errmsg: 'busy' } });
+  const c3 = await connectTTLock((k) => ENV[k], h.fetchFn, () => NOW);
+  assert(c3.ok);
+  assertEquals(await c3.lock.passcodes(), null);
+});

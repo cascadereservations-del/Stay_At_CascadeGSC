@@ -12,9 +12,12 @@ export function makeDeps(db: DbLike, env: Env, fetchFn: Fetch, nowMs: () => numb
       if (error) { console.error('door_codes_tick_v1 failed:', error.code); return null; }
       return data as Tick;
     },
+    // v2 (door_code_staff_read_20270206) adds the adopt and clash answers; while it is not applied the job falls back to v1, which takes the same report
+    // (an adopted add reads as a plain add; a clash reads as a failed add with its words).
     report: async (r: Report) => {
-      const { data, error } = await db.rpc('door_codes_report_v1', { p_report: r });
-      if (error) { console.error('door_codes_report_v1 failed:', error.code); return null; }
+      let { data, error } = await db.rpc('door_codes_report_v2', { p_report: r });
+      if (error && (error.code === 'PGRST202' || error.code === '42883')) ({ data, error } = await db.rpc('door_codes_report_v1', { p_report: r }));
+      if (error) { console.error('door_codes_report failed:', error.code); return null; }
       return { nudges: (data?.nudges ?? []) as Nudge[] };
     },
     connect: () => connectTTLock(env, fetchFn, nowMs),

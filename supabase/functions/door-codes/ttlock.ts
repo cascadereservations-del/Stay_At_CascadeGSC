@@ -1,5 +1,6 @@
 // door-codes: the TTLock Open API calls this function may make, and no others. Sign-in as ttlock-api-check (proven 24 Dec 2026); add, change and
 // delete as ttlock-code-proof; the lock records read as both. It can only add, change and delete timed guest codes and read records.
+// Read-only, before an add only (lock_writes on): the lock's passcode list, so digits already set on the lock by hand are kept, never added twice.
 // Read-only, on every run (owner, 24 Dec 16:32): the battery (lock list electricQuantity), the gateway (gateway list isOnline) and the last entry.
 // There is no open-the-door call here, and post() refuses any path outside PATHS, so none can be added by mistake.
 import { crypto as stdCrypto } from 'jsr:@std/crypto@1';
@@ -9,10 +10,12 @@ export type Env = (k: string) => string | undefined;
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 export const TTLOCK_SECRETS = ['TTLOCK_CLIENT_ID', 'TTLOCK_CLIENT_SECRET', 'TTLOCK_USERNAME', 'TTLOCK_PASSWORD'] as const;
 export const PATHS = ['/oauth2/token', '/v3/lock/list', '/v3/gateway/list', '/v3/keyboardPwd/add', '/v3/keyboardPwd/change', '/v3/keyboardPwd/delete',
-  '/v3/lockRecord/list'] as const;
+  '/v3/lockRecord/list', '/v3/lock/listKeyboardPwd'] as const;
 
 export type LockAnswer = { ok: true; pwdId: number | null } | { ok: false; errcode: number | null; errmsg: string | null };
 export type LockRecord = { type: number; success: boolean; code: string; lockDate: number };
+/** One passcode on the lock (listKeyboardPwd): its id, digits, name, type (2 permanent, 3 timed, others) and window in ms (0 = none given). */
+export type LockPasscode = { id: number; code: string; name: string; type: number; startMs: number; endMs: number };
 /** What the lock list says of the lock: battery % (electricQuantity) and whether it is bound to a gateway (hasGateway). null = not given. */
 export type LockInfo = { battery: number | null; hasGateway: boolean | null };
 /** The last time the door was opened, and how (passcode, ic card, app...). Never the digits. */
@@ -25,6 +28,8 @@ export interface TTLock {
   remove(pwdId: number): Promise<LockAnswer>;
   /** Records since sinceMs (a minute of slack each side), newest pages first, at most 300. null = the read failed. */
   records(sinceMs: number): Promise<LockRecord[] | null>;
+  /** Every passcode on the lock (at most 500), read-only. null = the read failed. */
+  passcodes(): Promise<LockPasscode[] | null>;
   /** From the lock list read at sign-in. */
   info: LockInfo;
   /** true / false from the gateway list (any gateway online); false when the lock has no gateway; null when it cannot be told. */
@@ -101,6 +106,23 @@ export async function connectTTLock(env: Env, fetchFn: Fetch, nowMs: () => numbe
             if ((r!.list as unknown[]).length < 100) break;
           }
           return out;
+        } catch { return null; }
+      },
+      passcodes: async () => {
+        try {
+          const out: LockPasscode[] = [];
+          for (let page = 1; page <= 5; page++) {
+            const r = await post('/v3/lock/listKeyboardPwd', { ...b, pageNo: String(page), pageSize: '100', orderBy: '1', date: String(nowMs()) });
+            if (!Array.isArray(r?.list)) return null;
+            for (const x of r!.list as Record<string, unknown>[]) {
+              if (typeof x.keyboardPwdId !== 'number') continue;
+              out.push({ id: x.keyboardPwdId, code: String(x.keyboardPwd ?? ''), name: typeof x.keyboardPwdName === 'string' ? x.keyboardPwdName : '',
+                type: typeof x.keyboardPwdType === 'number' ? x.keyboardPwdType : -1,
+                startMs: typeof x.startDate === 'number' ? x.startDate : 0, endMs: typeof x.endDate === 'number' ? x.endDate : 0 });
+            }
+            if ((r!.list as unknown[]).length < 100) return out;
+          }
+          return null; // more than 500: not read in full, so nothing is decided from it
         } catch { return null; }
       },
       info,
