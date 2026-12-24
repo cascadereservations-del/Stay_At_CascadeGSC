@@ -57,7 +57,14 @@ export type Summary = {
   connected?: boolean; battery?: number | null;
   /** adopt only (lock_writes false): codes looked for on the lock, and found there (set by hand) */
   adopt_checked?: number; adopted?: number;
+  /** when the lock's passcode list was read: how many passcodes, and a short hash of their ids (never digits or names), so runs can be compared */
+  lock_codes?: number; lock_codes_ids?: string;
 };
+/** A short hash of the passcode ids on the lock (sorted), to tell whether the list changed between runs. No digits, no names. */
+export async function idsKey(list: LockPasscode[]): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(list.map((p) => p.id).sort((a, b) => a - b).join(','))));
+  return [...h.slice(0, 6)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 const CODE = /^[0-9]{4,9}$/;
 const empty = (): Summary => ({ ok: true, jobs: 0, done: 0, failed: 0, tests: 0, tested: 0, alerts: 0, alerts_sent: 0 });
@@ -129,6 +136,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
     out.adopt_checked = adopt.length; out.adopted = 0;
     const list = c.ok ? await c.lock.passcodes() : null;
     if (c.ok && list === null) d.log('guest codes job: the lock passcode list could not be read; the waiting codes stay pending');
+    if (list) { out.lock_codes = list.length; out.lock_codes_ids = await idsKey(list); }
     if (list) for (const a of adopt) {
       const m = onLockMatch({ id: a.id, op: 'add', code: a.code, name: a.name, start_ms: 0, end_ms: 0, pwd_id: null }, list);
       if (m.kind !== 'adopt' || !(m.p.startMs > 0 && m.p.endMs > m.p.startMs)) continue; // stays pending
@@ -152,6 +160,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
       // the lock's own passcodes, read once, only when a code is to be added
       const list = jobs.some((j) => j.op === 'add') ? await c.lock.passcodes() : [];
       if (list === null) d.log('guest codes job: the lock passcode list could not be read; no code is added this run');
+      else if (jobs.some((j) => j.op === 'add')) { out.lock_codes = list.length; out.lock_codes_ids = await idsKey(list); }
       for (const j of jobs) {
         const name = (j.name ?? 'Guest').slice(0, 60);
         if (j.op === 'add') {

@@ -2,7 +2,7 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { type Deps, type Job, nudgeKey, type Report, runDoorCodes, seenAt, type Tick } from './run.ts';
 import type { Connected, LockAnswer, LockEntry, LockInfo, LockPasscode, TTLock } from './ttlock.ts';
-import { onLockMatch } from './run.ts';
+import { idsKey, onLockMatch } from './run.ts';
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const T0 = Date.UTC(2027, 0, 5, 6, 0, 0);
@@ -289,6 +289,8 @@ Deno.test('adopt only: same digits under this guest\'s first name, a timed code:
   assertEquals(f.lockCalls, [], 'no add, change, delete or records');
   assertEquals(f.reports[0].lock, [{ id: A, op: 'add', ok: true, pwd_id: 9001, adopted: true, hand: true, start_ms: MNL(4, 12), end_ms: MNL(9, 12) }]);
   assertEquals([out.jobs, out.done, out.failed, out.adopt_checked, out.adopted], [0, 0, 0, 1, 1]);
+  assertEquals([out.lock_codes, out.lock_codes_ids], [2, await idsKey([hand, byHand({ id: 12 })])], 'the passcode count and an id hash, never digits');
+  assert(!JSON.stringify(out).includes('4821') && !JSON.stringify(out).includes('6034'), 'no digits in the answer');
   assertEquals(f.pushes, [], 'no push');
 });
 
@@ -357,4 +359,10 @@ Deno.test('onLockMatch: first-name words, case and accents ignored; "Guest" neve
   assertEquals(onLockMatch({ ...add, name: null }, [byHand()]).kind, 'clash');
   assertEquals(onLockMatch(add, [byHand({ code: '4822' })]).kind, 'add');
   assertEquals(onLockMatch(add, []).kind, 'add');
+});
+
+Deno.test('idsKey: the same ids in any order give the same key; another id another key', async () => {
+  assertEquals(await idsKey([byHand({ id: 3 }), byHand({ id: 1 })]), await idsKey([byHand({ id: 1 }), byHand({ id: 3 })]));
+  assert((await idsKey([byHand({ id: 1 })])) !== (await idsKey([byHand({ id: 2 })])));
+  assertEquals((await idsKey([])).length, 12);
 });
