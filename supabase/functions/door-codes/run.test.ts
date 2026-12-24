@@ -1,7 +1,7 @@
 // door-codes pass with fakes: the switches, the order of lock work, what goes back to the database, tests and alerts. Invented values only.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { type Deps, type Job, nudgeKey, type Report, runDoorCodes, seenAt, type Tick } from './run.ts';
-import type { Connected, LockAnswer, TTLock } from './ttlock.ts';
+import type { Connected, LockAnswer, LockEntry, LockInfo, TTLock } from './ttlock.ts';
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const T0 = Date.UTC(2027, 0, 5, 6, 0, 0);
@@ -9,32 +9,41 @@ const add: Job = { id: A, op: 'add', code: '4821', name: 'Za 5-8 Jan 3F2A', star
 const change: Job = { id: B, op: 'change', code: null, name: 'Zb 9-11 Jan 77AB', start_ms: T0, end_ms: T0 + 1, pwd_id: 901 };
 const del: Job = { id: C, op: 'delete', code: null, name: 'Zc', start_ms: T0, end_ms: T0 + 1, pwd_id: 902 };
 
-function fake(tick: Partial<Tick> | null, o: { connect?: Connected; answers?: Partial<Record<'add' | 'change' | 'remove', LockAnswer>>; records?: unknown; reportNudges?: Tick['nudges']; notifyOk?: boolean } = {}) {
-  const lockCalls: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [];
+type FakeOpts = {
+  connect?: Connected; answers?: Partial<Record<'add' | 'change' | 'remove', LockAnswer>>; records?: unknown; reportNudges?: Tick['nudges']; notifyOk?: boolean;
+  info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null;
+};
+function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
+  const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [];
   let connects = 0;
   const lock: TTLock = {
     add: async (code, name) => { lockCalls.push(`add ${code} ${name}`); return o.answers?.add ?? { ok: true, pwdId: 777 }; },
     change: async (id) => { lockCalls.push(`change ${id}`); return o.answers?.change ?? { ok: true, pwdId: null }; },
     remove: async (id) => { lockCalls.push(`delete ${id}`); return o.answers?.remove ?? { ok: true, pwdId: null }; },
     records: async (since) => { lockCalls.push(`records ${since}`); return (o.records ?? []) as never; },
+    info: o.info ?? { battery: 40, hasGateway: true },
+    gatewayOnline: async () => { reads.push('gateway'); return o.gateway === undefined ? true : o.gateway; },
+    lastEntry: async () => { reads.push('entry'); return o.entry === undefined ? { at: T0 - 3_600_000, type: 'passcode' } : o.entry; },
   };
   const deps: Deps = {
     tick: async () => tick === null ? null : { ok: true, enabled: true, lock_writes: true, jobs: [], tests: [], nudges: [], ...tick },
-    report: async (r) => { reports.push(r); return { nudges: r.lock || r.tests ? (o.reportNudges ?? []) : [] }; },
+    report: async (r) => { reports.push(r); return { nudges: r.nudges_sent ? [] : (o.reportNudges ?? []) }; },
     connect: async () => { connects++; return o.connect ?? { ok: true, lock }; },
     notify: async (reason, n, key) => { pushes.push({ reason, n, key }); return o.notifyOk ?? true; },
     log: () => {},
   };
-  return { deps, lockCalls, reports, pushes, connects: () => connects };
+  return { deps, lockCalls, reads, reports, pushes, connects: () => connects };
 }
+const GOOD = { ok: true, battery: 40, gateway_online: true, last_entry_at_ms: T0 - 3_600_000, last_entry_type: 'passcode' };
 
-Deno.test('lock_writes false: nothing reaches TTLock, even with work in the list', async () => {
+Deno.test('lock_writes false: no code reaches the lock, even with work in the list; only the read-only state reads run', async () => {
   const f = fake({ lock_writes: false, jobs: [add, change, del], tests: [{ id: A, code: '4821', since_ms: T0, expired: false }] });
   const out = await runDoorCodes(f.deps);
-  assertEquals(f.connects(), 0);
+  assertEquals(f.connects(), 1);
   assertEquals(f.lockCalls, []);
-  assertEquals(f.reports, []);
-  assertEquals(out, { ok: true, lock_writes: false, jobs: 0, done: 0, failed: 0, tests: 0, tested: 0, alerts: 0, alerts_sent: 0 });
+  assertEquals(f.reads, ['gateway', 'entry']);
+  assertEquals(f.reports, [{ status: GOOD }]);
+  assertEquals(out, { ok: true, lock_writes: false, jobs: 0, done: 0, failed: 0, tests: 0, tested: 0, alerts: 0, alerts_sent: 0, connected: true, battery: 40 });
 });
 
 Deno.test('the feature switched off: the pass stops after the database says so', async () => {
@@ -43,11 +52,12 @@ Deno.test('the feature switched off: the pass stops after the database says so',
   assertEquals(f.connects(), 0);
 });
 
-Deno.test('no work: no TTLock sign-in at all', async () => {
+Deno.test('no work: one sign-in for the lock state, nothing written', async () => {
   const f = fake({});
   assertEquals((await runDoorCodes(f.deps)).ok, true);
-  assertEquals(f.connects(), 0);
-  assertEquals(f.reports, []);
+  assertEquals(f.connects(), 1);
+  assertEquals(f.lockCalls, []);
+  assertEquals(f.reports, [{ status: GOOD }]);
 });
 
 Deno.test('a code leaves the lock before another is added; every answer goes back', async () => {
@@ -66,8 +76,8 @@ Deno.test('a code leaves the lock before another is added; every answer goes bac
 Deno.test('a malformed job is never sent: an add without digits, a change or delete without a TTLock id', async () => {
   const f = fake({ jobs: [{ ...add, code: null }, { ...change, pwd_id: null }, { ...del, pwd_id: null }, { ...add, op: 'unlock' as never }] });
   await runDoorCodes(f.deps);
-  assertEquals(f.connects(), 0);
   assertEquals(f.lockCalls, []);
+  assertEquals(f.reports, [{ status: GOOD }]);
 });
 
 Deno.test('TTLock refuses: the error goes back and the admins are alerted once per reason', async () => {
@@ -84,7 +94,8 @@ Deno.test('sign-in fails: every job goes back as failed, no lock call', async ()
   const out = await runDoorCodes(f.deps);
   assertEquals(f.lockCalls, []);
   assertEquals(f.reports[0].lock?.map((r) => [r.op, r.ok, r.errcode, r.errmsg]), [['delete', false, 10003, 'Sign-in failed: invalid account'], ['add', false, 10003, 'Sign-in failed: invalid account']]);
-  assertEquals([out.failed, out.sign_in], [2, 'sign_in']);
+  assertEquals([out.failed, out.sign_in, out.connected], [2, 'sign_in', false]);
+  assertEquals(f.reports[0].status, { ok: false, step: 'sign_in', errcode: 10003 });
 });
 
 Deno.test('tests: a passcode record of this code after the tap is seen; none after 5 minutes is reported as not seen', async () => {
@@ -111,11 +122,11 @@ Deno.test('alerts: one push per reason with the count; a push that fails is not 
   const f = fake({ nudges });
   const out = await runDoorCodes(f.deps);
   assertEquals(f.pushes.map((p) => [p.reason, p.n]), [['airbnb_no_code', 2], ['not_sent_today', 1]]);
-  assertEquals(f.reports, [{ nudges_sent: [{ reason: 'airbnb_no_code', ref: 'zz-b' }, { reason: 'airbnb_no_code', ref: 'zz-c' }, { reason: 'not_sent_today', ref: 'zz-a' }] }]);
+  assertEquals(f.reports, [{ status: GOOD }, { nudges_sent: [{ reason: 'airbnb_no_code', ref: 'zz-b' }, { reason: 'airbnb_no_code', ref: 'zz-c' }, { reason: 'not_sent_today', ref: 'zz-a' }] }]);
   assertEquals(out.alerts_sent, 3);
   const g = fake({ nudges }, { notifyOk: false });
   assertEquals((await runDoorCodes(g.deps)).alerts_sent, 0);
-  assertEquals(g.reports, []);
+  assertEquals(g.reports, [{ status: GOOD }]);
 });
 
 Deno.test('nudgeKey: the same alerts give the same key in any order', async () => {

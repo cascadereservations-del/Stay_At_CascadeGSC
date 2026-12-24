@@ -84,3 +84,39 @@ Deno.test('a thrown network error is an answer, not a crash', async () => {
   assertEquals(await c.lock.add('4821', 'Za', NOW, NOW + 1), { ok: false, errcode: null, errmsg: 'TimeoutError' });
   assertEquals(n, 3);
 });
+
+Deno.test('lock state, read-only: battery from the lock list, gateway online from the gateway list, the newest entry without its digits', async () => {
+  const f = fakeTT({
+    '/v3/gateway/list': { list: [{ gatewayId: 5, isOnline: 0 }, { gatewayId: 6, isOnline: 1 }] },
+    '/v3/lockRecord/list': { list: [
+      { recordType: 4, success: 1, keyboardPwd: '4821', lockDate: NOW - 600_000 },
+      { recordType: 45, success: 1, lockDate: NOW - 60_000 },               // auto lock: not an entry
+      { recordType: 7, success: 0, lockDate: NOW - 30_000 },                // a refused card: not an entry
+      { recordType: 7, success: 1, lockDate: NOW - 300_000 },
+    ] },
+  }, [{ lockId: 77, electricQuantity: 28, hasGateway: 1 }]);
+  const c = await connectTTLock((k) => ENV[k], f.fetchFn, () => NOW);
+  assert(c.ok);
+  assertEquals(c.lock.info, { battery: 28, hasGateway: true });
+  assertEquals(await c.lock.gatewayOnline(), true);
+  assertEquals(await c.lock.lastEntry(), { at: NOW - 300_000, type: 'ic card' });
+  assertEquals(f.calls[2], { path: '/v3/gateway/list', form: { clientId: 'cid-fake', accessToken: 'tok-fake', pageNo: '1', pageSize: '20', date: String(NOW) } });
+  assertEquals(f.calls[3], { path: '/v3/lockRecord/list', form: { clientId: 'cid-fake', accessToken: 'tok-fake', lockId: '77', startDate: String(NOW - 86_400_000),
+    endDate: String(NOW + 60_000), pageNo: '1', pageSize: '100', date: String(NOW) } });
+  assertEquals(f.calls.length, 4, 'reads only: no add, change or delete');
+});
+
+Deno.test('lock state: no gateway bound means offline without asking; an unreadable gateway list or record list is "not known"', async () => {
+  const f = fakeTT({}, [{ lockId: 77, electricQuantity: 101, hasGateway: 0 }]);
+  const c = await connectTTLock((k) => ENV[k], f.fetchFn, () => NOW);
+  assert(c.ok);
+  assertEquals(c.lock.info, { battery: null, hasGateway: false });
+  assertEquals(await c.lock.gatewayOnline(), false);
+  assertEquals(f.calls.length, 2);
+  const g = fakeTT({ '/v3/gateway/list': { errcode: -1, errmsg: 'busy' }, '/v3/lockRecord/list': { errcode: -1 } }, [{ lockId: 77, electricQuantity: 64 }]);
+  const d = await connectTTLock((k) => ENV[k], g.fetchFn, () => NOW);
+  assert(d.ok);
+  assertEquals(d.lock.info, { battery: 64, hasGateway: null });
+  assertEquals(await d.lock.gatewayOnline(), null);
+  assertEquals(await d.lock.lastEntry(), null);
+});

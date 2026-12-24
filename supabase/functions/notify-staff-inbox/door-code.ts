@@ -1,6 +1,7 @@
 // door_codes_20270205: the door-codes function asks for one push per alert reason (kind door_code). Owner/admin inbox phones only.
 // The lock-screen words carry no guest name, stay, date or code: only what to look at, and how many.
-export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed', 'test_failed', 'code_clash'] as const;
+export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed', 'test_failed', 'code_clash',
+  'battery_low', 'lock_unreachable', 'lock_back'] as const; // the last three: the lock itself (owner, 24 Dec 16:32), one lock so n is 1
 export type DoorCodeReason = (typeof DOOR_CODE_REASONS)[number];
 export type DoorCodeEvent = { kind: 'door_code'; reason: DoorCodeReason; n: number; key: string };
 export const DOOR_CODE_URL = './#home';
@@ -24,5 +25,8 @@ export function doorCodeBody(reason: DoorCodeReason, n: number): string {
     case 'lock_failed': return many ? `${n} door codes did not reach the lock. Tap to check.` : 'A door code did not reach the lock. Tap to check.';
     case 'test_failed': return many ? `${n} door code tests: the lock has not reported them yet.` : 'Door code test: the lock has not reported the code yet.';
     case 'code_clash': return many ? `The lock refused ${n} door codes, so new ones were picked. Send the new codes.` : 'The lock refused a door code, so a new one was picked. Send the new code.';
+    case 'battery_low': return 'The door lock battery is low. A to-do to replace the batteries is open for the team.';
+    case 'lock_unreachable': return 'The door lock cannot be reached for half an hour. Check the gateway and its power.';
+    case 'lock_back': return 'The door lock is connected again.';
   }
 }

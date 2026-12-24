@@ -1,5 +1,6 @@
 // door-codes wiring: the REAL index.ts and supabase-js against a fake network. Checks the caller gate, the exact RPC names and argument keys, that
-// nothing reaches TTLock while lock_writes is false, the config.toml entry, and that no file of the function can open the door. Invented values only.
+// while lock_writes is false TTLock sees only the read-only lock state reads (no code written), the config.toml entry, and that no file of the
+// function can open the door. Invented values only.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { makeDeps } from './deps.ts';
 import { PATHS } from './ttlock.ts';
@@ -22,6 +23,11 @@ globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) =>
   const req = new Request(input, init);
   const u = new URL(req.url);
   hits.push({ host: u.host, path: u.pathname, body: await req.text() });
+  if (u.host === 'euapi.ttlock.com') {
+    const tt: Record<string, unknown> = { '/oauth2/token': { access_token: 'tok-fake' }, '/v3/lock/list': { list: [{ lockId: 77, electricQuantity: 40, hasGateway: 1 }] },
+      '/v3/gateway/list': { list: [{ gatewayId: 5, isOnline: 1 }] }, '/v3/lockRecord/list': { list: [] } };
+    return new Response(JSON.stringify(tt[u.pathname] ?? { errcode: -1 }), { headers: { 'Content-Type': 'application/json' } });
+  }
   if (u.pathname === '/rest/v1/rpc/door_codes_tick_v1') return new Response(JSON.stringify(tickAnswer), { headers: { 'Content-Type': 'application/json' } });
   if (u.pathname === '/rest/v1/rpc/record_job_heartbeat') return new Response('null', { headers: { 'Content-Type': 'application/json' } });
   return new Response(JSON.stringify({ ok: true, nudges: [] }), { headers: { 'Content-Type': 'application/json' } });
@@ -36,7 +42,7 @@ Deno.test('a caller without the cron secret or the service key gets 401 and noth
   assertEquals(hits.length, 0);
 });
 
-Deno.test('lock_writes false: the pass reads the database and never calls TTLock', async () => {
+Deno.test('lock_writes false: TTLock sees only the read-only state reads; the state goes back to the database', async () => {
   hits.length = 0;
   tickAnswer = { ok: true, enabled: true, lock_writes: false, nudges: [],
     jobs: [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', op: 'add', code: '4821', name: 'Za', start_ms: 1, end_ms: 2, pwd_id: null }],
@@ -45,11 +51,15 @@ Deno.test('lock_writes false: the pass reads the database and never calls TTLock
   assertEquals(r.status, 200);
   const out = await r.json();
   assertEquals([out.ok, out.lock_writes, out.jobs, out.tests], [true, false, 0, 0]);
-  assertEquals(hits.filter((h) => h.host !== 'wiring.test'), [], 'no host but the project');
-  assert(!hits.some((h) => h.path.startsWith('/v3/') || h.path.startsWith('/oauth2/')), 'no TTLock path');
+  assertEquals([...new Set(hits.map((h) => h.host))].sort(), ['euapi.ttlock.com', 'wiring.test'], 'no host but the project and TTLock');
+  assertEquals(hits.filter((h) => h.host === 'euapi.ttlock.com').map((h) => h.path), ['/oauth2/token', '/v3/lock/list', '/v3/gateway/list', '/v3/lockRecord/list'],
+    'sign-in and reads only: no code is added, changed or deleted');
+  assert(!hits.some((h) => h.body.includes('4821')), 'the code never leaves the database');
   assertEquals(hits.filter((h) => h.path.startsWith('/rest/v1/rpc/')).map((h) => h.path.slice(13)),
-    ['record_job_heartbeat', 'door_codes_tick_v1', 'record_job_heartbeat']);
+    ['record_job_heartbeat', 'door_codes_tick_v1', 'door_codes_report_v1', 'record_job_heartbeat']);
   assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_tick_v1'))!.body), {});
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v1'))!.body),
+    { p_report: { status: { ok: true, battery: 40, gateway_online: true, last_entry_at_ms: null, last_entry_type: null } } });
 });
 
 Deno.test('deps: the report and the alert go where and how they should', async () => {
@@ -64,7 +74,7 @@ Deno.test('deps: the report and the alert go where and how they should', async (
   assertEquals(JSON.parse(hits[0].body), { kind: 'door_code', reason: 'lock_failed', n: 1, key: 'lock_failed:00ff' });
 });
 
-Deno.test('no file of the function can open the door, and TTLock paths are only the six allowed', async () => {
+Deno.test('no file of the function can open the door, and TTLock paths are only the seven allowed', async () => {
   const dir = new URL('.', import.meta.url);
   const needle = ['un', 'lock'].join('');
   for await (const e of Deno.readDir(dir)) {
@@ -73,7 +83,8 @@ Deno.test('no file of the function can open the door, and TTLock paths are only 
     assert(!src.toLowerCase().includes(needle), `${e.name} mentions ${needle}`);
     for (const m of src.matchAll(/'(\/(?:v3|oauth2)\/[A-Za-z0-9/]+)'/g)) assert((PATHS as readonly string[]).includes(m[1]), `${e.name}: ${m[1]} is not allowed`);
   }
-  assertEquals([...PATHS].sort(), ['/oauth2/token', '/v3/keyboardPwd/add', '/v3/keyboardPwd/change', '/v3/keyboardPwd/delete', '/v3/lock/list', '/v3/lockRecord/list']);
+  assertEquals([...PATHS].sort(), ['/oauth2/token', '/v3/gateway/list', '/v3/keyboardPwd/add', '/v3/keyboardPwd/change', '/v3/keyboardPwd/delete', '/v3/lock/list',
+    '/v3/lockRecord/list']);
 });
 
 Deno.test('config.toml: door-codes runs without a JWT check, like the other cron functions', async () => {

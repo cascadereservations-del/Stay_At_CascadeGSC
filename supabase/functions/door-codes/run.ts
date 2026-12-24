@@ -1,18 +1,25 @@
 // door-codes: one pass, every 5 minutes (pg_cron job door-codes-5m). The database decides; this file only talks to TTLock and passes the answers back.
 //   1. door_codes_tick_v1: booking changes, direct stays' codes, the lock work list, the tests to look for, the admin alerts claimed.
-//   2. Only when app_settings door_codes.lock_writes is true: sign in to TTLock, delete / add / change the guest codes, read the lock records for tests.
-//      When it is false nothing reaches TTLock at all, whatever the work list says.
-//   3. door_codes_report_v1: what TTLock answered (it may claim more alerts: a failure, a refused duplicate, a test not seen).
-//   4. The alerts, one push per reason to owner/admin phones through notify-staff-inbox; then report which went.
+//   2. Every run (also while lock_writes is false): sign in to TTLock and read the lock's state: battery, gateway online, last entry. Read-only.
+//   3. Only when app_settings door_codes.lock_writes is true: delete / add / change the guest codes, read the lock records for tests.
+//      When it is false no code is written to the lock, whatever the work list says.
+//   4. door_codes_report_v1: what TTLock answered and the lock's state (it may claim more alerts: a failure, a refused duplicate, a test not seen,
+//      battery_low at or under 30% once per drop, lock_unreachable after 30 minutes down once, lock_back once on recovery).
+//   5. The alerts, one push per reason to owner/admin phones through notify-staff-inbox; then report which went.
 // Never opens the door. No code, name or phone is logged or returned: counts only.
 import type { Connected, LockRecord } from './ttlock.ts';
 
 export type Job = { id: string; op: 'add' | 'change' | 'delete'; code: string | null; name: string | null; start_ms: number; end_ms: number; pwd_id: number | null };
 export type TestCheck = { id: string; code: string; since_ms: number; expired: boolean };
-export type Nudge = { reason: string; ref: string; stay_uid: string };
+export type Nudge = { reason: string; ref: string; stay_uid: string | null };
 export type Tick = { ok: boolean; enabled: boolean; lock_writes: boolean; jobs: Job[]; tests: TestCheck[]; nudges: Nudge[] };
 export type LockResult = { id: string; op: Job['op']; ok: boolean; pwd_id?: number | null; errcode?: number | null; errmsg?: string | null };
-export type Report = { lock?: LockResult[]; tests?: { id: string; seen: boolean; at_ms?: number }[]; nudges_sent?: { reason: string; ref: string }[] };
+/** The lock's state from this run's read-only reads (door_lock_status_put_v1). ok = signed in and the lock read. */
+export type LockStatus = {
+  ok: boolean; step?: 'secrets' | 'sign_in' | 'lock'; errcode?: number | null;
+  battery?: number | null; gateway_online?: boolean | null; last_entry_at_ms?: number | null; last_entry_type?: string | null;
+};
+export type Report = { lock?: LockResult[]; tests?: { id: string; seen: boolean; at_ms?: number }[]; nudges_sent?: { reason: string; ref: string }[]; status?: LockStatus };
 
 export type Deps = {
   tick: () => Promise<Tick | null>;                                // null = the read failed
@@ -24,6 +31,7 @@ export type Deps = {
 export type Summary = {
   ok: boolean; reason?: string; skipped?: string; lock_writes?: boolean;
   jobs: number; done: number; failed: number; tests: number; tested: number; alerts: number; alerts_sent: number; sign_in?: string;
+  connected?: boolean; battery?: number | null;
 };
 
 const CODE = /^[0-9]{4,9}$/;
@@ -54,11 +62,23 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   out.jobs = jobs.length; out.tests = tests.length;
 
   const report: Report = { lock: [], tests: [] };
+  // every run: the lock's state, read-only (battery, gateway, last entry); these reads never change the lock
+  const c = await d.connect();
+  if (!c.ok) {
+    out.sign_in = c.step;
+    out.connected = false;
+    d.log(`guest codes job: TTLock ${c.step} failed (${c.errcode ?? 'no code'})`);
+    report.status = { ok: false, step: c.step, errcode: c.errcode };
+  } else {
+    const gw = await c.lock.gatewayOnline();
+    const entry = await c.lock.lastEntry();
+    report.status = { ok: true, battery: c.lock.info.battery, gateway_online: gw, last_entry_at_ms: entry?.at ?? null, last_entry_type: entry?.type ?? null };
+    out.connected = gw !== false;
+    out.battery = c.lock.info.battery;
+    if (gw === false) d.log('guest codes job: the lock gateway is offline');
+  }
   if (jobs.length || tests.length) {
-    const c = await d.connect();
     if (!c.ok) {
-      out.sign_in = c.step;
-      d.log(`guest codes job: TTLock ${c.step} failed (${c.errcode ?? 'no code'})`);
       for (const j of jobs) report.lock!.push({ id: j.id, op: j.op, ok: false, errcode: c.errcode, errmsg: `${c.step === 'lock' ? 'Lock' : 'Sign-in'} failed${c.errmsg ? `: ${c.errmsg}` : ''}` });
       out.failed = jobs.length;
     } else {
@@ -83,11 +103,11 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   }
 
   let nudges = [...(t.nudges ?? [])];
-  if (report.lock!.length || report.tests!.length) {
-    const r = await d.report(report);
-    if (!r) return { ...out, ok: false, reason: 'report_failed' };
-    nudges = nudges.concat(r.nudges ?? []);
-  }
+  if (!report.lock!.length) delete report.lock;
+  if (!report.tests!.length) delete report.tests;
+  const r = await d.report(report); // always: it carries the lock's state
+  if (!r) return { ...out, ok: false, reason: 'report_failed' };
+  nudges = nudges.concat(r.nudges ?? []);
   out.alerts = nudges.length;
   if (!nudges.length) return out;
 

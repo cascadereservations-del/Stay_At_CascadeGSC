@@ -1,5 +1,6 @@
 // door-codes: the TTLock Open API calls this function may make, and no others. Sign-in as ttlock-api-check (proven 24 Dec 2026); add, change and
 // delete as ttlock-code-proof; the lock records read as both. It can only add, change and delete timed guest codes and read records.
+// Read-only, on every run (owner, 24 Dec 16:32): the battery (lock list electricQuantity), the gateway (gateway list isOnline) and the last entry.
 // There is no open-the-door call here, and post() refuses any path outside PATHS, so none can be added by mistake.
 import { crypto as stdCrypto } from 'jsr:@std/crypto@1';
 import { encodeHex } from 'jsr:@std/encoding@1/hex';
@@ -7,16 +8,29 @@ import { encodeHex } from 'jsr:@std/encoding@1/hex';
 export type Env = (k: string) => string | undefined;
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 export const TTLOCK_SECRETS = ['TTLOCK_CLIENT_ID', 'TTLOCK_CLIENT_SECRET', 'TTLOCK_USERNAME', 'TTLOCK_PASSWORD'] as const;
-export const PATHS = ['/oauth2/token', '/v3/lock/list', '/v3/keyboardPwd/add', '/v3/keyboardPwd/change', '/v3/keyboardPwd/delete', '/v3/lockRecord/list'] as const;
+export const PATHS = ['/oauth2/token', '/v3/lock/list', '/v3/gateway/list', '/v3/keyboardPwd/add', '/v3/keyboardPwd/change', '/v3/keyboardPwd/delete',
+  '/v3/lockRecord/list'] as const;
 
 export type LockAnswer = { ok: true; pwdId: number | null } | { ok: false; errcode: number | null; errmsg: string | null };
 export type LockRecord = { type: number; success: boolean; code: string; lockDate: number };
+/** What the lock list says of the lock: battery % (electricQuantity) and whether it is bound to a gateway (hasGateway). null = not given. */
+export type LockInfo = { battery: number | null; hasGateway: boolean | null };
+/** The last time the door was opened, and how (passcode, ic card, app...). Never the digits. */
+export type LockEntry = { at: number; type: string };
+/** TTLock record types that mean the door was opened, by what (TTLock's recordType list). Anything else (auto lock, door sensor...) is not an entry. */
+export const ENTRY_TYPES: Readonly<Record<number, string>> = { 1: 'app', 4: 'passcode', 7: 'ic card', 8: 'fingerprint', 10: 'key', 12: 'gateway', 49: 'ic card', 55: 'remote' };
 export interface TTLock {
   add(code: string, name: string, startMs: number, endMs: number): Promise<LockAnswer>;
   change(pwdId: number, name: string, startMs: number, endMs: number): Promise<LockAnswer>;
   remove(pwdId: number): Promise<LockAnswer>;
   /** Records since sinceMs (a minute of slack each side), newest pages first, at most 300. null = the read failed. */
   records(sinceMs: number): Promise<LockRecord[] | null>;
+  /** From the lock list read at sign-in. */
+  info: LockInfo;
+  /** true / false from the gateway list (any gateway online); false when the lock has no gateway; null when it cannot be told. */
+  gatewayOnline(): Promise<boolean | null>;
+  /** The newest successful entry of the last 24 hours, or null (none, or the read failed). */
+  lastEntry(): Promise<LockEntry | null>;
 }
 export type Connected = { ok: true; lock: TTLock } | { ok: false; step: 'secrets' | 'sign_in' | 'lock'; errcode: number | null; errmsg: string | null };
 
@@ -61,6 +75,11 @@ export async function connectTTLock(env: Env, fetchFn: Fetch, nowMs: () => numbe
   const pick = set ? list.find((x) => String(x.lockId) === set) : list.length === 1 ? list[0] : undefined;
   if (!pick) return { ok: false, step: 'lock', errcode: err(l).errcode, errmsg: list.length ? 'more than one lock: set TTLOCK_LOCK_ID' : 'no lock found' };
   const b = { clientId, accessToken: token, lockId: String(pick.lockId) };
+  const eq = pick.electricQuantity;
+  const info: LockInfo = {
+    battery: typeof eq === 'number' && Number.isInteger(eq) && eq >= 0 && eq <= 100 ? eq : null,
+    hasGateway: pick.hasGateway === 1 ? true : pick.hasGateway === 0 ? false : null,
+  };
 
   return {
     ok: true,
@@ -82,6 +101,28 @@ export async function connectTTLock(env: Env, fetchFn: Fetch, nowMs: () => numbe
             if ((r!.list as unknown[]).length < 100) break;
           }
           return out;
+        } catch { return null; }
+      },
+      info,
+      gatewayOnline: async () => {
+        if (info.hasGateway === false) return false;
+        try {
+          const r = await post('/v3/gateway/list', { clientId, accessToken: token, pageNo: '1', pageSize: '20', date: String(nowMs()) });
+          const list = Array.isArray(r?.list) ? r!.list as Record<string, unknown>[] : null;
+          return list && list.length ? list.some((g) => g.isOnline === 1) : null;
+        } catch { return null; }
+      },
+      lastEntry: async () => {
+        try {
+          const r = await post('/v3/lockRecord/list', { ...b, startDate: String(nowMs() - 86_400_000), endDate: String(nowMs() + 60_000), pageNo: '1', pageSize: '100', date: String(nowMs()) });
+          if (!Array.isArray(r?.list)) return null;
+          let best: LockEntry | null = null;
+          for (const x of r!.list as Record<string, unknown>[]) {
+            const type = typeof x.recordType === 'number' ? ENTRY_TYPES[x.recordType] : undefined;
+            const at = typeof x.lockDate === 'number' ? x.lockDate : 0;
+            if (type && x.success === 1 && at > 0 && (!best || at > best.at)) best = { at, type };
+          }
+          return best;
         } catch { return null; }
       },
     },

@@ -51,3 +51,12 @@ Deno.test('door_code: every reason has words for one and for several, and none c
     }
   }
 });
+
+Deno.test('door_code: the lock alerts (battery, lost connection, back) are accepted and carry no number', () => {
+  for (const reason of ['battery_low', 'lock_unreachable', 'lock_back']) {
+    const p = parseEvent({ kind: 'door_code', reason, n: 1, key: `${reason}:0011223344556677` });
+    assert(p.ok, reason);
+    assert(!/\d/.test(doorCodeBody(reason as never, 1)), reason);
+  }
+  assertEquals(doorCodeBody('battery_low', 1), 'The door lock battery is low. A to-do to replace the batteries is open for the team.');
+});
