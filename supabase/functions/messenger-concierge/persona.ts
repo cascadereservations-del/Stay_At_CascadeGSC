@@ -295,6 +295,12 @@ export const promoAllNights = (n: number, name: string, rate: string, std: strin
   tl: `Pasok po ang ${n} nights ninyo sa ${name} namin, kaya sa direct booking ay ${rate} per night imbes na ang standard na ${std}: ${total} for the stay.`,
   bis: `Sulod sa among ${name} ang inyong ${n} nights, so sa direct booking kay ${rate} per night imbes sa standard nga ${std}: ${total} for the stay.`,
 });
+/** Nights with a price of their own that is no promotion (a holiday night above the standard), or several different ones: the total, plainly. */
+export const staySum = (n: number, total: string, lang?: Lang) => by(lang, {
+  en: `Booking directly with us, your ${n} nights come to ${total} for the stay.`,
+  tl: `Kapag direct booking po sa amin, ang ${n} nights ninyo ay ${total} for the stay.`,
+  bis: `Kung direct booking sa amo, ang inyong ${n} nights kay ${total} for the stay.`,
+});
 /** A mixed stay names both parts. `when` is the promotion's nights ("Oct 11", "Oct 11 to 13"). */
 export function promoMixed(p: { n: number; total: string; promoNights: number; when: string; name: string; promoRate: string; rest: number; restRate: string; std: string }, lang?: Lang): string {
   const s = (k: number) => (k === 1 ? '' : 's');
@@ -356,7 +362,7 @@ export function fullNameAfter(lang?: Lang): string {
 
 // ---- The confirm card ----
 
-export type CardFacts = { resume: boolean; who: string | null; range: string; nights: number; pax: number | undefined; phone: string | undefined; email: string | null | undefined; total: string; promo: { name: string; nights: number; rate: string } | null;
+export type CardFacts = { resume: boolean; who: string | null; range: string; nights: number; pax: number | undefined; phone: string | undefined; email: string | null | undefined; total: string; promos: { name: string; nights: number; rate: string }[];
   /** SPEC-39 4.4: children in the party (pax is the total) */
   children?: number;
   /** SPEC-39 3.6b: the booking exists - its reference, and the 24-hour hold (until/rel) or none (full payment) */
@@ -373,7 +379,7 @@ export function stayCard(c: CardFacts, lang?: Lang): string {
     `📅 ${c.range} · ${c.nights} night${s(c.nights)} · ${c.pax} guest${s(c.pax)}${kids}`,
     `📞 ${c.phone}${c.email ? ` · ${c.email}` : ''}`,
     `💰 Total ${c.total}${c.ref ? ` · reference ${c.ref}` : ''}`,
-    ...(c.promo ? [`🏷️ ${c.promo.name}: ${c.promo.nights} night${s(c.promo.nights)} at ${c.promo.rate}`] : []),
+    ...c.promos.map((p) => `🏷️ ${p.name}: ${p.nights} night${s(p.nights)} at ${p.rate}`),
     by(lang, { en: `🔐 ${DEP} refundable security deposit: with your payment or by the day before check-in; returned within ${DEP_DAYS} business days after check-out, to the account you paid from`, tl: `🔐 ${DEP} refundable security deposit: kasabay ng payment o by the day before check-in; ibabalik within ${DEP_DAYS} business days after check-out, sa account na pinagbayaran`, bis: `🔐 ${DEP} refundable security deposit: kauban sa payment o by the day before check-in; i-uli within ${DEP_DAYS} business days after check-out, sa account nga gibayran` }),
     ...(!c.ref ? [] : c.hold && c.until
       ? [by(lang, { en: `⏳ Held for you for 24 hours, until ${c.until} (${c.rel})`, tl: `⏳ Naka-hold na para sa inyo for 24 hours, until ${c.until} (${c.rel})`, bis: `⏳ Naka-hold na para ninyo for 24 hours, until ${c.until} (${c.rel})` })]

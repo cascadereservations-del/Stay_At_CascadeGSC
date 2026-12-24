@@ -79,3 +79,20 @@ Deno.test('Fix round 14: a first long-stay reply carries the greeting and the si
   assert(g.startsWith('Hi Ben') && g.includes('\n\nLINE\n\n') && g.endsWith('Cassy, Cascade Concierge'), g);
   assertEquals(longStayFirst('LINE', f('2026-12-01', '2027-01-01'), 'Ben', false), 'LINE');
 });
+
+Deno.test('a night priced above the standard is told as its price, never as a promotion (Staff app Pricing tab)', () => {
+  const card: RateCard = { ...SEED_CARD, promotions: [{ name: 'Seasonal rate', first_night: '2027-01-15', last_night: '2027-01-16', nightly_rate: 2050 }, { name: 'Quiet week', first_night: '2027-01-18', last_night: '2027-01-18', nightly_rate: 1500 }] };
+  const r = (a: string, z: string, lang: 'en' | 'tl' | 'bis' = 'en') => rateLine(f(a, z, lang), now, card);
+  assertEquals(quoteTotal('2027-01-15', '2027-01-17', card).total, 4100);
+  assertEquals(r('2027-01-15', '2027-01-16'), 'One night with us comes to PHP 2,050.');
+  assertEquals(r('2027-01-15', '2027-01-17'), 'Booking directly with us, your 2 nights come to PHP 4,100 for the stay.');
+  assertEquals(r('2027-01-14', '2027-01-16'), 'Booking directly with us, your 2 nights come to PHP 3,741 for the stay.');
+  assertEquals(r('2027-01-16', '2027-01-19'), 'Booking directly with us, your 3 nights come to PHP 5,241 for the stay.', 'two different prices in one stay');
+  assertEquals(r('2027-01-18', '2027-01-19'), 'One night with us comes to PHP 1,500 with our Quiet week, instead of our standard PHP 1,780.', 'a lower price is still a promotion');
+  for (const lang of ['en', 'tl', 'bis'] as const) for (const z of ['2027-01-16', '2027-01-17']) { const line = r('2027-01-15', z, lang); assertEquals(lintReply(line), [], line); assert(!/standard|Seasonal|instead|imbes/.test(line), line); }
+  const t = factsFor(card, now), promo = t.slice(t.indexOf('\n\nPROMOTION'), t.indexOf('NIGHTS WITH THEIR OWN PRICE'));
+  assert(promo.includes('Quiet week: PHP 1,500') && !promo.includes('2,050'), promo);
+  assert(t.includes('The nights of Jan 15 to Jan 16, 2027: PHP 2,050 per night.') && t.includes('It is not a promotion or a discount'));
+  assertEquals(factsFor({ ...card, promotions: card.promotions.slice(0, 1) }, now).includes('PROMOTION - live'), false);
+  assertEquals(factsFor(card, new Date('2027-01-17T08:00:00Z')).includes('2,050'), false, 'a night that is over leaves FACTS');
+});
