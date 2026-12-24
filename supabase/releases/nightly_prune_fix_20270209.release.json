@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261220T064019Z",
-    "verified_at": "2026-12-20T06:48:12.497Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261224T172757Z",
+    "verified_at": "2026-12-24T17:35:58.781Z",
     "production_rule": "Changes one word in the command of pg_cron job nightly-prune-logs: reconciliation_log is filtered on called_at, not created_at. No table, function, grant or other job changes. From its next run (17:00 UTC) the job deletes log rows older than 90 days, as designed. Measured 2026-12-24: reconciliation_log 10238 of 22547, calendar_sync_log 3759 of 6687, cron.job_run_details 14739 of 76020, telegram_pending 2 of 2.",
     "notes": "The backup holds the public log rows; cron.job_run_details is not in it (run history of pg_cron, no business data). Rehearse with CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/nightly_prune_fix_pre.sql and the suite nightly_prune_fix."
   },
