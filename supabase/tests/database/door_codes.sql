@@ -205,11 +205,11 @@ select is(pg_temp.why(pg_temp.lk('{"ok": false, "step": "lock"}', 50)), '', 'dow
 select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 28, "gateway_online": false}', 55)), 'lock_unreachable', 'gateway offline, 30 minutes down in a row: one alert');
 select is(pg_temp.why(pg_temp.lk('{"ok": false, "step": "sign_in"}', 60)), '', 'no repeat while it stays down');
 select is(pg_temp.why(pg_temp.lk('{"ok": true, "battery": 28, "gateway_online": true}', 65)), '', 'back before the alert went out: no "connected again"');
-select ok(not exists (select 1 from public.door_code_nudges where reason = 'lock_unreachable' and property_id = 'dc500000-0000-4000-8000-0000000000a1'),
-          'and the alert that never went is dropped');
+select ok((select bool_and(sent_at is null and claimed_at = '-infinity') and count(*) = 1 from public.door_code_nudges where reason = 'lock_unreachable' and property_id = 'dc500000-0000-4000-8000-0000000000a1'),
+          'and the alert that never went is dropped (never claimed again)');
 select is(pg_temp.why(pg_temp.lk('{"ok": false, "step": "lock"}', 70)), '', 'a second outage');
 select is(pg_temp.why(pg_temp.lk('{"ok": false, "step": "lock"}', 100)), 'lock_unreachable', 'down 30 minutes again: told');
-select set_config('dc.down', (select ref from public.door_code_nudges where reason = 'lock_unreachable' and property_id = 'dc500000-0000-4000-8000-0000000000a1'), true);
+select set_config('dc.down', (select ref from public.door_code_nudges where reason = 'lock_unreachable' and property_id = 'dc500000-0000-4000-8000-0000000000a1' and claimed_at > '-infinity'), true);
 set local role service_role;
 select lives_ok(format($$select public.door_codes_report_v1('{"nudges_sent": [{"reason": "lock_unreachable", "ref": "%s"}]}')$$, current_setting('dc.down')), 'the alert went out');
 reset role;

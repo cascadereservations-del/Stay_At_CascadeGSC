@@ -581,7 +581,7 @@ $$;
 -- door_lock_status_put_v1: one run's read-only lock reads. p_read {ok (signed in and the lock read), step ('secrets'|'sign_in'|'lock' when not ok), errcode,
 --   battery (0-100), gateway_online (true|false|null), last_entry_at_ms, last_entry_type}. Returns the alerts claimed here: [{reason, ref, stay_uid: null}].
 --   connected = ok and the gateway is not offline. Down (a failed run) for 30 minutes in a row -> lock_unreachable, once per outage. Back -> lock_back,
---   only when lock_unreachable went out (an alert that never went is dropped instead).
+--   only when lock_unreachable went out (an alert that never went is dropped instead: claimed_at -infinity, never re-claimed).
 --   battery at or under 30% -> battery_low and the team to-do, once per drop; above 30% again -> the to-do closes by itself.
 create or replace function public.door_lock_status_put_v1(p_property_id uuid, p_read jsonb, p_now timestamptz default now())
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
@@ -612,8 +612,8 @@ begin
         insert into public.door_code_nudges (reason, ref, property_id, stay_uid, claimed_at) values ('lock_back', v_ref, p_property_id, null, p_now)
         on conflict do nothing returning jsonb_build_object('reason', reason, 'ref', ref, 'stay_uid', stay_uid) into v_one;
         v_nudges := v_nudges || coalesce(v_one, '[]'::jsonb); v_one := null;
-      elsif found then
-        delete from public.door_code_nudges n where n.reason = 'lock_unreachable' and n.ref = v_ref;
+      elsif found then  -- dropped: claimed at -infinity, so the hourly re-claim never picks it up again
+        update public.door_code_nudges n set claimed_at = '-infinity' where n.reason = 'lock_unreachable' and n.ref = v_ref and n.sent_at is null;
       end if;
     end if;
     v_down := null;
@@ -647,7 +647,7 @@ begin
            resolution = 'Closed by itself: the door lock battery reads ' || v_batt || '%.'
      where w.id = s.battery_todo_id and w.status in ('open', 'in_progress', 'awaiting_external');
     -- an alert for that drop that never went out is no longer worth sending
-    delete from public.door_code_nudges n
+    update public.door_code_nudges n set claimed_at = '-infinity'
      where n.reason = 'battery_low' and n.sent_at is null and n.ref = 'battery:' || ((extract(epoch from s.battery_low_since) * 1000)::bigint)::text;
     v_low := null; v_todo := null;
   end if;
