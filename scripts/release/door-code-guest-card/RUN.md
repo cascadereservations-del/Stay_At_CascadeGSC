@@ -30,6 +30,12 @@ W value of state-before.txt in its place: `(Get-Content F\<file>) -replace '__SI
 
 **Not part of this run:** switching `lock_writes` or `auto_send_direct` on; the code-notice drafts (Stay PRs 163, 164); `ttlock-code-proof` (the Dec 26 test); entry-unlock.
 
+## 0. Clean up the stopped run (nothing live changes)
+1. List the worktrees left by the stopped run: `git worktree list` in the Stay repository; write down every path whose folder name starts with `wt-gc-`.
+2. Remove each of those, one at a time: `git worktree remove --force <path>`, then `git worktree prune`. `git worktree list` shows no `wt-gc-` path. Remove
+   no other worktree. Step 1.1 makes them again at the heads below.
+3. The backup folder of the stopped run (unfinished, from before the check 15 fix) may stay where it is: do not delete it; step 2.3 takes a fresh one.
+
 ## 1. Before (nothing live changes)
 1. Worktrees: `wt-gc-fn` (PR 161 head), `wt-gc-db` (PR 160 head), `wt-gc-app` (PR 74 head), `wt-gc-sol` (`7f6f2cca`), `wt-gc-rel` (this branch). Check each by full sha
    with `git rev-parse HEAD`, and the three PR heads with `gh pr view <n> --json headRefOid`.
@@ -51,7 +57,8 @@ W value of state-before.txt in its place: `(Get-Content F\<file>) -replace '__SI
    applied, 7 forward checks passed, `gc_rehearsal.sql` 16 of 16, leftovers 0. On the restored records it proves: no lock job with lock_writes false; a
    MADE-UP stay recorded by the owner account found by its role; the adopt-only answer keeps the window set by hand; a second pass keeps it; no real code
    moves; no message, push, to-do or alert; every N to D line the same; then the undo (undo-gc-codes.sql's block and undo-gc-db.sql word for word) and the
-   schema fingerprint back as before.
+   schema fingerprint back as before. (The backup has no grants; `gc-rehearsal-pre.sql` gives `door_codes_tick_v1`, the one function the undo
+   rebuilds, the grants live has before it takes the 'before' fingerprint, so check 15 compares like with like. Nothing is left out of the check.)
 
 ## 3. Functions (release order 1)
 1. From `wt-gc-fn`: deploy notify-staff-inbox, then door-codes, each with `--use-api --no-verify-jwt --yes`. Note both versions.

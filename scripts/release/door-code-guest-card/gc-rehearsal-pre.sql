@@ -66,5 +66,19 @@ create function zz_gc_rehearsal.fp() returns text language sql stable as $f$ sel
   (select string_agg(version, ',' order by version) from supabase_migrations.schema_migrations),
   (select string_agg(job_name, ',' order by job_name) from public.job_heartbeats)
 )) $f$;
+-- The backup is taken with --no-acl, so the restored copy has NO grants: door_codes_tick_v1's ACL reads null (the default), while live holds the
+-- grants of 20270206000000_door_codes.sql (section 6). The undo (rollback word for word) restates those grants, so without this the 'before'
+-- fingerprint would differ from the one after the undo by that one ACL only. Normalise exactly this function, the only one the undo recreates
+-- (the others it drops are new in this release), to what live has, with the same two statements as 20270206000000; nothing else is touched.
+do $acl$
+begin
+  if to_regprocedure('public.door_codes_tick_v1(timestamptz)') is null then
+    raise exception 'rehearsal pre: door_codes_tick_v1 missing on the restored copy' using errcode = '55000';
+  end if;
+  if (select proacl from pg_proc where oid = 'public.door_codes_tick_v1(timestamptz)'::regprocedure) is null then
+    revoke all on function public.door_codes_tick_v1(timestamptz) from public, anon, authenticated, service_role;
+    grant execute on function public.door_codes_tick_v1(timestamptz) to service_role;
+  end if;
+end $acl$;
 create table zz_gc_rehearsal.before_lines as select zz_gc_rehearsal.lines() l;
 create table zz_gc_rehearsal.before_fp as select zz_gc_rehearsal.fp() fp;
