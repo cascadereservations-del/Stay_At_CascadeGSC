@@ -238,6 +238,8 @@ async weather() {
 async facts() {
   const H = { headers: { apikey: ANON, Authorization: 'Bearer ' + ANON } };
   call(SB + '/rest/v1/app_settings?select=value&key=eq.airbnb_rating', H).then((d) => { let v = d && d[0] && d[0].value; if (typeof v === 'string') v = JSON.parse(v); if (v && v.score >= 1 && v.score <= 5 && Number.isInteger(v.count) && v.count > 0) this.setState({ rating: { score: v.score, count: v.count } }); }).catch(() => {});
+  /* the Airbnb price the owner last saw, typed in the Staff app (Pricing, Rates and fees); without it the one typed above stays */
+  call(SB + '/rest/v1/app_settings?select=value&key=eq.airbnb_price', H).then((d) => { let v = d && d[0] && d[0].value; if (typeof v === 'string') v = JSON.parse(v); if (v && v.night >= 500 && v.night < 100000 && /^\d{4}-\d{2}-\d{2}$/.test(v.seen) && v.seen >= AIRBNB.seen) { AIRBNB.night = Number(v.night); AIRBNB.seen = v.seen; this.setState({}); } }).catch(() => {});
   call(SB + '/functions/v1/rate-card', H).then((d) => { const b = d && d.card && Number(d.card.base); if (b > 0) this.setState({ base: b }); }).catch(() => {});
 }
 done1() { const s = this.state; return !!(s.done || this.holdLive()); }
