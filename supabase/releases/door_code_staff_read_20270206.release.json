@@ -10,15 +10,15 @@
     "20270206000200_door_code_staff_read.sql"
   ],
   "migration_sha256": {
-    "20270206000200_door_code_staff_read.sql": "69ae37cc4cd3eb85ebd826b83a6432a78005144668287bac7779270f04e5dbc2"
+    "20270206000200_door_code_staff_read.sql": "b84f75c85f9fb033af953da88844967623db98f786fea0c24b82b7ad570484a0"
   },
   "backup": {
     "required": true,
     "scope": "production",
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
     "verified_at": "2026-12-21T03:28:21.285Z",
-    "production_rule": "Owner, 24 Dec 2026: \"note staff should also see the door code for them to be able to test and assist the guest if needed\". DRAFT: applying it needs the owner's own yes. Three new functions only: staff_door_code_peek_v1(text) (authenticated; cleaner role only; view only), the digits and state of the door code for the stay in the house now or the next arrival (staff_current_next_stays_at_v1 at Manila now), with its work in door_code_peek_at_v1(text,timestamp) (internal, no client grant); and door_codes_report_v2(jsonb) (service role): door_codes_report_v1 plus the door-codes job's adopt (the same digits already on the lock for this stay, set by hand: keep that passcode, no second copy) and clash (the same digits under another name: no add, no redraw, a code_clash alert) answers. No table, row, existing function, policy or grant changes.",
-    "notes": "RELEASE ORDER: after door_codes_20270206 (it reads door_codes, door_code_caller_v1, door_codes_settings_v1, door_code_stay_v1; the migration refuses with 55000 when any is missing). Then the Staff app with the cleaner row (Cascade-Staff PR 74, 3.11.12) and the door-codes function with the adopt step (draft PR on claude/door-codes-adopt; it calls door_codes_report_v2 and falls back to v1 while v2 is missing). An app without the row simply never calls it; the app with the row and no function draws no cleaner row. restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). source.commit is the commit the migration was written in; restamp after the last change. The migration carries no begin/commit; the rollback carries its own. pgTAP suite door_code_staff_read (61: the clock's edges, a hand-set code recorded for a stay already in, adopt and clash); door_codes (194) unchanged. Nothing reaches the lock: lock_writes stays as it is."
+    "production_rule": "Owner, 24 Dec 2026: \"note staff should also see the door code for them to be able to test and assist the guest if needed\". DRAFT: applying it needs the owner's own yes. Three new functions only: staff_door_code_peek_v1(text) (authenticated; cleaner role only; view only), the digits and state of the door code for the stay in the house now or the next arrival (staff_current_next_stays_at_v1 at Manila now), with its work in door_code_peek_at_v1(text,timestamp) (internal, no client grant); and door_codes_report_v2(jsonb) (service role): door_codes_report_v1 plus the door-codes job's adopt (the same digits already on the lock for this stay, set by hand: keep that passcode, no second copy) and clash (the same digits under another name: no add, no redraw, a code_clash alert) answers. ADOPT ONLY (owner, 24 Dec 2026 23:25 and 23:36 Manila: \"Yes, live with codes\", \"Yes when ready and issues fixed\"): one new nullable column door_codes.window_hand_key, an internal door_code_stay_key_v1(uuid,text), door_codes_tick_v1 replaced (its body plus the hold on a window set by hand and the adopt list while lock_writes is false), and door_codes_report_v2 takes the job's adopt-only answer (on the lock, the lock's own window kept). No row, policy or other existing function changes; nothing is written to the lock.",
+    "notes": "RELEASE ORDER: after door_codes_20270206 (it reads door_codes, door_code_caller_v1, door_codes_settings_v1, door_code_stay_v1; the migration refuses with 55000 when any is missing). Then the Staff app with the cleaner row (Cascade-Staff PR 74, 3.11.12) and the door-codes function with the adopt step (draft PR on claude/door-codes-adopt; it calls door_codes_report_v2 and falls back to v1 while v2 is missing). An app without the row simply never calls it; the app with the row and no function draws no cleaner row. restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). source.commit is the commit the migration was written in; restamp after the last change. The migration carries no begin/commit; the rollback carries its own. pgTAP suite door_code_staff_read (82: the clock's edges, a hand-set code recorded for a stay already in, adopt and clash, adopt only with the hold on a window set by hand); door_codes (194) unchanged with the replaced pass. Nothing reaches the lock: lock_writes stays as it is."
   },
   "forward_verification": [
     {
@@ -40,11 +40,26 @@
       "name": "door_code_peek_at_no_client_grant",
       "query": "select not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') from pg_proc p where p.oid = 'public.door_code_peek_at_v1(text,timestamp)'::regprocedure",
       "expect": true
+    },
+    {
+      "name": "door_codes_window_hand_key_column",
+      "query": "select count(*) = 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name = 'window_hand_key' and is_nullable = 'YES'",
+      "expect": true
+    },
+    {
+      "name": "door_codes_tick_adopt_only_service_only",
+      "query": "select pg_get_functiondef(p.oid) like '%window_hand_key%' and pg_get_functiondef(p.oid) like '%''adopt'', v_adopt%' and has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') from pg_proc p where p.oid = 'public.door_codes_tick_v1(timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "door_code_stay_key_internal",
+      "query": "select not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and p.prosecdef from pg_proc p where p.oid = 'public.door_code_stay_key_v1(uuid,text)'::regprocedure",
+      "expect": true
     }
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time: supabase/rollbacks/20270206_door_code_staff_read.sql drops the three functions; nothing else changed. The app then draws no cleaner row; the door-codes job falls back to door_codes_report_v1.",
+    "safe_until": "any time: supabase/rollbacks/20270206_door_code_staff_read.sql drops the new functions, puts door_codes_tick_v1 back word for word and drops the column window_hand_key (rehearsed: schema fingerprint equal). The app then draws no cleaner row; the door-codes job falls back to door_codes_report_v1 and gets no adopt list. A code adopted from the lock stays on_lock until the old pass moves its window back (nothing reaches the lock while lock_writes is false).",
     "steps": [
       {
         "name": "revert_release",
@@ -78,6 +93,7 @@
   ],
   "risks": [
     "A cleaner sees the digits of the two stays on the guest cards from the moment a code is set (also before the check-in day), as the owner asked; every other stay, and every other role but owner and admin, gets none. Each read is one cheap select; the app reads at most two stays per draw, at the usual 60-second freshness.",
-    "door_codes_report_v2 only acts on the two new answers, which the job sends only with lock_writes on; everything else goes to door_codes_report_v1 unchanged."
+    "door_codes_report_v2 acts on the job's adopt (lock_writes on), clash, and adopt-only hand answers (lock_writes off: only a pending code never on the lock, a sane window not yet ended); everything else goes to door_codes_report_v1 unchanged.",
+    "An adopted code is on_lock: from then the usual not-sent reminders (not_sent_24h from 24 hours before check-in, not_sent_today from 8 AM on the check-in day) push owner/admin until Sent is switched on, and staff can Test it (the job reads the lock records only). Its window stays as set by hand on the lock until the stay's dates or agreed times change."
   ]
 }

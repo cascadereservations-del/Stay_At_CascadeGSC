@@ -1,10 +1,141 @@
--- Compensating rollback for door_code_staff_read_20270206. The release added three functions and changed nothing else, so nothing is put back.
+-- Compensating rollback for door_code_staff_read_20270206. It drops the release's new functions, puts door_codes_tick_v1 back as door_codes_20270206
+-- had it (word for word, its grants and comment), and drops the column door_codes.window_hand_key.
 -- Roll back the Staff app first (or leave it: the app draws no cleaner row when staff_door_code_peek_v1 is missing). The door-codes job falls back to
--- door_codes_report_v1 when door_codes_report_v2 is missing.
+-- door_codes_report_v1 when door_codes_report_v2 is missing, and gets no adopt list from the old pass.
+-- A code the job adopted from the lock (on_lock, its window set by hand) stays on_lock; the old pass then moves its window back to the stay's and
+-- marks it pending (nothing reaches the lock while lock_writes is false). To take such codes out of the app instead, the release's undo deactivates them.
 begin;
 
 drop function if exists public.staff_door_code_peek_v1(text);
 drop function if exists public.door_code_peek_at_v1(text, timestamp);
 drop function if exists public.door_codes_report_v2(jsonb);
+
+-- door_codes_tick_v1 as door_codes_20270206 had it (supabase/migrations/20270206000000_door_codes.sql, word for word)
+create or replace function public.door_codes_tick_v1(p_now timestamptz default now())
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  cfg record; r record; s record; w record; p record;
+  v_today date := (p_now at time zone 'Asia/Manila')::date;
+  v_in time := public._stay_house_time_v1('in');
+  v_name text; v_jobs jsonb := '[]'::jsonb; v_tests jsonb; v_nudges jsonb;
+begin
+  select * into cfg from public.door_codes_settings_v1();
+  if not cfg.enabled then
+    return jsonb_build_object('ok', true, 'enabled', false, 'lock_writes', cfg.lock_writes, 'jobs', '[]'::jsonb, 'tests', '[]'::jsonb, 'nudges', '[]'::jsonb,
+                              'reads', '{"gateway": false, "entry": false}'::jsonb);
+  end if;
+  perform pg_advisory_xact_lock(hashtext('door_codes_tick'));
+
+  -- 1. direct stays get their code
+  for r in select e.property_id, e.uid from public.calendar_events e
+            where e.status = 'confirmed' and (e.source = 'direct' or e.uid ~* '^(direct:|cascade-direct-)') and e.checkin_date >= v_today
+              and not exists (select 1 from public.door_codes d where d.property_id = e.property_id and d.stay_uid = e.uid and d.removed_at is null)
+            order by e.checkin_date, e.uid loop
+    perform pg_advisory_xact_lock(hashtext('door_codes:' || r.property_id::text));
+    select * into w from public.door_code_window_v1(r.property_id, r.uid, p_now);
+    continue when w.valid_to is null or w.valid_to <= p_now;
+    select * into p from public.door_code_proposed_v1(r.property_id, r.uid);
+    continue when p.code is null;
+    perform public.door_code_put_v1(r.property_id, r.uid, p.code, 'generated', p.generated_from, null);
+  end loop;
+
+  -- 2. codes follow their stays
+  for r in select d.* from public.door_codes d where d.removed_at is null order by d.set_at for update loop
+    select * into s from public.door_code_stay_v1(r.property_id, r.stay_uid);
+    if s.id is null then
+      update public.door_codes d set removed_at = p_now, removed_reason = 'cancelled' where d.id = r.id;
+      perform public.door_code_event_v1(r.id, 'removed', null, '{"reason": "cancelled"}'::jsonb);
+      continue;
+    end if;
+    select * into w from public.door_code_window_v1(r.property_id, r.stay_uid, p_now);
+    v_name := public.door_code_lock_name_v1(s.first_name, s.checkin_date, s.checkout_date, r.stay_uid);
+    if w.valid_from is distinct from r.valid_from or w.valid_to is distinct from r.valid_to or v_name is distinct from r.lock_name then
+      update public.door_codes d set valid_from = w.valid_from, valid_to = w.valid_to, lock_name = v_name, start_why = w.start_why,
+             lock_status = case when d.lock_status = 'on_lock' then 'pending' else d.lock_status end
+       where d.id = r.id;
+      -- the booking moved (dates, check-in or check-out time): dates_moved. Only the start moved, by unit ready, its undo, a report, Allow or a test:
+      -- start_moved with the reason. A report after the ready press moves nothing (the start is already the earlier one): no event, no lock call.
+      if w.valid_to is distinct from r.valid_to
+         or (w.valid_from is distinct from r.valid_from and w.start_why is not distinct from r.start_why and w.start_why in ('checkin', 'checkin_day', 'after_checkout')) then
+        perform public.door_code_event_v1(r.id, 'dates_moved');
+      elsif w.valid_from is distinct from r.valid_from then
+        perform public.door_code_event_v1(r.id, 'start_moved', null, jsonb_build_object('why', w.start_why, 'was', r.start_why, 'earlier', w.valid_from < r.valid_from));
+      end if;
+    end if;
+    if p_now >= w.valid_to then
+      update public.door_codes d set removed_at = p_now, removed_reason = 'ended' where d.id = r.id;
+      perform public.door_code_event_v1(r.id, 'removed', null, '{"reason": "ended"}'::jsonb);
+    end if;
+  end loop;
+  update public.door_codes d set lock_status = 'removed', code = null
+   where d.removed_at is not null and d.lock_status <> 'removed' and d.ttlock_pwd_id is null;
+
+  -- 3. the lock work list
+  if cfg.lock_writes then
+    select coalesce(jsonb_agg(j.x order by j.o, j.at), '[]'::jsonb) into v_jobs from (
+      select case when d.removed_at is not null then 0 else 1 end o, d.set_at at,
+             jsonb_build_object('id', d.id,
+               'op', case when d.removed_at is not null then 'delete' when d.ttlock_pwd_id is null then 'add' else 'change' end,
+               'code', case when d.removed_at is null and d.ttlock_pwd_id is null then d.code end,
+               'name', d.lock_name,
+               'start_ms', (extract(epoch from d.valid_from) * 1000)::bigint, 'end_ms', (extract(epoch from d.valid_to) * 1000)::bigint,
+               'pwd_id', d.ttlock_pwd_id) x
+        from public.door_codes d
+       where d.lock_status <> 'removed'
+         and (d.lock_status <> 'failed' or d.lock_tried_at is null or d.lock_tried_at <= p_now - interval '15 minutes')
+         and ((d.removed_at is not null and d.ttlock_pwd_id is not null)
+              or (d.removed_at is null and d.lock_status in ('pending', 'failed')))) j;
+  end if;
+
+  -- 4. tests to look for
+  select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'code', d.code, 'since_ms', (extract(epoch from coalesce(d.test_first_at, d.test_started_at)) * 1000)::bigint,
+                                               'expired', p_now >= d.test_started_at + interval '5 minutes') order by d.test_started_at), '[]'::jsonb)
+    into v_tests
+    from public.door_codes d
+   where d.removed_at is null and d.lock_status = 'on_lock' and d.tested_at is null and d.valid_from <= p_now
+     and d.test_started_at > p_now - interval '15 minutes' and d.test_started_at <= p_now
+     and not exists (select 1 from public.door_code_nudges n where n.reason = 'test_failed' and n.ref = d.id::text || ':' || (extract(epoch from d.test_started_at) * 1000)::bigint);
+
+  -- 5. alerts: claimed in this pass (new, or unsent for over an hour and less than a day)
+  with c as (
+    insert into public.door_code_nudges (reason, ref, property_id, stay_uid, claimed_at)
+    select 'airbnb_no_code', e.uid, e.property_id, e.uid, p_now from public.calendar_events e
+     where cfg.lock_writes and e.status = 'confirmed' and not (e.source = 'direct' or e.uid ~* '^(direct:|cascade-direct-)')
+       and e.checkin_date >= v_today and e.checkin_date <= v_today + 30
+       and not exists (select 1 from public.door_codes d where d.property_id = e.property_id and d.stay_uid = e.uid and d.removed_at is null)
+    on conflict do nothing
+    returning reason, ref, stay_uid)
+  select coalesce(jsonb_agg(jsonb_build_object('reason', c.reason, 'ref', c.ref, 'stay_uid', c.stay_uid)), '[]'::jsonb) into v_nudges from c;
+  with c as (
+    insert into public.door_code_nudges (reason, ref, property_id, stay_uid, claimed_at)
+    select x.reason, e.uid, e.property_id, e.uid, p_now
+      from public.calendar_events e
+      cross join lateral (select case
+               when e.checkin_date > v_today and p_now >= ((e.checkin_date + coalesce(e.checkin_time, v_in)) at time zone 'Asia/Manila') - interval '24 hours' then 'not_sent_24h'
+               when e.checkin_date = v_today and p_now >= ((v_today + time '08:00') at time zone 'Asia/Manila') then 'not_sent_today' end as reason) x
+     where e.status = 'confirmed' and x.reason is not null and e.checkin_date >= v_today
+       and (not cfg.auto_send_direct or not (e.source = 'direct' or e.uid ~* '^(direct:|cascade-direct-)'))
+       and exists (select 1 from public.door_codes d where d.property_id = e.property_id and d.stay_uid = e.uid and d.removed_at is null
+                      and d.lock_status = 'on_lock' and d.sent_at is null)
+    on conflict do nothing
+    returning reason, ref, stay_uid)
+  select v_nudges || coalesce(jsonb_agg(jsonb_build_object('reason', c.reason, 'ref', c.ref, 'stay_uid', c.stay_uid)), '[]'::jsonb) into v_nudges from c;
+  with c as (
+    update public.door_code_nudges n set claimed_at = p_now
+     where n.sent_at is null and n.claimed_at <= p_now - interval '1 hour' and n.claimed_at > p_now - interval '1 day'
+       and (cfg.lock_writes or n.reason <> 'airbnb_no_code')
+    returning n.reason, n.ref, n.stay_uid)
+  select v_nudges || coalesce(jsonb_agg(jsonb_build_object('reason', c.reason, 'ref', c.ref, 'stay_uid', c.stay_uid)), '[]'::jsonb) into v_nudges from c;
+
+  return jsonb_build_object('ok', true, 'enabled', true, 'lock_writes', cfg.lock_writes, 'jobs', v_jobs, 'tests', v_tests, 'nudges', v_nudges,
+    'reads', public.door_lock_reads_v1(public.door_lock_property_v1(null), p_now));
+end $$;
+
+revoke all on function public.door_codes_tick_v1(timestamptz) from public, anon, authenticated, service_role;
+grant execute on function public.door_codes_tick_v1(timestamptz) to service_role;
+comment on function public.door_codes_tick_v1(timestamptz) is 'door_codes_20270206: the door-codes server pass (service role). Booking changes, direct codes, lock jobs (only with lock_writes), tests, alerts.';
+
+drop function if exists public.door_code_stay_key_v1(uuid, text);
+alter table public.door_codes drop column if exists window_hand_key;
 
 commit;

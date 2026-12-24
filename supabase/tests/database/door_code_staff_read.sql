@@ -2,7 +2,7 @@
 -- MADE-UP property, people, stays and codes only (5307, 6150 are invented). Inside begin/rollback. Dates count from today in Manila; the stays are placed so
 -- that "now" and "next" do not depend on the hour (in since yesterday until the day after tomorrow; the next one arrives in three days).
 begin;
-select plan(61);
+select plan(82);
 
 -- 1. Shape and rights
 select ok((select p.prosecdef and p.proconfig = array['search_path=""'] and p.provolatile = 's' from pg_proc p where p.oid = 'public.staff_door_code_peek_v1(text)'::regprocedure),
@@ -212,6 +212,124 @@ select is((select count(*)::int from public.door_code_events where door_code_id 
           'clash: one lock_failed event, however often it is seen');
 select is((select count(*)::int from public.door_code_events where door_code_id = current_setting('dp.e')::uuid and kind = 'on_lock' and detail ->> 'op' = 'change'), 1,
           'report v2: the change went through report v1 (event on_lock change)');
+
+-- 12. ADOPT ONLY (lock_writes off): a code recorded in the app that is already on the lock by hand (same digits, a timed code under the guest's first
+--     name) is marked on the lock with the lock's own window, kept as set by hand until the stay's dates change. Nothing is written to the lock.
+create function pg_temp.n(t text) returns bigint language plpgsql as $$ declare v bigint := 0; begin
+  if to_regclass(t) is not null then execute format('select count(*) from %s', t) into v; end if; return v; end $$;
+select set_config('dp.l', (select id::text from public.door_codes where stay_uid = 'zz-dp-later@test.invalid' and removed_at is null), true);
+select set_config('dp.key', public.door_code_stay_key_v1('dd500000-0000-4000-8000-0000000000a1', 'zz-dp-later@test.invalid'), true);
+select set_config('dp.cnt', (select pg_temp.n('public.automation_outbox') || '/' || pg_temp.n('public.guest_message_log') || '/' || pg_temp.n('public.staff_push_claims')
+                              || '/' || pg_temp.n('public.door_code_nudges')), true);
+-- the lock's window, set by hand: from the day before check-in 12:00 to check-out day 13:00 (Manila); not the stay's own window
+select set_config('dp.ls', ((extract(epoch from ((public.manila_today() + 7) + time '12:00') at time zone 'Asia/Manila') * 1000)::bigint)::text, true);
+select set_config('dp.le', ((extract(epoch from ((public.manila_today() + 10) + time '13:00') at time zone 'Asia/Manila') * 1000)::bigint)::text, true);
+select is((select value -> 'lock_writes' from public.app_settings where key = 'door_codes'), 'false'::jsonb, 'adopt only: lock_writes is off');
+select set_config('role', 'service_role', true);
+select set_config('dp.t1', public.door_codes_tick_v1(now())::text, true);
+reset role;
+select is(current_setting('dp.t1')::jsonb -> 'jobs', '[]'::jsonb, 'adopt only: no lock job (no add, change or delete) while lock_writes is off');
+select ok((current_setting('dp.t1')::jsonb -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.l'), 'code', '3946')))
+          and (select bool_and(a ->> 'name' like 'Zl %') from jsonb_array_elements(current_setting('dp.t1')::jsonb -> 'adopt') a where a ->> 'id' = current_setting('dp.l')),
+          'adopt only: the waiting code is listed with its digits and its lock name (first name first)');
+select ok(not (current_setting('dp.t1')::jsonb -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.e'))))
+          and not (current_setting('dp.t1')::jsonb -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.g')))),
+          'adopt only: a code already on the lock, or failed, is not listed');
+select set_config('role', 'service_role', true);
+-- answers that must change nothing: an ended window, an upside-down window, a code already on the lock (E)
+select public.door_codes_report_v2(jsonb_build_object('lock', jsonb_build_array(
+  jsonb_build_object('id', current_setting('dp.l'), 'op', 'add', 'ok', true, 'adopted', true, 'hand', true, 'pwd_id', 92001, 'start_ms', 1000000000000, 'end_ms', 1000086400000),
+  jsonb_build_object('id', current_setting('dp.l'), 'op', 'add', 'ok', true, 'adopted', true, 'hand', true, 'pwd_id', 92001,
+                     'start_ms', current_setting('dp.le')::bigint, 'end_ms', current_setting('dp.ls')::bigint),
+  jsonb_build_object('id', current_setting('dp.e'), 'op', 'add', 'ok', true, 'adopted', true, 'hand', true, 'pwd_id', 92002,
+                     'start_ms', current_setting('dp.ls')::bigint, 'end_ms', current_setting('dp.le')::bigint))));
+reset role;
+select ok((select lock_status = 'pending' and ttlock_pwd_id is null and window_hand_key is null from public.door_codes where id = current_setting('dp.l')::uuid)
+          and (select ttlock_pwd_id = 81234 and window_hand_key is null from public.door_codes where id = current_setting('dp.e')::uuid),
+          'adopt only: an ended or upside-down window, or a code already on the lock, changes nothing (stays pending)');
+select set_config('role', 'service_role', true);
+select set_config('dp.r2', public.door_codes_report_v2(jsonb_build_object('lock', jsonb_build_array(
+  jsonb_build_object('id', current_setting('dp.l'), 'op', 'add', 'ok', true, 'adopted', true, 'hand', true, 'pwd_id', 92001,
+                     'start_ms', current_setting('dp.ls')::bigint, 'end_ms', current_setting('dp.le')::bigint))))::text, true);
+reset role;
+select ok((select lock_status = 'on_lock' and ttlock_pwd_id = 92001 and code = '3946' and on_lock_at is not null and lock_error is null
+                  and valid_from = to_timestamp(current_setting('dp.ls')::bigint / 1000.0) and valid_to = to_timestamp(current_setting('dp.le')::bigint / 1000.0)
+                  and window_hand_key = current_setting('dp.key')
+             from public.door_codes where id = current_setting('dp.l')::uuid),
+          'adopt only: on the lock, its keyboardPwdId stored, the lock''s own start and end kept as the code''s window, held for these stay dates');
+select is((select count(*)::int from public.door_code_events where door_code_id = current_setting('dp.l')::uuid and kind = 'on_lock'
+            and detail = '{"op": "adopt", "hand_window": true}'::jsonb), 1, 'adopt only: event on_lock (adopt, hand window)');
+select is(current_setting('dp.r2')::jsonb -> 'nudges', '[]'::jsonb, 'adopt only: no alert');
+select is((select pg_temp.n('public.automation_outbox') || '/' || pg_temp.n('public.guest_message_log') || '/' || pg_temp.n('public.staff_push_claims')
+                  || '/' || pg_temp.n('public.door_code_nudges')), current_setting('dp.cnt'), 'adopt only: no guest message queued, no push claimed, no door code alert');
+select is((select count(*)::int from public.door_codes where stay_uid = 'zz-dp-later@test.invalid'), 1, 'adopt only: still one code for the stay (no second copy)');
+select set_config('role', 'service_role', true);
+select is(public.door_codes_report_v2(jsonb_build_object('lock', jsonb_build_array(
+  jsonb_build_object('id', current_setting('dp.l'), 'op', 'add', 'ok', true, 'adopted', true, 'hand', true, 'pwd_id', 92009,
+                     'start_ms', current_setting('dp.ls')::bigint, 'end_ms', current_setting('dp.le')::bigint)))) -> 'nudges', '[]'::jsonb, 'adopt only: the same answer again');
+select set_config('dp.t2', public.door_codes_tick_v1(now())::text, true);
+reset role;
+select ok((select ttlock_pwd_id = 92001 from public.door_codes where id = current_setting('dp.l')::uuid), 'adopt only: a second answer changes nothing (the first passcode id stays)');
+select ok((select lock_status = 'on_lock' and valid_from = to_timestamp(current_setting('dp.ls')::bigint / 1000.0) and valid_to = to_timestamp(current_setting('dp.le')::bigint / 1000.0)
+             from public.door_codes where id = current_setting('dp.l')::uuid)
+          and not (current_setting('dp.t2')::jsonb -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.l'))))
+          and not exists (select 1 from public.door_code_events where door_code_id = current_setting('dp.l')::uuid and kind in ('dates_moved', 'start_moved')),
+          'the next pass: the window set by hand is kept, still on the lock, not listed again, no dates or start moved');
+-- with lock_writes on later: no add (no second copy) and no change (the window set by hand is not put back to the stay's)
+update public.app_settings set value = jsonb_set(value, '{lock_writes}', 'true'::jsonb) where key = 'door_codes';
+select set_config('role', 'service_role', true);
+select set_config('dp.t3', public.door_codes_tick_v1(now())::text, true);
+reset role;
+select ok(not exists (select 1 from jsonb_array_elements(current_setting('dp.t3')::jsonb -> 'jobs') j where j ->> 'id' = current_setting('dp.l'))
+          and current_setting('dp.t3')::jsonb -> 'adopt' = '[]'::jsonb,
+          'lock_writes on: no add and no change for the adopted code (the window set by hand stays); no adopt list');
+-- it ends at the lock's own end (also when that is after the stay's check-out)
+savepoint s_end;
+select set_config('role', 'service_role', true);
+select public.door_codes_tick_v1(to_timestamp(current_setting('dp.le')::bigint / 1000.0) + interval '1 minute');
+reset role;
+select ok((select removed_reason = 'ended' and lock_status = 'on_lock' from public.door_codes where id = current_setting('dp.l')::uuid),
+          'held: it ends at the lock''s own end; with lock_writes on the job then deletes that passcode');
+rollback to savepoint s_end;
+savepoint s_end2;
+select set_config('role', 'service_role', true);
+select public.door_codes_tick_v1(to_timestamp(current_setting('dp.le')::bigint / 1000.0) - interval '30 minutes');
+reset role;
+select ok((select removed_at is null and lock_status = 'on_lock' and valid_to = to_timestamp(current_setting('dp.le')::bigint / 1000.0)
+             from public.door_codes where id = current_setting('dp.l')::uuid),
+          'held: still kept half an hour before the lock''s own end (after the stay''s own check-out time)');
+rollback to savepoint s_end2;
+-- the stay's dates change: the hold goes, the code follows the stay, one change of the same passcode (never an add)
+update public.calendar_events set checkout_date = checkout_date + 1 where uid = 'zz-dp-later@test.invalid';
+select set_config('role', 'service_role', true);
+select set_config('dp.t4', public.door_codes_tick_v1(now())::text, true);
+reset role;
+select ok((select window_hand_key is null and lock_status = 'pending' and ttlock_pwd_id = 92001
+                  and valid_to = (select w.valid_to from public.door_code_window_v1('dd500000-0000-4000-8000-0000000000a1', 'zz-dp-later@test.invalid') w)
+             from public.door_codes where id = current_setting('dp.l')::uuid)
+          and exists (select 1 from public.door_code_events where door_code_id = current_setting('dp.l')::uuid and kind = 'dates_moved'),
+          'the stay''s dates changed: the hold goes, the window follows the stay (dates_moved, pending)');
+select ok(current_setting('dp.t4')::jsonb -> 'jobs' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.l'), 'op', 'change', 'pwd_id', 92001))
+          and not (current_setting('dp.t4')::jsonb -> 'jobs' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.l'), 'op', 'add'))),
+          'and with lock_writes on that is one change of the same passcode, never a second add');
+update public.app_settings set value = jsonb_set(value, '{lock_writes}', 'false'::jsonb) where key = 'door_codes';
+-- the adopt list is hourly (with the entry read); a code set in the last 15 minutes is listed at once
+update public.door_codes set set_at = now() - interval '20 minutes' where stay_uid = 'zz-dp-now@test.invalid' and removed_at is null;
+insert into public.door_lock_status (property_id, updated_at, entry_read_at) values (public.door_lock_property_v1(null), now(), now() - interval '10 minutes')
+on conflict (property_id) do update set entry_read_at = now() - interval '10 minutes';
+select set_config('dp.n', (select id::text from public.door_codes where stay_uid = 'zz-dp-now@test.invalid' and removed_at is null), true);
+select set_config('role', 'service_role', true);
+select ok(not (public.door_codes_tick_v1(now()) -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.n')))),
+          'adopt list: a code set over 15 minutes ago waits for the hourly read (TTLock call budget)');
+reset role;
+update public.door_lock_status set entry_read_at = now() - interval '1 hour';
+select set_config('role', 'service_role', true);
+select ok(public.door_codes_tick_v1(now()) -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.n'))), 'adopt list: listed again with the hourly read');
+reset role;
+select ok(not has_function_privilege('authenticated', 'public.door_code_stay_key_v1(uuid,text)', 'execute') and not has_function_privilege('anon', 'public.door_code_stay_key_v1(uuid,text)', 'execute')
+          and has_function_privilege('service_role', 'public.door_codes_tick_v1(timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.door_codes_tick_v1(timestamptz)', 'execute')
+          and not has_function_privilege('anon', 'public.door_codes_tick_v1(timestamptz)', 'execute'),
+          'grants: the stay key is internal; the pass is the server''s only');
 
 select * from finish();
 rollback;
