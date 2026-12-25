@@ -56,7 +56,7 @@ test.describe('booking', () => {
   });
   test('five days or more ahead: the dates are saved when the guest goes to pay, then one receipt, one booking', async ({ page }) => {
     const net = await open(page); await toPay(page, 11, 14);
-    await expect(page.locator('.amt strong')).toHaveText('₱5,073'); await expect(page.locator('.amt p')).toContainText('You save about ₱440');
+    await expect(page.locator('.amt strong')).toHaveText('₱5,073'); await expect(page.locator('.amt p')).toHaveText('8% less than about ₱5,520 on Airbnb'); await expect(page.locator('.amt p')).not.toContainText('You save about');
     await expect(page.locator('.sure')).toContainText('Dates often fill early.'); expect(net.book).toHaveLength(0);
     await cta(page).click(); await expect(page.locator('.qp')).toBeVisible();
     expect(net.book).toHaveLength(1);
