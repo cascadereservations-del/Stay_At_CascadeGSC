@@ -56,7 +56,7 @@ test.describe('booking', () => {
   });
   test('five days or more ahead: the dates are saved when the guest goes to pay, then one receipt, one booking', async ({ page }) => {
     const net = await open(page); await toPay(page, 11, 14);
-    await expect(page.locator('.amt strong')).toHaveText('₱5,073'); await expect(page.locator('.amt p')).toContainText('You save about ₱440');
+    await expect(page.locator('.amt strong')).toHaveText('₱5,073'); await expect(page.locator('.amt p')).toHaveText('8% less than about ₱5,520 on Airbnb'); await expect(page.locator('.amt p')).not.toContainText('You save about');
     await expect(page.locator('.sure')).toContainText('Dates often fill early.'); expect(net.book).toHaveLength(0);
     await cta(page).click(); await expect(page.locator('.qp')).toBeVisible();
     expect(net.book).toHaveLength(1);
@@ -185,6 +185,16 @@ test.describe('booking', () => {
     await expect(page.locator('.qr')).toHaveAttribute('src', /qr-gcash/); await expect(page.locator('.qp')).toContainText('0956 011 5744');
     await page.getByRole('radio', { name: 'UnionBank' }).click(); await expect(page.locator('.qr')).toHaveCount(1); await expect(page.locator('.qr')).toHaveAttribute('src', /qr-unionbank/); await expect(page.locator('.qp')).toContainText('1094 2361 1134');
     expect(await page.locator('.qr').evaluate((i) => i.complete && i.naturalWidth)).toBe(600);
+  });
+
+  for (const [w, h] of [[390, 844], [375, 667], [1280, 720]]) test(`at ${w}x${h} the main button sits fully inside the card on the pay step (with the Airbnb line) and the QR step (held dates)`, async ({ browser }, info) => {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, baseURL: info.project.use.baseURL, reducedMotion: 'reduce' }), page = await ctx.newPage();
+    const inside = () => page.evaluate(() => { const c = document.querySelector('.card'), b = [...c.querySelectorAll('.cta')].filter((e) => e.offsetWidth).pop(); return Math.round(b.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom); });
+    await open(page); await toPay(page, 11, 14); await expect(page.locator('.amt p')).toContainText('on Airbnb');
+    expect(await inside()).toBeLessThanOrEqual(0);
+    await cta(page).click(); await expect(page.getByRole('heading', { name: 'Ready when you are.' })).toBeVisible(); await expect(page.locator('.qr')).toBeVisible(); await expect(page.locator('.card')).toContainText(/Held (for you )?until/);
+    expect(await inside()).toBeLessThanOrEqual(0);
+    await ctx.close();
   });
 });
 

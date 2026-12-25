@@ -419,7 +419,7 @@
 <div role="img" aria-label="Step 3 of 3: Pay" class="pgs"><span class="pg on"></span><span class="pg on"></span><span class="pg on"></span></div><div class="pgl" aria-hidden="true"><span>Dates</span><span>Details</span><span class="on">Pay</span></div>
 <button type="button" class="bk" onClick="{{ toTwo }}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l-6 6 6 6"></path></svg><span>Your details</span></button>
 <div class="hd"><h2>One last step, then rest.</h2></div>
-<div class="amt"><div><span>{{ totL }}</span><strong>{{ dueText }}</strong></div><em><b>{{ stay }}</b>{{ nightsText }}, {{ guests }}</em><sc-if value="{{ saves }}"><p><b>You save about {{ svT }}</b>{{ svL }}</p></sc-if></div>
+<div class="amt"><div><span>{{ totL }}</span><strong>{{ dueText }}</strong></div><em><b>{{ stay }}</b>{{ nightsText }}, {{ guests }}</em><sc-if value="{{ saves }}"><p><b>{{ svL }}</b></p></sc-if></div>
 <sc-if value="{{ depAsk }}"><button type="button" class="sw" role="switch" aria-checked="{{ depOn }}" onClick="{{ flipDep }}" style="border-top: 0 !important"><span>Add your {{ depT }} deposit now<small>{{ depNote }}</small></span><b></b></button></sc-if>
 <sc-if value="{{ depMust }}"><div class="ln"><span>Includes your {{ depT }} deposit<small>Back with you within 3 business days of check-out</small></span></div></sc-if>
 <p id="wl" class="lab">Pay with</p>
