@@ -6,5 +6,6 @@
   ],
   "contracts": ["supabase/releases/<name>.release.json"],
   "functions": ["every function this release deploys or relies on"],
-  "secrets": ["NAMES_ONLY"]
+  "secrets": ["NAMES_ONLY"],
+  "state": { "sql": "<name>-state.sql, beside this plan", "expect": ["each line it must read before the release, word for word"] }
 }
