@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/staff-alerts-db",
-    "commit": "0fb32118ceb32a2c0832b2bf0f2c4b259c0985e7"
+    "commit": "4c9d145b225aa540f1717ea2142c74efe4b88660"
   },
   "migrations": [
     "20270207000100_staff_alerts_cron.sql"
