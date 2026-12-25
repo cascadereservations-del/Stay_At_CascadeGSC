@@ -6,6 +6,5 @@
   ],
   "contracts": ["supabase/releases/<name>.release.json"],
   "functions": ["every function this release deploys or relies on"],
-  "secrets": ["NAMES_ONLY"],
-  "replaces_together": []
+  "secrets": ["NAMES_ONLY"]
 }

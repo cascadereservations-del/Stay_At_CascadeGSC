@@ -26,26 +26,15 @@ In 3.11.15 the steps that changed something live took 9 min 29 s (13:41:50 to 13
 **How long the first half stays good:** until a pinned commit, a live branch, the schema fingerprint or a switch changes, and 24 hours at most. The backup is
 stricter: `fill-restore-point.mjs` refuses one older than 60 minutes, and that rule stays.
 
+**A known difference in a live function** stops the early checks on purpose. Clear it before the first half by deploying that function from the repository, on the owner's yes.
+
 ## Second half: after the yes
 
-1. `early-checks.sh` again with the same plan, and the schema fingerprint again: it must equal `before`. Different: stop, back to the first half.
-2. Backup older than 60 minutes: take a fresh one with its restore proof (about 12 minutes on the laptop's line, 25 Dec), then stamp it. No new practice run.
-3. Functions, database, merges, in the order the RUN file gives. Stop at the first failure; undo what is live, last part first.
+1. Backup older than 60 minutes: take a fresh one with its restore proof (about 12 minutes on the laptop's line, 25 Dec), then stamp it. When the change constrains or
+   rewrites rows that exist (a unique index, NOT NULL, a backfill), practise applying it once on this fresh copy: a booking made since can break what worked yesterday.
+2. `early-checks.sh` again with the same plan, and the schema fingerprint again, right before step 3: it must equal `before`. Different: stop, back to the first half.
+3. Functions, database, merges, in the order the RUN file gives, every merge with `--match-head-commit`. Stop at the first failure; undo what is live, last part first.
 4. `bash scripts/release/wait-for-app.sh <version> <shell>`. It reads the live files. Never wait on `pages/builds/latest`, and never treat a cut-off loop as a failure.
 5. The after-checks. A difference made by a person using the app in those minutes is named, not undone.
 
 Say when the live half starts, so nobody changes a stay or a code during it.
-
-## Several drafts in one release
-
-One backup, one practice run and one yes can carry several drafts, when all of this holds:
-
-1. **One order.** Migration numbers rise in the order the drafts go live. Each draft is brought up to date on top of the one before it, never beside it.
-2. **One combined version is tested.** The drafts are merged into one functions branch, one database branch and one app branch (one version and one shell name), and the
-   online checks, the practice run and the pictures are of those branches. Green checks on the separate drafts do not count for the whole.
-3. **No silent overwrite.** A database function that two drafts replace must hold both changes in the last one. The early checks name such functions.
-4. **Its own undo for each draft**, rehearsed in reverse order. If the last one fails, only the last one goes back.
-5. **Switches stay apart.** Turning something on that sends messages, writes to the lock or stops an older job is a last step of its own, after the after-checks of the rest.
-6. **A cut-off.** A draft that is not green, not reviewed or not shown to the owner by then waits for the next release. It never holds the others.
-
-The owner's question names every draft. A yes covers what it names and nothing else.

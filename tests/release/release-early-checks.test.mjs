@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import test from 'node:test';
 import { checkReleases } from '../../scripts/ci/check-release-contracts.mjs';
-import { replacedBy, replacedTwice } from '../../scripts/release/replaced-twice.mjs';
 
 const root = resolve(import.meta.dirname, '..', '..');
 const HEAD = 'a'.repeat(40);
@@ -53,15 +52,8 @@ test('a new migration needs a release file and its own version number', () => {
   const text = checkReleases(dir).errors.join('\n');
   assert.match(text, /20270301000000_b\.sql: no release file/);
   assert.match(text, /same version number as 20270301000000_a\.sql/);
-});
-
-test('functions replaced by two changes are named, comments and other schemas aside', () => {
-  assert.deepEqual([...replacedBy('-- create function public.no()\nCREATE OR REPLACE FUNCTION "public"."Tick" (a int) x; create function b() x; create function auth.c() x;')], ['tick', 'b']);
-  const dir = repo({
-    'a.release.json': { '20270301000000_a.sql': SAFE },
-    'b.release.json': { '20270302000000_b.sql': SAFE + 'create function public.two() returns int language sql as $$ select 2 $$;' },
-  });
-  assert.deepEqual(replacedTwice(dir, ['supabase/releases/a.release.json', 'supabase/releases/b.release.json']), ['one']);
+  writeFileSync(join(dir, 'supabase', 'migrations', '20270302000000_odd-name.sql'), SAFE);
+  assert.match(checkReleases(dir).errors.join('\n'), /20270302000000_odd-name\.sql: no release file/);
 });
 
 // ---- early-checks.sh with stand-ins ---------------------------------------------------------------------------------
@@ -82,7 +74,7 @@ function early({ gh = {}, ssh = 'echo ready', secrets = '[{"name":"KEY_ONE"}]', 
   writeFileSync(join(dir, 'gh.json'), JSON.stringify(answers));
   tool('gh', `jq -e --arg k "$2" 'has($k)' "${dir}/gh.json" >/dev/null || exit 1\njq --arg k "$2" '.[$k]' "${dir}/gh.json" | jq -r "$4"`);
   tool('ssh', ssh);
-  tool('supabase', `echo '${secrets}'`);
+  tool('supabase', `[[ "$1" == functions ]] && echo '[{"slug":"door-codes","version":12}]' || echo '${secrets}'`);
   const sol = join(dir, 'sol', 'scripts');
   mkdirSync(sol, { recursive: true });
   writeFileSync(join(sol, 'check-deploy-drift.mjs'), `console.log(${drift} ? '! door-codes  deployed differs from HEAD' : 'in sync'); process.exit(${drift});`);
@@ -110,6 +102,7 @@ test('a ready release passes', () => {
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /EARLY CHECKS OK/);
   assert.doesNotMatch(r.out, /NOT OK/);
+  assert.match(r.out, /door-codes is version 12 now/);
 });
 
 test('the wrong GitHub account stops it (3.11.12 lost 11 minutes on this)', () => {
@@ -132,14 +125,8 @@ test('moved branches, unfinished or missing checks and a missing secret stop it'
   stops(early({ gh: { [`${R}/commits/${HEAD}/check-runs?per_page=100`]: { check_runs: [{ name: 'browser', status: 'in_progress', conclusion: null }] } } }), /browser: in_progress/);
   stops(early({ gh: { [`${R}/commits/${HEAD}/check-runs?per_page=100`]: { check_runs: [] } } }), /none ran/);
   stops(early({ secrets: '[]' }), /KEY_ONE: Not set/);
-});
-
-test('two changes to one function stop it until the plan says the last one holds both', () => {
-  const releases = { 'a.release.json': { '20270301000000_a.sql': SAFE }, 'b.release.json': { '20270302000000_b.sql': SAFE } };
-  const contracts = ['supabase/releases/a.release.json', 'supabase/releases/b.release.json'];
-  stops(early({ releases, plan: { contracts } }), /NOT OK {2}one is replaced by more than one change/);
-  const r = early({ releases, plan: { contracts, replaces_together: ['one'] } });
-  assert.equal(r.status, 0, r.out);
+  const skipped = early({ gh: { [`${R}/commits/${HEAD}/check-runs?per_page=100`]: { check_runs: [{ name: 'browser', status: 'completed', conclusion: 'skipped' }] } } });
+  assert.equal(skipped.status, 0, skipped.out);
 });
 
 test('a plan with nothing pinned or a short commit is a stop, never an empty pass', () => {
@@ -177,6 +164,11 @@ function waitFor(files, args) {
     });
   });
 }
+
+test('a real-size app file with the version near the top still reads as live', async () => {
+  const live = { 'sw.js': "const CACHE_NAME = 'cs-shell-v162';", 'app.js': "version: '3.11.16'," + '\n// filler'.repeat(60000) };
+  for (let i = 0; i < 5; i++) assert.equal((await waitFor(live, ['3.11.16', 'cs-shell-v162', '1'])).status, 0);
+});
 
 test('the wait ends when both live files are the new version, and not on a look-alike', async () => {
   const live = { 'sw.js': "const CACHE_NAME = 'cs-shell-v162';", 'app.js': "version: '3.11.16'," };

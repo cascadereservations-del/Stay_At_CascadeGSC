@@ -29,7 +29,7 @@ export function checkReleases(root) {
   }
   const versions = new Map();
   for (const m of existsSync(migrations) ? readdirSync(migrations).sort() : []) {
-    const version = m.match(/^(\d{14})_[a-z0-9_]+\.sql$/)?.[1];
+    const version = m.match(/^(\d{14}).*\.sql$/)?.[1];
     if (!version || version < NEEDS_FILE_FROM) continue;
     if (!covered.has(m)) errors.push(`${m}: no release file in supabase/releases names it`);
     if (versions.has(version)) errors.push(`${m}: same version number as ${versions.get(version)}`);
