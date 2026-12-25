@@ -288,7 +288,7 @@
     card.appendChild(el('h2', '', 'Before you arrive'));
     var out = el('p', 'st-note'); out.setAttribute('role', 'status');
     card.appendChild(out);
-    card.appendChild(el('p', '', 'Add a photo of a valid ID for each guest, so the village guards can register you for a smooth arrival. Lay it flat with all four corners showing. It stays private, and we never record the ID number.'));
+    var intro = card.appendChild(el('p', '', 'Add a photo of a valid ID for each guest, so the village guards can register you for a smooth arrival. Lay it flat with all four corners showing. It stays private, and we never record the ID number.'));
     var priv = el('p', 'st-note', 'How we handle your details: ');
     var a = el('a', '', 'Privacy'); a.href = 'privacy.html';
     priv.appendChild(a);
@@ -314,6 +314,7 @@
     /* every guest's ID is in: say so, and fold the form away */
     var all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; }), into = card;
     if (all) {
+      intro.remove(); /* every ID is in: no ask left on top */
       card.insertBefore(el('p', 'st-state', direct ? 'Almost home.' : 'You\u2019re all set.'), out);
       card.insertBefore(el('p', '', direct ? (deposit.paid ? 'Thank you. We have everything we need. Your door code and check-in details will reach you normally one day before you arrive.' : 'Thank you. We have every ID. Your door code and check-in details follow once your ' + deposit.amount + ' deposit is in' + (deposit.by ? ', by ' + deposit.by : '') + ', normally one day before you arrive.') : 'We have every ID, and we\u2019ll have everything ready for you.'), out);
       var guide = el('a', 'st-btn', 'Open your welcome guide'); guide.href = 'https://tinyurl.com/WelcomeToCascade'; guide.target = '_blank'; guide.rel = 'noopener noreferrer'; card.appendChild(guide);

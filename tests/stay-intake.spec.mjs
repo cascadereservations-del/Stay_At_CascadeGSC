@@ -64,7 +64,7 @@ test.describe('guest intake form', () => {
     await expect(first.locator('.ai-got')).toBeVisible();
     await expect(first.locator('input[type="text"]')).toHaveAttribute('readonly', '');
     await expect(first.locator('select')).toHaveValue('passport');
-    await expect(page.locator('.ai-person').nth(1).locator('.ai-got')).toBeHidden();
+    await expect(page.locator('.ai-person').filter({ has: page.locator('legend', { hasText: 'Guest 2' }) }).locator('.ai-got')).toBeHidden();
   });
 
   test('sending: one multipart request, token and photo in the body, then a thank-you and a fresh read', async ({ page }) => {

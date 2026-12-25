@@ -112,17 +112,16 @@ test.describe('booking', () => {
   });
 
   test('after paying: no Optional label on companions; the thank-you lists only what is still needed and never says confirmed', async ({ page }) => {
-    await open(page);
-    const seed = (st) => page.evaluate((x) => sessionStorage.setItem('cascade.book.v2', JSON.stringify(x)), st);
     const base = { tab: 'reserve', ci: iso(11), co: iso(14), name: 'Ana Cruz', cc: '+63', phone: '9171234567', email: '', mates: ['', ''], co2: false };
-    await page.goto('/'); await seed({ ...base, step: 2, guests: 2 }); await page.goto('/#details'); await page.reload();
-    await expect(page.getByRole('button', { name: 'Add your companion’s name' })).not.toContainText('Optional');
-    await seed({ ...base, step: 5, guests: 2, done: { ref: 'DIR-7C41A9E2', url: '', up: true, due: 5340, withDep: false } }); await page.goto('/#thank-you'); await page.reload();
-    await expect(page.locator('.need')).toContainText('Your companion’s name'); await expect(page.locator('.need')).toContainText('A valid ID for each of you, once we confirm your payment');
-    await expect(page.locator('.need')).toContainText(/refundable deposit, by \w{3} \w{3} \d+/);
-    await expect(page.getByText('Thank you, Ana. We’re checking your payment now.')).toBeVisible(); await expect(page.locator('main')).not.toContainText(/confirmed/i);
-    await seed({ ...base, step: 5, guests: 2, mates: ['Ben Cruz', ''], done: { ref: 'DIR-7C41A9E2', url: '', up: true, due: 6140, withDep: true } }); await page.reload();
-    await expect(page.locator('.need li')).toHaveCount(1); await expect(page.locator('.nx')).toContainText('normally one day before check-in');
+    const at = async (st, hash) => { const p = await page.context().newPage(); await p.addInitScript((x) => sessionStorage.setItem('cascade.book.v2', JSON.stringify(x)), st); await open(p, { url: '/#' + hash }); return p; };
+    const d = await at({ ...base, step: 2, guests: 2 }, 'details');
+    await expect(d.getByRole('button', { name: 'Add your companion’s name' })).toBeVisible(); await expect(d.getByRole('button', { name: 'Add your companion’s name' })).not.toContainText('Optional');
+    const t = await at({ ...base, step: 5, guests: 2, done: { ref: 'DIR-7C41A9E2', url: '', up: true, due: 5340, withDep: false } }, 'thank-you');
+    await expect(t.locator('.need')).toContainText('Your companion’s name'); await expect(t.locator('.need')).toContainText('A valid ID for each of you, once we confirm your payment');
+    await expect(t.locator('.need')).toContainText(/refundable deposit, by \w{3} \w{3} \d+/);
+    await expect(t.getByText('Thank you, Ana. We’re checking your payment now.')).toBeVisible(); await expect(t.locator('main')).not.toContainText(/confirmed/i);
+    const u = await at({ ...base, step: 5, guests: 2, mates: ['Ben Cruz', ''], done: { ref: 'DIR-7C41A9E2', url: '', up: true, due: 6140, withDep: true } }, 'thank-you');
+    await expect(u.locator('.need li')).toHaveCount(1); await expect(u.locator('.nx')).toContainText('normally one day before check-in');
   });
 
   test('a dropped connection never makes a second booking', async ({ page }) => {
