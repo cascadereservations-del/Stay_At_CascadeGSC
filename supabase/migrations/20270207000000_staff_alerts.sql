@@ -124,7 +124,7 @@ begin
       select v_prop, 'door_code'::text, x.uid,
              case x.why when 'none' then 'No door code on the lock' when 'gone' then 'The door code is no longer on the lock' when 'early' then 'The door code ends before check-out'
                         when 'refused' then 'The lock refused the door code' else 'Door code not sent' end || coalesce(': ' || (select st.first_name from public.door_code_stay_v1(v_prop, x.uid) st), ''),
-             'Arrives ' || to_char(x.at_in at time zone 'Asia/Manila', 'FMDy, FMMon FMDD') || ' at ' || to_char(x.at_in at time zone 'Asia/Manila', 'FMHH12:MI am') || '.',
+             'Arrives ' || to_char(x.at_in at time zone 'Asia/Manila', 'FMDy FMDD FMMon') || ' at ' || to_char(x.at_in at time zone 'Asia/Manila', 'FMHH12:MI am') || '.',
              case x.why when 'none' then 'no door code on the lock.' when 'gone' then 'a door code is no longer on the lock.' when 'early' then 'a door code ends before check-out.'
                         when 'refused' then 'the lock refused a door code.' else 'door code not sent.' end || ' The guest '
                || case when x.at_in <= p_now then 'should be in already.' when (x.at_in at time zone 'Asia/Manila')::date = v_today then 'arrives today at ' || to_char(x.at_in at time zone 'Asia/Manila', 'FMHH12:MI am') || '.' else 'arrives tomorrow.' end,
@@ -154,15 +154,16 @@ begin
 
   -- lock: opens only when a guest is in or arrives within 24 hours; once open it stays until the lock answers
   return query
-    select v_prop, 'lock'::text, 'lock'::text, 'The door lock is offline'::text, 'Since ' || to_char(l.down_since at time zone 'Asia/Manila', 'FMMon FMDD, FMHH12:MI am') || '. Codes already on the lock still open the door.',
+    select v_prop, 'lock'::text, 'lock'::text, 'The door lock is offline'::text, 'Since ' || to_char(l.down_since at time zone 'Asia/Manila', 'FMDD FMMon, FMHH12:MI am') || '. Codes already on the lock still open the door.',
            'the door lock is offline.'::text, './#home'::text, false, v_busy, l.down_since, v_busy or v_soon
       from public.door_lock_status l where l.property_id = v_prop and l.down_since <= p_now - interval '30 minutes';
 
   -- double: the hourly check found two confirmed stays on the same night, or a direct stay's nights are still open on Airbnb
   return query
     select v_prop, 'double'::text, left(f.key, 200), 'Two stays overlap'::text,
-           nullif(public.staff_redact_v1(concat_ws(' and ', case when f.detail #>> '{a,from}' is not null then (f.detail #>> '{a,from}') || ' to ' || (f.detail #>> '{a,to}') end,
-                                              case when f.detail #>> '{b,from}' is not null then (f.detail #>> '{b,from}') || ' to ' || (f.detail #>> '{b,to}') end)), ''),
+           case when concat_ws(' ', f.detail #>> '{a,from}', f.detail #>> '{a,to}', f.detail #>> '{b,from}', f.detail #>> '{b,to}') ~ '^(20[0-9]{2}-[0-9]{2}-[0-9]{2} ?){4}$'
+                then to_char((f.detail #>> '{a,from}')::date, 'FMDD FMMon') || ' to ' || to_char((f.detail #>> '{a,to}')::date, 'FMDD FMMon') || ' and '
+                  || to_char((f.detail #>> '{b,from}')::date, 'FMDD FMMon') || ' to ' || to_char((f.detail #>> '{b,to}')::date, 'FMDD FMMon') end,
            'two stays are booked for the same night.'::text, './#calendar'::text, false,
            coalesce(greatest(f.detail #>> '{a,from}', f.detail #>> '{b,from}') <= v_today::text and least(f.detail #>> '{a,to}', f.detail #>> '{b,to}') > v_today::text, false),
            f.first_seen, true
@@ -170,7 +171,7 @@ begin
      where f.check_id = 'V1' and f.severity = 'red' and (f.status = 'open' or (f.status = 'acknowledged' and f.ack_kind = 'snooze'));
   return query
     select v_prop, 'double'::text, 'air:' || c.uid, 'A direct stay is still open on Airbnb'::text,
-           to_char(c.checkin_date, 'FMMon FMDD') || ' to ' || to_char(c.checkout_date, 'FMMon FMDD') || '. Block these nights on Airbnb.',
+           to_char(c.checkin_date, 'FMDD FMMon') || ' to ' || to_char(c.checkout_date, 'FMDD FMMon') || '. Block these nights on Airbnb.',
            'a direct stay is still open on Airbnb. Block the nights.'::text, './#calendar'::text, false, c.checkin_date <= v_today, c.created_at, true
       from jsonb_array_elements(public.airbnb_block_gaps_v1()) g
       join public.calendar_events c on c.uid = g ->> 'uid' and c.status = 'confirmed' and c.source = 'direct' and c.property_id = v_prop
@@ -185,7 +186,7 @@ begin
   -- receipt: the same rule as unreviewed_booking_receipts_v1, on the job's own clock
   return query
     select v_prop, 'receipt'::text, b.id::text, 'Payment to check' || coalesce(': ' || nullif(left(public.staff_redact_v1(split_part(btrim(b.guest_name), ' ', 1)), 20), ''), ''),
-           'The receipt came ' || to_char(b.updated_at at time zone 'Asia/Manila', 'FMMon FMDD, FMHH12:MI am') || '.', 'a guest''s payment has waited 3 hours.'::text, './#inquiries'::text,
+           'The receipt came ' || to_char(b.updated_at at time zone 'Asia/Manila', 'FMDD FMMon, FMHH12:MI am') || '.', 'a guest''s payment has waited 3 hours.'::text, './#inquiries'::text,
            false, false, b.updated_at, b.updated_at > p_now - interval '14 days'
       from public.booking_inquiries b
      where b.source = 'direct' and b.status = 'pending' and b.receipt_image_path is not null and b.updated_at <= p_now - interval '3 hours'
@@ -497,7 +498,12 @@ begin
   perform public.staff_alerts_sync_v1();
   return jsonb_build_object('ok', true,
     'repeat', coalesce((select s.value -> 'repeat' from public.app_settings s where s.key = 'staff_alerts' and jsonb_typeof(s.value) = 'object'), 'true'::jsonb) <> 'false'::jsonb,
-    'open', (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'kind', s.kind, 'title', s.title, 'detail', s.detail, 'url', s.url, 'at_once', s.at_once, 'opened_at', s.opened_at, 'gone', s.gone_at is not null,
+    'open', (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'kind', s.kind, 'title', s.title, 'detail', s.detail,
+                -- what it is about, so the app shows the thing once and opens the right day. A chat has no ref here.
+                'ref', case when s.kind <> 'guest' then s.ref end,
+                'day', case when s.kind in ('door_code', 'double') then coalesce((select c.checkin_date::text from public.calendar_events c where c.property_id = s.property_id and c.uid = regexp_replace(s.ref, '^air:', '') limit 1),
+                  (select greatest(f.detail #>> '{a,from}', f.detail #>> '{b,from}') from public.verifier_findings f where f.key = s.ref limit 1)) end,
+                'url', s.url, 'at_once', s.at_once, 'opened_at', s.opened_at, 'gone', s.gone_at is not null,
                 'taken_at', s.taken_at, 'taken_by', public.s_inventory_actor_name_v1(s.taken_by), 'mine', coalesce(s.taken_by = auth.uid(), false), 'can_sort', v_all and s.kind <> 'danger' and (s.kind = 'guest' or s.gone_at is not null))
               order by s.at_once desc, s.taken_at is not null, s.opened_at), '[]'::jsonb) from public.staff_alerts s where s.closed_at is null and (v_all or s.kind = 'receipt')),
     'cleared', (select coalesce(jsonb_agg(jsonb_build_object('title', q.title, 'why', q.why, 'at', q.at, 'by', q.by) order by q.at desc), '[]'::jsonb) from (

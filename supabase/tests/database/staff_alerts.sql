@@ -2,7 +2,7 @@
 -- The job takes its own clock (p_now), so the 15 and 30 minute rules and the night rule are tested at fixed Manila hours of one day (tomorrow's date + 100,
 -- far from any real row). What reads the wall clock (airbnb_block_gaps_v1, the app functions) is tested on its own at the end.
 begin;
-select plan(113);
+select plan(114);
 
 create function pg_temp.who(u text) returns text language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated', 'aal', 'aal2', 'iat', extract(epoch from now())::bigint)::text, true) $$;
@@ -167,7 +167,7 @@ insert into public.verifier_findings(key, check_id, severity, title, detail, sta
 insert into public.work_orders(id, property_id, source_kind, title, priority, status, blocks_arrival) values ('a1e20000-0000-4000-8000-000000000001', '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'manual', 'Synthetic: no water', 'urgent', 'open', true);
 select is(pg_temp.to_list(pg_temp.tick('f1', pg_temp.at(12, '10:05'))), 'admins', 'three at once: one push, not three');
 select ok(pg_temp.body((select j from r where k = 'f1'), 'admins') like 'Do now: % And 2 more.', 'it says how many more');
-select ok((pg_temp.al('double')).detail not like '%Zq%', 'an overlap names dates, not guests');
+select is((pg_temp.al('double')).detail, to_char(pg_temp.d(30)::date, 'FMDD FMMon') || ' to ' || to_char(pg_temp.d(32)::date, 'FMDD FMMon') || ' and ' || to_char(pg_temp.d(31)::date, 'FMDD FMMon') || ' to ' || to_char(pg_temp.d(33)::date, 'FMDD FMMon'), 'an overlap names dates in plain words, not guests');
 select is((select count(*)::int from public.staff_alerts where closed_at is null), 3, 'a yellow check is not urgent');
 update public.verifier_findings set status = 'resolved', resolved_at = pg_temp.at(12, '11:00') where key in ('V1:zz-al', 'V2:zz-al');
 select pg_temp.tick('f2', pg_temp.at(12, '11:05'));
@@ -250,6 +250,7 @@ select pg_temp.who('a1e00000-0000-4000-8000-0000000000a2');
 insert into r values ('app', public.staff_alerts_v1());
 select ok((select j from r where k = 'app') -> 'open' -> 0 @> '{"kind": "guest", "at_once": true, "taken_by": null, "mine": false, "can_sort": true}', 'an admin sees the lockout first');
 select ok(not (select j from r where k = 'app')::text like '%zz-al-5%', 'the chat id is not in the list');
+select ok((select j from r where k = 'app') -> 'open' @> jsonb_build_array(jsonb_build_object('ref', 'air:zz-al-near@test.invalid', 'day', (public.manila_today() + 5)::text)), 'the app is told which stay and day it is about');
 select ok(public.staff_alert_take_v1((pg_temp.al('guest')).id) @> '{"ok": true, "mine": true, "taken_by": "Za"}', 'I''ve got it');
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, created_at) values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-al-block@test.invalid', 'airbnb', 'blocked', public.manila_today() + 5, public.manila_today() + 6, now());
 select ok(public.staff_alerts_v1() -> 'cleared' @> '[{"title": "A direct stay is still open on Airbnb", "why": "Airbnb shows the nights as blocked.", "by": null}]', 'the block shows on a fresh Airbnb calendar: that one closes, by itself');
