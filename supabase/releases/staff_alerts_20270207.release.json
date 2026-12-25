@@ -4,21 +4,21 @@
   "phase": "expand",
   "source": {
     "branch": "claude/staff-alerts-db",
-    "commit": "9f918f0f81714732ac20802438c7c4c8f5a05b38"
+    "commit": "c6a2eedc292ea65fb632819bea4a24c244925324"
   },
   "migrations": [
     "20270207000000_staff_alerts.sql"
   ],
   "migration_sha256": {
-    "20270207000000_staff_alerts.sql": "47c2e8a2b0e3e000efae13df4509d8fb0f3cc691ede6911c8cc1df80f925fe6f"
+    "20270207000000_staff_alerts.sql": "dd4edaa461e99ea496c6069d361b21a6e048deb9717f9e0dec9474550537c548"
   },
   "backup": {
     "required": true,
     "scope": "production",
     "restore_point": "PLACEHOLDER: fill with scripts/migrations/fill-restore-point.mjs after a fresh backup",
     "verified_at": "2026-12-24T00:00:00.000Z",
-    "production_rule": "Owner, 24 Dec 2026: \"Build it as drawn\" (notifications plan, version 2). DRAFT: applying it needs the owner's own yes. New objects only: one table (RLS on, no grants), 14 functions (three for owner/admin/finance through authenticated, three for the service role, eight internal), the app_settings row staff_alerts (seeded only when absent). No cron, edge function or app change is in this release, so nothing buzzes and no task closes until the sender ships.",
-    "notes": "RELEASE ORDER: this migration first; then the sender (edge function plus its cron and job_heartbeats row, a separate migration), which stops the old single pushes for the same causes in the same step; then the Staff app. The sender and app parts are built after Staff 3.11.12 and the door code notices are live."
+    "production_rule": "Owner, 24 Dec 2026: \"Build it as drawn\" (notifications plan, version 2). DRAFT: applying it needs the owner's own yes. New objects only: one table (RLS on, no grants), 15 functions (three for owner/admin/finance through authenticated, four for the service role, eight internal), the app_settings row staff_alerts (seeded only when absent). No cron, edge function or app change is in this release, so nothing buzzes and no task closes until the sender ships.",
+    "notes": "RELEASE ORDER: after door_lock_codes_20270206 (the migration refuses with 55000 when its functions are missing). (1) this migration; (2) deploy the functions from claude/staff-alerts-fn (staff-alerts, and the five older senders that stand aside for it); (3) a POST to staff-alerts with no header must answer 401; (4) the Staff app release with the Do now card; (5) staff_alerts_cron_20270207, which is the switch. Nothing changes for anybody's phone before step 5."
   },
   "forward_verification": [
     {
@@ -33,7 +33,7 @@
     },
     {
       "name": "staff_alerts_functions_hardened",
-      "query": "select bool_and(p.prosecdef and p.proconfig @> array['search_path=\"\"'] and not has_function_privilege('anon', p.oid, 'execute')) and count(*) = 14 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ '^staff_alerts?_'",
+      "query": "select bool_and(p.prosecdef and p.proconfig @> array['search_path=\"\"'] and not has_function_privilege('anon', p.oid, 'execute')) and count(*) = 15 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ '^staff_alerts?_'",
       "expect": true
     },
     {
@@ -43,7 +43,7 @@
     },
     {
       "name": "staff_alerts_job_functions",
-      "query": "select bool_and(has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) and count(*) = 3 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_alerts_tick_v1', 'staff_alerts_report_v1', 'staff_alert_recipients_v1')",
+      "query": "select bool_and(has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) and count(*) = 4 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_alerts_tick_v1', 'staff_alerts_report_v1', 'staff_alert_recipients_v1', 'staff_alerts_live_v1')",
       "expect": true
     }
   ],

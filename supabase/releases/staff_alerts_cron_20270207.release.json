@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "release_id": "staff_alerts_cron_20270207",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/staff-alerts-db",
+    "commit": "c6a2eedc292ea65fb632819bea4a24c244925324"
+  },
+  "migrations": [
+    "20270207000100_staff_alerts_cron.sql"
+  ],
+  "migration_sha256": {
+    "20270207000100_staff_alerts_cron.sql": "ceabf1b245c5a4f3779dacf19894fdac0fb7ac098f0334ddea5a059854575a12"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "PLACEHOLDER: fill with scripts/migrations/fill-restore-point.mjs after a fresh backup",
+    "verified_at": "2026-12-24T00:00:00.000Z",
+    "production_rule": "DRAFT, owner's own yes. It adds one job_heartbeats row staff-alerts-5m (600 s, ops_risk true) and one pg_cron job staff-alerts-5m (*/5 * * * *) that POSTs to staff-alerts with the x-cascade-cron-secret header read from Vault at run time (never a literal), body {} and timeout_milliseconds 60000. No table, column, function or grant changes.",
+    "notes": "THE SWITCH, last step of the notifications release: apply only after staff_alerts_20270207, the functions of claude/staff-alerts-fn and the Staff app release are live. From its first run the older pushes that Do now has taken over stay quiet. Test on a real iPhone and a real Android phone right after: the first buzz, the 15-minute repeat, and a tap that opens the right row. No begin/commit in the migration (the runner wraps it); the rollback carries its own."
+  },
+  "forward_verification": [
+    {
+      "name": "staff_alerts_heartbeat_row",
+      "query": "select count(*) = 1 and bool_and(expected_interval_seconds = 600 and ops_risk) from public.job_heartbeats where job_name = 'staff-alerts-5m'",
+      "expect": true
+    },
+    {
+      "name": "staff_alerts_one_active_cron_job_every_5_minutes",
+      "query": "select count(*) = 1 from cron.job where jobname = 'staff-alerts-5m' and active and schedule = '*/5 * * * *'",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270207_staff_alerts_cron.sql unschedules the job and deletes the heartbeat row; the older pushes are back at once.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270207_staff_alerts_cron.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "edge_function staff-alerts",
+      "required_state": "deployed (verify_jwt off) before this release: a POST with no header answers 401. A job scheduled before the deploy would POST to a missing function and silence the older pushes for up to 15 minutes."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the edge function staff-alerts is not deployed yet, or a POST with no header does not answer 401",
+    "staff_alert_causes_v1(now()) still lists old leftovers nobody has looked at",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders"
+  ],
+  "risks": [
+    "The first run opens every cause that is true at that moment and buzzes the admins once, in one push.",
+    "If the job stops, the older single pushes come back after 15 minutes and job-heartbeat-monitor tells the team."
+  ]
+}
