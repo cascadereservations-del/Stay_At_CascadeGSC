@@ -270,7 +270,7 @@
   /* after sending: what is still missing, by name where we have one. deposit.paid is undefined when the server does not say */
   function thanks(list) {
     var left = missing(list);
-    if (left.length) return 'Thank you. We have your details. Still needed before you arrive: ' + left.join('; ') + '.' + (direct ? ' You can send the rest any time before check-in. Your door code goes out once everything is in, normally one day before check-in, so sending it late can delay the code.' : '');
+    if (left.length) return 'Thank you. We have your details. Still needed before you arrive: ' + left.join('; ') + '.' + (direct ? (deposit.paid === false ? ' You can add the rest here any time before check-in, and send the deposit receipt to us on Messenger.' : ' You can add the rest here any time before check-in.') + ' Your door code goes out once everything is in, normally one day before check-in, so sending it late can delay the code.' : '');
     return !direct || deposit.paid ? 'Thank you. We have your details, and there is nothing more to do before you arrive.' : 'Thank you. We have your details.';
   }
 
@@ -308,7 +308,7 @@
       open.appendChild(el('p', 'st-open-h', 'Still needed before you arrive'));
       missing(list.slice(0, 12)).forEach(function (x) { ul.appendChild(el('li', '', x.charAt(0).toUpperCase() + x.slice(1))); });
       open.appendChild(ul);
-      open.appendChild(el('p', '', 'Send them whenever it suits you before check-in. Your door code goes out once everything is in, normally one day before check-in.'));
+      open.appendChild(el('p', '', (direct && deposit.paid === false ? 'Add names and IDs here whenever it suits you before check-in, and send the deposit receipt to us on Messenger.' : 'Add them here whenever it suits you before check-in.') + ' Your door code goes out once everything is in, normally one day before check-in.'));
       card.insertBefore(open, out);
     }
     /* every guest's ID is in: say so, and fold the form away */
