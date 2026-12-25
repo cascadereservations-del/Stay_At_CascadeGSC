@@ -1,0 +1,17 @@
+{
+  "release": "guest-words-dec25",
+  "pins": [
+    { "repo": "Stay_At_CascadeGSC", "pr": 179, "head": "2888083ad2e145915851c0855191e2b3888bc658", "base": "codex/cascade-waves-0-1-sol", "base_sha": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a" }
+  ],
+  "functions": ["airbnb-email-sync", "guest-messages", "guest-reply-draft", "messenger-concierge", "messenger-concierge-canary", "release-expired-holds", "staff-reply-context", "submit-booking", "telegram-cassy", "telegram-expense", "upload-booking-receipt"],
+  "secrets": ["CASCADE_CRON_SHARED_SECRET"],
+  "state": {
+    "sql": "gw-state.sql",
+    "expect": [
+      "S intake_guest_context_v1(text) present, service_role may run it",
+      "S guest_message_log present",
+      "S cron guest-messages-hourly active at 5 * * * *",
+      "S vault cascade_cron_shared_secret Set"
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "release": "guest-words-dec25",
+  "project_ref": "qkgfhsdppslwunarczeq",
+  "repo": "cascadereservations-del/Stay_At_CascadeGSC",
+  "pr": 179,
+  "base_branch": "codex/cascade-waves-0-1-sol",
+  "base_sha": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a",
+  "head_sha": "2888083ad2e145915851c0855191e2b3888bc658",
+  "changed_files": [
+    "supabase/functions/_shared/cascade-core/facts.ts",
+    "supabase/functions/guest-messages/index.ts",
+    "supabase/functions/guest-messages/stay.ts",
+    "supabase/functions/guest-messages/templates.ts",
+    "supabase/functions/guest-messages/templates.test.ts"
+  ],
+  "deploy_order": [
+    { "slug": "messenger-concierge-canary", "verify_jwt": false, "why": "Cassy's canary, never wired to Facebook: the golden run probes it before live Cassy changes" },
+    { "slug": "airbnb-email-sync", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
+    { "slug": "release-expired-holds", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
+    { "slug": "submit-booking", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
+    { "slug": "telegram-expense", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
+    { "slug": "upload-booking-receipt", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
+    { "slug": "guest-reply-draft", "verify_jwt": true, "why": "Cassy's facts in the owner's reply drafts: door code wording" },
+    { "slug": "staff-reply-context", "verify_jwt": true, "why": "Cassy's facts in the Staff app reply panel: door code wording" },
+    { "slug": "telegram-cassy", "verify_jwt": false, "why": "Cassy's facts in the Telegram drafts: door code wording" },
+    { "slug": "messenger-concierge", "verify_jwt": false, "why": "Cassy on Messenger: door code wording" },
+    { "slug": "guest-messages", "verify_jwt": false, "why": "the guest messages 1 and 2: the new words, asks only for what is missing" }
+  ]
+}
