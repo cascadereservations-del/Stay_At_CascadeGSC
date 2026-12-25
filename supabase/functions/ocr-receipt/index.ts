@@ -1,7 +1,7 @@
 // ocr-receipt — receipt OCR for the Cascade Smart Finance Layer.
 // v14 (25 Dec 2026): the model is told today's date and a misread year is put right (facts.ts). Mode supply reads the order and parcel number and the pack size, keeps the photo's
 //   hash, and matches a line to what a person confirmed for the same text before (receipt_item_aliases). Mode scan no longer saves by itself when receipt_lookalike_v1 finds an
-//   earlier entry like it. Needs migration 20270207000000_receipt_stock_memory first.
+//   earlier entry like it. Needs migration 20270206000550_receipt_stock_memory first.
 // v13 (D-479): mode scan {file_base64, mime_type} (jpg, png, webp, pdf; approve_payment): priced read, alias + score + one LLM suggestion call, draft scan_review, auto-save through receipt_scan_post_v1 with the caller's token. Logic in scan.ts. vision.ts sends a PDF to OpenRouter as a file part.
 // v12 (s134, D-405): expense receipts. New modes: sign {ids} (signed 300 s links, only pairs expense_receipt_paths_v1 returns for the caller) and attach {file_base64, mime_type, read?}
 //   (store + sha256 + upload proof row + optional read, no ledger row). extract and attach also store a PDF (<= 5 MB, %PDF-, never read). extract/attach answers gain sha256 and
