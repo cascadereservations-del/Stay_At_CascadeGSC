@@ -255,7 +255,7 @@
   }
   function personRow(n, name, known, isSelf, of) {
     var box = el('fieldset', 'ai-person');
-    box.appendChild(el('legend', '', isSelf ? 'You' : (name || 'Your companion')));
+    box.appendChild(el('legend', '', isSelf ? 'You' : 'Your companion'));
     var nameIn = el('input'); nameIn.type = 'text'; nameIn.value = name || ''; nameIn.maxLength = 80; nameIn.autocomplete = isSelf ? 'name' : 'off';
     if (known) nameIn.readOnly = true;
     box.appendChild(field('Full name', nameIn));
