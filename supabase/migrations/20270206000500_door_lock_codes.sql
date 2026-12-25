@@ -319,7 +319,8 @@ returns jsonb language sql stable security definer set search_path = '' as $$
 $$;
 
 -- ONE STATE PER CODE (PLAN-v2 section 4). {state, checked_at, last_seen_at, lock_from, lock_to, end_vs ('before'|'after'), start_late, amber, delete_after,
--- first, gateway_offline, checking, uses, suggestion (a Link offer), proposed (digits not on the lock), ask {pwd_id, name}, other_first, entry_name, no_end}.
+-- first, gateway_offline, checking, uses, suggestion (a Link offer), proposed (digits not on the lock), ask {pwd_id, name}, other_first, entry_name, no_end,
+-- pwd_id (the linked entry's TTLock id, for "Use the lock's code")}.
 -- state: on_lock | no_end | window_differs | still_open | not_found | unclear | differs_sent | taken_over | couldnt_check | suggested | suggested_link | ask |
 --        house | other | checking.
 create or replace function public.door_lock_view_v1(p_property_id uuid, p_uid text, p_now timestamptz default now())
@@ -375,6 +376,7 @@ begin
       from public.door_lock_codes c where c.property_id = p_property_id and c.digits = d.code and c.kind = 'guest' and c.stay_uid <> p_uid limit 1;
   end if;
   return jsonb_strip_nulls(jsonb_build_object('state', v_state, 'checked_at', rs -> 'read_at', 'last_seen_at', case when e.pwd_id is not null then e.seen_at end,
+    'pwd_id', e.pwd_id,
     'lock_from', case when e.pwd_id is not null then e.start_at end, 'lock_to', case when e.pwd_id is not null then e.end_at end,
     'no_end', case when e.pwd_id is not null then e.end_at is null end, 'entry_name', e.name,
     'end_vs', v_end_vs, 'start_late', case when v_start_late then true end, 'amber', v_amber,
