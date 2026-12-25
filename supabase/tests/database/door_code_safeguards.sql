@@ -2,7 +2,7 @@
 -- MADE-UP property, people, stays, codes and booking codes only (5307, 6150, 7064, 8172, 2935, 4613, 3826, 5719, 6482, 7153, 5162, 8394, 6247, 4718, 2846,
 -- HMZZTEST01 and HMZZTEST02 are invented). Inside begin/rollback. Dates count from today in Manila; passes far ahead run inside savepoints.
 begin;
-select plan(172);
+select plan(188);
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
@@ -25,7 +25,10 @@ select ok((select bool_and(not has_function_privilege(r, f, 'execute')) from unn
                           'public.door_code_guest_in_v1(uuid,text)', 'public.home_presence_state_v1(uuid,timestamptz)', 'public.door_code_evidence_v1(uuid,timestamptz)',
                           'public.door_code_missing_info_v1(uuid,timestamptz)', 'public.door_code_hold_info_v1(uuid,timestamptz)', 'public.door_code_new_uid_v1(uuid,text)',
                           'public.door_code_late_info_v1(uuid,text,timestamptz)', 'public.door_code_checkout_cap_v1(uuid,text,timestamptz)',
-                          'public.door_code_kept_covers_v1(uuid,text)']) f), 'the helpers are internal');
+                          'public.door_code_kept_covers_v1(uuid,text)', 'public.door_code_checkout_over_v1(uuid,text,timestamptz,timestamptz,timestamptz)',
+                          'public.door_code_checkout_end_v1(uuid,jsonb,timestamptz)']) f), 'the helpers are internal');
+select ok(not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name in ('co_answer_at', 'co_answer_by')),
+          '6-hour rule: no Keep columns for a held check-out (it ends by itself or by Remove code)');
 select ok((select count(*) = 12 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and is_nullable = 'YES'
              and column_name in ('missing_since', 'missing_answer_at', 'missing_answer_by', 'hold_from', 'hold_to', 'hold_since', 'hold_answer_at', 'hold_answer_by',
                                  'hand_start', 'last_used_at', 'lock_end_was', 'ext_since')), 'door_codes: twelve new nullable columns');
@@ -384,7 +387,8 @@ rollback to savepoint s_rem;
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
 values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-s@test.invalid', 'airbnb', 'confirmed', public.manila_today() + 2, public.manila_today() + 3, 'Ss Sierra');
 
--- 16. THE OWNER'S TWO PICKS (25 Dec 06:15 "Build with both picks"). Made-up stays far ahead (days 40 to 52); inside a savepoint.
+-- 16. THE OWNER'S TWO PICKS (25 Dec 06:15 "Build with both picks"; pick 1 as changed 25 Dec 08:17: held up to 6 hours, one alert, ending by itself at the
+--     first of Remove code, checked out, room ready, the next guest in). Made-up stays far ahead (days 40 to 52); inside a savepoint.
 savepoint s_picks;
 update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes';
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, checkin_time, guest_name, guest_phone, linked_reservation_id)
@@ -454,13 +458,17 @@ select ok(exists (select 1 from public.door_code_events e where e.door_code_id =
           'pick 1: history checkout_held');
 select ok((select valid_from = pg_temp.mnl(42, '14:00') from pg_temp.dc('zz-sg-pb@test.invalid')), 'pick 1: the next guest''s code still starts at 2 PM (never overlapped)');
 select is(pg_temp.uids(pg_temp.pass(pg_temp.mnl(42, '12:30')), 'checkout_recent_use'), '', 'pick 1: not again within the hour');
-select ok((select bool_and(x ->> 'ref' like '%:h1') and count(*) = 1 from jsonb_array_elements(pg_temp.alerts(pg_temp.pass(pg_temp.mnl(42, '12:53')), 'checkout_recent_use')) x),
-          'pick 1: again every hour until answered (ref :h1; the first one, never sent, is dropped)');
+-- the job sends it (door_codes_report_v2 marks it sent); after that nothing more is said about this hold
+update public.door_code_nudges set sent_at = pg_temp.mnl(42, '11:53') where reason = 'checkout_recent_use' and stay_uid = 'zz-sg-pa@test.invalid' and sent_at is null;
+select is(pg_temp.uids(pg_temp.pass(pg_temp.mnl(42, '12:53')), 'checkout_recent_use') || pg_temp.uids(pg_temp.pass(pg_temp.mnl(42, '13:53')), 'checkout_recent_use'), '',
+          '6-hour rule: one notice only (no hourly repeat, an hour or two on)');
+select ok(not exists (select 1 from public.door_code_nudges n where n.reason = 'checkout_recent_use' and n.stay_uid = 'zz-sg-pa@test.invalid' and n.ref like '%:h%'),
+          '6-hour rule: no repeat claim was ever made');
 select ok((select removed_at is null and valid_to = pg_temp.mnl(42, '14:00') from pg_temp.dc('zz-sg-pa@test.invalid')), 'pick 1: the hold stays (never ended on the clock)');
--- what the owner/admin sees, and the answers
+-- what the owner/admin sees, and the one answer
 select pg_temp.who('db600000-0000-4000-8000-0000000000a3');
 set local role authenticated;
-select is(public.staff_door_code_keep_v1('zz-sg-pa@test.invalid') ->> 'reason', 'not_authorized', 'pick 1: a cleaner cannot answer');
+select is(public.staff_door_code_remove_v1('zz-sg-pa@test.invalid') ->> 'reason', 'not_authorized', 'pick 1: a cleaner cannot answer');
 select ok(public.staff_door_code_v1('zz-sg-pa@test.invalid') -> 'checkout' is null, 'pick 1: a cleaner reads nothing of the hold');
 reset role;
 select pg_temp.who('db600000-0000-4000-8000-0000000000a2');
@@ -469,39 +477,50 @@ select ok((select x -> 'checkout' @> jsonb_build_object('stay_uid', 'zz-sg-pa@te
              and x #> '{checkout,checked_in,yes}' is not null and x #> '{checkout,sensor,state}' is not null
              and (x #>> '{checkout,last_used_at}')::timestamptz = pg_temp.mnl(42, '11:20') and (x #>> '{checkout,held_to}')::timestamptz = pg_temp.mnl(42, '14:00')
              and (x #>> '{checkout,checkout_was}')::timestamptz = pg_temp.mnl(42, '12:00') and (x #>> '{checkout,uses}')::int = 0
+             and not (x -> 'checkout' ? 'kept_at')
              from (select public.staff_door_code_v1('zz-sg-pa@test.invalid') x) t),
-          'pick 1: the admin''s card: checked in, last code use, sensor, held end');
+          'pick 1: the admin''s card: checked in, last code use, sensor, held end (no Keep: nothing kept_at)');
 select ok((select bool_or(x ->> 'stay_uid' = 'zz-sg-pa@test.invalid') from jsonb_array_elements(public.staff_door_codes_missing_v1() -> 'checkouts') x),
           'pick 1: the Needs you list names it');
-select ok(public.staff_door_code_keep_v1('zz-sg-pa@test.invalid') @> '{"ok": true}', 'pick 1: Keep code');
+select is(public.staff_door_code_keep_v1('zz-sg-pa@test.invalid') ->> 'reason', 'not_missing', '6-hour rule: no Keep code for a held check-out (Remove code is the one answer)');
 reset role;
-select ok((select co_answer_at is not null and co_answer_by = 'db600000-0000-4000-8000-0000000000a2' and valid_to = pg_temp.mnl(42, '14:00') from pg_temp.dc('zz-sg-pa@test.invalid'))
-          and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-pa@test.invalid')).id and e.kind = 'checkout_kept'),
-          'pick 1: kept: the hourly alert stops, it ends at its held end; history checkout_kept');
-select is(pg_temp.uids(pg_temp.pass(pg_temp.mnl(42, '13:55')), 'checkout_recent_use'), '', 'pick 1: no repeat after Keep');
-select set_config('sg.k4', pg_temp.pass(pg_temp.mnl(42, '14:01'))::text, true);
-select ok((select removed_reason = 'ended' from pg_temp.dc('zz-sg-pa@test.invalid')), 'pick 1: a kept hold ends at its held end');
+select ok((select removed_at is null and co_hold_since is not null from pg_temp.dc('zz-sg-pa@test.invalid'))
+          and not exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-pa@test.invalid')).id and e.kind = 'missing_kept'),
+          '6-hour rule: the refused Keep changes nothing');
+-- ENDING 4, the next guest is in: B's "Guest in" mark (staff_stay_marks checked_in) at 1:55 PM, before A's held end at 2 PM
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by, updated_at)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-pbtestinvalid', 'checked_in', 'stay', 'done', 'db600000-0000-4000-8000-0000000000a2', pg_temp.mnl(42, '13:55'));
+select ok((select removed_at is null from pg_temp.dc('zz-sg-pa@test.invalid')) and pg_temp.pass(pg_temp.mnl(42, '13:54')) is not null
+          and (select removed_at is null from pg_temp.dc('zz-sg-pa@test.invalid')), 'ending 4: a Guest in mark later than the pass does not count yet');
+select set_config('sg.k4', pg_temp.pass(pg_temp.mnl(42, '13:57'))::text, true);
+select ok((select removed_reason = 'ended' and removed_at = pg_temp.mnl(42, '13:57') from pg_temp.dc('zz-sg-pa@test.invalid'))
+          and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-pa@test.invalid')).id and e.kind = 'removed'
+                        and e.by_user is null and e.detail @> '{"reason": "ended", "held": "checkout", "ended_by": "next_guest", "how": "guest_in"}'),
+          'ending 4: the next guest''s Guest in mark ends the held code by itself (history: ended_by next_guest, guest_in)');
+select ok((select x ->> 'op' = 'delete' from jsonb_array_elements(current_setting('sg.k4')::jsonb -> 'jobs') x where x ->> 'id' = (pg_temp.dc('zz-sg-pa@test.invalid')).id::text),
+          'ending 4: with lock_writes on, the job deletes it from the lock');
+select ok((select removed_at is null and valid_from = pg_temp.mnl(42, '14:00') from pg_temp.dc('zz-sg-pb@test.invalid')), 'ending 4: the next guest''s code is untouched');
 -- C: used 2 hours before check-out: ends on the clock as today (the 12 hours in the app, as for any code the lock has with that end)
 select set_config('sg.k5', pg_temp.pass(pg_temp.mnl(48, '11:55'))::text, true);
 select ok((select co_hold_since is null and valid_to = pg_temp.mnl(48, '12:00') from pg_temp.dc('zz-sg-pc@test.invalid'))
           and pg_temp.uids(current_setting('sg.k5')::jsonb, 'checkout_recent_use') = '', 'pick 1: not used in the last hour: no hold, it ends on the clock');
--- D: no next guest, held 12 hours at most; Remove code ends it now
+-- D: no next guest, held 6 hours at most; ENDING 1: Remove code ends it now
 select set_config('sg.k6', pg_temp.pass(pg_temp.mnl(52, '12:05'))::text, true);
-select ok((select co_hold_to = pg_temp.mnl(53, '00:00') and valid_to = pg_temp.mnl(53, '00:00') from pg_temp.dc('zz-sg-pd@test.invalid')),
-          'pick 1: held from a missed pass just after check-out too; no next guest: 12 hours at most');
+select ok((select co_hold_to = pg_temp.mnl(52, '18:00') and valid_to = pg_temp.mnl(52, '18:00') from pg_temp.dc('zz-sg-pd@test.invalid')),
+          '6-hour rule: held from a missed pass just after check-out too; no next guest: check-out + 6 hours at most (6 PM)');
 select pg_temp.who('db600000-0000-4000-8000-0000000000a1');
 set local role authenticated;
-select ok(public.staff_door_code_remove_v1('zz-sg-pd@test.invalid') @> '{"ok": true, "on_lock": true, "lock_delete": true}', 'pick 1: Remove code (the app asked once)');
+select ok(public.staff_door_code_remove_v1('zz-sg-pd@test.invalid') @> '{"ok": true, "on_lock": true, "lock_delete": true}', 'ending 1: Remove code (the app asked once)');
 reset role;
 select ok((select removed_reason = 'ended' from pg_temp.dc('zz-sg-pd@test.invalid'))
           and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-pd@test.invalid')).id and e.kind = 'removed'
                         and e.detail @> '{"confirmed_by": "tap", "held": "checkout"}')
           and not exists (select 1 from public.door_code_nudges n where n.reason = 'checkout_recent_use' and n.stay_uid = 'zz-sg-pd@test.invalid' and n.sent_at is null
                             and n.claimed_at > '-infinity'),
-          'pick 1: removed now (ended, by a tap); its unsent alerts are dropped');
+          'ending 1: removed now (ended, by a tap); its unsent alert is dropped');
 select ok((select x ->> 'op' = 'delete' from jsonb_array_elements(pg_temp.pass(pg_temp.mnl(52, '12:10')) -> 'jobs') x where x ->> 'id' = (pg_temp.dc('zz-sg-pd@test.invalid')).id::text),
-          'pick 1: with lock_writes on, the job deletes it from the lock');
--- 17. REVIEW FIXES (25 Dec): a tight turnover still alerts; a held check-out is never late_not_on_lock as well; a missing booking's code used before its
+          'ending 1: with lock_writes on, the job deletes it from the lock');
+-- 17. REVIEW FIXES (25 Dec), then the 6-hour rule's endings (days 76 to 96, after fix 6): a tight turnover still alerts; a held check-out is never late_not_on_lock as well; a missing booking's code used before its
 --     end is held there too; a kept code covering a stay stops its no-code reminders. Made-up stays far ahead (days 56 to 74), same savepoint.
 update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes';
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, checkin_time, guest_name)
@@ -510,14 +529,21 @@ from (values
   ('zz-sg-ta@test.invalid', 56, 58, null::time, 'Ta Alpha'),    -- used before check-out; the next guest arrives 30 minutes after it: a tight turnover
   ('zz-sg-tb@test.invalid', 58, 60, time '12:30', 'Tb Bravo'),  -- arrives at 12:30 the day A leaves
   ('zz-sg-tc@test.invalid', 62, 64, null, 'Tc Charlie'),        -- held with lock_writes off: the lock lacks the held end
-  ('zz-sg-td@test.invalid', 66, 68, null, 'Td Delta'),          -- its booking goes missing; used before its end
-  ('zz-sg-te@test.invalid', 72, 74, null, 'Te Echo')            -- its booking goes missing and is kept; Airbnb re-issues it unlinked (F)
+  ('zz-sg-td@test.invalid', 66, 68, null, 'Td Delta'),          -- its booking goes missing; used before its end; ending 2: marked checked out
+  ('zz-sg-te@test.invalid', 72, 74, null, 'Te Echo'),           -- its booking goes missing and is kept; Airbnb re-issues it unlinked (F)
+  -- the 6-hour rule (owner 25 Dec 08:17): each held, then one ending
+  ('zz-sg-ua@test.invalid', 76, 78, null, 'Ua Alpha'),          -- ending 3: a sent turnover cleaning report (a mid-stay clean does not count)
+  ('zz-sg-ub@test.invalid', 80, 82, null, 'Ub Bravo'),          -- ending 3: Mark room ready (an older ready mark from its arrival day does not count)
+  ('zz-sg-ud@test.invalid', 88, 90, null, 'Ud Delta'),          -- capped at the next guest's check-in (5 PM); ending 4: the next guest's code starts early
+  ('zz-sg-ue@test.invalid', 90, 92, time '17:00', 'Ue Echo'),   -- arrives at 5 PM the day D leaves
+  ('zz-sg-uf@test.invalid', 94, 96, null, 'Uf Foxtrot')         -- already marked checked out before the check-out: no hold at all
 ) v(uid, a, b, cit, name);
 select pg_temp.pass(pg_temp.mnl(55, '09:00')) is not null as passed;
 update public.door_codes set lock_status = 'on_lock', on_lock_at = now(), ttlock_pwd_id = 950000 + code::int
- where stay_uid in ('zz-sg-ta@test.invalid', 'zz-sg-tb@test.invalid', 'zz-sg-tc@test.invalid', 'zz-sg-td@test.invalid', 'zz-sg-te@test.invalid') and removed_at is null;
+ where (stay_uid like 'zz-sg-t_@test.invalid' or stay_uid like 'zz-sg-u_@test.invalid') and removed_at is null;
 select ok((select count(*) = 5 from public.door_codes where stay_uid like 'zz-sg-t_@test.invalid' and removed_at is null and lock_status = 'on_lock')
-          and (select valid_from = pg_temp.mnl(58, '12:00') from pg_temp.dc('zz-sg-tb@test.invalid')), 'fixes: five codes on the lock; B''s starts as A''s ends (12:30 rounded down)');
+          and (select count(*) = 5 from public.door_codes where stay_uid like 'zz-sg-u_@test.invalid' and removed_at is null and lock_status = 'on_lock')
+          and (select valid_from = pg_temp.mnl(58, '12:00') from pg_temp.dc('zz-sg-tb@test.invalid')), 'fixes: ten codes on the lock; B''s starts as A''s ends (12:30 rounded down)');
 -- fix 2: a tight turnover (the next code starts at the check-out: B's 12:30 is rounded down to 12:00): no hold, it ends on the clock, but one alert says the code was used just before it
 update public.door_codes set last_used_at = pg_temp.mnl(58, '11:30') where stay_uid = 'zz-sg-ta@test.invalid' and removed_at is null;
 select set_config('sg.t1', pg_temp.pass(pg_temp.mnl(58, '11:52'))::text, true);
@@ -528,42 +554,59 @@ select ok((select count(*) = 1 and bool_and(x ->> 'ref' like '%:tight') from jso
             where x ->> 'stay_uid' = 'zz-sg-ta@test.invalid'), 'fix 2: still one checkout_recent_use alert, marked tight (ref :tight)');
 select is(pg_temp.uids(pg_temp.pass(pg_temp.mnl(58, '11:58')), 'checkout_recent_use'), '', 'fix 2: the tight alert is said once');
 select ok((select valid_from = pg_temp.mnl(58, '12:00') from pg_temp.dc('zz-sg-tb@test.invalid')), 'fix 2: the next guest''s code is untouched');
--- fix 3: a check-out held while lock_writes is off: the hourly checkout_recent_use alert only, never late_not_on_lock on top
+-- fix 3: a check-out held while lock_writes is off: the one checkout_recent_use alert only, never late_not_on_lock on top; no next guest: 6 hours, then it
+--        ends by itself at the held end
 update public.door_codes set last_used_at = pg_temp.mnl(64, '11:40') where stay_uid = 'zz-sg-tc@test.invalid' and removed_at is null;
 select set_config('sg.t2', pg_temp.pass(pg_temp.mnl(64, '11:52'))::text, true);
-select ok((select co_hold_since is not null and valid_to = pg_temp.mnl(65, '00:00') and lock_end_was = pg_temp.mnl(64, '12:00') and lock_status = 'pending'
+select ok((select co_hold_since is not null and valid_to = pg_temp.mnl(64, '18:00') and lock_end_was = pg_temp.mnl(64, '12:00') and lock_status = 'pending'
              from pg_temp.dc('zz-sg-tc@test.invalid')), 'fix 3: held, the lock still has the check-out end (lock_writes off)');
 select is(pg_temp.uids(pg_temp.pass(pg_temp.mnl(64, '12:05')), 'late_not_on_lock'), '', 'fix 3: no late_not_on_lock for the held check-out');
+update public.door_code_nudges set sent_at = pg_temp.mnl(64, '11:53') where reason = 'checkout_recent_use' and stay_uid = 'zz-sg-tc@test.invalid' and sent_at is null;
 select set_config('sg.t3', pg_temp.pass(pg_temp.mnl(64, '12:53'))::text, true);
-select ok(pg_temp.uids(current_setting('sg.t3')::jsonb, 'late_not_on_lock') = '' and pg_temp.uids(current_setting('sg.t3')::jsonb, 'checkout_recent_use') = 'zz-sg-tc@test.invalid',
-          'fix 3: an hour on, only the checkout_recent_use repeat');
+select ok(pg_temp.uids(current_setting('sg.t3')::jsonb, 'late_not_on_lock') = '' and pg_temp.uids(current_setting('sg.t3')::jsonb, 'checkout_recent_use') = '',
+          'fix 3: an hour on, nothing more (no repeat, no late_not_on_lock)');
 select ok(not exists (select 1 from public.door_code_nudges n where n.reason = 'late_not_on_lock' and n.stay_uid = 'zz-sg-tc@test.invalid'),
           'fix 3: no late_not_on_lock claim was ever made for it');
+select ok((select removed_at is null from pg_temp.dc('zz-sg-tc@test.invalid')) and pg_temp.pass(pg_temp.mnl(64, '17:59')) is not null
+          and (select removed_at is null from pg_temp.dc('zz-sg-tc@test.invalid')), '6-hour rule: still held a minute before the held end (nothing ended it)');
+select pg_temp.pass(pg_temp.mnl(64, '18:01')) is not null as passed;
+select ok((select removed_reason = 'ended' and removed_at = pg_temp.mnl(64, '18:01') from pg_temp.dc('zz-sg-tc@test.invalid'))
+          and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-tc@test.invalid')).id and e.kind = 'removed'
+                        and e.detail = '{"reason": "ended"}'::jsonb),
+          '6-hour rule: no ending came, it ends by itself at check-out + 6 hours (the routine end)');
 -- fix 5: a missing booking's code used in the hour before its end is held at that end too (not ended on the clock)
 update public.calendar_events set status = 'cancelled' where uid = 'zz-sg-td@test.invalid';
 select pg_temp.pass(pg_temp.mnl(67, '09:00')) is not null as passed;
 update public.door_codes set last_used_at = pg_temp.mnl(68, '11:45') where stay_uid = 'zz-sg-td@test.invalid' and removed_at is null;
 select set_config('sg.t4', pg_temp.pass(pg_temp.mnl(68, '11:52'))::text, true);
-select ok((select missing_since is not null and co_hold_since = pg_temp.mnl(68, '11:52') and co_end_was = pg_temp.mnl(68, '12:00') and co_hold_to = pg_temp.mnl(69, '00:00')
-                  and valid_to = pg_temp.mnl(69, '00:00') and removed_at is null and lock_status = 'pending' from pg_temp.dc('zz-sg-td@test.invalid'))
+select ok((select missing_since is not null and co_hold_since = pg_temp.mnl(68, '11:52') and co_end_was = pg_temp.mnl(68, '12:00') and co_hold_to = pg_temp.mnl(68, '18:00')
+                  and valid_to = pg_temp.mnl(68, '18:00') and removed_at is null and lock_status = 'pending' from pg_temp.dc('zz-sg-td@test.invalid'))
           and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-td@test.invalid')).id and e.kind = 'checkout_held'),
-          'fix 5: a missing booking''s code used before its end is held (12 hours at most), history checkout_held');
+          'fix 5: a missing booking''s code used before its end is held (6 hours at most), history checkout_held');
 select is(pg_temp.uids(current_setting('sg.t4')::jsonb, 'checkout_recent_use'), 'zz-sg-td@test.invalid', 'fix 5: alert checkout_recent_use');
 update public.app_settings set value = value || '{"lock_writes": true}'::jsonb where key = 'door_codes';
 select set_config('sg.t5', pg_temp.pass(pg_temp.mnl(68, '12:10'))::text, true);
 select ok((select removed_at is null from pg_temp.dc('zz-sg-td@test.invalid')) and pg_temp.jobs(current_setting('sg.t5')::jsonb, 'zz-sg-td@test.invalid') = 'change',
           'fix 5: still there after its end; with lock_writes on the job moves the end on the lock');
 update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes';
-select ok((select bool_and(x ->> 'ref' like '%:h1') and count(*) = 1 from jsonb_array_elements(pg_temp.alerts(pg_temp.pass(pg_temp.mnl(68, '12:53')), 'checkout_recent_use')) x
-            where x ->> 'stay_uid' = 'zz-sg-td@test.invalid'), 'fix 5: asked again every hour');
+update public.door_code_nudges set sent_at = pg_temp.mnl(68, '11:53') where reason = 'checkout_recent_use' and stay_uid = 'zz-sg-td@test.invalid' and sent_at is null;
+select is(pg_temp.uids(pg_temp.pass(pg_temp.mnl(68, '12:53')), 'checkout_recent_use'), '', 'fix 5: one notice only (no hourly repeat)');
 select pg_temp.who('db600000-0000-4000-8000-0000000000a2');
 set local role authenticated;
-select ok(public.staff_door_code_keep_v1('zz-sg-td@test.invalid') @> '{"ok": true}', 'fix 5: Keep code');
+select ok(public.staff_door_code_keep_v1('zz-sg-td@test.invalid') @> '{"ok": true}', 'fix 5: Keep code (for the missing booking)');
 reset role;
-select ok((select missing_answer_at is not null and co_answer_at is not null from pg_temp.dc('zz-sg-td@test.invalid')),
-          'fix 5: one Keep answers both the missing booking and the held check-out');
-select pg_temp.pass(pg_temp.mnl(69, '00:01')) is not null as passed;
-select ok((select removed_reason = 'ended' and removed_at = pg_temp.mnl(69, '00:01') from pg_temp.dc('zz-sg-td@test.invalid')), 'fix 5: it ends at its held end');
+select ok((select missing_answer_at is not null and co_hold_since is not null and removed_at is null from pg_temp.dc('zz-sg-td@test.invalid')),
+          'fix 5: Keep answers the missing booking; the held check-out goes on (it ends by itself)');
+-- ENDING 2 for a missing booking's held code: the unit card's Check-out mark for its stay (staff_stay_marks checked_out) at 3 PM
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by, updated_at)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-tdtestinvalid', 'checked_out', 'stay', 'done', 'db600000-0000-4000-8000-0000000000a2', pg_temp.mnl(68, '15:00'));
+select ok(pg_temp.pass(pg_temp.mnl(68, '14:00')) is not null and (select removed_at is null from pg_temp.dc('zz-sg-td@test.invalid')),
+          'ending 2: not before the mark');
+select pg_temp.pass(pg_temp.mnl(68, '15:05')) is not null as passed;
+select ok((select removed_reason = 'ended' and removed_at = pg_temp.mnl(68, '15:05') from pg_temp.dc('zz-sg-td@test.invalid'))
+          and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-td@test.invalid')).id and e.kind = 'removed'
+                        and e.detail @> '{"ended_by": "checked_out", "how": "mark", "held": "checkout"}'),
+          'ending 2: the Check-out mark ends the missing booking''s held code by itself (history: ended_by checked_out, mark)');
 -- fix 6: a kept code (Keep code on a missing booking, on the lock) covering a re-issued stay's days: no no-code reminders for that stay
 update public.calendar_events set status = 'cancelled' where uid = 'zz-sg-te@test.invalid';
 select pg_temp.pass(pg_temp.mnl(69, '09:00')) is not null as passed;
@@ -585,6 +628,63 @@ select is(pg_temp.uids(pg_temp.pass(pg_temp.mnl(72, '08:05')), 'no_code_today'),
 update public.door_codes set lock_status = 'pending' where stay_uid = 'zz-sg-te@test.invalid' and removed_at is null;
 select is(pg_temp.uids(pg_temp.pass(pg_temp.mnl(72, '09:05')), 'no_code_today'), 'zz-sg-tf@test.invalid',
           'fix 6: a kept code that is not on the lock does not count (the reminder comes back)');
+-- ENDING 3 (the report): U-A held at check-out, then a sent turnover cleaning report (cleaning_sessions) at 1 PM; a mid-stay clean just before does not count
+update public.app_settings set value = value || '{"lock_writes": true}'::jsonb where key = 'door_codes';
+update public.door_codes set last_used_at = pg_temp.mnl(78, '11:30') where stay_uid = 'zz-sg-ua@test.invalid' and removed_at is null;
+select pg_temp.pass(pg_temp.mnl(78, '11:52')) is not null as passed;
+select ok((select co_hold_since is not null and co_hold_to = pg_temp.mnl(78, '18:00') from pg_temp.dc('zz-sg-ua@test.invalid')), 'ending 3: U-A held (6 hours, no next guest)');
+insert into public.cleaning_sessions(submission_id, cleaner_name, cleaned_at, property_id, cleaning_type, checkout_date)
+values ('zz-sg-mid', 'Cleaner A', pg_temp.mnl(78, '12:20'), 'db500000-0000-4000-8000-0000000000a1', 'mid_stay', null);
+select ok(pg_temp.pass(pg_temp.mnl(78, '12:30')) is not null and (select removed_at is null from pg_temp.dc('zz-sg-ua@test.invalid')),
+          'ending 3: a mid-stay clean is not the unit declared ready');
+insert into public.cleaning_sessions(submission_id, cleaner_name, cleaned_at, property_id, cleaning_type, checkout_date)
+values ('zz-sg-turn', 'Cleaner A', pg_temp.mnl(78, '13:00'), 'db500000-0000-4000-8000-0000000000a1', 'turnover', public.manila_today() + 78);
+select set_config('sg.u1', pg_temp.pass(pg_temp.mnl(78, '13:05'))::text, true);
+select ok((select removed_reason = 'ended' and removed_at = pg_temp.mnl(78, '13:05') from pg_temp.dc('zz-sg-ua@test.invalid'))
+          and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-ua@test.invalid')).id and e.kind = 'removed'
+                        and e.detail @> '{"ended_by": "room_ready", "how": "report"}')
+          and (select x ->> 'op' = 'delete' from jsonb_array_elements(current_setting('sg.u1')::jsonb -> 'jobs') x where x ->> 'id' = (pg_temp.dc('zz-sg-ua@test.invalid')).id::text),
+          'ending 3: the cleaning report ends it by itself (history: room_ready, report); with lock_writes on the job deletes it from the lock');
+select ok(not exists (select 1 from public.door_code_nudges n where n.stay_uid = 'zz-sg-ua@test.invalid' and n.reason = 'checkout_recent_use' and n.sent_at is null and n.claimed_at > '-infinity'),
+          'ending 3: its unsent alert is dropped');
+update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes';
+-- ENDING 3: U-B, the room marked ready (Mark room ready: staff_stay_marks room_ready, the day as its key). The ready mark from its own arrival day does not count.
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by, updated_at)
+values ('db500000-0000-4000-8000-0000000000a1', (public.manila_today() + 80)::text, 'room_ready', (public.manila_today() + 80)::text, 'ready', 'db600000-0000-4000-8000-0000000000a3', pg_temp.mnl(80, '10:00'));
+update public.door_codes set last_used_at = pg_temp.mnl(82, '11:15') where stay_uid = 'zz-sg-ub@test.invalid' and removed_at is null;
+select set_config('sg.u2', pg_temp.pass(pg_temp.mnl(82, '11:52'))::text, true);
+select ok((select co_hold_since is not null and co_hold_to = pg_temp.mnl(82, '18:00') and removed_at is null from pg_temp.dc('zz-sg-ub@test.invalid'))
+          and pg_temp.uids(current_setting('sg.u2')::jsonb, 'checkout_recent_use') = 'zz-sg-ub@test.invalid',
+          'ending 3: U-B held (an older ready mark from its arrival day does not count), one alert');
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by, updated_at)
+values ('db500000-0000-4000-8000-0000000000a1', (public.manila_today() + 82)::text, 'room_ready', (public.manila_today() + 82)::text, 'ready', 'db600000-0000-4000-8000-0000000000a3', pg_temp.mnl(82, '14:20'));
+select pg_temp.pass(pg_temp.mnl(82, '14:25')) is not null as passed;
+select ok((select removed_reason = 'ended' and removed_at = pg_temp.mnl(82, '14:25') from pg_temp.dc('zz-sg-ub@test.invalid'))
+          and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-ub@test.invalid')).id and e.kind = 'removed'
+                        and e.detail @> '{"ended_by": "room_ready", "how": "ready"}'),
+          'ending 3: Mark room ready ends it by itself (history: ended_by room_ready, ready)');
+-- the cap at the next guest: U-D's next guest arrives at 5 PM, before check-out + 6 hours; ENDING 4: the next guest's code starts early (Allow check-in now)
+update public.door_codes set last_used_at = pg_temp.mnl(90, '11:40') where stay_uid = 'zz-sg-ud@test.invalid' and removed_at is null;
+select pg_temp.pass(pg_temp.mnl(90, '11:52')) is not null as passed;
+select ok((select co_hold_to = pg_temp.mnl(90, '17:00') and valid_to = pg_temp.mnl(90, '17:00') from pg_temp.dc('zz-sg-ud@test.invalid'))
+          and (select valid_from = pg_temp.mnl(90, '17:00') from pg_temp.dc('zz-sg-ue@test.invalid')),
+          '6-hour rule: capped at the next guest''s check-in (5 PM), never over the next code''s start');
+update public.door_codes set allowed_at = pg_temp.mnl(90, '15:00') where stay_uid = 'zz-sg-ue@test.invalid' and removed_at is null;
+select pg_temp.pass(pg_temp.mnl(90, '15:05')) is not null and pg_temp.pass(pg_temp.mnl(90, '15:06')) is not null as passed;
+select ok((select valid_from <= pg_temp.mnl(90, '15:05') and removed_at is null from pg_temp.dc('zz-sg-ue@test.invalid'))
+          and (select removed_reason = 'ended' and removed_at <= pg_temp.mnl(90, '15:06') from pg_temp.dc('zz-sg-ud@test.invalid'))
+          and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-ud@test.invalid')).id and e.kind = 'removed'
+                        and e.detail @> '{"ended_by": "next_guest", "how": "code_started"}'),
+          'ending 4: the next guest''s code started (Allow check-in now) ends the held code by itself (history: ended_by next_guest, code_started)');
+-- already checked out before the check-out: nothing to hold (no hold, no alert), it ends on the clock
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by, updated_at)
+values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-uftestinvalid', 'checked_out', 'stay', 'done', 'db600000-0000-4000-8000-0000000000a2', pg_temp.mnl(96, '11:00'));
+update public.door_codes set last_used_at = pg_temp.mnl(96, '11:30') where stay_uid = 'zz-sg-uf@test.invalid' and removed_at is null;
+select set_config('sg.u3', pg_temp.pass(pg_temp.mnl(96, '11:52'))::text, true);
+select ok((select co_hold_since is null and valid_to = pg_temp.mnl(96, '12:00') from pg_temp.dc('zz-sg-uf@test.invalid'))
+          and pg_temp.uids(current_setting('sg.u3')::jsonb, 'checkout_recent_use') = ''
+          and not exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-uf@test.invalid')).id and e.kind = 'checkout_held'),
+          '6-hour rule: already checked out at the check-out: no hold, no alert, it ends on the clock');
 rollback to savepoint s_picks;
 
 -- 15. The feature switch
