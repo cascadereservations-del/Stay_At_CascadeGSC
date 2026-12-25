@@ -9,6 +9,7 @@ import type { PushResult } from '../_shared/C_webpush.ts';
 import { ALERT_PUSH, alertClaimKey, validGuestAt, type AlertKind } from '../_shared/cascade-core/reply-alert.ts';
 import { DOOR_CODE_URL, doorCodeBody, type DoorCodeEvent, doorCodeTag, parseDoorCodeEvent } from './door-code.ts';
 import { dayLabel, hazardBody, hazardKey, HOUSE_PROPERTY_ID, type HazardNoticeRow, isHazardNotice, isImportant, isQuietHour, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
+import { RAIN_ROLES, rainDayKey, takenOver } from './levels.ts';
 // XS2 (s84): the same function also tells every active staff phone (topic `notices`) about a scheduled brownout or water interruption (kind `notice`)
 // and about rain during a brownout (kind `rain`); see notices.ts. The inbox kinds above are unchanged.
 
@@ -98,6 +99,9 @@ export type InboxDeps = {
   /** The notice row a hazard push is for; undefined = no such notice; null = the read failed. Optional so older callers still type-check (absent = read failed). */
   hazardNotice?: (id: string) => Promise<HazardNoticeRow | null | undefined>;
   claim: (key: string) => Promise<boolean | null>; // null = the claim failed
+  /** staff_alerts: the staff-alerts job is running (levels.ts says what steps aside). Optional: absent = false, everything is pushed as before. */
+  alertsLive?: () => Promise<boolean>;
+  roleRecipients?: (propertyId: string, roles: string[]) => Promise<Sub[] | null>;
   deleteSub: (id: string) => Promise<void>;
   touchSub: (id: string) => Promise<void>;
   /** null when the VAPID secrets are not set: nothing is sent. */
@@ -113,6 +117,9 @@ const none = { sent: 0, gone: 0, failed: 0, subscriptions: 0 };
 
 export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcome> {
   if (!d.push) return { ok: true, skipped: 'push_not_configured', push: none };
+  const mild = e.kind === 'guest_wrote' || e.kind === 'guide_name';
+  const live = (takenOver(e) || mild || e.kind === 'rain') && (await d.alertsLive?.() ?? false);
+  if (live && takenOver(e)) return { ok: true, skipped: 'do_now', push: none };
   let subs: Sub[] | null, message: { title: string; body: string; url: string; tag: string };
   if (e.kind === 'notice' || e.kind === 'rain') {
     if (e.kind === 'notice') {
@@ -130,7 +137,7 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
         const n = await d.notice(e.brownoutNoticeId); // a failed read only drops the brownout mention; the rain is still told
         brownout = n != null && n.notice_type === 'brownout' && isImportant(n, d.nowMs());
       }
-      subs = await d.noticeRecipients(HOUSE_PROPERTY_ID);
+      subs = live && d.roleRecipients ? await d.roleRecipients(HOUSE_PROPERTY_ID, RAIN_ROLES) : await d.noticeRecipients(HOUSE_PROPERTY_ID);
       message = { title: INBOX_TITLE, body: rainBody(e, brownout, d.nowMs()), url: NOTICE_URL, tag: NOTICE_TAG };
     }
   } else if (e.kind === 'hazard') {
@@ -161,9 +168,13 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
     subs = await d.recipients();
     message = { title: INBOX_TITLE, body: INBOX_BODY[e.kind], url: INBOX_URL, tag: INBOX_TAG };
   }
+  if (live && mild && subs?.length && d.roleRecipients) { // first the admins; the owner's phone only when no admin phone takes these
+    const admins = new Set((await d.roleRecipients(HOUSE_PROPERTY_ID, ['admin']) ?? []).map((s) => s.id));
+    if (subs.some((s) => admins.has(s.id))) subs = subs.filter((s) => admins.has(s.id));
+  }
   if (subs === null) return { ok: false, reason: 'rpc_failed', push: none };
   if (!subs.length) return { ok: true, skipped: 'no_recipients', push: none };
-  const claimed = await d.claim(claimKey(e, d.nowMs()));
+  const claimed = await d.claim(live && e.kind === 'rain' ? rainDayKey(e.from) : claimKey(e, d.nowMs()));
   if (claimed === null) return { ok: false, reason: 'rpc_failed', push: none };
   if (!claimed) return { ok: true, skipped: 'already_sent', push: { ...none, subscriptions: subs.length } };
 

@@ -88,7 +88,7 @@ export type PushResult = { ok: boolean; status: number; gone: boolean; transient
 /** One delivery attempt. gone = the push service says this subscription is dead (404 or 410): delete it. transient = worth one retry. */
 export async function sendPush(
   sub: PushSubscriptionKeys, message: { title: string; body: string; url?: string; tag?: string }, v: Vapid,
-  d: { fetch?: typeof fetch; nowSec: number; ttl?: number },
+  d: { fetch?: typeof fetch; nowSec: number; ttl?: number; urgent?: boolean }, // urgent: wakes a sleeping phone at once (RFC 8030 Urgency high)
 ): Promise<PushResult> {
   const f = d.fetch ?? fetch;
   if (!isAllowedPushEndpoint(sub.endpoint)) return { ok: false, status: 0, gone: true, transient: false }; // never POST to a host that is not a push service; gone = drop the row
@@ -100,7 +100,7 @@ export async function sendPush(
       headers: {
         Authorization: await vapidAuthorization(sub.endpoint, v, d.nowSec),
         'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
-        TTL: String(d.ttl ?? 86400), Urgency: 'normal',
+        TTL: String(d.ttl ?? 86400), Urgency: d.urgent ? 'high' : 'normal',
       },
       body: buf(body),
       signal: AbortSignal.timeout(10_000),

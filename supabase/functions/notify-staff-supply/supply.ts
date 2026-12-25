@@ -14,6 +14,9 @@
 // s137 Addendum A: two hand-off kinds, prep_laundry_ready (laundry tells the cleaner side the linens and pack are ready) and prep_tell_laundry (the cleaner side tells
 // laundry what is short), go the same way; ref is the stay key. No staff member's name is ever on the lock screen (the database writes role words only).
 // s137 review: when the s137 columns cannot be read (the fallback read), an event row is left unstamped for a retry, never stamped no_recipients.
+// staff_alerts_20270207 (owner, 24 Dec 2026): while the staff-alerts job runs, stock that is low, still to buy or to count, a list that changed and extra items
+// that are done only show in the app and in the admins' 8 AM line (stamped 'in_app', never pushed); a critical item that ran out goes to admins and supplies;
+// the day-before question also says what is low, so there is one push at 4 PM and not two.
 import type { PushResult } from '../_shared/C_webpush.ts';
 
 export type Sub = { id: string; endpoint: string; p256dh: string; auth: string };
@@ -127,6 +130,10 @@ export function eventAudience(r: ReminderRow): { roles: string[]; to: string | n
   return { roles, to: u(r.to_user), skip: u(r.skip_user) };
 }
 
+/** Only in the app while the staff-alerts job runs. A "Prepare list changed" row is an item_request_new whose ref is a stay, not a request id. */
+export const inAppOnly = (r: ReminderRow): boolean =>
+  ['staff', 'daily_low', 'proposed_stale', 'sunday_count', 'arrival', 'item_request_resolved'].includes(r.kind) || (r.kind === 'item_request_new' && !UUID.test(r.ref ?? ''));
+
 export const claimKey = (id: string): string => `supply:${id}`;
 
 /** One push per property and kind; staff and arrival also split by ref (one reminder call, one stay); an s137 event row is its own push. Order follows the rows. */
@@ -154,6 +161,10 @@ export type SupplyDeps = {
   noticeRecipients: (propertyId: string) => Promise<Sub[] | null>;
   /** s137: active staff of the property in these roles, plus toUser, never skipUser. */
   roleRecipients: (propertyId: string, roles: string[], toUser: string | null, skipUser: string | null) => Promise<Sub[] | null>;
+  /** staff_alerts: the staff-alerts job is running. Optional: absent = false, everything is pushed as before. */
+  alertsLive?: () => Promise<boolean>;
+  /** Names of the items at or under their level, for the day-before question. null = the read failed. */
+  lowNames?: (propertyId: string) => Promise<string[] | null>;
   claim: (key: string) => Promise<boolean | null>;
   stamp: (ids: string[], s: Stamp) => Promise<boolean>;
   deleteSub: (id: string) => Promise<void>;
@@ -185,10 +196,17 @@ export async function runSupply(ids: string[], d: SupplyDeps): Promise<SupplyOut
   out.no_s137_columns = blind.length;
   if (blind.length) { d.log(`supply push: ${blind.length} s137 row(s) read without the s137 columns, left for a retry`); await d.stamp(blind.map((r) => r.id), { pushed_at: null, push_status: null }); }
   const ready = fresh.filter((r) => !blind.includes(r));
-  const due = ready.filter((r) => r.push_due_at == null || Date.parse(r.push_due_at) <= now + DUE_SLACK_MS);
+  let due = ready.filter((r) => r.push_due_at == null || Date.parse(r.push_due_at) <= now + DUE_SLACK_MS);
   const later = ready.filter((r) => !due.includes(r));
   out.not_due = later.length;
   if (later.length) await d.stamp(later.map((r) => r.id), { pushed_at: null, push_status: null }); // the 07:00 job picks these up
+  const live = due.length ? await d.alertsLive?.() ?? false : false;
+  const quiet = live ? due.filter(inAppOnly) : [];
+  if (quiet.length) {
+    await d.stamp(quiet.map((r) => r.id), { pushed_at: new Date(now).toISOString(), push_status: 'in_app' }); // stamped, so no later sweep sends them
+    due = due.filter((r) => !quiet.includes(r));
+    if (!due.length) return { ...out, skipped: 'in_app' };
+  }
   if (!due.length) return { ...out, skipped: blind.length ? 'no_s137_columns' : later.length ? 'not_due' : 'already_pushed' };
   if (!d.push) {
     await d.stamp(due.map((r) => r.id), { pushed_at: null, push_status: 'push_not_configured' });
@@ -209,8 +227,8 @@ export async function runSupply(ids: string[], d: SupplyDeps): Promise<SupplyOut
     const res: GroupOutcome = { kind, rows: g.length, status: '', sent: 0, gone: 0, failed: 0, subscriptions: 0 };
     out.groups.push(res);
     let subs: Sub[] | null;
-    if (AUDIENCE[kind] === 'roles') {
-      const a = eventAudience(g[0]);
+    if (AUDIENCE[kind] === 'roles' || (live && kind === 'critical_out')) {
+      const a = kind === 'critical_out' ? { roles: ['admin', 'supplies'], to: null, skip: null } : eventAudience(g[0]);
       const aud = `roles:${g[0].property_id}|${a.roles.join(',')}|${a.to ?? ''}|${a.skip ?? ''}`;
       if (!subsCache.has(aud)) subsCache.set(aud, a.roles.length || a.to ? await d.roleRecipients(g[0].property_id, a.roles, a.to, a.skip) : []);
       subs = subsCache.get(aud)!;
@@ -236,6 +254,10 @@ export async function runSupply(ids: string[], d: SupplyDeps): Promise<SupplyOut
 
     const names = [...new Set(mine.map(nameOf).filter((x): x is string => !!x))];
     const message = isEvent(kind) ? eventMessage(mine[0]) : messageFor(kind, names, mine.length);
+    if (live && kind === 'prep_ask') {
+      const low = namesText(await d.lowNames?.(g[0].property_id) ?? []);
+      if (low) message.body = cleanTo(`${message.body} Low: ${low}.`, BODY_MAX);
+    }
     for (const s of subs) {
       try {
         let p = await d.push(s, message);

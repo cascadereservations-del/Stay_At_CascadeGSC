@@ -6,6 +6,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { cronSecretMatches } from '../_shared/cron-auth.ts';
 import { sendPush, vapidFromEnv } from '../_shared/C_webpush.ts';
+import { alertsLive } from '../_shared/alert-levels.ts';
 import { run, type Gap, type Message, type Sub } from './logic.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -22,6 +23,8 @@ Deno.serve(withObservability({ functionName: 'notify-airbnb-block', route: 'ops'
   const out = await run({
     gaps: async () => { const { data, error } = await db.rpc('airbnb_block_gaps_v1'); if (error) { console.error('airbnb_block_gaps_v1 failed:', error.code); return null; } return (data ?? []) as Gap[]; },
     recipients: async () => { const { data, error } = await db.rpc('staff_push_inbox_recipients_v1'); if (error) { console.error('staff_push_inbox_recipients_v1 failed:', error.code); return null; } return (data ?? []) as Sub[]; },
+    alertsLive: () => alertsLive(db),
+    today: () => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10),
     claim: async (key) => { const { data, error } = await db.rpc('staff_push_claim_v1', { p_key: key }); if (error) { console.error('staff_push_claim_v1 failed:', error.code); return null; } return data === true; },
     push: vapid ? (s: Sub, m: Message) => sendPush(s, m, vapid, { nowSec: Math.floor(Date.now() / 1000) }) : null,
     deleteSub: async (id) => { await db.from('staff_push_subscriptions').delete().eq('id', id); },
