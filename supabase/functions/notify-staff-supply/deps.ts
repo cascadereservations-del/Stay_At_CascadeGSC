@@ -1,6 +1,7 @@
 // s136: the database side of notify-staff-supply, behind a small interface so a test can assert the exact table, RPC names and argument keys.
 // The service role reads supply_reminders (select, update granted by the s136 migration), inventory_items and inventory_shopping_list.
 // s137: staff_push_role_recipients_v1 for the item request and day-before ask rows; the s137 columns are read when the database has them.
+import { alertsLive } from '../_shared/alert-levels.ts';
 import type { ReminderRow, Sub, SupplyDeps } from './supply.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -42,6 +43,14 @@ export function makeDeps(db: DbLike, push: SupplyDeps['push'], nowMs: () => numb
       const { data, error } = await db.rpc('staff_push_role_recipients_v1', { p_property_id: propertyId, p_roles: roles, p_to_user: toUser, p_skip_user: skipUser });
       if (error) { console.error('staff_push_role_recipients_v1 failed:', error.code); return null; }
       return (data ?? []) as Sub[];
+    },
+    alertsLive: () => alertsLive(db),
+    lowNames: async (propertyId) => {
+      // the app's own rule: active, not optional, at or under its level (PostgREST cannot compare two columns, so the last step is here)
+      const { data, error } = await db.from('inventory_items').select('name,qty_on_hand,reorder_below').eq('property_id', propertyId).eq('is_active', true).eq('is_optional', false)
+        .not('reorder_below', 'is', null).order('name');
+      if (error) { console.error('inventory_items read failed:', error.code); return null; }
+      return ((data ?? []) as Array<{ name: string; qty_on_hand: number; reorder_below: number }>).filter((i) => Number(i.qty_on_hand) <= Number(i.reorder_below)).map((i) => i.name);
     },
     claim: async (key) => {
       const { data, error } = await db.rpc('staff_push_claim_v1', { p_key: key });

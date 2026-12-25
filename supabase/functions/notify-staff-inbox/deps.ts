@@ -1,5 +1,6 @@
 // Lane XS: the database side of notify-staff-inbox, behind a small interface so a test can assert the exact RPC names and argument keys.
 import type { InboxDeps, Sub } from './inbox.ts';
+import { alertsLive } from '../_shared/alert-levels.ts';
 import type { HazardNoticeRow, NoticeRow } from './notices.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -38,6 +39,12 @@ export function makeDeps(db: DbLike, push: InboxDeps['push'], nowMs: () => numbe
       const { data, error } = await db.from('ops_notices').select('id,property_id,notice_type,source,is_active,expires_at').eq('id', id).maybeSingle();
       if (error) { console.error('ops_notices read failed:', error.code); return null; }
       return (data ?? undefined) as HazardNoticeRow | undefined;
+    },
+    alertsLive: () => alertsLive(db),
+    roleRecipients: async (propertyId, roles) => {
+      const { data, error } = await db.rpc('staff_push_role_recipients_v1', { p_property_id: propertyId, p_roles: roles, p_to_user: null, p_skip_user: null });
+      if (error) { console.error('staff_push_role_recipients_v1 failed:', error.code); return null; }
+      return (data ?? []) as Sub[];
     },
     claim: async (key) => {
       const { data, error } = await db.rpc('staff_push_claim_v1', { p_key: key });

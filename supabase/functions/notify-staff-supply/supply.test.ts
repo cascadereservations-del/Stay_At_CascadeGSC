@@ -381,3 +381,25 @@ Deno.test('s137 hand-off: quiet hours defer a hand-off row for the 07:00 job', a
   assertEquals(f.stamps, [{ ids: [id(1)], s: { pushed_at: null, push_status: null } }]);
   assertEquals(f.sent.length, 0);
 });
+
+Deno.test('while the staff-alerts job runs: low stock, counts, answers and list changes show in the app only, and are stamped so no sweep sends them', async () => {
+  const rows = [row(1, 'staff', 1), row(2, 'daily_low', 1), row(3, 'proposed_stale', 1), row(4, 'sunday_count', 1), row(5, 'arrival', 1), row(6, 'item_request_resolved', null, { audience_roles: ['cleaner'] }),
+    row(7, 'item_request_new', null, { ref: 'stay-key-1', audience_roles: ['cleaner'] })];
+  const f = fake(rows, { alertsLive: async () => true });
+  assertEquals((await runSupply(rows.map((r) => r.id), f.deps)).skipped, 'in_app');
+  assertEquals(f.sent.length, 0);
+  assertEquals(f.stamps, [{ ids: rows.map((r) => r.id), s: { pushed_at: new Date(NOW).toISOString(), push_status: 'in_app' } }]);
+  const off = fake(rows, { alertsLive: async () => false });
+  await runSupply(rows.map((r) => r.id), off.deps);
+  assert(off.sent.length > 0);
+});
+
+Deno.test('while it runs: a critical item goes to admins and supplies, a real request is pushed, and the day-before question names what is low', async () => {
+  const f = fake([row(1, 'critical_out', 2), row(2, 'item_request_new', null, { ref: id(700), audience_roles: ['supplies'], push_title: 'Extra items requested', push_body: '2 towels' }),
+    row(3, 'prep_ask', null, { ref: 'stay-key-1', audience_roles: ['cleaner'], push_title: 'Guest arriving tomorrow', push_body: 'What are you preparing?' })],
+    { alertsLive: async () => true, lowNames: async () => ['Coffee', 'Soap'] });
+  await runSupply([id(1), id(2), id(3)], f.deps);
+  assert(f.calls.includes(`roles:${P}|admin,supplies|null|null`));
+  const bodies = f.sent.map((s) => (s.m as { body: string }).body);
+  assert(bodies.includes('Drinking water is out') && bodies.includes('2 towels') && bodies.includes('What are you preparing? Low: Coffee, Soap.'));
+});

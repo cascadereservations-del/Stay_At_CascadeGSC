@@ -13,6 +13,10 @@ export type Message = { title: string; body: string; url: string; tag: string };
 export type BlockDeps = {
   gaps: () => Promise<Gap[] | null>;
   recipients: () => Promise<Sub[] | null>;
+  /** staff_alerts: the staff-alerts job is running; it has the stays that arrive within 7 days (Do now). Optional: absent = false. */
+  alertsLive?: () => Promise<boolean>;
+  /** Today in Manila, YYYY-MM-DD. */
+  today?: () => string;
   claim: (key: string) => Promise<boolean | null>;
   push: ((s: Sub, m: Message) => Promise<PushResult>) | null;
   deleteSub: (id: string) => Promise<void>;
@@ -48,9 +52,11 @@ export async function run(d: BlockDeps): Promise<{ gaps: number; pushed: number;
   if (!d.push) return { gaps: gaps.length, pushed: 0, skipped: 'push_not_configured' };
   const subs = await d.recipients();
   if (!subs || !subs.length) return { gaps: gaps.length, pushed: 0, skipped: subs ? 'no_recipients' : 'recipients_unreadable' };
+  const soon = d.today && (await d.alertsLive?.() ?? false) ? new Date(Date.parse(d.today() + 'T00:00:00Z') + 7 * 86_400_000).toISOString().slice(0, 10) : null;
   let pushed = 0;
   for (const g of gaps) {
     if (!g || typeof g.key !== 'string' || !Array.isArray(g.nights) || !g.nights.length) continue;
+    if (soon && g.nights[0] <= soon) continue; // Do now has it, with repeats
     if ((await d.claim(g.key)) !== true) continue; // already told, or the claim could not be made: no push either way
     const m = message(g);
     for (const s of subs) {

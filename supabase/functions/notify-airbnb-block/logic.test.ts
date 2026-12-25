@@ -66,3 +66,11 @@ Deno.test('a dead phone is removed; a transient failure is tried once more', asy
   assertEquals(t.deleted, ['p1']);
   assert(tries === 3, 'p2 was retried once');
 });
+
+Deno.test('while the staff-alerts job runs, a stay that arrives within 7 days is left to Do now, unclaimed; a later one still gets its one push', async () => {
+  const gaps = async () => [gap('direct:A', ['2026-12-26']), gap('direct:B', ['2027-01-20'])];
+  const on = deps({ gaps, today: () => '2026-12-20', alertsLive: async () => true });
+  assertEquals((await run(on.d)).pushed, 1);
+  assertEquals([...on.claimed], ['airbnb_block:direct:B:2027-01-20']);
+  assertEquals((await run(deps({ gaps, today: () => '2026-12-20', alertsLive: async () => false }).d)).pushed, 2);
+});

@@ -448,6 +448,10 @@ verify_jwt = false
 [functions.door-codes]
 verify_jwt = false
 
+# staff alerts (staff_alerts_20270207): the cron job staff-alerts-5m sends only x-cascade-cron-secret (no Bearer), so the gateway must not ask for a JWT.
+[functions.staff-alerts]
+verify_jwt = false
+
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 
