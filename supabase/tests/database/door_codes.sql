@@ -1,7 +1,7 @@
 -- door_codes_20270206: guest door codes. MADE-UP property, people, stays and codes only (4821 and the like are invented). Inside begin/rollback.
 -- Dates count from today in Manila. The server pass takes its own clock (p_now), so the alerts are tested at fixed Manila hours.
 begin;
-select plan(194);
+select plan(197);
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
@@ -106,8 +106,9 @@ select ok((select bool_and(w.valid_to > w.valid_from) from unnest(array['zz-dc-p
 -- 5. The server pass. First with lock writes off (as it goes live): no Airbnb alert, and no code for a stay already checked in.
 set local role service_role;
 select set_config('dc.t0', public.door_codes_tick_v1(pg_temp.mnl(0, '08:30'))::text, true);
-select ok(current_setting('dc.t0')::jsonb @> '{"lock_writes": false, "jobs": []}' and pg_temp.mine(current_setting('dc.t0')::jsonb) = 0,
-          'lock writes off: no lock work and no alert (the Airbnb no-code alert waits until codes really reach the lock)');
+select ok(current_setting('dc.t0')::jsonb @> '{"lock_writes": false, "jobs": []}' and pg_temp.mine(current_setting('dc.t0')::jsonb) = 1
+          and current_setting('dc.t0')::jsonb -> 'nudges' @> '[{"reason": "no_code_today", "stay_uid": "zz-dc-a@test.invalid"}]',
+          'lock writes off: no lock work; the one alert: today''s guest has no code on the lock yet (door_code_safeguards; no Airbnb no-code alert)');
 reset role;
 select ok(not exists (select 1 from public.door_code_nudges where reason = 'airbnb_no_code' and stay_uid like 'zz-dc-%'), 'and nothing is claimed to send later');
 select ok(not exists (select 1 from public.door_codes where stay_uid = 'direct:dc700000-0000-4000-8000-0000000000d2')
@@ -120,14 +121,18 @@ select set_config('dc.t1', public.door_codes_tick_v1(pg_temp.mnl(0, '09:00'))::t
 select ok((select bool_or(j @> '{"op": "add", "code": "5937"}' and j ->> 'name' like 'Za %') from jsonb_array_elements(current_setting('dc.t1')::jsonb -> 'jobs') j),
           'add job for the stay''s code, with its name on the lock');
 select is((select jsonb_agg(n - 'stay_uid' order by n ->> 'reason', n ->> 'ref') from jsonb_array_elements(current_setting('dc.t1')::jsonb -> 'nudges') n where n ->> 'stay_uid' like 'zz-dc-%'),
-          '[{"reason": "airbnb_no_code", "ref": "zz-dc-b@test.invalid"}, {"reason": "airbnb_no_code", "ref": "zz-dc-c@test.invalid"}]'::jsonb,
-          'alerts: two Airbnb stays arriving without a code; not the guest already in, and no Sent alert while today''s code is not on the lock');
+          null, 'no Airbnb no-code alert: the Airbnb stays got their own codes (owner pick 2); not the guest already in; no Sent alert while today''s code is not on the lock');
 select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '09:00'))), 0, 'an alert is claimed once');
-select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '10:30'))), 2, 'an unsent claim is taken again after an hour');
+select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '10:30'))), 1, 'an unsent claim is taken again after an hour');
 reset role;
+select ok((select bool_and(kind = 'generated' and set_by is null and lock_status = 'pending') and count(*) = 2 from public.door_codes
+            where stay_uid in ('zz-dc-b@test.invalid', 'zz-dc-c@test.invalid') and removed_at is null)
+          and not exists (select 1 from public.door_codes where stay_uid = 'zz-dc-in@test.invalid'),
+          'owner pick 2: the Airbnb stays arriving got their code by themselves (pending); the guest already in did not');
 update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes';
 set local role service_role;
-select is(pg_temp.mine(public.door_codes_tick_v1(pg_temp.mnl(0, '11:31'))), 0, 'lock writes switched off again: an unsent Airbnb alert is not taken again');
+select is((select string_agg(n ->> 'reason', ',') from jsonb_array_elements(public.door_codes_tick_v1(pg_temp.mnl(0, '11:31')) -> 'nudges') n where n ->> 'stay_uid' like 'zz-dc-%'),
+          'no_code_today', 'lock writes switched off again: only the no-code reminder is taken again (never an Airbnb no-code alert)');
 reset role;
 update public.app_settings set value = value || '{"lock_writes": true}'::jsonb where key = 'door_codes';
 set local role service_role;
@@ -420,7 +425,7 @@ select is(pg_temp.ws('zz-dc-k@test.invalid'), pg_temp.at(80, '15:00', 'after_che
 
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
 set local role authenticated;
-select is(public.staff_door_code_allow_v1('zz-dc-g@test.invalid') ->> 'reason', 'no_code', 'Allow: no code yet, nothing to start');
+select is(public.staff_door_code_allow_v1('zz-dc-in@test.invalid') ->> 'reason', 'no_code', 'Allow: no code yet, nothing to start');
 select lives_ok($$select public.staff_door_code_set_v1('zz-dc-f2@test.invalid', null)$$, 'admin: a code for the back-to-back stay');
 select ok(public.staff_door_code_v1('zz-dc-f2@test.invalid') -> 'start' @> '{"started": false, "allowed_at": null}' and public.staff_door_code_v1('zz-dc-f2@test.invalid') #> '{start,other_until}' <> 'null'::jsonb,
           'not started; another stay is in the unit now (the app asks once)');
@@ -570,12 +575,19 @@ update public.calendar_events set status = 'cancelled' where uid = 'zz-dc-b@test
 set local role service_role;
 select lives_ok($$select public.door_codes_tick_v1()$$, 'a pass after the cancellation');
 reset role;
-select ok((select removed_reason = 'cancelled' and lock_status = 'removed' and code is null from public.door_codes where stay_uid = 'zz-dc-b@test.invalid'),
+-- door_code_safeguards_20270206: a booking that drops off the calendar keeps its code (missing) until an owner or admin answers (here: Remove code)
+select ok((select removed_at is null and missing_since is not null and code is not null from public.door_codes where stay_uid = 'zz-dc-b@test.invalid' and removed_at is null),
+          'cancelled on the calendar: the code is kept, marked missing (safeguards)');
+select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
+set local role authenticated;
+select ok(public.staff_door_code_remove_v1('zz-dc-b@test.invalid') @> '{"ok": true, "on_lock": false}', 'admin: Remove code (the app asked once)');
+reset role;
+select ok((select bool_and(lock_status = 'removed' and code is null) and count(*) = 1 from public.door_codes where stay_uid = 'zz-dc-b@test.invalid' and removed_reason = 'cancelled'),
           'cancelled: removed, never on the lock, digits wiped');
 set local role service_role;
 select lives_ok(format($$select public.door_codes_tick_v1(%L::timestamptz)$$, pg_temp.mnl(42, '12:01')), 'a pass a minute after check-out');
 reset role;
-select ok((select removed_reason = 'ended' and code is null from public.door_codes where stay_uid = 'zz-dc-e@test.invalid'), 'ended at check-out: removed and wiped');
+select ok((select removed_reason = 'ended' and code is null from public.door_codes where stay_uid = 'zz-dc-e@test.invalid' and coalesce(removed_reason, '') <> 'changed' order by set_at desc, removed_at desc limit 1), 'ended at check-out: removed and wiped');
 set local role service_role;
 select is(public.door_codes_report_v1(format('{"lock": [{"id": "%s", "op": "delete", "ok": false, "errcode": -3008, "errmsg": "Passcode does not exist"}]}', current_setting('dc.a'))::jsonb) -> 'nudges',
           '[]'::jsonb, 'a delete TTLock answers "passcode does not exist": no alert');
@@ -586,8 +598,8 @@ select ok((select lock_status = 'removed' and code is null from public.door_code
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
 set local role authenticated;
 select set_config('dc.h', public.staff_door_code_history_v1('zz-dc-a@test.invalid')::text, true);
-select ok((current_setting('dc.h')::jsonb #>> '{stays,0,stay_uid}') = 'zz-dc-a@test.invalid' and jsonb_array_length(current_setting('dc.h')::jsonb #> '{stays,0,codes}') = 2,
-          'history: this stay first, with both of its codes');
+select ok((current_setting('dc.h')::jsonb #>> '{stays,0,stay_uid}') = 'zz-dc-a@test.invalid' and jsonb_array_length(current_setting('dc.h')::jsonb #> '{stays,0,codes}') = 3,
+          'history: this stay first, with all three of its codes (owner pick 2: the pass gave it one while it had none)');
 select ok(current_setting('dc.h')::jsonb::text !~ '4821', 'a removed code keeps its label, never its digits');
 reset role;
 select ok(not exists (select 1 from public.door_code_events e where (e.detail - 'errcode')::text ~ '[0-9]{4}'), 'no event holds a code');
