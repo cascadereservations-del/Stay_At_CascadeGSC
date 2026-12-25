@@ -525,10 +525,20 @@
     if (!ok) timers.push(setTimeout(load, 60000));
     if (ok) loadIntake(token(), '');
   }
+  /* Lloyd, Dec 25: more hospitable, still clear on what to do. Never longer than the line it replaced (22 words). */
   function nudge(list, bookerAt) {
-    var me = list[bookerAt] && !(list[bookerAt].known && list[bookerAt].known.has_id), co = list.filter(function (p, i) { return i !== bookerAt && !(p.known && p.known.has_id); }).length;
-    var what = [me ? 'your ID' : '', co ? (co === 1 ? 'your companion\u2019s name and ID' : 'your companions\u2019 names and IDs') : ''].filter(Boolean).join(' and ');
-    return 'Share ' + what + ' when it suits you, so we can register you at the gate and have everything ready.';
+    var me = list[bookerAt] && !(list[bookerAt].known && list[bookerAt].known.has_id);
+    var co = list.filter(function (p, i) { return i !== bookerAt && !(p.known && p.known.has_id); });
+    var named = co.length > 0 && co.every(function (p) { return String(p.name || '').trim(); });
+    var who = co.length === 1 ? 'you both' : 'everyone';
+    if (!co.length) return 'We can\u2019t wait to welcome you. Share your ID before you arrive, so the gate is expecting you.';
+    if (named) {
+      var ids = co.length === 1 ? (me ? String(co[0].name).trim().split(/\s+/)[0] + '\u2019s' : 'their ID') : 'their IDs';
+      return 'We\u2019d love to welcome ' + (co.length === 1 ? String(co[0].name).trim().split(/\s+/)[0] : 'your companions') + '. Share ' + (me ? 'your ID and ' : '') + ids + ' before you arrive, so the gate is expecting ' + who + '.';
+    }
+    var theirs = co.length === 1 ? 'your companion\u2019s name and ID' : 'your companions\u2019 names and IDs';
+    if (me) return 'We\u2019d love to welcome you. Share your ID and ' + theirs + ' before you arrive, so the gate is expecting ' + who + '.';
+    return 'We\u2019d love to welcome ' + (co.length === 1 ? 'your companion' : 'your companions') + '. Share ' + (co.length === 1 ? 'their name and ID' : 'their names and IDs') + ' before you arrive, so the gate is expecting ' + who + '.';
   }
   function fillHero(ctx, t, sent) {
     var pl = people(ctx), list = pl.list, all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; });

@@ -43,7 +43,7 @@ test.describe('guest intake form', () => {
     const seen = await mock(page);
     await page.goto(`/stay.html#t=${TOKEN}`);
     await expect(page.locator('#stView .st-hero h2')).toHaveText('Your stay is confirmed, Ben.');
-    await expect(page.locator('.st-next')).toHaveText(/Share your ID and your companion’s name and ID when it suits you/);
+    await expect(page.locator('.st-next p')).toHaveText('We’d love to welcome you. Share your ID and your companion’s name and ID before you arrive, so the gate is expecting you both.');
     await prep(page);
     await expect(page.getByRole('heading', { name: 'Prepare your arrival' })).toBeVisible();
     await expect(page.locator('.ai-person')).toHaveCount(1); // one guest at a time
@@ -61,7 +61,7 @@ test.describe('guest intake form', () => {
   test('a guest already on file is not asked again: only the guest still missing shows, and the button finishes', async ({ page }) => {
     await mock(page, { intake: context({ people: [{ id: 'c1', name: 'Ben Cruz', has_id: true, id_type: 'passport' }] }) });
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('.st-next')).toHaveText(/^Share your companion’s name and ID when it suits you/);
+    await expect(page.locator('.st-next p')).toHaveText('We’d love to welcome your companion. Share their name and ID before you arrive, so the gate is expecting you both.');
     await prep(page);
     await expect(page.locator('.ai-person')).toHaveCount(1);
     await expect(page.locator('.ai-person legend')).toHaveText('Your companion');
