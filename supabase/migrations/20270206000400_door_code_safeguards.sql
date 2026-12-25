@@ -50,6 +50,11 @@
 --      missing booking is held the same way at its end (its own marks; no code is removed for the missing booking itself without an admin).
 --      A TIGHT TURNOVER (the next check-in or code starts within the hour, so a hold would leave nothing): no hold, the code ends on the clock, and one
 --      checkout_recent_use alert (ref ...:tight) says the code was used just before a tight turnover (information; the push words say so).
+--      REVIEW FIXES (25 Dec): (2) and (3) count only when they come after the code's last use, (3) only for this turnover (a ready mark keyed from the
+--      check-out day to the held end's day; a report whose check-out day, if any, is this one or later); (4) counts only a next code started at or after the
+--      check-out and never a cleaner's test start (nor does the cap); the hold is decided on the code's own end also under a held earlier check-out; a code
+--      on the lock waits at its end for one read of the lock records at or after that end (10 minutes at most) so a use in its last minutes is seen; a held
+--      check-out ends at its held end (no 12 hours on top).
 --   8. AIRBNB STAYS GET THEIR CODE BY THEMSELVES, as direct stays (door_code_window_v1: unit ready or the check-in time, the check-in-day limit, never before
 --      the earlier guest's check-out; the end is the stay's check-out; door_code_proposed_v1: the last 4 of the phone when there is one, else 4 random
 --      digits). Never for a stay that has a code (an adopted hand-set one included), never for a stay whose check-in time has passed or that is marked
@@ -83,6 +88,13 @@ begin
   -- the switch must still be off: the safeguards go in before automatic codes, never under them
   if (select s.lock_writes from public.door_codes_settings_v1() s) then
     raise exception 'door code safeguards: lock_writes is on; apply this with lock_writes off' using errcode = '55000';
+  end if;
+  -- an older draft of this release (hourly Keep on a held check-out: columns co_answer_at / co_answer_by, history checkout_kept) never reached production.
+  -- On a test copy that has it, run the rollback first (it drops those columns and that history); this expand-only file neither drops nor deletes.
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'door_codes' and column_name in ('co_answer_at', 'co_answer_by'))
+     or exists (select 1 from public.door_code_events e where e.kind = 'checkout_kept') then
+    raise exception 'door code safeguards: an older draft of this release is on this database; run supabase/rollbacks/20270206_door_code_safeguards.sql first'
+      using errcode = '55000';
   end if;
 end $g$;
 
@@ -286,7 +298,8 @@ end $$;
 
 -- OWNER PICK 1 (25 Dec 08:17: "extens the usage for 6 hours"): the held end for a code ending at p_to: the earliest of 6 hours later, the next stay's
 -- check-in and the next code's start, on a whole hour
--- (Manila). Not later than p_to = no hold (a tight turnover).
+-- (Manila). Not later than p_to = no hold (a tight turnover: one checkout_recent_use alert, ref :tight). The next code counts from its start at or after
+-- p_to only, and never a cleaner's test start (start_why 'test': the code opened for 20 minutes for the test, not the next guest's start).
 create or replace function public.door_code_checkout_cap_v1(p_property_id uuid, p_uid text, p_to timestamptz)
 returns timestamptz language sql stable security definer set search_path = '' as $$
   select date_trunc('hour', least(p_to + interval '6 hours',
@@ -295,11 +308,14 @@ returns timestamptz language sql stable security definer set search_path = '' as
                and c.checkin_date between (p_to at time zone 'Asia/Manila')::date - 1 and (p_to at time zone 'Asia/Manila')::date + 1
                and ((c.checkin_date + coalesce(c.checkin_time, public._stay_house_time_v1('in'))) at time zone 'Asia/Manila') >= p_to),
            (select min(x.valid_from) from public.door_codes x where x.property_id = p_property_id and x.stay_uid <> p_uid
-               and x.removed_at is null and x.valid_from >= p_to)), 'Asia/Manila');
+               and x.removed_at is null and x.valid_from >= p_to and x.start_why is distinct from 'test')), 'Asia/Manila');
 $$;
 
 -- OWNER PICK 1 (25 Dec 08:17): what ends a held check-out by itself, the first of (null = none yet). p_uid is the held code's stay, p_end_was the check-out
--- it had, p_held_to the held end (for a hold not made yet: the end it would get). {why, how, at}:
+-- it had, p_held_to the held end (for a hold not made yet: the end it would get), p_last_used the code's last use (door_codes.last_used_at). {why, how, at}:
+--   (review fix) endings 2 and 3 count only when they come AFTER the code's last use: a Check-out mark or a ready room followed by another entry with the
+--   code means someone still came in, so the hold stays. Ending 4 counts only a next code that started at or after the check-out, never a cleaner's test
+--   start (start_why 'test') or an earlier start set by hand on the lock (those are not the next guest coming in).
 --   checked_out  the unit card's "Check-out" mark for this stay (staff_stay_marks kind checked_out, item 'stay', s140 staff_stay_checked_v1; any time:
 --                one row per stay, Undo deletes it)                                                                              how 'mark'
 --   room_ready   "Mark room ready" (staff_stay_marks kind room_ready, s137 staff_room_ready_v1)                                   how 'ready'
@@ -309,7 +325,9 @@ $$;
 --                or the next stay's door code has started (door_codes.valid_from, not removed)                                  how 'code_started'
 --                the next stay: confirmed, another uid, its check-in day from the check-out day to the held end's day (Manila)
 -- The first ending, an owner/admin's Remove code, is not read here: staff_door_code_remove_v1 ends the code at the tap.
-create or replace function public.door_code_checkout_over_v1(p_property_id uuid, p_uid text, p_end_was timestamptz, p_held_to timestamptz, p_now timestamptz)
+drop function if exists public.door_code_checkout_over_v1(uuid,text,timestamptz,timestamptz,timestamptz);  -- the first draft's signature (no last use)
+create or replace function public.door_code_checkout_over_v1(p_property_id uuid, p_uid text, p_end_was timestamptz, p_held_to timestamptz, p_now timestamptz,
+  p_last_used timestamptz)
 returns jsonb language sql stable security definer set search_path = '' as $$
   with k as (select left(regexp_replace(coalesce(p_uid, ''), '[^0-9A-Za-z_-]', '', 'g'), 64) sk,
                     (p_end_was at time zone 'Asia/Manila')::date d0, (greatest(p_held_to, p_end_was) at time zone 'Asia/Manila')::date d1),
@@ -318,19 +336,27 @@ returns jsonb language sql stable security definer set search_path = '' as $$
        ev as (
          select 'checked_out' why, 'mark' how, m.updated_at at from public.staff_stay_marks m, k
           where m.property_id = p_property_id and m.kind = 'checked_out' and m.item_key = 'stay' and m.stay_key = k.sk and m.updated_at <= p_now
+            and (p_last_used is null or m.updated_at > p_last_used)
          union all
-         select 'room_ready', 'ready', m.updated_at from public.staff_stay_marks m
+         -- the ready mark of this turnover (its key is the day, as door_code_ready_v1 reads it: from the check-out day to the held end's day)
+         select 'room_ready', 'ready', m.updated_at from public.staff_stay_marks m, k
           where m.property_id = p_property_id and m.kind = 'room_ready' and m.updated_at >= p_end_was - interval '1 hour' and m.updated_at <= p_now
+            and (p_last_used is null or m.updated_at > p_last_used)
+            and (case when m.item_key ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then m.item_key::date end) between k.d0 and k.d1
          union all
-         select 'room_ready', 'report', x.cleaned_at from public.cleaning_sessions x
+         -- a turnover report of this turnover (its check-out day, when it names one, is this check-out's day or later)
+         select 'room_ready', 'report', x.cleaned_at from public.cleaning_sessions x, k
           where x.property_id = p_property_id and coalesce(x.cleaning_type, 'turnover') not in ('mid_stay', 'emergency')
             and x.cleaned_at >= p_end_was - interval '1 hour' and x.cleaned_at <= p_now
+            and (p_last_used is null or x.cleaned_at > p_last_used)
+            and (x.checkout_date is null or x.checkout_date >= k.d0)
          union all
          select 'next_guest', 'guest_in', m.updated_at from public.staff_stay_marks m join nx on nx.sk = m.stay_key
           where m.property_id = p_property_id and m.kind = 'checked_in' and m.item_key = 'stay' and m.updated_at <= p_now
          union all
          select 'next_guest', 'code_started', x.valid_from from public.door_codes x join nx on nx.uid = x.stay_uid
-          where x.property_id = p_property_id and x.removed_at is null and x.valid_from <= p_now)
+          where x.property_id = p_property_id and x.removed_at is null and x.valid_from <= p_now
+            and x.valid_from >= p_end_was and x.start_why is distinct from 'test')
   select jsonb_build_object('why', ev.why, 'how', ev.how, 'at', ev.at) from ev order by ev.at, ev.why limit 1;
 $$;
 
@@ -410,6 +436,7 @@ declare
   v_name text; v_jobs jsonb := '[]'::jsonb; v_tests jsonb; v_nudges jsonb; v_reads jsonb; v_adopt jsonb := '[]'::jsonb; v_verify jsonb := '[]'::jsonb;
   v_uses jsonb := '[]'::jsonb; v_held jsonb := '[]'::jsonb; v_one jsonb; v_new text; v_from timestamptz; v_to timestamptz;
   v_hfrom timestamptz; v_hto timestamptz; v_errors jsonb := '[]'::jsonb; v_state text; v_grace interval; v_cap timestamptz; v_made jsonb := '[]'::jsonb; v_over jsonb;
+  v_read_at timestamptz;
 begin
   select * into cfg from public.door_codes_settings_v1();
   if not cfg.enabled then
@@ -417,6 +444,9 @@ begin
                               'reads', '{"gateway": false, "entry": false}'::jsonb);
   end if;
   perform pg_advisory_xact_lock(hashtext('door_codes_tick'));
+  -- review fix: when the lock records were last read for entries (door_lock_status, written by the job's report); a code on the lock waits for one read at or
+  -- after its end before its routine end, so a use in its last minutes is seen and the check-out hold can still be decided (10 minutes at most)
+  select ls.entry_read_at into v_read_at from public.door_lock_status ls where ls.property_id = public.door_lock_property_v1(null);
 
   -- SAFEGUARDS (6): a missed run is an OPS alert while the job writes the lock (job_heartbeats door-codes-5m ops_risk follows lock_writes)
   if to_regclass('public.job_heartbeats') is not null then
@@ -486,7 +516,7 @@ begin
           v_cap := public.door_code_checkout_cap_v1(r.property_id, r.stay_uid, r.valid_to);
           if v_cap > r.valid_to then
             -- already checked out, room ready or the next guest in: nothing to hold, it ends on the clock (no alert)
-            if public.door_code_checkout_over_v1(r.property_id, r.stay_uid, r.valid_to, v_cap, p_now) is null then
+            if public.door_code_checkout_over_v1(r.property_id, r.stay_uid, r.valid_to, v_cap, p_now, r.last_used_at) is null then
               update public.door_codes d set co_hold_since = p_now, co_end_was = r.valid_to, co_hold_to = v_cap,
                      valid_to = v_cap, lock_status = case when d.lock_status = 'on_lock' then 'pending' else d.lock_status end,
                      lock_end_was = case when d.lock_status = 'on_lock' or d.lock_end_was is not null then coalesce(d.lock_end_was, r.valid_to) else d.lock_end_was end,
@@ -508,10 +538,14 @@ begin
         end if;
         -- the held check-out ends by itself at the first of: checked out, room ready, the next guest in (Remove code is the admin's tap). One alert, no repeat.
         if r.co_hold_since is not null and p_now < r.co_hold_to then
-          v_over := public.door_code_checkout_over_v1(r.property_id, r.stay_uid, r.co_end_was, r.co_hold_to, p_now);
+          v_over := public.door_code_checkout_over_v1(r.property_id, r.stay_uid, r.co_end_was, r.co_hold_to, p_now, r.last_used_at);
           if v_over is not null then perform public.door_code_checkout_end_v1(r.id, v_over, p_now); continue; end if;
         end if;
         if p_now >= r.valid_to then
+          -- review fix: a code on the lock (that could still be held) waits for one entry read at or after its end, 10 minutes at most, so a use in its last
+          -- minutes reaches last_used_at and the hold above is decided on it (the job reads the records every pass from 30 minutes before the end)
+          continue when r.ttlock_pwd_id is not null and r.co_hold_since is null and r.window_hand_key is null
+                        and p_now < r.valid_to + interval '10 minutes' and (v_read_at is null or v_read_at < r.valid_to);
           update public.door_codes d set removed_at = p_now, removed_reason = 'ended' where d.id = r.id;
           perform public.door_code_event_v1(r.id, 'removed', null, '{"reason": "ended"}'::jsonb);
           if r.missing_since is not null then perform public.door_code_missing_resolve_v1(r.id, r.missing_since); end if;
@@ -569,17 +603,20 @@ begin
       if r.co_hold_since is not null then
         -- ends by itself while the held end is what keeps it (not a later check-out the booking now asks for)
         if p_now < r.co_hold_to and v_to <= r.co_hold_to then
-          v_over := public.door_code_checkout_over_v1(r.property_id, r.stay_uid, r.co_end_was, r.co_hold_to, p_now);
+          v_over := public.door_code_checkout_over_v1(r.property_id, r.stay_uid, r.co_end_was, r.co_hold_to, p_now, r.last_used_at);
           if v_over is not null then perform public.door_code_checkout_end_v1(r.id, v_over, p_now); continue; end if;
         end if;
         v_to := greatest(v_to, r.co_hold_to);
-      elsif r.missing_since is null and r.last_used_at is not null and v_to = r.valid_to and r.valid_from <= p_now
-            and p_now >= v_to - interval '10 minutes' and p_now < v_to + interval '30 minutes' and r.last_used_at >= v_to - interval '1 hour' then
-        v_cap := public.door_code_checkout_cap_v1(r.property_id, r.stay_uid, v_to);
-        if v_cap > v_to then
-          -- already checked out, room ready or the next guest in: nothing to hold, it ends on the clock (no alert)
-          if public.door_code_checkout_over_v1(r.property_id, r.stay_uid, v_to, v_cap, p_now) is null then
-            update public.door_codes d set co_hold_since = p_now, co_end_was = v_to, co_hold_to = v_cap where d.id = r.id;
+      -- review fix: the end tested is the code's own end (r.valid_to). A booking change that asks for an earlier end is held below (the code keeps
+      -- r.valid_to), so a code under such a held change still gets the check-out hold at its own end; a later check-out the booking now asks for is no
+      -- check-out yet (the code follows it).
+      elsif r.missing_since is null and r.last_used_at is not null and v_to <= r.valid_to and r.valid_from <= p_now
+            and p_now >= r.valid_to - interval '10 minutes' and p_now < r.valid_to + interval '30 minutes' and r.last_used_at >= r.valid_to - interval '1 hour' then
+        v_cap := public.door_code_checkout_cap_v1(r.property_id, r.stay_uid, r.valid_to);
+        if v_cap > r.valid_to then
+          -- already checked out, room ready or the next guest in (after the last use): nothing to hold, it ends on the clock (no alert)
+          if public.door_code_checkout_over_v1(r.property_id, r.stay_uid, r.valid_to, v_cap, p_now, r.last_used_at) is null then
+            update public.door_codes d set co_hold_since = p_now, co_end_was = r.valid_to, co_hold_to = v_cap where d.id = r.id;
             r.co_hold_since := p_now; r.co_hold_to := v_cap;
             perform public.door_code_event_v1(r.id, 'checkout_held', null, jsonb_build_object('until', v_cap));
             insert into public.door_code_nudges (reason, ref, property_id, stay_uid, claimed_at)
@@ -591,7 +628,7 @@ begin
         else
           -- a tight turnover (the next check-in or code starts within the hour): no hold, it ends on the clock; one alert, information only (ref :tight)
           insert into public.door_code_nudges (reason, ref, property_id, stay_uid, claimed_at)
-          values ('checkout_recent_use', public.door_code_missing_ref_v1(r.id, v_to) || ':tight', r.property_id, r.stay_uid, p_now)
+          values ('checkout_recent_use', public.door_code_missing_ref_v1(r.id, r.valid_to) || ':tight', r.property_id, r.stay_uid, p_now)
           on conflict do nothing returning jsonb_build_object('reason', reason, 'ref', ref, 'stay_uid', stay_uid) into v_one;
           if v_one is not null then v_held := v_held || jsonb_build_array(v_one); v_one := null; end if;
         end if;
@@ -641,8 +678,13 @@ begin
       end if;
       -- the routine end. SAFEGUARDS (4): a code the lock has with this very end (on_lock) stays in the app 12 hours after it, so a later check-out saved
       -- then brings it back (the lock itself stops it at its end, as today). One the lock has with another window ends here, as before.
-      v_grace := (case when r.lock_status = 'on_lock' and v_to = r.valid_to then interval '12 hours' else interval '0' end);
-      if p_now >= v_to + v_grace then
+      -- review fix: a held check-out ends at its held end (no 12 hours on top); one on the lock that could still be held waits for one entry read at or
+      -- after its end (10 minutes at most) so a use in its last minutes is seen.
+      v_grace := (case when r.co_hold_since is not null then interval '0'
+                       when r.lock_status = 'on_lock' and v_to = r.valid_to then interval '12 hours' else interval '0' end);
+      if p_now >= v_to + v_grace
+         and not (v_grace = interval '0' and r.co_hold_since is null and r.ttlock_pwd_id is not null and p_now < v_to + interval '10 minutes'
+                  and (v_read_at is null or v_read_at < v_to)) then
         update public.door_codes d set removed_at = p_now, removed_reason = 'ended' where d.id = r.id;
         perform public.door_code_event_v1(r.id, 'removed', null, '{"reason": "ended"}'::jsonb);
         if r.hold_since is not null then perform public.door_code_missing_resolve_v1(r.id, r.hold_since); end if;
@@ -1015,7 +1057,7 @@ revoke all on function public.door_code_missing_facts_v1(uuid,text,timestamptz),
   public.door_code_missing_info_v1(uuid,timestamptz), public.door_code_hold_info_v1(uuid,timestamptz), public.door_code_new_uid_v1(uuid,text),
   public.door_code_late_info_v1(uuid,text,timestamptz), public.door_code_repeat_v2(text,uuid,timestamptz,uuid,text,timestamptz,interval,text),
   public.door_code_checkout_info_v1(uuid,timestamptz), public.door_code_checkout_cap_v1(uuid,text,timestamptz), public.door_code_kept_covers_v1(uuid,text),
-  public.door_code_checkout_over_v1(uuid,text,timestamptz,timestamptz,timestamptz), public.door_code_checkout_end_v1(uuid,jsonb,timestamptz),
+  public.door_code_checkout_over_v1(uuid,text,timestamptz,timestamptz,timestamptz,timestamptz), public.door_code_checkout_end_v1(uuid,jsonb,timestamptz),
   public.door_codes_tick_v1(timestamptz), public.door_codes_report_v3(jsonb),
   public.home_presence_report_v1(uuid,boolean,timestamptz,text),
   public.staff_door_code_v1(text), public.staff_door_code_remove_v1(text), public.staff_door_code_keep_v1(text), public.staff_door_code_hold_answer_v1(text,boolean),
