@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -68,7 +68,7 @@ const host = (ledger, state) => `case "$*" in
   *"bash -s"*) cat >/dev/null; if grep -q "'V '" "$STAND_IN/run.sql"; then printf '%s\\n' ${ledger.map((l) => `'${l}'`).join(' ')}; else printf '%s\\n' ${state.map((l) => `'${l}'`).join(' ')}; fi ;;
 esac`;
 
-function early({ gh = {}, ledger = LEDGER, state = [], stateSql, here = ['20270204000000_advisor_evidence.sql'], ssh = host(ledger, state), drift, driftFile, secrets = '[{"name":"KEY_ONE"}]', plan = {}, releases, noSol = false, url = ['postgres', '://u:p@localhost/postgres'].join('') } = {}) {
+function early({ gh = {}, ledger = LEDGER, state = [], stateSql, here = ['20270204000000_advisor_evidence.sql'], ssh = host(ledger, state), drift, driftFile, secrets = '[{"name":"KEY_ONE"}]', plan = {}, releases, noSol = false, account = true, url = ['postgres', '://u:p@localhost/postgres'].join('') } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'early-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -82,7 +82,9 @@ function early({ gh = {}, ledger = LEDGER, state = [], stateSql, here = ['202702
     ...gh,
   };
   writeFileSync(join(dir, 'gh.json'), JSON.stringify(answers));
-  tool('gh', `jq -e --arg k "$2" 'has($k)' "${dir}/gh.json" >/dev/null || exit 1\njq --arg k "$2" '.[$k]' "${dir}/gh.json" | jq -r "$4"`);
+  tool('gh', `if [[ "$1 $2" == "auth token" ]]; then ${account ? `[[ "$4" == cascadereservations-del ]] && echo made-up-token` : 'exit 1'}; exit; fi
+[[ -z "\${GH_TOKEN:-}" ]] || touch "${dir}/own-account"
+jq -e --arg k "$2" 'has($k)' "${dir}/gh.json" >/dev/null || exit 1\njq --arg k "$2" '.[$k]' "${dir}/gh.json" | jq -r "$4"`);
   tool('ssh', ssh);
   tool('supabase', `[[ "$1" == functions ]] && echo '[{"slug":"door-codes","version":12}]' || echo '${secrets}'`);
   const sol = join(dir, 'sol', 'scripts');
@@ -99,10 +101,10 @@ function early({ gh = {}, ledger = LEDGER, state = [], stateSql, here = ['202702
   }));
   const r = spawnSync('bash', [join(root, 'scripts', 'release', 'early-checks.sh'), join(dir, 'plan.json')], {
     encoding: 'utf8',
-    env: { ...process.env, STAND_IN: dir, PATH: bin + delimiter + process.env.PATH, CASCADE_SSH_BIN: join(bin, 'ssh'), DB_DIR: db, SOL_DIR: noSol ? '' : join(dir, 'sol'),
+    env: { ...process.env, GH_TOKEN: '', STAND_IN: dir, PATH: bin + delimiter + process.env.PATH, CASCADE_SSH_BIN: join(bin, 'ssh'), DB_DIR: db, SOL_DIR: noSol ? '' : join(dir, 'sol'),
       CASCADE_SUPABASE_URL_FILE: join(dir, 'url'), CASCADE_SUPABASE_PASSPHRASE_FILE: join(dir, 'pass') },
   });
-  return { status: r.status, out: r.stdout + r.stderr };
+  return { status: r.status, out: r.stdout + r.stderr, ownAccount: existsSync(join(dir, 'own-account')) };
 }
 const stops = (result, pattern) => {
   assert.equal(result.status === 0, false, result.out);
@@ -120,6 +122,22 @@ test('a ready release passes', () => {
 
 test('the wrong GitHub account stops it (3.11.12 lost 11 minutes on this)', () => {
   stops(early({ gh: { 'repos/cascadereservations-del/Stay_At_CascadeGSC': { permissions: { push: false } } } }), /NOT OK {2}GitHub account can merge in Stay_At_CascadeGSC/);
+});
+
+test('the run takes the Cascade sign-in by itself, and never shows it', () => {
+  const r = early();
+  assert.ok(r.ownAccount, 'gh was called without the account of the release');
+  assert.doesNotMatch(r.out, /made-up-token/);
+  const none = early({ account: false });
+  assert.equal(none.status, 0, none.out);
+  assert.equal(none.ownAccount, false);
+});
+
+test('a check that compares function text with its line endings is refused', () => {
+  const bad = 'begin transaction read only;\nselect md5(pg_get_functiondef(p.oid)) from pg_proc p;\nrollback;\n';
+  stops(early({ stateSql: bad }), /with its line endings[\s\S]*\n {8}one-state\.sql line 2\n/);
+  stops(early({ stateSql: bad.replace('pg_get_functiondef(p.oid)', 'p.prosrc') }), /one-state\.sql line 2/);
+  assert.equal(early({ stateSql: bad.replace('pg_get_functiondef(p.oid)', "replace(pg_get_functiondef(p.oid), chr(13), '')") }).status, 0);
 });
 
 test('a backup host that does not answer stops it', () => {

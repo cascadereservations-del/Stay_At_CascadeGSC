@@ -51,6 +51,10 @@ of() { awk -F'\t' -v k="$1" '$1 == k { $1 = ""; sub(/^[ \t]+/, ""); print }' OFS
 
 echo '--- tools and accounts'
 for t in gh node openssl timeout; do command -v "$t" >/dev/null && ok "$t is here" || no "$t is missing"; done
+# Other work on the same computer can make another GitHub account the active one at any moment (24 and 25 Dec). This run takes the Cascade account's own
+# sign-in for itself and leaves the active account alone. The merges need the same line first: export GH_TOKEN="$(gh auth token --user cascadereservations-del)"
+if token="$(timeout 30 gh auth token --user "$OWNER" 2>/dev/null </dev/null | tr -d '\r\n')" && [[ -n "$token" ]]; then export GH_TOKEN="$token"; ok "GitHub: this run uses the account $OWNER"; fi
+unset token
 while read -r repo; do
   need "GitHub account can merge in $repo" "$(gha "repos/$OWNER/$repo" --jq .permissions.push)" true
 done < <(of pin | cut -f1 | sort -u)
@@ -84,6 +88,11 @@ if [[ ${#contracts[@]} -gt 0 ]]; then
     else no "$c does not pass the release checker:"; head -20 <<<"$out" | sed 's/^/        /'; fi
   done
 fi
+
+# Function text keeps the line endings of the computer that sent it, so an undo can look like a change when it is none (25 Dec, receipts practice run).
+raw="$(grep -HnEi 'md5\([[:space:]]*(pg_get_functiondef|([a-z_]+\.)?prosrc)' "$(dirname "$PLAN")"/*.sql 2>/dev/null | sed -E 's/^(.*\/)?([^/:]+\.sql):([0-9]+):.*/        \2 line \3/')"
+if [[ -z "$raw" ]]; then ok 'function text is compared without line endings'
+else no "function text is compared with its line endings. Write md5(replace(<text>, chr(13), '')) or use scripts/release/structure.sql:"; echo "$raw"; fi
 
 state="$(of state)"
 if [[ ${#contracts[@]} -gt 0 || -n "$state" ]]; then
