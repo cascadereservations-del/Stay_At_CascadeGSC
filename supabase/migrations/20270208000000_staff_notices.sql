@@ -439,7 +439,8 @@ begin
         update public.ops_notices o set is_active = true, source = 'staff', updated_at = now()
          where o.property_id = v_prop and case when st ->> 'noticeId' is not null then o.id::text = st ->> 'noticeId' else o.notice_type = 'brownout' and o.effective_date = v_date end;
         if not found then return jsonb_build_object('ok', false, 'reason', 'no_notice'); end if;
-        delete from public.app_settings s where s.key = 'power_watch_notice:' || v_ref;
+        -- the state steps aside under another name: power-watch then finds a notice on the board without one, as after Telegram's own Keep button
+        update public.app_settings s set key = 'power_watch_kept:' || v_ref || ':' || floor(extract(epoch from clock_timestamp()))::bigint where s.key = 'power_watch_notice:' || v_ref;
       else
         insert into public.staff_notice_marks(property_id, key, by) values (v_prop, 'power_off:' || v_ref, auth.uid()) on conflict do nothing;
       end if;
