@@ -59,7 +59,7 @@ export async function runAlerts(d: Deps): Promise<Outcome> {
     if (!r?.ok) { out.ok = false; out.error = 'report_failed'; }
     else { await send(r.pushes ?? []); lines.push(...(r.telegram ?? [])); }
   }
-  for (const l of lines) if (await d.telegram(l.text)) out.telegram++; else { out.ok = false; out.error ??= 'telegram_failed'; }
+  for (const l of lines) if (await d.telegram(l.text)) out.telegram++; else d.log('staff alerts: a Telegram line did not go'); // the phones were told: the job still counts as run, or the older senders would start again beside it
   if (t.morning) out.morning = await deliver(t.morning);
   return out;
 }

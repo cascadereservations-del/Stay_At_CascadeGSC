@@ -40,6 +40,12 @@ Deno.test('danger and small wind signals step aside; floods, volcano, brownouts,
   for (const e of [hz(false, 'flood_red'), hz(false, 'volcano_raised'), { kind: 'notice', noticeId: H }, { kind: 'guest_wrote', psid: '1', handoffId: null }, { kind: 'guide_name' }] as InboxEvent[]) assert(!takenOver(e), e.kind);
 });
 
+Deno.test('a guest wrote, a name to check: the admins while the job runs; everyone who took them when it is off, or when no admin phone takes them', async () => {
+  const two: Sub[] = [{ ...subs[0], id: 'owner' }, { ...subs[0], id: 'admin' }], wrote: InboxEvent = { kind: 'guest_wrote', psid: '1', handoffId: null };
+  const run = async (e: InboxEvent, live: boolean, admins: Sub[]) => { const f = fake(live), to: string[] = []; await runInbox(e, { ...f.d, recipients: async () => two, roleRecipients: async () => admins, push: async (s) => { to.push(s.id); return { ok: true, status: 201, gone: false, transient: false }; } }); return to.join(','); };
+  assertEquals([await run(wrote, true, [two[1]]), await run({ kind: 'guide_name' } as InboxEvent, true, [two[1]]), await run(wrote, true, []), await run(wrote, false, [two[1]])], ['admin', 'admin', 'owner,admin', 'owner,admin']);
+});
+
 Deno.test('rain: one a day to cleaner, inspector and supplies while the job runs; as before when it does not', async () => {
   const rain: InboxEvent = { kind: 'rain', from: '2026-12-26T15:00', peakPct: 70, brownoutNoticeId: null };
   const on = fake(true); await runInbox(rain, on.d);

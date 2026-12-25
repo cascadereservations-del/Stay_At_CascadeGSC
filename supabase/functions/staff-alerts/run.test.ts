@@ -58,10 +58,10 @@ Deno.test('one retry for a short failure, none for a refusal; a send that throws
   assertEquals([n, out.sent, out.unreached], [3, 0, 1]);
 });
 
-Deno.test('a failed tick, a failed report and a failed Telegram each fail the run, so the job monitor sees it', async () => {
+Deno.test('a failed tick and a failed report fail the run; a failed Telegram line does not (the older senders would start again beside this one)', async () => {
   assertEquals((await runAlerts(fake(null).d)).error, 'tick_failed');
   assertEquals((await runAlerts(fake({ ok: true, pushes: [push('admins', ['x'])] }, { push: null }, null).d)).error, 'report_failed');
-  assertEquals((await runAlerts(fake({ ok: true, telegram: [{ id: 'x', text: 't' }] }, { telegram: async () => false }).d)).error, 'telegram_failed');
+  const t = await runAlerts(fake({ ok: true, telegram: [{ id: 'x', text: 't' }] }, { telegram: async () => false }).d); assertEquals([t.ok, t.telegram], [true, 0]);
 });
 
 Deno.test('the 8 AM line goes to the admins, not urgent, and is not reported', async () => {

@@ -117,7 +117,8 @@ const none = { sent: 0, gone: 0, failed: 0, subscriptions: 0 };
 
 export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcome> {
   if (!d.push) return { ok: true, skipped: 'push_not_configured', push: none };
-  const live = (takenOver(e) || e.kind === 'rain') && (await d.alertsLive?.() ?? false);
+  const mild = e.kind === 'guest_wrote' || e.kind === 'guide_name';
+  const live = (takenOver(e) || mild || e.kind === 'rain') && (await d.alertsLive?.() ?? false);
   if (live && takenOver(e)) return { ok: true, skipped: 'do_now', push: none };
   let subs: Sub[] | null, message: { title: string; body: string; url: string; tag: string };
   if (e.kind === 'notice' || e.kind === 'rain') {
@@ -166,6 +167,10 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
   } else {
     subs = await d.recipients();
     message = { title: INBOX_TITLE, body: INBOX_BODY[e.kind], url: INBOX_URL, tag: INBOX_TAG };
+  }
+  if (live && mild && subs?.length && d.roleRecipients) { // first the admins; the owner's phone only when no admin phone takes these
+    const admins = new Set((await d.roleRecipients(HOUSE_PROPERTY_ID, ['admin']) ?? []).map((s) => s.id));
+    if (subs.some((s) => admins.has(s.id))) subs = subs.filter((s) => admins.has(s.id));
   }
   if (subs === null) return { ok: false, reason: 'rpc_failed', push: none };
   if (!subs.length) return { ok: true, skipped: 'no_recipients', push: none };
