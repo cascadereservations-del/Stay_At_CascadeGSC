@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "release_id": "staff_notices_20270208",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/app-notices-db",
+    "commit": "4c9d145b225aa540f1717ea2142c74efe4b88660"
+  },
+  "migrations": [
+    "20270208000000_staff_notices.sql"
+  ],
+  "migration_sha256": {
+    "20270208000000_staff_notices.sql": "52a3a05a46c2c9f3acf78cbf935956fe9b89b5a6a39c18c94dc155d86307efa7"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "PLACEHOLDER: fill with scripts/migrations/fill-restore-point.mjs after a fresh backup",
+    "verified_at": "2026-12-24T00:00:00.000Z",
+    "production_rule": "Owner, 25 Dec 2026: \"all interactions, notices should be in the cascade app, not in telegram\"; \"Yes to both\" (drawings 8 and 9: build as drafts). DRAFT: applying it needs the owner's own yes. One new table (staff_notice_marks), one new column (staff_alerts.quiet_until), a wider kind check, 15 new functions, and seven functions of staff_alerts_20270207 patched between md5 guards (carriage returns removed before comparing). It messages no guest and writes nothing to Airbnb.",
+    "notes": "RELEASE ORDER: a separate update after the combined release of 26 Dec (staff_alerts_20270207, guest_ask_on_stay_20270207, staff_alerts_cron_20270207, staff-alerts and Staff PR 80 live). Database first, then the Staff app. Until the app is there an open \"Details missing\" row shows with the general icon. No edge function changes: the 5-minute job already sends what the database returns. Telegram keeps every post."
+  },
+  "forward_verification": [
+    {
+      "name": "staff_notices_functions_closed",
+      "query": "select count(*) = 12 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname ~ '^stay_(missing|waits_details|arrival_message|same_name|name_words)' or p.proname in ('staff_notice_air_blocked_v1', 'staff_notice_todo_v1', 'staff_notice_cancelled_v1', 'staff_notice_good_v1', 'staff_notice_pushes_v1'))",
+      "expect": true
+    },
+    {
+      "name": "staff_notices_app_functions_signed_in_only",
+      "query": "select count(*) = 3 and bool_and(p.prosecdef and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_notices_v1', 'staff_details_reminder_v1', 'staff_notice_act_v1')",
+      "expect": true
+    },
+    {
+      "name": "staff_notices_do_now_knows_details",
+      "query": "select count(*) = 3 from pg_proc p where p.pronamespace = 'public'::regnamespace and ((p.proname = 'staff_alert_causes_v1' and p.prosrc like '%stay_missing_list_v1%') or (p.proname = 'staff_alert_fixed_v1' and p.prosrc like '%Everything is in.%') or (p.proname = 'staff_alerts_tick_v1' and p.prosrc like '%staff_notice_pushes_v1%' and p.prosrc like '%quiet_until%'))",
+      "expect": true
+    },
+    {
+      "name": "staff_notices_table_closed",
+      "query": "select c.relrowsecurity and not has_table_privilege('authenticated', c.oid, 'select') and not has_table_privilege('anon', c.oid, 'select') from pg_class c where c.oid = 'public.staff_notice_marks'::regclass",
+      "expect": true
+    },
+    {
+      "name": "staff_notices_lists_run",
+      "query": "select (select count(*) from public.stay_missing_list_v1(public.door_lock_property_v1(null))) >= 0 and (select count(*) from public.staff_notice_todo_v1(public.door_lock_property_v1(null))) >= 0 and (select count(*) from public.staff_notice_good_v1(public.door_lock_property_v1(null))) >= 0",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270208_staff_notices.sql puts the seven functions back between the same md5 guards, closes open \"Details missing\" rows and drops the 15 functions. The table of marks, the column and the wider check stay, unused.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "put the Staff app back first, then apply supabase/rollbacks/20270208_staff_notices.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "staff_alerts_20270207",
+      "required_state": "live, with the exact function text of main. Any other text stops the migration with 55000 and nothing changes."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: CI database job on this branch. Practised on a throwaway database: apply, undo twice, apply twice, undo, with LF and with CRLF function text; every function came back the same."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the combined release of 26 Dec (staff_alerts_20270207, its cron and staff-alerts) is not live and checked yet",
+    "staff_notice_todo_v1 or stay_missing_list_v1 lists old leftovers on live data nobody has looked at",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders"
+  ],
+  "risks": [
+    "A booking's list follows the guest's booking page. If that page's rule changes, stay_missing_v1 has to change with it: the pgTAP test compares the two.",
+    "Copy reminder makes a new link to the guest's own page each time; older links keep working until 7 days after check-out, as today."
+  ]
+}
