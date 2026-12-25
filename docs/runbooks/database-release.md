@@ -4,6 +4,8 @@
 
 This runbook makes a database change reviewable; it does not authorize production deployment. Construction, local verification and production execution are separate tasks. Production requires a named owner approval, a SOL review, a staffed cutover window and a fresh immutable restore point. The repository scripts are read-only: they validate source and compare migration ledgers, but never apply, deploy, roll back or send anything.
 
+The order of work around the owner's yes, and how several drafts share one release, is in [release-in-two-halves.md](release-in-two-halves.md).
+
 ## Release sequence
 
 Use these phases for every breaking change:
