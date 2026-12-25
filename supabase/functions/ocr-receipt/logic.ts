@@ -234,7 +234,7 @@ export function draftLines(items: LineItem[], cands: Candidate[], aliases: Map<s
     const base = { line_no: i + 1, description, qty: l.qty, unit_cost: l.unit_cost, pack_size };
     const k = rememberedFor(description, aliases);
     if (k) return { ...base, match_item_id: k.item_id, match_score: 1, match_source: 'alias', match_alias: k.alias, pack_factor: k.pack_factor,
-      auto: l.qty !== null && k.pack_factor !== null && (k.pack_read ?? null) === pack_size }; // may go in by itself: the count was read, and the pack reads as it did when a person confirmed it
+      auto: l.qty !== null && (k.pack_read ?? null) === pack_size && (k.pack_factor === 1 || (k.pack_factor !== null && k.pack_factor === pack_size)) }; // may go in by itself: the count was read, the pack reads as it did when a person confirmed it, and the units are the count or the printed pack (never a one-off correction)
     const m = matchLine(description, cands);
     return { ...base, match_item_id: m.item_id, match_score: m.score, match_source: m.item_id ? 'score' : null };
   });
