@@ -111,6 +111,20 @@ test.describe('booking', () => {
     await expect(page.locator('.card .desk.p')).toContainText(/Held until \w{3} \w{3} \d+, \d+:\d\d\u00a0(AM|PM)\./);
   });
 
+  test('after paying: no Optional label on companions; the thank-you lists only what is still needed and never says confirmed', async ({ page }) => {
+    await open(page);
+    const seed = (st) => page.evaluate((x) => sessionStorage.setItem('cascade.book.v2', JSON.stringify(x)), st);
+    const base = { tab: 'reserve', ci: iso(11), co: iso(14), name: 'Ana Cruz', cc: '+63', phone: '9171234567', email: '', mates: ['', ''], co2: false };
+    await page.goto('/'); await seed({ ...base, step: 2, guests: 2 }); await page.goto('/#details'); await page.reload();
+    await expect(page.getByRole('button', { name: 'Add your companion’s name' })).not.toContainText('Optional');
+    await seed({ ...base, step: 5, guests: 2, done: { ref: 'DIR-7C41A9E2', url: '', up: true, due: 5340, withDep: false } }); await page.goto('/#thank-you'); await page.reload();
+    await expect(page.locator('.need')).toContainText('Your companion’s name'); await expect(page.locator('.need')).toContainText('A valid ID for each of you, once we confirm your payment');
+    await expect(page.locator('.need')).toContainText(/refundable deposit, by \w{3} \w{3} \d+/);
+    await expect(page.getByText('Thank you, Ana. We’re checking your payment now.')).toBeVisible(); await expect(page.locator('main')).not.toContainText(/confirmed/i);
+    await seed({ ...base, step: 5, guests: 2, mates: ['Ben Cruz', ''], done: { ref: 'DIR-7C41A9E2', url: '', up: true, due: 6140, withDep: true } }); await page.reload();
+    await expect(page.locator('.need li')).toHaveCount(1); await expect(page.locator('.nx')).toContainText('normally one day before check-in');
+  });
+
   test('a dropped connection never makes a second booking', async ({ page }) => {
     const net = await open(page, { failReceipt: 1 }); await toPay(page, 2, 4); await cta(page).click(); await receipt(page);
     await expect(page.getByRole('alert')).toContainText('Your receipt is still here'); await cta(page).click(); await expect(page.getByText('Maraming salamat po.')).toBeVisible();

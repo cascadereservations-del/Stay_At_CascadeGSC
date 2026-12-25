@@ -58,7 +58,7 @@
   .st-steps li.done::after { content: " (done)"; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .st-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 56px; padding: 0 1.8em; border: 1px solid #A8834F; border-radius: 99px; background: #FBF3E4 url(assets/images/site/linen-button.webp) center / 500px 70px; color: #2B1C10 !important; font: 600 17px/1.2 "Hanken Grotesk", system-ui, sans-serif; text-decoration: none; cursor: pointer; box-shadow: 0 10px 24px rgba(120,84,40,.2); transition: transform .1s ease; }
   .st-btn:active { transform: scale(.97); } .st-btn:disabled { opacity: .6; cursor: default; }
-  .st-card .st-note { font-size: 15px; color: var(--soft); } .st-card .st-open { margin: .4rem 0 .8rem; padding: .8rem 1rem; border-radius: 14px; background: #F3EADB; color: #43342C; font-size: 15px; line-height: 1.45; } .st-card .st-err { color: #8C2F1B; font-weight: 500; }
+  .st-card .st-note { font-size: 15px; color: var(--soft); } .st-card .st-open { margin: .4rem 0 .8rem; padding: .8rem 1rem; border-radius: 14px; background: #F3EADB; color: #43342C; font-size: 15px; line-height: 1.45; } .st-open .st-open-h { margin: 0 0 .4rem; font-weight: 600; } .st-open ul { margin: 0 0 .5rem; padding-left: 1.1rem; } .st-open li { margin: .2rem 0; } .st-open p:last-child { margin: 0; color: var(--soft); } .st-card .st-err { color: #8C2F1B; font-weight: 500; }
   .st-neutral { text-align: center; padding: 2.2rem 1.4rem; }
   .st-card input[type="file"] { max-width: 100%; font: inherit; font-size: 15px; margin: 0 0 1rem; }
   /* a confirmed guest came here to get ready: that card sits first */
@@ -302,7 +302,15 @@
     if (bookerAt < 0) { list.unshift({ name: ctx.guest_name || '', known: null }); bookerAt = 0; }
     while (list.length < Math.max(1, Number(ctx.pax) || 1)) list.push({ name: '', known: null });
     if (sent) { out.className = 'ai-got'; out.textContent = thanks(list.slice(0, 12)); }
-    else if (missing(list.slice(0, 12)).length) { out.className = 'st-open'; out.textContent = 'Still needed before you arrive: ' + missing(list.slice(0, 12)).join('; ') + '. You can send them whenever it suits you before check-in. Your door code goes out once everything is in, normally one day before check-in.'; }
+    else if (missing(list.slice(0, 12)).length) {
+      /* the open items stay on top until they are in (Lloyd, Dec 25: nudge gently, never block) */
+      var open = el('div', 'st-open'), ul = el('ul');
+      open.appendChild(el('p', 'st-open-h', 'Still needed before you arrive'));
+      missing(list.slice(0, 12)).forEach(function (x) { ul.appendChild(el('li', '', x.charAt(0).toUpperCase() + x.slice(1))); });
+      open.appendChild(ul);
+      open.appendChild(el('p', '', 'Send them whenever it suits you before check-in. Your door code goes out once everything is in, normally one day before check-in.'));
+      card.insertBefore(open, out);
+    }
     /* every guest's ID is in: say so, and fold the form away */
     var all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; }), into = card;
     if (all) {

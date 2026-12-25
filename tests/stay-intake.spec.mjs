@@ -56,8 +56,11 @@ test.describe('guest intake form', () => {
     await mock(page, { intake: context({ people: [{ id: 'c1', name: 'Ben Cruz', has_id: true, id_type: 'passport' }] }) });
     await page.goto(`/stay.html#t=${TOKEN}`);
     await expect(page.locator('.ai-person')).toHaveCount(2);
-    const first = page.locator('.ai-person').first();
-    await expect(first.locator('legend')).toHaveText('Guest 1 (you)');
+    // simpler ID step: the guest still missing comes first; a received ID folds into "1 ID received" at the end
+    await expect(page.locator('.ai-person').first().locator('legend')).toHaveText('Guest 2');
+    await expect(page.locator('.st-open')).toContainText('Still needed before you arrive');
+    await page.getByText('1 ID received').click();
+    const first = page.locator('.ai-person').filter({ has: page.locator('legend', { hasText: 'Guest 1 (you)' }) });
     await expect(first.locator('.ai-got')).toBeVisible();
     await expect(first.locator('input[type="text"]')).toHaveAttribute('readonly', '');
     await expect(first.locator('select')).toHaveValue('passport');
@@ -68,6 +71,7 @@ test.describe('guest intake form', () => {
     const seen = await mock(page, { post: () => ({ ok: true, results: [{ name: 'Ben Cruz', ok: true, photo: true }] }) });
     await page.goto(`/stay.html#t=${TOKEN}`);
     const first = page.locator('.ai-person').first();
+    await first.getByText('Mobile number and ID type, optional').click();
     await first.locator('input[type="tel"]').fill('0917 000 1111');
     await first.locator('select').selectOption('passport');
     await first.locator('input[type="file"]').setInputFiles({ name: 'id.png', mimeType: 'image/png', buffer: PNG });

@@ -448,7 +448,7 @@
 <p class="p">{{ thxT }}<br>It will be our joy to welcome you home.</p>
 <div class="tik"><div class="row"><div><span class="n">Check-in</span><p class="d">{{ dayIn }}</p><span class="n">From 2 PM</span></div><div><span class="n">Check-out</span><p class="d">{{ dayOut }}</p><span class="n">By 12 noon</span></div></div>
 <p class="rf"><span>{{ refB }}</span><span>{{ sentT }}</span></p></div>
-<sc-if value="{{ needOn }}"><div class="need"><p class="n">Still needed before you arrive</p><ul class="sure"><sc-for list="{{ needL }}" as="x"><li><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.500"></circle><path d="M10 6.500v4"></path><path d="M10 13.400v.1"></path></svg><span>{{ x }}</span></li></sc-for></ul></div></sc-if>
+<sc-if value="{{ needOn }}"><div class="need"><p class="n">Still needed before you arrive</p><ul class="sure"><sc-for list="{{ needL }}" as="x"><li><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.500"></circle></svg><span>{{ x }}</span></li></sc-for></ul></div></sc-if>
 <p class="nx">{{ nextT }}</p>
 <div class="end"><a class="solid cta" href="{{ hello }}" target="_blank" rel="noopener">Say hello on Messenger</a>
 <sc-if value="{{ stUrl }}"><a class="tl2" href="{{ stUrl }}"><span>Get ready for your arrival</span></a></sc-if></div>
