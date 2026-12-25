@@ -1,4 +1,4 @@
--- Compensating rollback for receipt_stock_memory_20270207. It puts the five patched functions back word for word as s110 and d479 had them (their grants stay: create or replace keeps them)
+-- Compensating rollback for receipt_stock_memory_20270206. It puts the five patched functions back word for word as s110 and d479 had them (their grants stay: create or replace keeps them)
 -- and drops inventory_receipt_confirm_v2, receipt_lookalike_v1 and s_receipt_lookalike_v1. Matches that an undo had forgotten are removed (the earlier readers know no forgotten_at).
 -- The five columns stay: they are empty for older rows, nothing reads them after this, and an ocr-receipt that still fills them keeps working. Stock, purchases and expenses already booked stay.
 -- Roll back the Staff app first (its Report supply calls inventory_receipt_confirm_v2), then ocr-receipt, then this file.

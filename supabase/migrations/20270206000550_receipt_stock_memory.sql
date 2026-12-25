@@ -1,4 +1,4 @@
--- Release receipt_stock_memory_20270207. A receipt adds the right items to stock once, and the app remembers each match (Lloyd, 25 Dec 2026).
+-- Release receipt_stock_memory_20270206. A receipt adds the right items to stock once, and the app remembers each match (Lloyd, 25 Dec 2026).
 -- 1. BUG   Report supply sent the draft's own purchase date back to inventory_receipt_confirm_v1. When the photo read gave a wrong year (2023 for 2026) the core raised 22023
 --          "purchase date out of range" and nothing was saved. The core now raises only for a date a person typed; a badly read one falls back to today, as it always did with no date.
 -- 2. MEMORY  inventory_receipt_confirm_v2 stores receipt text -> item + units per counted piece in receipt_item_aliases (made by D-479) for every line the person kept.
@@ -9,7 +9,7 @@
 --           receipt_item_aliases.forgotten_at, .pack_read (the pack size printed when it was confirmed: a line goes in by itself only while the receipt reads the same way).
 -- PATCHED   (md5 guarded) s_inventory_receipt_confirm_core_v1, inventory_receipt_undo_v1, inventory_receipt_draft_v1, s_d479_scan_post_core_v1, receipt_scan_undo_v1.
 -- NEW       inventory_receipt_confirm_v2, receipt_lookalike_v1 (authenticated); s_receipt_lookalike_v1 (private).
--- No begin/commit here: scripts/migrations/apply-release-on-host.sh wraps the file. Rollback: supabase/rollbacks/20270207_receipt_stock_memory.sql.
+-- No begin/commit here: scripts/migrations/apply-release-on-host.sh wraps the file. Rollback: supabase/rollbacks/20270206_receipt_stock_memory.sql.
 
 -- 1. columns ----------------------------------------------------------------------------------------------------------------------------------------------------------
 alter table public.inventory_receipt_drafts add column if not exists order_no text check (order_no is null or order_no ~ '^[A-Z0-9]{4,40}$');
