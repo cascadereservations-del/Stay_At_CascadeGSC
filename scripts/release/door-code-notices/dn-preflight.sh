@@ -9,8 +9,7 @@ STAY=repos/cascadereservations-del/Stay_At_CascadeGSC
 STAFF=repos/cascadereservations-del/Cascade-Staff
 # repo  pr  head (full)                                base ref                     base sha (full)
 PINS=(
-  "$STAY 177 2684b7e88baecc00d181e503d04991ed899b7c94 main 69e813c72234efc386dea5a567e3bbbfbb294773"
-  "$STAY 170 c9fa84f222b8197bd0d5876b4d1c542df0548dbd main 69e813c72234efc386dea5a567e3bbbfbb294773"
+  "$STAY 170 fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd main 2f3da9155faa42bd47dd9590bb19bd2f9cee9635"
   "$STAY 171 c3222bade3b8fd0d566f398320bed4571f45b6f2 codex/cascade-waves-0-1-sol 06ad1dccd825d8ef8912ff3a13f1c10104136826"
   "$STAFF 79 63a9befef6bac85a4e1916d760af5888b2cfc7b4 main c6dcbe041821c60b933766bf9590f7f6f55a1b96"
 )
@@ -31,14 +30,15 @@ for p in "${PINS[@]}"; do
   if [[ -n "$runs" && "$n" -gt 0 && "$notok" -eq 0 ]]; then say ok "$name checks: $n of $n completed success"
   else say no "$name checks: $notok of $n not completed success ($(grep -v '|completed|success$' <<<"$runs" | tr '\n' ' '))"; fi
   [[ "$gh_merge" == true ]] && say ok "$name mergeable" || say no "$name mergeable is ${gh_merge:-unknown} (GitHub may still be computing it: run again in a minute)"
+  behind="$(gh api "$repo/compare/$bsha...$head" --jq .behind_by 2>/dev/null)"
+  [[ "$behind" == 0 ]] && say ok "$name holds everything live in $bref (behind 0)" || say no "$name is behind $bref by ${behind:-?}"
 done
-# #177 merges first; #170 carries the very same test-193 change, so its merge after #177 is clean with no rebase and main's tree after both is #170's own
-t177="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=2684b7e88baecc00d181e503d04991ed899b7c94" --jq .sha 2>/dev/null)"
-t170="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=c9fa84f222b8197bd0d5876b4d1c542df0548dbd" --jq .sha 2>/dev/null)"
-f177="$(gh api "$STAY/compare/69e813c72234efc386dea5a567e3bbbfbb294773...2684b7e88baecc00d181e503d04991ed899b7c94" --jq '[.files[].filename] | join(",")' 2>/dev/null)"
-[[ -n "$t177" && "$t177" == "$t170" && "$f177" == "supabase/tests/database/door_codes.sql" ]] \
-  && say ok "#177 changes only door_codes.sql, and that file is the same blob at #170's head (no conflict when #170 merges after #177)" \
-  || say no "#177 vs #170: test file blobs ${t177:-?} / ${t170:-?}, #177 files: ${f177:-?} (expected the one test file, same blob)"
+# the test-193 clock fix is on main (from #174), the same blob #170 carries: main's CI stays green after 2 PM Manila without #177
+tmain="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=main" --jq .sha 2>/dev/null)"
+t170="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd" --jq .sha 2>/dev/null)"
+[[ "$tmain" == 21f3c2505cedd1e1f0d97f59a7b1bf7f8c4cc85e && "$t170" == "$tmain" ]] \
+  && say ok "main carries the test-193 clock fix (same blob as #170): #177 is not needed" \
+  || say no "door_codes.sql test file: main ${tmain:-?}, #170 ${t170:-?} (expected both 21f3c250...)"
 # the switches, from the state file (dn-state.sql output) when one is given
 if [[ -n "${DN_STATE:-}" ]]; then
   if [[ -f "$DN_STATE" ]] && grep -qx 'S setting present {"enabled": true, "lock_writes": false, "auto_send_direct": false}' "$DN_STATE"; then

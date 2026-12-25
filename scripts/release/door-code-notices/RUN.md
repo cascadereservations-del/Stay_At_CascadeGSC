@@ -24,21 +24,21 @@ door, never run the TTLock API check, never open the TTLock app to change anythi
 
 | What | Where | Commit (full) |
 |---|---|---|
-| Test file only (door_codes test 193 follows the 2 PM check-in clock) | Stay PR 177, `claude/door-codes-test-clock` into `main` | `2684b7e88baecc00d181e503d04991ed899b7c94` |
-| Database (1 migration `20270206000600`, contract C, rollback) | Stay PR 170, `claude/door-code-notices-v2` into `main` | `c9fa84f222b8197bd0d5876b4d1c542df0548dbd` |
+| Database (1 migration `20270206000600`, contract C, rollback) | Stay PR 170, `claude/door-code-notices-v2` into `main` | `fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd` |
 | Functions door-codes, notify-staff-inbox | Stay PR 171, `claude/door-code-notices-fn-v2` into `codex/cascade-waves-0-1-sol` | `c3222bade3b8fd0d566f398320bed4571f45b6f2` |
 | Staff app 3.11.16 (shell `cs-shell-v162`) | cascade-staff PR 79, `claude/late-checkout-warning` into `main` | `63a9befef6bac85a4e1916d760af5888b2cfc7b4` |
 
-Bases (live now): Stay `main` `69e813c72234efc386dea5a567e3bbbfbb294773` (door_lock_codes merged), Stay `codex/cascade-waves-0-1-sol`
+Bases (live now): Stay `main` `2f3da9155faa42bd47dd9590bb19bd2f9cee9635` (#174, the release early checks), Stay `codex/cascade-waves-0-1-sol`
 `06ad1dccd825d8ef8912ff3a13f1c10104136826`, cascade-staff `main` `c6dcbe041821c60b933766bf9590f7f6f55a1b96` (3.11.15, `cs-shell-v161`). Every check run on
-the four heads passed. `dn-preflight.sh` checks all of it.
+the three heads passed. `dn-preflight.sh` and `scripts/release/early-checks.sh F/plan.json` check all of it.
 
-**#177 and #170:** both carry the same test-193 change, byte for byte (the same file blob; the preflight checks it). #177 merges first, so main's CI is
-green after 2 PM Manila; #170 then merges cleanly with no rebase, and main's tree after both is #170's own tree (`8c798d44df1b4b708bd2092afadef2c4abe32e62`).
-#170's head and its stamped contract stay as they are.
+**#177 is not in this release.** #174 (merged into main on 25 Dec) already brought the same test-193 clock fix to main, the same file blob, and main's
+CI is green on it after 2 PM Manila. #177 now adds nothing to main (close it). #170 was brought up to date with main by a merge commit (`fb90dcfa`, no
+rebase: its migration, rollback and stamped contract are byte for byte as at `c9fa84f2`, and `source.commit` `658b67eb` stays in its history); main's tree
+after #170 merges is #170's own tree (`10548493749929df446d342f45f7fd70e537dd89`).
 
 F = `scripts/release/door-code-notices` in the `wt-dn-rel` worktree (this branch). C = `supabase/releases/door_code_notices_20270206.release.json` in
-`wt-dn-db`. Run the `*-on-host.sh` scripts from `wt-dn-db`, as in the door-codes-smart run. `$ref = 'qkgfhsdppslwunarczeq'`. "run X" = 
+`wt-dn-db` (it also holds main's `scripts/release/early-checks.sh`). Run the `*-on-host.sh` scripts from `wt-dn-db`, as in the door-codes-smart run. `$ref = 'qkgfhsdppslwunarczeq'`. "run X" = 
 `scripts/migrations/run-sql-on-host.sh X` the way the door-codes-smart run did it. A file with `__SINCE__` / `__APPLIED__` is always run from a temp copy:
 `(Get-Content F\<file>) -replace '__SINCE__', '<W of state-before>' -replace '__APPLIED__', '<W of state-applied>' | Set-Content -Encoding ascii $env:TEMP\<file>`.
 
@@ -59,16 +59,19 @@ A.0 Clean up: `git worktree list` in the Stay repository and in cascade-staff; r
 (`git worktree remove --force <path>`, `git worktree prune`). Remove no other worktree.
 
 A.1 Worktrees, each checked by full sha with `git rev-parse HEAD`: `wt-dn-sol` (`06ad1dcc...`), `wt-dn-fn` (PR 171 head `c3222bad...`), `wt-dn-db` (PR 170
-head `c9fa84f2...`), `wt-dn-rel` (this branch), and in cascade-staff `wt-dn-app` (PR 79 head `63a9befe...`). In `wt-dn-fn`: `git diff --stat 06ad1dcc HEAD`
+head `fb90dcfa...`), `wt-dn-rel` (this branch), and in cascade-staff `wt-dn-app` (PR 79 head `63a9befe...`). In `wt-dn-fn`: `git diff --stat 06ad1dcc HEAD`
 lists only files under `supabase/functions/door-codes` and `supabase/functions/notify-staff-inbox` (nothing in `_shared`): PR 171's head is its base plus
 those two folders, so it is the tree to deploy from.
 
-A.2 `bash F/dn-preflight.sh` (Git Bash): 25 `ok` lines, one `skip` (switches), `PREFLIGHT OK`. `PREFLIGHT STOP`: stop.
+A.2 `bash F/dn-preflight.sh` (Git Bash): 22 `ok` lines, one `skip` (switches), `PREFLIGHT OK`. Then the shared early checks:
+`SOL_DIR=<wt-dn-sol> DB_DIR=<wt-dn-db> bash <wt-dn-db>/scripts/release/early-checks.sh F/plan.json`: `EARLY CHECKS OK` (GitHub account can merge in both
+repositories, the three PRs open, mergeable, behind 0, checks green, C passes the release checker, alfred answers with its images, the key files Set, the
+five secrets Set, live door-codes, notify-staff-inbox and entry-unlock are the repository's code). Any STOP: stop.
 
-A.3 Release checker, in `wt-dn-db`: `node scripts/migrations/verify-expand-contract.mjs --release C` prints `"ok":true`.
+A.3 Release checker on its own, in `wt-dn-db`: `node scripts/migrations/verify-expand-contract.mjs --release C` prints `"ok":true` (also in A.2).
 
-A.4 Secrets, names only: `supabase secrets list --project-ref $ref`. Write `Set` or `Not set` for CASCADE_CRON_SHARED_SECRET, TTLOCK_CLIENT_ID,
-TTLOCK_CLIENT_SECRET, TTLOCK_USERNAME, TTLOCK_PASSWORD. Copy no other column. Any `Not set`: stop.
+A.4 Secrets, names only: copy the five `Set` / `Not set` lines of A.2 (CASCADE_CRON_SHARED_SECRET, TTLOCK_CLIENT_ID, TTLOCK_CLIENT_SECRET,
+TTLOCK_USERNAME, TTLOCK_PASSWORD) into the log. Any `Not set`: stop.
 
 A.5 Function versions, read (not pinned): `supabase functions list --project-ref $ref | node F/dn-versions.mjs save versions-A.txt` (door-codes,
 notify-staff-inbox, entry-unlock). Then the drift check from `wt-dn-sol`: `node scripts/check-deploy-drift.mjs --only door-codes,notify-staff-inbox,entry-unlock`:
@@ -90,20 +93,21 @@ never a code) after 10 minutes; a second change within 10 minutes waits, then on
 or to-do from the database; the rollback (undo-dn-db.sql's block, word for word): fingerprint and reason check back as before, no code_update row left, the
 old pass runs; the re-apply: fingerprint as after the first apply. It prints counts only (`# stays with a code change in the last day ...: <n>`).
 
-A.9 `bash F/dn-preflight.sh` once more: `PREFLIGHT OK`. Report "PART A done" with the times, the backup set, 24/24 and 6/6, versions-A, the Set/Not set
-list. Then wait for the owner's go-live yes.
+A.9 `bash F/dn-preflight.sh` once more: `PREFLIGHT OK`; `F/dn-schema.sql > schema-A.txt` (B.6 must read the same line). Report "PART A done" with the times, the backup set, 24/24 and 6/6, versions-A, the Set/Not set
+list, EARLY CHECKS OK. Then wait for the owner's go-live yes. PART A stays good until a pinned commit, a live branch, the schema fingerprint or a
+switch changes, 24 hours at most (docs/runbooks/release-in-two-halves.md).
 
 Changed so far: nothing live (a backup set on alfred, a stamped C and versions-A.txt on the laptop).
 
 # PART B: live (only after the owner's go-live yes)
 
-B.1 Fresh preflight: run `F/dn-state.sql > state-go.txt`, then `DN_STATE=state-go.txt bash F/dn-preflight.sh`: 26 `ok` lines (the switches included) and
+B.1 Fresh preflight: run `F/dn-state.sql > state-go.txt`, then `DN_STATE=state-go.txt bash F/dn-preflight.sh`: 23 `ok` lines (the switches included) and
 `PREFLIGHT OK`. Otherwise stop.
 
-B.2 GitHub account: `gh auth status` shows the account that merges; `gh api repos/cascadereservations-del/Stay_At_CascadeGSC --jq .permissions.push` and
-`gh api repos/cascadereservations-del/Cascade-Staff --jq .permissions.push` both print `true`. Otherwise stop (no merge could happen later).
+B.2 GitHub account and backup host: the early checks of A.2 again (same command): `EARLY CHECKS OK`. Its account lines say the signed-in account can merge
+in both repositories; its alfred line says the backup host answered with its images. Otherwise stop (no merge or fresh backup would be possible).
 
-B.3 Backup host: `ssh -o BatchMode=yes -o ConnectTimeout=20 alfred true` answers within 1 minute (time it). Otherwise stop (no fresh backup is possible).
+B.3 Backup host answers within 1 minute: `ssh -o BatchMode=yes -o ConnectTimeout=20 alfred true`, timed. Slower: stop.
 
 B.4 Function versions, read fresh: `supabase functions list --project-ref $ref | node F/dn-versions.mjs check versions-A.txt`. `same` for all three: go on.
 `moved` for one: run the drift check for it from `wt-dn-sol` (`node scripts/check-deploy-drift.mjs --only <name>`): in sync = the code is the same (a secret
@@ -113,7 +117,7 @@ change raises the number); write the new number down and go on. Not in sync = st
 B.5 Backup age: C's restore point must be under an hour old when B.9 applies. If the PART A set is older than 40 minutes now, take a fresh one
 (`supabase-backup-over-alfred.sh`, `supabase-restore-check-on-alfred.sh`) and stamp C again. The practice run of A.8 need not be repeated.
 
-B.6 Before: run `F/dn-state.sql > state-before.txt`: as A.6, and also `S codes ending within 3 h 0`, `S codes ended in the last hour 0`,
+B.6 Before: `F/dn-schema.sql` reads the same line as schema-A.txt (different: stop, back to PART A). Run `F/dn-state.sql > state-before.txt`: as A.6, and also `S codes ending within 3 h 0`, `S codes ended in the last hour 0`,
 `S codes held at check-out 0`. Write down `S codes active` and `S stays with a code change in the last day <n>`. Keep its `W since ...` value: SINCE.
 Then run `F/dn-snapshot.sql > snap-before.txt`, `F/dn-schema.sql > schema-before.txt`, and `node F/dn-quotes.mjs > quotes-before.txt` (81 lines).
 
@@ -143,9 +147,9 @@ Changed so far: the two functions and the migration (code_update allowed, three 
 on the lock.
 
 B.12 Merges (release order 3), each a merge commit, never squash or rebase:
-1. PR 177: `gh pr ready 177`, `gh pr merge 177 --merge --match-head-commit 2684b7e88baecc00d181e503d04991ed899b7c94`.
-2. PR 170: `gh pr ready 170`, `gh pr merge 170 --merge --match-head-commit c9fa84f222b8197bd0d5876b4d1c542df0548dbd`. Then `git fetch` and
-   `git rev-parse origin/main^{tree}` prints `8c798d44df1b4b708bd2092afadef2c4abe32e62` (#170's own tree). Main's CI: `gh run list --branch main --limit 3`,
+1. (PR 177 is not merged: main already has its change.)
+2. PR 170: `gh pr ready 170`, `gh pr merge 170 --merge --match-head-commit fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd`. Then `git fetch` and
+   `git rev-parse origin/main^{tree}` prints `10548493749929df446d342f45f7fd70e537dd89` (#170's own tree). Main's CI: `gh run list --branch main --limit 3`,
    then `gh run watch <id> --exit-status` for the run of that merge commit: green (red: report it; it does not undo live).
 3. PR 171: `gh pr ready 171`, `gh pr merge 171 --merge --match-head-commit c3222bade3b8fd0d566f398320bed4571f45b6f2`. Then
    `git diff --stat <sol after the merge> c3222bad -- supabase/functions/door-codes supabase/functions/notify-staff-inbox supabase/functions/_shared` is empty.
@@ -161,7 +165,7 @@ B.14 Demo screens, live app with demo data only (`index.html?demo&role=<role>`);
 - Cleaner, `&door=late`: unchanged (no +1 h / +2 h, no warning, nothing new in What's new). Supplies and finance: open Today: nothing new.
 Open nothing with real guest data; tap no Save anyway, Save, Link, Send or Check the lock on real data.
 
-Changed so far: everything of the release is live (two functions, the migration, the four merges, Staff 3.11.16); nothing on the lock.
+Changed so far: everything of the release is live (two functions, the migration, the three merges, Staff 3.11.16); nothing on the lock.
 
 B.15 After (prove it):
 1. run `F/dn-snapshot.sql > snap-after.txt`, then `node F/dn-compare.mjs snap-before.txt snap-after.txt`: three `ok` lines (1 every N C F B T E P K D line
@@ -190,11 +194,11 @@ B.15 After (prove it):
 3. Functions (only if B.7 deployed): deploy notify-staff-inbox and door-codes from `wt-dn-sol` (`06ad1dcc`) with `--use-api --no-verify-jwt --yes`. Drift
    check `--only door-codes,notify-staff-inbox,entry-unlock` from `wt-dn-sol`: in sync. (Database first, then functions: the old notify-staff-inbox refuses
    code_update, and the old door-codes groups it with generic words; the new functions on the old database are proved by B.8.)
-4. Git: `git revert -m 1` of the merges that happened: PR 171 on `codex/cascade-waves-0-1-sol`; PR 170 on Stay `main`. Leave PR 177 (test file only; it keeps
-   main's CI green; reverting #170 keeps it, since the change came in with #177).
+4. Git: `git revert -m 1` of the merges that happened: PR 171 on `codex/cascade-waves-0-1-sol`; PR 170 on Stay `main` (main keeps the
+   test-193 fix: it came in with #174).
 5. `F/dn-snapshot.sql` N to D lines and `F/dn-quotes.mjs`: the same as before.
 
 # Finish with a short summary
 Live or stopped (at which step, what changed, what did not); start and end time of each step; backup set; PART A results (24/24, 6/6); function versions
-before and after (door-codes, notify-staff-inbox, entry-unlock); the four merge commits; the dn-compare and A lines; the 16 dn-after lines and the M lines;
+before and after (door-codes, notify-staff-inbox, entry-unlock); the three merge commits; the dn-compare and A lines; the 16 dn-after lines and the M lines;
 the Set/Not set list; what you did not check. No names, no booking ids, no codes, no TTLock ids, no figures of his. Record it in the vault as usual.

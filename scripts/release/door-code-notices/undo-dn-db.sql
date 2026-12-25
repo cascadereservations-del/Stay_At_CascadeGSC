@@ -1,5 +1,5 @@
 -- undo-dn-db.sql: UNDO step 2 only (the migration of door_code_notices_20270206 was applied and a live check failed). One transaction: the release's
--- rollback file (supabase/rollbacks/20270206_door_code_notices.sql at Stay PR 170 head c9fa84f222b8197bd0d5876b4d1c542df0548dbd) word for word without its
+-- rollback file (supabase/rollbacks/20270206_door_code_notices.sql at Stay PR 170 head fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd, the same bytes as at c9fa84f2) word for word without its
 -- begin/commit, then the ledger row 20270206000600. It refuses (55000) while lock_writes is on, and refuses if a part of the release is left.
 -- It puts door_codes_tick_v1 back as door_lock_codes_20270206 has it, drops the three helpers, deletes the code_update alerts and puts the reason check back.
 -- Nothing reaches the lock. Rehearsed in A.5 (dn_rehearsal.sql runs the same block on the restored copy and proves the schema fingerprint is back as before).
