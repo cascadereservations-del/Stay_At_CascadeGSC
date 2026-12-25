@@ -2,6 +2,7 @@
 
 The owner's go (25 Dec, Manila): "Put it live". The release is the door code safeguards (Stay PR 165 migration `20270206000400`, Stay PR 166 functions
 door-codes and notify-staff-inbox, cascade-staff PR 75 Staff 3.11.13), with the owner's two picks ("Build with both picks") and the 6-hour check-out rule.
+Staff 3.11.13 also carries the owner's 25 Dec reports card change (one Today card counts every cleaning report not sent yet; "Reports still owed" removed).
 `app_settings` `door_codes` stays exactly `{"enabled": true, "lock_writes": false, "auto_send_direct": false}`: NOTHING is added, changed or deleted on the
 lock in this run (with lock_writes off the job only reads the lock). Turning `lock_writes` on is NOT part of it (the owner's own yes, later).
 No door code is recorded by hand in this run.
@@ -19,7 +20,7 @@ never open the TTLock app to change anything.
 |---|---|---|
 | Functions door-codes, notify-staff-inbox | Stay PR 166, `claude/door-code-missing-alert` into `codex/cascade-waves-0-1-sol` | `d56a2c0c04379150f4c242393384d08427558244` |
 | Database (1 migration, contract C) | Stay PR 165, `claude/door-code-missing-guard` into `main` | `4c2366279cc6d03f933b8be9c482b643452d710d` |
-| Staff app 3.11.13 (shell `cs-shell-v159`) | cascade-staff PR 75, `claude/door-code-missing` into `main` | `5a69b8c059ee470f0159ba1053a0cc9a2eee84a5` |
+| Staff app 3.11.13 (shell `cs-shell-v159`) | cascade-staff PR 75, `claude/door-code-missing` into `main` | `dd5f1ad3e6555ec47dea0ce067eb18d359d3fc2d` |
 
 Bases they were checked on (live now): Stay `main` `3e0526a596f8132d521033dd1e77d82c09d980b1`, `codex/cascade-waves-0-1-sol`
 `52ff49bccf7c0745889c4528b4d13259e62aebdf`, cascade-staff `main` `862dc75670c1eba3e602cccd4ac0878474f9695f` (3.11.12, `cs-shell-v158`). Every check run on the
@@ -112,11 +113,12 @@ nothing on the lock.
 1. PR 166: `gh pr ready 166`, `gh pr merge 166 --merge --match-head-commit d56a2c0c04379150f4c242393384d08427558244`. The merged commit's function folders
    must equal the PR head's (`git diff --stat <merge> d56a2c0c -- supabase/functions/door-codes supabase/functions/notify-staff-inbox` is empty).
 2. PR 165: `gh pr ready 165`, `gh pr merge 165 --merge --match-head-commit 4c2366279cc6d03f933b8be9c482b643452d710d`.
-3. PR 75: `gh pr ready 75`, `gh pr merge 75 --merge --match-head-commit 5a69b8c059ee470f0159ba1053a0cc9a2eee84a5`. Wait until
+3. PR 75: `gh pr ready 75`, `gh pr merge 75 --merge --match-head-commit dd5f1ad3e6555ec47dea0ce067eb18d359d3fc2d`. Wait until
    https://cascadereservations-del.github.io/Cascade-Staff/sw.js reads `cs-shell-v159` and `app.js` reads `3.11.13`.
 4. Open the live Staff app with its demo data as owner, admin, cleaner, supplies and finance. No page error. Owner and admin: What's new lists
    "Door code safeguards (3.11.13)"; Needs you shows the demo's held check-out row (Guest C, Remove code only) and a missing booking (Keep code / Remove code).
-   Cleaner, supplies, finance: nothing new about door codes. Open nothing with real guest data, tap no Keep, Remove or late check-out on real data.
+   Cleaner, supplies, finance: nothing new about door codes. Cleaner: Today has one card "4 cleaning reports are not sent yet" (three rows, Show all 4
+   opens the fourth in place) and no "Reports still owed" card; What's new lists "Cleaning reports in one card (3.11.13)". Open nothing with real guest data, tap no Keep, Remove or late check-out on real data.
 
 Changed so far: everything of the release is live (functions, database, Staff 3.11.13, the three merges); nothing on the lock.
 

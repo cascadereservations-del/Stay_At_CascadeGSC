@@ -9,7 +9,7 @@ STAFF=repos/cascadereservations-del/Cascade-Staff
 PINS=(
   "$STAY 166 d56a2c0c04379150f4c242393384d08427558244 codex/cascade-waves-0-1-sol 52ff49bccf7c0745889c4528b4d13259e62aebdf"
   "$STAY 165 4c2366279cc6d03f933b8be9c482b643452d710d main 3e0526a596f8132d521033dd1e77d82c09d980b1"
-  "$STAFF 75 5a69b8c059ee470f0159ba1053a0cc9a2eee84a5 main 862dc75670c1eba3e602cccd4ac0878474f9695f"
+  "$STAFF 75 dd5f1ad3e6555ec47dea0ce067eb18d359d3fc2d main 862dc75670c1eba3e602cccd4ac0878474f9695f"
 )
 bad=0
 say() { if [[ "$1" == ok ]]; then echo "ok      $2"; else echo "NOT OK  $2"; bad=1; fi; }
