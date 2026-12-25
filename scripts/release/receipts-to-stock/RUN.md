@@ -17,7 +17,7 @@ F = `scripts/release/receipts-to-stock` in a worktree of `release/receipts-to-st
 ## 1. Early checks (nothing live changes)
 1. Worktrees, detached at the commits above: `wt-rs-db` (175), `wt-rs-fn` (176), `wt-rs-sol` (sol as live), `wt-rs-rel` (this branch). Remove only older `wt-rs-` paths first.
 2. From `wt-rs-rel`: `SOL_DIR=<wt-rs-sol> DB_DIR=<wt-rs-db> bash scripts/release/early-checks.sh F/plan.json` ends with `EARLY CHECKS OK`.
-3. run `F/rs-state.sql > state-before.txt`: exactly the four lines its header lists. The two `L` lines are for the report only.
+3. run `F/rs-state.sql > state-before.txt`: exactly what its header lists. The two `L` lines are for the report only.
 4. run `F/rs-schema.sql > schema-before.txt`, run `F/rs-snapshot.sql > snap-before.txt`.
 
 ## 2. Backup and practice run (nothing live changes)

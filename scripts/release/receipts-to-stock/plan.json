@@ -7,5 +7,5 @@
   ],
   "contracts": ["supabase/releases/receipt_stock_memory_20270206.release.json"],
   "functions": ["ocr-receipt"],
-  "secrets": ["OPENROUTER_API_KEY"]
+  "secrets": []
 }
