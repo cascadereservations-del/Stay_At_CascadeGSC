@@ -54,7 +54,7 @@ Deno.test('the payment lines follow D-251 / D-257', () => {
   assert(m2.includes('is due at least a day before check-in, by Mon, Oct 19.'));
   assert(m2.includes('share the receipt by replying to this e-mail.'));
   assert(render('pre_arrival', full, 'messenger').includes('The ₱800 refundable security deposit is due'));
-  assert(m2.includes('Your check-in PIN follows once the deposit and your IDs are in.') && !/balance/i.test(m2));
+  assert(m2.includes('Your door code follows once the deposit and your IDs are in.') && !/balance/i.test(m2));
   assertEquals(atCheckinLine(ben), 'the ₱1,780 balance of your stay and the ₱800 refundable security deposit'); // rule 8
 });
 
@@ -302,7 +302,7 @@ Deno.test('a deposit already received is thanked for, never asked for again', ()
     const m1 = render('confirmation', paid, c), m2 = render('pre_arrival', paid, c);
     assert(m1.includes('• Due a day before check-in: nothing more. Your ₱800 refundable security deposit is already with us, thank you\n'), m1);
     assert(m1.includes('once your IDs are in, normally one day before your arrival.'), m1);
-    assert(m2.includes('already with us, so there is nothing more to pay. Your check-in PIN follows once your IDs are in') && !/GCash|deposit is due/.test(m2), m2);
+    assert(m2.includes('already with us, so there is nothing more to pay. Your door code follows once your IDs are in') && !/GCash|deposit is due/.test(m2), m2);
     const o1 = render('confirmation', oldPaid, c), o2 = render('pre_arrival', oldPaid, c);
     assert(o1.includes('only the ₱1,780 balance of your stay. Your ₱800'), o1);
     assert(o2.includes('The ₱1,780 balance of your stay is due by the day before check-in, Mon, Oct 19.') && !o2.includes('in all'), o2);

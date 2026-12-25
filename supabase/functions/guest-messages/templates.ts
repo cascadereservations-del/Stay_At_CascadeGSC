@@ -62,12 +62,12 @@ const PAY_BY = 'by GCash to 0956 011 5744 (account name Cascades, Marifel Suzann
 export function beforeYouArrive(f: Fields, c: Channel): string {
   const due = day(f.checkin_date, -1), where = replyChannel(c), bal = legacyOf(f);
   if (f.security_deposit_paid === true) return bal === null ? `💳 Before You Arrive
-Thank you, your ${DEP(f)} refundable security deposit is already with us, so there is nothing more to pay. Your check-in PIN follows once your IDs are in, normally one day before check-in.` : `💳 Before You Arrive
-Thank you, your ${DEP(f)} refundable security deposit is already with us. The ${peso(bal)} balance of your stay is due by the day before check-in, ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the balance and your IDs are in.`;
+Thank you, your ${DEP(f)} refundable security deposit is already with us, so there is nothing more to pay. Your door code follows once your IDs are in, normally one day before check-in.` : `💳 Before You Arrive
+Thank you, your ${DEP(f)} refundable security deposit is already with us. The ${peso(bal)} balance of your stay is due by the day before check-in, ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your door code follows once the balance and your IDs are in.`;
   if (bal !== null) return `💳 Before You Arrive
-The ${peso(bal)} balance of your stay and the ${DEP(f)} refundable security deposit, ${peso(bal + depositOf(f))} in all, are due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the balance, the deposit and your IDs are in.`;
+The ${peso(bal)} balance of your stay and the ${DEP(f)} refundable security deposit, ${peso(bal + depositOf(f))} in all, are due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your door code follows once the balance, the deposit and your IDs are in.`;
   return `💳 Before You Arrive
-The ${DEP(f)} refundable security deposit is due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your check-in PIN follows once the deposit and your IDs are in.`;
+The ${DEP(f)} refundable security deposit is due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your door code follows once the deposit and your IDs are in.`;
 }
 
 export const SUBJECT: Record<BuiltinKey, string> = {
@@ -83,7 +83,7 @@ export const SUBJECT: Record<BuiltinKey, string> = {
 /** When the door code comes (owner, Dec 2026: normally one day before, never "at least 24 hours"). */
 function pinWhen(f: Fields): string {
   const wait = [legacyOf(f) !== null ? 'your balance' : '', 'your IDs', f.security_deposit_paid === true ? '' : 'the deposit'].filter(Boolean);
-  return `We send your personal check-in PIN once ${wait.length > 1 ? `${wait.slice(0, -1).join(', ')} and ${wait.at(-1)}` : wait[0]} are in, normally one day before your arrival.`;
+  return `We send your door code once ${wait.length > 1 ? `${wait.slice(0, -1).join(', ')} and ${wait.at(-1)}` : wait[0]} are in, normally one day before your arrival.`;
 }
 function confirmation(f: Fields, c: Channel): string {
   return `Welcome home to Cascade Hideaway, ${firstName(f.guest_name)} 🌿
@@ -168,7 +168,7 @@ Thank you very much for sending the required details. Your stay is now fully ver
 Welcome home to Cascade Hideaway 💚
 
 Below are your self check-in details for a seamless arrival:
-🔑 Smart Lock PIN: {{door_pin}}
+🔑 Door code: {{door_pin}}
 (You'll also find a key card on the Cascade keychain with the TV and AC remotes for easy access.)
 
 📖 Welcome Guide (house tips, Wi-Fi, and local recommendations): https://tinyurl.com/WelcomeToCascade
