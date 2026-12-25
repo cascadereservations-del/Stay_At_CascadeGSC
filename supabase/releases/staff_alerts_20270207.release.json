@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/staff-alerts-db",
-    "commit": "c6a2eedc292ea65fb632819bea4a24c244925324"
+    "commit": "ccfd636a1dbb3443858cefa76205ce0fa0c29f6a"
   },
   "migrations": [
     "20270207000000_staff_alerts.sql"
   ],
   "migration_sha256": {
-    "20270207000000_staff_alerts.sql": "dd4edaa461e99ea496c6069d361b21a6e048deb9717f9e0dec9474550537c548"
+    "20270207000000_staff_alerts.sql": "ec7473669bc0326e75c3ab86641b6cd898c4ee93025a3e42fc8d893ce88816da"
   },
   "backup": {
     "required": true,
