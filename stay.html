@@ -296,74 +296,6 @@
     return !direct || deposit.paid ? 'Thank you. We have your details, and there is nothing more to do before you arrive.' : 'Thank you. We have your details.';
   }
 
-  /* confirmed or being checked: one card with the booking and a thank-you; everything else under quiet rows */
-  var heroSlot = null, heroHead = null, heroMore = null;
-  function short(iso) { var d = new Date(iso + 'T00:00:00'); return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', ''); }
-  function clock(t) { return String(t || '').replace(':00 ', ' '); }
-  function fold(box, title, node) { var d = el('details'); d.appendChild(el('summary', '', title)); d.appendChild(node); box.appendChild(d); return d; }
-  function stayCard(s) {
-    var ok = s.state === 'confirmed', holder = el('div'), hero = el('section', 'st-card st-hero');
-    hero.insertAdjacentHTML('beforeend', ok
-      ? '<svg class="st-tick" aria-hidden="true" viewBox="0 0 60 60" fill="none" stroke="#5E744B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="30" cy="30" r="27"></circle><path d="M19 31l8 8 15-17" stroke-width="2"></path></svg>'
-      : '<svg class="st-tick" aria-hidden="true" viewBox="0 0 60 60" fill="none" stroke="#8A6A3E" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="30" cy="30" r="27"></circle><path d="M30 17v14l9 6" stroke-width="2"></path></svg>');
-    heroHead = el('h1', '', ok ? 'Your stay is confirmed.' : 'We have your payment.');
-    hero.appendChild(heroHead);
-    hero.appendChild(el('p', 'st-lead', ok ? 'Thank you. We look forward to welcoming you.' : 'Thank you. We\u2019re checking it now, and this page updates on its own.'));
-    var tik = el('div', 'st-tik'), r = el('div', 'row');
-    [['Check-in', s.checkin_date, 'From ' + clock(s.checkin_time)], ['Check-out', s.checkout_date, 'By ' + clock(s.checkout_time)]].forEach(function (x) {
-      var c = el('div'); c.appendChild(el('span', 'n', x[0])); c.appendChild(el('span', 'd', short(x[1]))); c.appendChild(el('span', 'n', x[2])); r.appendChild(c);
-    });
-    tik.appendChild(r);
-    tik.appendChild(el('p', 'rf', (s.pax ? s.pax + (s.pax === 1 ? ' guest' : ' guests') + ' \u00b7 ' : '') + 'Booking ' + s.ref));
-    hero.appendChild(tik);
-    heroSlot = el('div', 'st-next'); hero.appendChild(heroSlot);
-    holder.appendChild(hero);
-
-    heroMore = el('section', 'st-card st-more');
-    if (s.money) {
-      var m = s.money, g = el('dl', 'st-grid');
-      deposit = { paid: m.security_deposit_paid, amount: peso(m.security_deposit), by: m.balance_due_date ? day(m.balance_due_date) : '' };
-      row(g, 'Total stay', peso(m.total));
-      row(g, 'Payment for your stay', peso(m.reservation_payment) + (ok ? ', verified' : ', under review'));
-      var rest = (typeof m.total === 'number' && typeof m.reservation_payment === 'number') ? Math.max(0, m.total - m.reservation_payment) : null;
-      var today = new Date(isFinite(Date.parse(s.server_now)) ? Date.parse(s.server_now) : Date.now()).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
-      var settled = ok && typeof m.balance_due_date === 'string' && m.balance_due_date < today;
-      if (!settled && rest !== 0) row(g, ok ? 'Balance due' : 'Remaining balance', rest === null ? 'to be confirmed' : peso(rest) + ' by ' + day(m.balance_due_date));
-      row(g, 'Security deposit', peso(m.security_deposit) + ' refundable' + (deposit.paid ? ', received' : m.balance_due_date ? ', by ' + day(m.balance_due_date) : ''));
-      fold(heroMore, 'Payment', g);
-    }
-    if (ok) fold(heroMore, 'Address and directions', el('p', '', 'Your exact address and directions arrive in your personal confirmation message.'));
-    if (s.money) { fold(heroMore, 'Stay terms', policy); policy.hidden = false; if (s.money.security_deposit > 0) policy.querySelector('[data-deposit]').textContent = peso(s.money.security_deposit); }
-    holder.appendChild(heroMore);
-    setView(holder);
-    if (!ok) timers.push(setTimeout(load, 60000));
-    if (ok) loadIntake(token(), '');
-  }
-  function nudge(list, bookerAt) {
-    var me = list[bookerAt] && !(list[bookerAt].known && list[bookerAt].known.has_id), co = list.filter(function (p, i) { return i !== bookerAt && !(p.known && p.known.has_id); }).length;
-    var what = [me ? 'your ID' : '', co ? (co === 1 ? 'your companion\u2019s name and ID' : 'your companions\u2019 names and IDs') : ''].filter(Boolean).join(' and ');
-    return 'Share ' + what + ' when it suits you, so we can register you at the gate and have everything ready.';
-  }
-  function fillHero(ctx, t, sent) {
-    var pl = people(ctx), list = pl.list, all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; });
-    var first = String(ctx.guest_name || '').trim().split(/\s+/)[0];
-    if (first) heroHead.textContent = 'Your stay is confirmed, ' + first + '.';
-    heroSlot.textContent = '';
-    if (all) {
-      heroSlot.appendChild(el('p', '', 'Almost home. Your door code comes a day before you arrive' + (deposit.paid === false ? ', once your deposit is in.' : '.')));
-      var guide = el('a', 'st-btn', 'Open your welcome guide'); guide.href = 'https://tinyurl.com/WelcomeToCascade'; guide.target = '_blank'; guide.rel = 'noopener noreferrer'; heroSlot.appendChild(guide);
-      var old = heroMore.querySelector('.st-fix'); if (old) old.remove();
-      fold(heroMore, 'Change a photo', intakeForm(ctx, t, sent, true)).className = 'st-fix';
-      return;
-    }
-    heroSlot.appendChild(el('p', '', nudge(list, pl.bookerAt)));
-    var go = el('button', 'st-btn', 'Prepare my arrival'); go.type = 'button';
-    var open = function () { heroSlot.textContent = ''; var f = intakeForm(ctx, t, sent); f.className = 'st-step'; heroSlot.appendChild(f); return f; };
-    go.addEventListener('click', function () { var f = open(); f.scrollIntoView({ behavior: 'smooth', block: 'start' }); var i = f.querySelector('input[type="text"]'); if (i) i.focus({ preventScroll: true }); });
-    heroSlot.appendChild(go);
-    if (sent) open();
-  }
-
   function people(ctx) {
     var src = ctx.people || [], bookerAt = -1;
     src.forEach(function (p, i) { if (bookerAt < 0 && exactName(p.name, ctx.guest_name)) bookerAt = i; });
@@ -536,6 +468,81 @@
     if (s.money && s.money.security_deposit > 0) policy.querySelector('[data-deposit]').textContent = peso(s.money.security_deposit);
     if (s.state === 'under_review') timers.push(setTimeout(load, 60000));
     if (s.state === 'confirmed') loadIntake(token(), '');
+  }
+
+  /* confirmed or being checked: one card with the booking and a thank-you; everything else under quiet rows */
+  var heroSlot = null, heroHead = null, heroMore = null;
+  function short(iso) { var d = new Date(iso + 'T00:00:00'); return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', ''); }
+  function clock(t) { return String(t || '').replace(':00 ', ' '); }
+  function fold(box, title, node) { var d = el('details'); d.appendChild(el('summary', '', title)); d.appendChild(node); box.appendChild(d); return d; }
+  function stayCard(s) {
+    var ok = s.state === 'confirmed', holder = el('div'), hero = el('section', 'st-card st-hero');
+    hero.appendChild(mark(ok));
+    heroHead = el('h1', '', ok ? 'Your stay is confirmed.' : 'We have your payment.');
+    hero.appendChild(heroHead);
+    hero.appendChild(el('p', 'st-lead', ok ? 'Thank you. We look forward to welcoming you.' : 'Thank you. We\u2019re checking it now, and this page updates on its own.'));
+    var tik = el('div', 'st-tik'), r = el('div', 'row');
+    [['Check-in', s.checkin_date, 'From ' + clock(s.checkin_time)], ['Check-out', s.checkout_date, 'By ' + clock(s.checkout_time)]].forEach(function (x) {
+      var c = el('div'); c.appendChild(el('span', 'n', x[0])); c.appendChild(el('span', 'd', short(x[1]))); c.appendChild(el('span', 'n', x[2])); r.appendChild(c);
+    });
+    tik.appendChild(r);
+    tik.appendChild(el('p', 'rf', (s.pax ? s.pax + (s.pax === 1 ? ' guest' : ' guests') + ' \u00b7 ' : '') + 'Booking ' + s.ref));
+    hero.appendChild(tik);
+    heroSlot = el('div', 'st-next'); hero.appendChild(heroSlot);
+    holder.appendChild(hero);
+
+    heroMore = el('section', 'st-card st-more');
+    if (s.money) {
+      var m = s.money, g = el('dl', 'st-grid');
+      deposit = { paid: m.security_deposit_paid, amount: peso(m.security_deposit), by: m.balance_due_date ? day(m.balance_due_date) : '' };
+      row(g, 'Total stay', peso(m.total));
+      row(g, 'Payment for your stay', peso(m.reservation_payment) + (ok ? ', verified' : ', under review'));
+      var rest = (typeof m.total === 'number' && typeof m.reservation_payment === 'number') ? Math.max(0, m.total - m.reservation_payment) : null;
+      var today = new Date(isFinite(Date.parse(s.server_now)) ? Date.parse(s.server_now) : Date.now()).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+      var settled = ok && typeof m.balance_due_date === 'string' && m.balance_due_date < today;
+      if (!settled && rest !== 0) row(g, ok ? 'Balance due' : 'Remaining balance', rest === null ? 'to be confirmed' : peso(rest) + ' by ' + day(m.balance_due_date));
+      row(g, 'Security deposit', peso(m.security_deposit) + ' refundable' + (deposit.paid ? ', received' : m.balance_due_date ? ', by ' + day(m.balance_due_date) : ''));
+      fold(heroMore, 'Payment', g);
+    }
+    if (ok) fold(heroMore, 'Address and directions', el('p', '', 'Your exact address and directions arrive in your personal confirmation message.'));
+    if (s.money) { fold(heroMore, 'Stay terms', policy); policy.hidden = false; if (s.money.security_deposit > 0) policy.querySelector('[data-deposit]').textContent = peso(s.money.security_deposit); }
+    holder.appendChild(heroMore);
+    setView(holder);
+    if (!ok) timers.push(setTimeout(load, 60000));
+    if (ok) loadIntake(token(), '');
+  }
+  function nudge(list, bookerAt) {
+    var me = list[bookerAt] && !(list[bookerAt].known && list[bookerAt].known.has_id), co = list.filter(function (p, i) { return i !== bookerAt && !(p.known && p.known.has_id); }).length;
+    var what = [me ? 'your ID' : '', co ? (co === 1 ? 'your companion\u2019s name and ID' : 'your companions\u2019 names and IDs') : ''].filter(Boolean).join(' and ');
+    return 'Share ' + what + ' when it suits you, so we can register you at the gate and have everything ready.';
+  }
+  function fillHero(ctx, t, sent) {
+    var pl = people(ctx), list = pl.list, all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; });
+    var first = String(ctx.guest_name || '').trim().split(/\s+/)[0];
+    if (first) heroHead.textContent = 'Your stay is confirmed, ' + first + '.';
+    heroSlot.textContent = '';
+    if (all) {
+      heroSlot.appendChild(el('p', '', 'Almost home. Your door code comes a day before you arrive' + (deposit.paid === false ? ', once your deposit is in.' : '.')));
+      var guide = el('a', 'st-btn', 'Open your welcome guide'); guide.href = 'https://tinyurl.com/WelcomeToCascade'; guide.target = '_blank'; guide.rel = 'noopener noreferrer'; heroSlot.appendChild(guide);
+      var old = heroMore.querySelector('.st-fix'); if (old) old.remove();
+      fold(heroMore, 'Change a photo', intakeForm(ctx, t, sent, true)).className = 'st-fix';
+      return;
+    }
+    heroSlot.appendChild(el('p', '', nudge(list, pl.bookerAt)));
+    var go = el('button', 'st-btn', 'Prepare my arrival'); go.type = 'button';
+    var open = function () { heroSlot.textContent = ''; var f = intakeForm(ctx, t, sent); f.className = 'st-step'; heroSlot.appendChild(f); return f; };
+    go.addEventListener('click', function () { var f = open(); f.scrollIntoView({ behavior: 'smooth', block: 'start' }); var i = f.querySelector('input[type="text"]'); if (i) i.focus({ preventScroll: true }); });
+    heroSlot.appendChild(go);
+    if (sent) open();
+  }
+
+  /* the tick (confirmed) or a clock (being checked), built without markup strings */
+  function mark(ok) {
+    var NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), c = document.createElementNS(NS, 'circle'), p = document.createElementNS(NS, 'path');
+    [['class', 'st-tick'], ['aria-hidden', 'true'], ['viewBox', '0 0 60 60'], ['fill', 'none'], ['stroke', ok ? '#5E744B' : '#8A6A3E'], ['stroke-width', '1.5'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']].forEach(function (a) { s.setAttribute(a[0], a[1]); });
+    c.setAttribute('cx', '30'); c.setAttribute('cy', '30'); c.setAttribute('r', '27');
+    p.setAttribute('d', ok ? 'M19 31l8 8 15-17' : 'M30 17v14l9 6'); p.setAttribute('stroke-width', '2');
+    s.appendChild(c); s.appendChild(p); return s;
   }
 
   function load() {
