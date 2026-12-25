@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "release_id": "door_code_notices_20270206",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/door-code-notices-v2",
+    "commit": "0000000000000000000000000000000000000000"
+  },
+  "migrations": [
+    "20270206000600_door_code_notices.sql"
+  ],
+  "migration_sha256": {
+    "20270206000600_door_code_notices.sql": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "DRAFT: applying it needs the owner's own yes. Door code notices (owner, 24 Dec 2026 22:31: \"also notify marifel & admin about the code updates as well as whenever there booking or guest that have no door codes\"): one new alert, code_update, to the owner/admin phones (by role) when a stay's door code is added, changed, linked from the lock or removed; one notice per stay, at most one per stay per 10 minutes, saying where the code stands now (on the lock, changed on the lock, saved, removed), with the guest's first name and the stay's dates, never a code. The no-code reminders are door_code_safeguards' (48 h, 24 h, arrival day; they drop by themselves once a code is on the lock) and are not changed. Nothing is written to the lock; lock_writes is read only.",
+    "notes": "RELEASE ORDER: after door_lock_codes_20270206 (the migration refuses with 55000 when its functions are missing). Supersedes draft PR 163 (20270206000300, never applied; close it, do not apply it). Functions draft (Stay branch claude/door-code-notices-fn-v2, from codex/cascade-waves-0-1-sol: door-codes pushes each code_update on its own with the stay's words; notify-staff-inbox takes code_update with its stay words, tag door-code-stay-<12 hex>) goes live BEFORE this migration, so code_update is never refused bad_reason. No Staff app change (the push opens Home; the service worker already takes any tag). On apply the stays whose code changed in the day before are marked as already told (no backlog push). restore_point and verified_at are placeholders (the set of 21 Dec): stamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). source.commit is the commit the migration was written in; restamp after the last change. The migration carries no begin/commit; the rollback carries its own. pgTAP: door_code_notices (48), and the older suites updated where this release changes what they asserted: door_code_staff_read (82: its alert count leaves out the pass's code updates), door_codes (198: the history test follows the 2 PM check-in clock, a flake from 14:00 to midnight Manila that predates this release)."
+  },
+  "forward_verification": [
+    {
+      "name": "code_update_reason_added",
+      "query": "select pg_get_constraintdef(c.oid) like '%''code_update''%' and pg_get_constraintdef(c.oid) like '%lock_code_ends_early%' and pg_get_constraintdef(c.oid) like '%no_code_48h%' from pg_constraint c where c.conname = 'door_code_nudges_reason_check' and c.conrelid = 'public.door_code_nudges'::regclass",
+      "expect": true
+    },
+    {
+      "name": "notice_helpers_internal",
+      "query": "select bool_and(not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.oid in ('public.door_code_update_counts_v1(text,uuid,jsonb)'::regprocedure, 'public.door_code_updates_due_v1(timestamptz)'::regprocedure, 'public.door_code_update_out_v1(uuid,text,text)'::regprocedure)",
+      "expect": true
+    },
+    {
+      "name": "tick_service_only",
+      "query": "select has_function_privilege('service_role', 'public.door_codes_tick_v1(timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.door_codes_tick_v1(timestamptz)', 'execute') and not has_function_privilege('anon', 'public.door_codes_tick_v1(timestamptz)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "tick_carries_every_part",
+      "query": "select pg_get_functiondef(p.oid) like '%door_code_updates_due_v1%' and pg_get_functiondef(p.oid) like '%door_lock_opens_v1%' and pg_get_functiondef(p.oid) like '%door_lock_list_due_v1%' and pg_get_functiondef(p.oid) like '%door_lock_protected_v1%' and pg_get_functiondef(p.oid) like '%''backfill'', v_backfill%' and pg_get_functiondef(p.oid) like '%checkout_recent_use%' and pg_get_functiondef(p.oid) like '%no_code_today%' from pg_proc p where p.oid = 'public.door_codes_tick_v1(timestamptz)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "no_backlog_right_after_apply",
+      "query": "select not exists (select 1 from public.door_code_updates_due_v1(now()))",
+      "expect": true
+    },
+    {
+      "name": "lock_writes_unchanged_off",
+      "query": "select not (select s.lock_writes from public.door_codes_settings_v1() s)",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270206_door_code_notices.sql puts door_codes_tick_v1 back as door_lock_codes_20270206 had it (word for word), drops the three helpers, deletes the code_update alerts and restores the alert reason check (rehearsed locally with data: schema fingerprint equal; the migration applies again after it).",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270206_door_code_notices.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "door_codes.enabled",
+      "required_state": "unchanged. With it false the pass does nothing, notices included, as before."
+    },
+    {
+      "name": "door_codes.lock_writes",
+      "required_state": "unchanged (false). This release never writes to the lock."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "local Postgres 16 (stubs plus door_codes_20270206 to door_lock_codes_20270206): pgTAP door_code_notices 48/48, door_lock_codes 106/106, door_code_safeguards 210/210, door_codes 198/198, door_code_staff_read 82/82, door_codes_cron 4/4; rollback rehearsed (with data; schema fingerprint equal; re-apply). The older door-codes job pushes code_update grouped like any reason (one push with the count, generic words), never a code. CI database job on this branch (full chain plus pgTAP)."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "door_lock_codes_20270206 is not applied yet",
+    "the functions draft (notify-staff-inbox with code_update) is not deployed yet",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit"
+  ],
+  "risks": [
+    "Owner/admin phones get one more kind of push: one per stay whose code a person adds, changes, links or removes (at most one per stay per 10 minutes; a newer one replaces the older on the phone).",
+    "The push words carry the guest's first name (letters only) and the stay's day and month; never a code, a year or another number.",
+    "The person who made the change also gets the push (the inbox goes to every owner/admin phone)."
+  ]
+}
