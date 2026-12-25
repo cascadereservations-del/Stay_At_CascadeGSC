@@ -138,7 +138,10 @@ select ok((select bool_and(x ->> 'ref' like '%:d1') from jsonb_array_elements(pg
 select is(jsonb_array_length(pg_temp.alerts(pg_temp.pass(now() + interval '25 hours 30 minutes'), 'booking_missing')), 0, 'not again the same day');
 select set_config('sg.p3', pg_temp.pass(now() + interval '49 hours')::text, true);
 select ok((select bool_and(x ->> 'ref' like '%:d2') from jsonb_array_elements(pg_temp.alerts(current_setting('sg.p3')::jsonb, 'booking_missing')) x)
-          and jsonb_array_length(pg_temp.alerts(current_setting('sg.p3')::jsonb, 'booking_missing')) = 6, 'day 2: again (the unsent day 1 is dropped)');
+          and (select string_agg(x ->> 'stay_uid', ',' order by x ->> 'stay_uid') from jsonb_array_elements(pg_temp.alerts(current_setting('sg.p3')::jsonb, 'booking_missing')) x
+                where x ->> 'stay_uid' <> 'zz-sg-a@test.invalid')
+              = 'direct:db700000-0000-4000-8000-0000000000d1,zz-sg-b@test.invalid,zz-sg-c@test.invalid,zz-sg-d@test.invalid,zz-sg-e@test.invalid',
+          'day 2: again (the unsent day 1 is dropped)'); -- A's stay ends at check-out two days on: after midday it is over by this pass, so A is left out (the test passed or failed by the hour it ran)
 -- the routine end still removes it by itself: B's window ends at check-out. Review fix 4: a code on the lock first waits for one read of the lock records
 -- at or after its end (10 minutes at most), so a use in its last minutes is seen before it goes
 select ok(pg_temp.pass(pg_temp.mnl(5, '12:01')) is not null and (select removed_at is null from pg_temp.dc('zz-sg-b@test.invalid')),
