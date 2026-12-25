@@ -30,12 +30,14 @@ function dayMonth(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? ''));
   return m ? `${Number(m[3])} ${MON[Number(m[2]) - 1] ?? m[2]}` : String(iso ?? '');
 }
-/** "Paid ahead - please still send the cleaning report for 14 Oct, 17 Oct and 19 Oct." Empty when nothing is owed. */
+/** Owner, 25 Dec 2026 ("Yes, reword them"): plain and friendly, the dates kept, no "paid ahead" or "owed".
+ *  "This payment covers 14 Oct, 17 Oct and 19 Oct. When you have a moment, please send the cleaning report for each." ("for it" for one date).
+ *  Empty when the payment has no report still to send. Same words as the Staff app (pay/C_paid-text.js). */
 export function reportsOwedText(owed?: string[] | null): string {
   const d = (owed ?? []).filter(Boolean).map(dayMonth);
   if (!d.length) return '';
   const list = d.length === 1 ? d[0] : `${d.slice(0, -1).join(', ')} and ${d[d.length - 1]}`;
-  return `Paid ahead - please still send the cleaning report for ${list}.`;
+  return `This payment covers ${list}. When you have a moment, please send the cleaning report for ${d.length === 1 ? 'it' : 'each'}.`;
 }
 /** 1235 -> "PHP 1,235"; 1235.5 -> "PHP 1,235.50". */
 export function php(n: number | string): string {

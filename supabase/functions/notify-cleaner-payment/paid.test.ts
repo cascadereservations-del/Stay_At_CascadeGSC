@@ -153,12 +153,14 @@ Deno.test('M3: nothing delivered (OPS post failed, every push failed or none) gi
   assertEquals([d.ok, d.released, d.telegram], [false, true, 'skipped']);
 });
 
-Deno.test('s94: a paid-ahead notice names the reports still owed; none owed adds nothing; no exclamation marks', () => {
+Deno.test('s94 (25 Dec words): a notice paid before its reports says what it covers and asks kindly; none adds nothing; no exclamation marks', () => {
   const base = { first_name: 'Honey', total: 3250 };
   const t = noticeText({ ...base, reports_owed: ['2026-10-14', '2026-10-17', '2026-10-19'] });
-  assertStringIncludes(t, 'Paid ahead - please still send the cleaning report for 14 Oct, 17 Oct and 19 Oct.');
+  assertStringIncludes(t, 'we have sent PHP 3,250 to your account. This payment covers 14 Oct, 17 Oct and 19 Oct. When you have a moment, please send the cleaning report for each. Please let us know');
   assert(!t.includes('!'));
-  assertStringIncludes(noticeText({ ...base, reports_owed: ['2026-10-14'] }), 'cleaning report for 14 Oct.');
+  const one = noticeText({ ...base, reports_owed: ['2026-10-14'] });
+  assertStringIncludes(one, 'This payment covers 14 Oct. When you have a moment, please send the cleaning report for it.');
+  for (const s of [t, one]) assert(!/paid ahead|\bowed\b|still owe/i.test(s), 'no "paid ahead" or "owed" in the staff notice: ' + s);
   assertEquals(noticeText({ ...base, reports_owed: [] }), noticeText(base));
   assert(!t.toLowerCase().includes('booking'));
 });
