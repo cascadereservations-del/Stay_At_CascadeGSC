@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import test from 'node:test';
 import { checkReleases } from '../../scripts/ci/check-release-contracts.mjs';
+import { compareLedger, compareState } from '../../scripts/release/live-checks.mjs';
 
 const root = resolve(import.meta.dirname, '..', '..');
 const HEAD = 'a'.repeat(40);
@@ -58,7 +59,16 @@ test('a new migration needs a release file and its own version number', () => {
 
 // ---- early-checks.sh with stand-ins ---------------------------------------------------------------------------------
 
-function early({ gh = {}, ssh = 'echo ready', secrets = '[{"name":"KEY_ONE"}]', drift = 0, plan = {}, releases, noSol = false } = {}) {
+// The backup host: says ready, takes the SQL file, and answers with what the live database would say to it.
+const LEDGER = ['V 20270204000000 advisor_evidence', 'END 1'];
+const host = (ledger, state) => `case "$*" in
+  *"echo ready"*) echo ready ;;
+  *"cat > "*run.sql*) cat > "$STAND_IN/run.sql" ;;
+  *"cat > "*) cat >/dev/null ;;
+  *"bash -s"*) cat >/dev/null; if grep -q "'V '" "$STAND_IN/run.sql"; then printf '%s\\n' ${ledger.map((l) => `'${l}'`).join(' ')}; else printf '%s\\n' ${state.map((l) => `'${l}'`).join(' ')}; fi ;;
+esac`;
+
+function early({ gh = {}, ledger = LEDGER, state = [], stateSql, here = ['20270204000000_advisor_evidence.sql'], ssh = host(ledger, state), drift, driftFile, secrets = '[{"name":"KEY_ONE"}]', plan = {}, releases, noSol = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'early-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -77,16 +87,19 @@ function early({ gh = {}, ssh = 'echo ready', secrets = '[{"name":"KEY_ONE"}]', 
   tool('supabase', `[[ "$1" == functions ]] && echo '[{"slug":"door-codes","version":12}]' || echo '${secrets}'`);
   const sol = join(dir, 'sol', 'scripts');
   mkdirSync(sol, { recursive: true });
-  writeFileSync(join(sol, 'check-deploy-drift.mjs'), `console.log(${drift} ? '! door-codes  deployed differs from HEAD' : 'in sync'); process.exit(${drift});`);
-  for (const f of ['url', 'pass']) writeFileSync(join(dir, f), 'x');
+  writeFileSync(join(sol, 'check-deploy-drift.mjs'), driftFile ?? `console.log(${drift ?? 0} ? '! door-codes  deployed differs from HEAD' : 'in sync'); process.exit(${drift ?? 0});`);
+  writeFileSync(join(dir, 'url'), ['postgres', '://u:p@localhost/postgres'].join(''));
+  writeFileSync(join(dir, 'pass'), 'x');
   const db = repo(releases ?? { 'a.release.json': { '20270301000000_a.sql': SAFE } });
+  for (const m of here) writeFileSync(join(db, 'supabase', 'migrations', m), SAFE);
+  if (stateSql) writeFileSync(join(dir, 'one-state.sql'), stateSql);
   writeFileSync(join(dir, 'plan.json'), JSON.stringify({
     pins: [{ repo: 'Stay_At_CascadeGSC', pr: 7, head: HEAD, base: 'main', base_sha: BASE }],
     contracts: ['supabase/releases/a.release.json'], functions: ['door-codes'], secrets: ['KEY_ONE'], ...plan,
   }));
   const r = spawnSync('bash', [join(root, 'scripts', 'release', 'early-checks.sh'), join(dir, 'plan.json')], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: bin + delimiter + process.env.PATH, CASCADE_SSH_BIN: join(bin, 'ssh'), DB_DIR: db, SOL_DIR: noSol ? '' : join(dir, 'sol'),
+    env: { ...process.env, STAND_IN: dir, PATH: bin + delimiter + process.env.PATH, CASCADE_SSH_BIN: join(bin, 'ssh'), DB_DIR: db, SOL_DIR: noSol ? '' : join(dir, 'sol'),
       CASCADE_SUPABASE_URL_FILE: join(dir, 'url'), CASCADE_SUPABASE_PASSPHRASE_FILE: join(dir, 'pass') },
   });
   return { status: r.status, out: r.stdout + r.stderr };
@@ -111,6 +124,63 @@ test('the wrong GitHub account stops it (3.11.12 lost 11 minutes on this)', () =
 
 test('a backup host that does not answer stops it', () => {
   stops(early({ ssh: 'exit 255' }), /NOT OK {2}alfred does not answer/);
+});
+
+// ---- everything in one run (25 Dec: the receipts release stopped twice, on one difference at a time) ------------------
+
+const STATE_SQL = "-- what is live\nbegin transaction read only;\nselect 'S columns 0';\nrollback;\n";
+const withState = { state: { sql: 'one-state.sql', expect: ['S columns 0', 'S blockers 0'] } };
+
+test('one run lists every difference: sign-in setting, live change without a file, live state, secret', () => {
+  const r = early({
+    driftFile: "console.log('! verify_jwt changed from the baseline:'); for (const f of ['admin-ask-cassy', 'report-problem']) console.log(`    ${f}: verify_jwt=true (expected false)`); process.exit(1);",
+    ledger: ['V 20270204000000 advisor_evidence', 'V 20270209000000 nightly_prune_fix', 'END 2'],
+    plan: withState, stateSql: STATE_SQL, state: ['S columns 2', 'S blockers 0'], secrets: '[]',
+  });
+  stops(r, /admin-ask-cassy: verify_jwt=true/);
+  for (const said of [/report-problem: verify_jwt=true/, /NOT OK {2}20270209000000 nightly_prune_fix: live, but its file is not here/,
+    /NOT OK {2}the live state has no line "S columns 0"\n {8}it reads: S columns 2/, /KEY_ONE: Not set/]) assert.match(r.out, said);
+});
+
+test('a live state that reads as expected passes', () => {
+  const r = early({ plan: withState, stateSql: STATE_SQL, state: ['S columns 0', 'S blockers 0'] });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /live state reads as expected \(2 lines\)/);
+  assert.match(r.out, /list of database changes is the repository's/);
+});
+
+test('a state file that is not one read-only transaction is never run', () => {
+  for (const sql of ['select 1;', STATE_SQL + 'delete from public.guests;', STATE_SQL.replace('rollback;', 'commit;'), STATE_SQL.replace('rollback;', 'end; select 1; rollback;'), STATE_SQL.replace('rollback;', 'select 1;end; rollback;'),
+    STATE_SQL.replace('begin transaction read only;', 'begin;')]) {
+    stops(early({ plan: withState, stateSql: sql, state: ['S columns 0', 'S blockers 0'] }), /live state could not be read \(one-state\.sql\): the file is missing or is not one read-only transaction/);
+  }
+  stops(early({ plan: withState }), /live state could not be read/);
+});
+
+test('a live list that breaks off, and a host that does not answer, are stops', () => {
+  stops(early({ ledger: ['V 20270204000000 advisor_evidence'] }), /could not be read whole/);
+  stops(early({ ssh: 'exit 255' }), /the live database was not read/);
+});
+
+test('a comparison of functions that breaks off is asked again one by one', () => {
+  const r = early({ plan: { functions: ['door-codes', 'ocr-receipt'] },
+    driftFile: "const f = process.argv.at(-1); if (f.includes(',') || f === 'door-codes') { console.error('download failed'); process.exit(1); } console.log('  ' + f + '  in sync');" });
+  stops(r, /NOT OK {2}door-codes differs, or could not be read:\ndownload failed/);
+  assert.match(r.out, /ok {6}live code is the repository's: ocr-receipt/);
+});
+
+test('the live list against the files: what stops and what is only said', () => {
+  const list = (...v) => [...v.map((x) => `V ${x}`), `END ${v.length}`].join('\r\n');
+  const files = ['20270204000000_a.sql', '20270206000600_door.sql', '20270209000000_night.sql'];
+  const ready = compareLedger(list('20260101000000 old_one', '20270204000000 a', '20270209000000 night'), files, ['20270206000600_door.sql']);
+  assert.ok(!ready.some((l) => l.startsWith('NOT OK')), ready.join('\n'));
+  assert.match(ready.join('\n'), /older number and no file here \(not a stop\): 20260101000000 old_one/);
+  assert.match(ready.join('\n'), /later number than this release: 20270209000000/);
+  const wrong = compareLedger(list('20270204000000 b', '20270206000600 door'), files, ['20270206000600_door.sql']).join('\n');
+  assert.match(wrong, /20270206000600 door: part of this release, but already live/);
+  assert.match(wrong, /20270204000000: live as b, here as a/);
+  assert.match(wrong, /20270209000000 night: the file is here, but it is neither live nor part of this release/);
+  assert.deepEqual(compareState('S one 1\r\nW x', ['S one 1']), ['ok      the live state reads as expected (1 lines)']);
 });
 
 test('live function code that differs stops it, and so does a missing functions worktree', () => {

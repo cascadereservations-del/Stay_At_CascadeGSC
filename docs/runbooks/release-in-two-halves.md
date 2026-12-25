@@ -10,6 +10,7 @@ This page is the order of work. The rules for the database change itself stay in
 | Staff 3.11.10, 24 Dec 2026 | 62 min | the release checker refused a DELETE | in the online checks, on the first push |
 | Staff 3.11.12, 25 Dec 2026 | 1 h 51 min | a hung backup, a wrong check in the practice run, the wrong GitHub account | in the first half |
 | Staff 3.11.15, 25 Dec 2026 | 1 h 22 min | a function's version number had moved; its code had not | in the first half, and code is compared now, not numbers |
+| Staff 3.11.16, 25 Dec 2026 | two extra runs, each on its own permission | two sign-in settings missing in the checker's list; then a live database change whose file was not in main | in ONE run: every section runs to its end and lists every difference |
 
 In 3.11.15 the steps that changed something live took 9 min 29 s (13:41:50 to 13:51:19).
 
@@ -18,13 +19,20 @@ In 3.11.15 the steps that changed something live took 9 min 29 s (13:41:50 to 13
 1. Every pull request is up to date with what is live, and its online checks are green. `check-release-contracts.mjs` is one of them.
 2. Write the plan file (`scripts/release/plan.example.json`) and the RUN file on the release branch.
 3. `SOL_DIR=<functions worktree> DB_DIR=<database worktree> bash scripts/release/early-checks.sh <plan.json>`. About 2 minutes, plus about 10 seconds a function.
-4. State, snapshot and the schema fingerprint, saved as `before`.
+   It lists every difference and never ends at the first: settle them all, then run it once more. It also reads, without changing anything, the live list of
+   database changes against the files here, and the plan's `state` file against the lines it must read. Do not write "no later change" in a RUN or state file:
+   the comparison says which later numbers are live, and that is no stop as long as their files are here.
+4. Snapshot and the schema fingerprint, saved as `before`.
 5. Backup, restore proof and practice run, including the rehearsed undo and applying it a second time.
 6. A stop here costs nobody anything: fix it and start again at 1.
 7. Ask the owner, with: what changes, what the practice run showed, how long the live half takes, and how it is undone.
 
 **How long the first half stays good:** until a pinned commit, a live branch, the schema fingerprint or a switch changes, and 24 hours at most. The backup is
 stricter: `fill-restore-point.mjs` refuses one older than 60 minutes, and that rule stays.
+
+**A live database change gets its file on main the same day**, also a small repair: until then every release stops on it. New changes take a number above the
+highest one that is live or in main. A draft with a lower number may still go live after it (the apply script goes by what is not live yet), but the online rebuild
+replays by number, so check that neither change needs the other.
 
 **A known difference in a live function** stops the early checks on purpose. Clear it before the first half by deploying that function from the repository, on the owner's yes.
 

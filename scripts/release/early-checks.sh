@@ -5,6 +5,7 @@
 # Env: SOL_DIR  a worktree of the functions branch as it is live now; needed when the plan names functions
 #      DB_DIR   the worktree that holds the release files (default: this repository)
 #      CASCADE_SSH_HOST, CASCADE_SSH_BIN, CASCADE_SUPABASE_URL_FILE, CASCADE_SUPABASE_PASSPHRASE_FILE: as in the backup script
+# It never ends at the first failure: every section runs and every difference is listed, so one run shows all there is to settle.
 # Prints one line per check, then EARLY CHECKS OK or EARLY CHECKS STOP. Never prints a secret, only Set or Not set.
 # What each check is there for (all three stopped or slowed a release after the owner's yes, 24 and 25 Dec 2026): the release checker, the GitHub
 # account and the backup host. Functions are compared by CODE: a version number also rises when a secret changes, so it proves nothing.
@@ -39,6 +40,10 @@ items="$(node -e '
   for (const x of p.contracts ?? []) out.push(["contract", x]);
   for (const x of p.functions ?? []) out.push(["function", x]);
   for (const x of p.secrets ?? []) out.push(["secret", x]);
+  if (p.state) {
+    if (!p.state.sql || !(p.state.expect ?? []).length) throw new Error("state needs an sql file and the lines it must read");
+    out.push(["state", p.state.sql]);
+  }
   process.stdout.write(out.map((r) => r.join("\t")).join("\n") + "\n");
 ' "$PLAN" 2>&1)" || { echo "the plan file cannot be used: $(grep -m1 Error <<<"$items")" >&2; echo 'EARLY CHECKS STOP: nothing was changed'; exit 2; }
 of() { awk -F'\t' -v k="$1" '$1 == k { $1 = ""; sub(/^[ \t]+/, ""); print }' OFS='\t' <<<"$items"; }
@@ -75,17 +80,50 @@ if [[ ${#contracts[@]} -gt 0 ]]; then
   echo '--- database change'
   for c in "${contracts[@]}"; do
     if out="$(node "$HERE/scripts/migrations/verify-expand-contract.mjs" --root "$DB_DIR" --release "$DB_DIR/$c" 2>&1)"; then ok "$c passes the release checker"
-    else no "$c: $(head -3 <<<"$out" | tr '\n' ' ')"; fi
+    else no "$c does not pass the release checker:"; head -20 <<<"$out" | sed 's/^/        /'; fi
   done
+fi
 
+state="$(of state)"
+if [[ ${#contracts[@]} -gt 0 || -n "$state" ]]; then
   echo '--- backup host and keys'
+  reach=1
   # The backup and the practice run each need their own pinned database image on the host.
   images="$(cd "$HERE" && sed -nE 's/^PG_IMAGE_ID=(sha256:[0-9a-f]{64}).*/\1/p' scripts/recovery/p5/supabase-backup-over-alfred.sh scripts/recovery/p6/migration-rehearsal-on-host.sh | sort -u | tr '\n' ' ')"
   if [[ "$(MSYS_NO_PATHCONV=1 timeout 40 "$SSH_BIN" -n -o BatchMode=yes -o ConnectTimeout=15 "$SSH_HOST" "docker image inspect $images >/dev/null 2>&1 && echo ready" 2>/dev/null | tr -d '\r')" == ready ]]; then ok "$SSH_HOST answers and has the database images"
-  else no "$SSH_HOST does not answer within 40 seconds, or its database images are missing"; fi
-  for f in "${CASCADE_SUPABASE_URL_FILE:-$HOME/Cascade-Secrets/supabase-production-db-url.txt}" "${CASCADE_SUPABASE_PASSPHRASE_FILE:-$HOME/Cascade-Secrets/supabase-backup-passphrase.txt}"; do
-    [[ -s "$f" ]] && ok "$(basename "$f"): Set" || no "$(basename "$f"): Not set"
+  else reach=0; no "$SSH_HOST does not answer within 40 seconds, or its database images are missing"; fi
+  url_file="${CASCADE_SUPABASE_URL_FILE:-$HOME/Cascade-Secrets/supabase-production-db-url.txt}"
+  for f in "$url_file" "${CASCADE_SUPABASE_PASSPHRASE_FILE:-$HOME/Cascade-Secrets/supabase-backup-passphrase.txt}"; do
+    if [[ -s "$f" ]]; then ok "$(basename "$f"): Set"; else no "$(basename "$f"): Not set"; fi
   done
+
+  [[ -s "$url_file" ]] || reach=0
+
+  echo '--- live database, read only'
+  # Reads one SQL file over the same path as the release. The file must open a read-only transaction and never commit, so it cannot change anything.
+  live_sql() {
+    if ! node -e '
+      const s = require("fs").readFileSync(process.argv[1], "utf8").replace(/^\uFEFF/, "").replace(/--.*$/gm, "").trim();
+      const one = /^begin transaction read only;/i.test(s) && /\brollback;$/i.test(s) && s.match(/\brollback\b/gi).length === 1;
+      process.exit(one && !/\bcommit\b|\bread\s+write\b|transaction_read_only|(^|;)\s*(end|abort)(\s+(transaction|work))?\s*;|\\!/im.test(s.replace(/^[^;]*;/, "")) ? 0 : 1)' "$1"; then
+      echo 'the file is missing or is not one read-only transaction' >&2; return 1; fi
+    timeout -k 40 120 bash "$HERE/scripts/migrations/run-sql-on-host.sh" "$1" </dev/null
+  }
+  if [[ $reach -eq 0 ]]; then no 'the live database was not read: see the lines above'
+  else
+    said="$(mktemp)"
+    if [[ ${#contracts[@]} -gt 0 ]]; then
+      if got="$(live_sql "$HERE/scripts/release/ledger.sql" 2>"$said")"; then
+        node "$HERE/scripts/release/live-checks.mjs" ledger "$DB_DIR/supabase/migrations" "$PLAN" "$DB_DIR" <<<"$got" || bad=1
+      else no "the live list of database changes could not be read: $(tail -n 1 "$said")"; fi
+    fi
+    if [[ -n "$state" ]]; then
+      if got="$(live_sql "$(dirname "$PLAN")/$state" 2>"$said")"; then
+        node "$HERE/scripts/release/live-checks.mjs" state "$PLAN" <<<"$got" || bad=1
+      else no "the live state could not be read ($state): $(tail -n 1 "$said")"; fi
+    fi
+    rm -f "$said"
+  fi
 fi
 
 mapfile -t secrets < <(of secret | grep .)
@@ -105,7 +143,14 @@ if [[ -n "$fns" ]]; then
     timeout 90 supabase functions list --project-ref "$REF" -o json 2>/dev/null </dev/null | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{const want=process.argv[1].split(",");try{for(const f of JSON.parse(s.slice(s.indexOf("["))))if(want.includes(f.slug))console.log("        "+f.slug+" is version "+f.version+" now")}catch{console.log("        versions could not be read")}})' "$fns"
     said="$(mktemp)"
     if drift="$(cd "$SOL_DIR" && timeout 600 node scripts/check-deploy-drift.mjs --only "$fns" 2>"$said" </dev/null)"; then ok "live code is the repository's: $fns"
-    else no "live code differs from the repository, or could not be read:"; grep -E '^!|^ {4}' <<<"$drift" || tail -n 2 "$said" | tr '\r' '\n' | tail -n 1; fi
+    elif grep -qE '^!' <<<"$drift"; then no "live differs from the repository, in code or in the sign-in setting:"; grep -E '^!|^ {4}' <<<"$drift"
+    else
+      # The comparison itself broke off, which would hide the functions after it: ask for each one by itself.
+      while read -r f; do
+        if drift="$(cd "$SOL_DIR" && timeout 120 node scripts/check-deploy-drift.mjs --only "$f" 2>"$said" </dev/null)"; then ok "live code is the repository's: $f"
+        else no "$f differs, or could not be read:"; grep -E '^!|^ {4}' <<<"$drift" || tail -n 2 "$said" | tr '\r' '\n' | tail -n 1; fi
+      done < <(of function | grep .)
+    fi
     rm -f "$said"
   fi
 fi
