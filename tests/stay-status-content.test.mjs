@@ -16,7 +16,7 @@ test('policy sentences match booking-terms.html word for word', () => {
     'Check-in begins at 2:00 PM.',
     'Check-out is at 12:00 PM (noon).',
     'A separate, refundable security deposit of ₱800 is paid with your booking or by the day before check-in',
-    'your door PIN is sent once your payment, IDs and the deposit are in',
+    'your door code is sent once your payment, IDs and the deposit are in, normally one day before check-in',
     'The deposit is returned as soon as possible, within 3 business days of check-out, to the same account or payment mode it came from.',
     'Free cancellation until 5 days before check-in',
     'Inside 5 days, or for a no-show, we keep 50% of the stay',

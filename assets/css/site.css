@@ -238,3 +238,4 @@ html[data-fit] .lock .g .g2,html[data-fit="4"] .lock .u,html[data-fit="5"] .lock
 @container (max-width:760px){.ask{bottom:84px}.fone.hintS{display:flex}.qhero{height:138px}}
 @media (prefers-reduced-motion:reduce){.hintS,.hintS *,.hintS i::before,.hintS i::after,.ask{animation:none!important}.hintS i::after{transform:translateX(-32px)}.hintS span{text-shadow:0 1px 10px rgba(38,28,24,.9),0 0 14px rgba(255,214,140,.8)}}
 .sure.hl{margin:2px 0 0;display:none}@container (max-width:760px){.sure.hl{display:flex}}
+.need{margin:14px 0 0;text-align:left}.need .n{display:block;margin:0 0 8px;font-size:14px;color:#54453C}.need .sure{margin:0}.need .sure svg{color:#8A6A3E}

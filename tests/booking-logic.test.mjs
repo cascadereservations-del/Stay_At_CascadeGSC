@@ -99,8 +99,8 @@ test('ID form: the guest is found by an equal name first, one word or a curly ap
 test('ID form: after sending it names what is missing, and "nothing more to do" needs every ID and a paid deposit', () => {
   const say = (list, direct, deposit) => vm.runInNewContext('(() => {' + part('function thanks(', 'function intakeForm(') + '; return thanks(list); })()', { list, direct, deposit });
   const id = (name) => ({ name, known: { has_id: true } }), no = (name) => ({ name, known: null }), due = { paid: false, amount: '₱800', by: 'Jan 4, 2027' };
-  assert.equal(say([id('Uno'), no('Dos'), no('Tres'), no('')], true, {}), 'Thank you. We have your details. Still needed before you arrive: an ID photo for Dos, Tres; the name and ID photo of 1 more guest.');
-  assert.equal(say([id('Uno')], true, due), 'Thank you. We have your details. Still needed before you arrive: your ₱800 refundable deposit, by Jan 4, 2027.');
+  assert.equal(say([id('Uno'), no('Dos'), no('Tres'), no('')], true, {}), 'Thank you. We have your details. Still needed before you arrive: an ID photo for Dos, Tres; the name and ID photo of 1 more guest. You can send the rest any time before check-in. Your door code goes out once everything is in, normally one day before check-in, so sending it late can delay the code.');
+  assert.equal(say([id('Uno')], true, due), 'Thank you. We have your details. Still needed before you arrive: your ₱800 refundable deposit, by Jan 4, 2027. You can send the rest any time before check-in. Your door code goes out once everything is in, normally one day before check-in, so sending it late can delay the code.');
   assert.equal(say([id('Uno')], true, {}), 'Thank you. We have your details.');
   for (const [d, x] of [[true, { paid: true }], [false, {}]]) assert.match(say([id('Uno')], d, x), /nothing more to do before you arrive/);
   assert.match(stay, /deposit\.paid \? ', received'/); assert.match(stay, /'X-Receipt-Filename': file\.name\.replace\(/);

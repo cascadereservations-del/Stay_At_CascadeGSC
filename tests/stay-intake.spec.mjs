@@ -71,7 +71,7 @@ test.describe('guest intake form', () => {
     await first.locator('input[type="tel"]').fill('0917 000 1111');
     await first.locator('select').selectOption('passport');
     await first.locator('input[type="file"]').setInputFiles({ name: 'id.png', mimeType: 'image/png', buffer: PNG });
-    await page.getByRole('button', { name: 'Send to Cascade' }).click();
+    await page.getByRole('button', { name: 'Send the IDs' }).click();
     await expect(page.locator('#stArrive')).toContainText('Thank you. We have your details');
     expect(seen.submit).toHaveLength(1);
     const body = seen.submit[0].body;
@@ -90,7 +90,7 @@ test.describe('guest intake form', () => {
     const seen = await mock(page);
     await page.goto(`/stay.html#t=${TOKEN}`);
     await page.locator('.ai-person').nth(1).locator('input[type="file"]').setInputFiles({ name: 'id.png', mimeType: 'image/png', buffer: PNG });
-    await page.getByRole('button', { name: 'Send to Cascade' }).click();
+    await page.getByRole('button', { name: 'Send the IDs' }).click();
     await expect(page.locator('#stArrive [role="status"]')).toContainText('add a name for each ID photo');
     expect(seen.submit).toHaveLength(0);
   });
@@ -99,16 +99,16 @@ test.describe('guest intake form', () => {
     await mock(page, { post: () => ({ ok: true, results: [{ name: 'Ben Cruz', ok: false, photo: false, reason: 'photo_type' }] }) });
     await page.goto(`/stay.html#t=${TOKEN}`);
     await page.locator('.ai-person').first().locator('input[type="file"]').setInputFiles({ name: 'id.png', mimeType: 'image/png', buffer: PNG });
-    await page.getByRole('button', { name: 'Send to Cascade' }).click();
+    await page.getByRole('button', { name: 'Send the IDs' }).click();
     await expect(page.locator('#stArrive [role="status"]')).toContainText('Ben Cruz: Please send a JPG, PNG or WebP photo.');
-    await expect(page.getByRole('button', { name: 'Send to Cascade' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Send the IDs' })).toBeEnabled();
   });
 
   test('a link that is no longer active, or a server error, shows a plain message and keeps the form usable', async ({ page }) => {
     await mock(page, { post: () => ({ status: 404, error: 'invalid_guest_access' }) });
     await page.goto(`/stay.html#t=${TOKEN}`);
     await page.locator('.ai-person').first().locator('input[type="file"]').setInputFiles({ name: 'id.png', mimeType: 'image/png', buffer: PNG });
-    await page.getByRole('button', { name: 'Send to Cascade' }).click();
+    await page.getByRole('button', { name: 'Send the IDs' }).click();
     await expect(page.locator('#stArrive [role="status"]')).toContainText('no longer active');
   });
 
@@ -144,7 +144,7 @@ test.describe('guest intake form', () => {
     const box = await page.locator('.ai-person').first().locator('input[type="text"]').boundingBox();
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.width).toBeGreaterThan(250);
-    const btn = await page.getByRole('button', { name: 'Send to Cascade' }).boundingBox();
+    const btn = await page.getByRole('button', { name: 'Send the IDs' }).boundingBox();
     expect(btn.height).toBeGreaterThanOrEqual(44);
   });
 

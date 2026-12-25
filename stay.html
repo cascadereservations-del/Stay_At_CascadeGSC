@@ -58,7 +58,7 @@
   .st-steps li.done::after { content: " (done)"; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .st-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 56px; padding: 0 1.8em; border: 1px solid #A8834F; border-radius: 99px; background: #FBF3E4 url(assets/images/site/linen-button.webp) center / 500px 70px; color: #2B1C10 !important; font: 600 17px/1.2 "Hanken Grotesk", system-ui, sans-serif; text-decoration: none; cursor: pointer; box-shadow: 0 10px 24px rgba(120,84,40,.2); transition: transform .1s ease; }
   .st-btn:active { transform: scale(.97); } .st-btn:disabled { opacity: .6; cursor: default; }
-  .st-card .st-note { font-size: 15px; color: var(--soft); } .st-card .st-err { color: #8C2F1B; font-weight: 500; }
+  .st-card .st-note { font-size: 15px; color: var(--soft); } .st-card .st-open { margin: .4rem 0 .8rem; padding: .8rem 1rem; border-radius: 14px; background: #F3EADB; color: #43342C; font-size: 15px; line-height: 1.45; } .st-card .st-err { color: #8C2F1B; font-weight: 500; }
   .st-neutral { text-align: center; padding: 2.2rem 1.4rem; }
   .st-card input[type="file"] { max-width: 100%; font: inherit; font-size: 15px; margin: 0 0 1rem; }
   /* a confirmed guest came here to get ready: that card sits first */
@@ -91,7 +91,7 @@
   <section class="st-card" id="stPolicy" hidden>
     <h2>Good to know</h2>
     <p>Check-in begins at 2:00 PM. Check-out is at 12:00 PM (noon).</p>
-    <p>Your stay is paid in full to confirm. A separate, refundable security deposit of <span data-deposit>&#x20B1;800</span> is paid with your booking or by the day before check-in; your door PIN is sent once your payment, IDs and the deposit are in. The deposit is returned as soon as possible, within 3 business days of check-out, to the same account or payment mode it came from.</p>
+    <p>Your stay is paid in full to confirm. A separate, refundable security deposit of <span data-deposit>&#x20B1;800</span> is paid with your booking or by the day before check-in; your door code is sent once your payment, IDs and the deposit are in, normally one day before check-in. The deposit is returned as soon as possible, within 3 business days of check-out, to the same account or payment mode it came from.</p>
     <ul>
       <li>Free cancellation until 5 days before check-in.</li>
       <li>Inside 5 days, or for a no-show, we keep 50% of the stay and your deposit is returned in full.</li>
@@ -116,8 +116,8 @@
   var TEXT = {
     held: ['Your dates are held', 'We are holding your dates while you send your payment. Once you have paid, upload your receipt below. If nothing arrives before the hold ends, the hold is released and nothing is owed.'],
     awaiting_payment: ['Waiting for your payment', 'Your request is in. Send your payment, then upload your receipt below so we can review it.'],
-    under_review: ['We have your receipt', 'We are matching it against your booking and current availability. This page refreshes on its own.'],
-    confirmed: ['Your booking is confirmed', 'Your reservation payment has been verified. Your exact address and directions arrive in your personal confirmation message. The host sends your gate code once your payment, your IDs and the ₱800 deposit are in.'],
+    under_review: ['We have your receipt', 'Thank you. We are checking your payment now. Once we confirm it, you can add each guest\u2019s name and ID on this page. It refreshes on its own.'],
+    confirmed: ['Your booking is confirmed', 'Your reservation payment has been verified. Your exact address and directions arrive in your personal confirmation message. Your door code follows once each guest\u2019s ID and the ₱800 deposit are in, normally one day before check-in.'],
     released: ['This hold has ended', 'The hold ended before a payment reached us, so the dates were released. If you would still like to stay, book again or message us and we will check the dates for you.'],
     cancelled: ['This request is closed', 'This booking request was cancelled. If that is a surprise, contact us with your reference.']
   };
@@ -242,11 +242,12 @@
     if (known) nameIn.readOnly = true;
     box.appendChild(field('Full name', nameIn));
     var contactIn = el('input'); contactIn.type = 'tel'; contactIn.autocomplete = isSelf ? 'tel' : 'off'; contactIn.maxLength = 20; contactIn.placeholder = 'Optional';
-    box.appendChild(field('Mobile number', contactIn));
+    var more = el('details', 'ai-more ai-opt'); more.appendChild(el('summary', '', 'Mobile number and ID type, optional')); box.appendChild(more);
+    more.appendChild(field('Mobile number', contactIn));
     var typeIn = el('select');
     ID_TYPES.forEach(function (t) { var o = el('option', '', t[1]); o.value = t[0]; typeIn.appendChild(o); });
     typeIn.value = (known && known.id_type) || '';
-    box.appendChild(field('ID type', typeIn));
+    more.appendChild(field('ID type', typeIn));
     var got = el('p', 'ai-got', 'ID received'); got.hidden = !(known && known.has_id);
     box.appendChild(got);
     var fileIn = el('input'); fileIn.type = 'file'; fileIn.accept = 'image/*';
@@ -268,25 +269,30 @@
 
   /* after sending: what is still missing, by name where we have one. deposit.paid is undefined when the server does not say */
   function thanks(list) {
+    var left = missing(list);
+    if (left.length) return 'Thank you. We have your details. Still needed before you arrive: ' + left.join('; ') + '.' + (direct ? ' You can send the rest any time before check-in. Your door code goes out once everything is in, normally one day before check-in, so sending it late can delay the code.' : '');
+    return !direct || deposit.paid ? 'Thank you. We have your details, and there is nothing more to do before you arrive.' : 'Thank you. We have your details.';
+  }
+
+  /* the open items, the same rule the thank-you list uses: names, ID photos, then the deposit */
+  function missing(list) {
     var need = list.filter(function (p) { return !(p.known && p.known.has_id); }), named = need.filter(function (p) { return p.name; }).map(function (p) { return p.name; });
     var blank = need.length - named.length, left = [];
     if (named.length) left.push('an ID photo for ' + named.join(', '));
     if (blank) left.push('the name and ID photo of ' + (blank === 1 ? '1 more guest' : blank + ' more guests'));
     if (direct && deposit.paid === false) left.push('your ' + deposit.amount + ' refundable deposit' + (deposit.by ? ', by ' + deposit.by : ''));
-    if (left.length) return 'Thank you. We have your details. Still needed before you arrive: ' + left.join('; ') + '.';
-    return !direct || deposit.paid ? 'Thank you. We have your details, and there is nothing more to do before you arrive.' : 'Thank you. We have your details.';
+    return left;
   }
-
   function intakeForm(ctx, t, sent) {
     var card = el('section', 'st-card');
     card.appendChild(el('h2', '', 'Before you arrive'));
-    card.appendChild(el('p', '', 'A valid ID for each guest lets us register you at the village gate for a smooth arrival. Lay it flat with all four corners showing. It is kept private, and we never record the ID number.'));
+    var out = el('p', 'st-note'); out.setAttribute('role', 'status');
+    card.appendChild(out);
+    card.appendChild(el('p', '', 'Add a photo of a valid ID for each guest, so the village guards can register you for a smooth arrival. Lay it flat with all four corners showing. It stays private, and we never record the ID number.'));
     var priv = el('p', 'st-note', 'How we handle your details: ');
     var a = el('a', '', 'Privacy'); a.href = 'privacy.html';
     priv.appendChild(a);
     card.appendChild(priv);
-    var out = el('p', 'st-note'); out.setAttribute('role', 'status');
-    card.appendChild(out);
 
     var people = ctx.people || [], rows = [], bookerAt = -1;
     people.forEach(function (p, i) { if (bookerAt < 0 && exactName(p.name, ctx.guest_name)) bookerAt = i; });
@@ -296,20 +302,24 @@
     if (bookerAt < 0) { list.unshift({ name: ctx.guest_name || '', known: null }); bookerAt = 0; }
     while (list.length < Math.max(1, Number(ctx.pax) || 1)) list.push({ name: '', known: null });
     if (sent) { out.className = 'ai-got'; out.textContent = thanks(list.slice(0, 12)); }
+    else if (missing(list.slice(0, 12)).length) { out.className = 'st-open'; out.textContent = 'Still needed before you arrive: ' + missing(list.slice(0, 12)).join('; ') + '. You can send them whenever it suits you before check-in. Your door code goes out once everything is in, normally one day before check-in.'; }
     /* every guest's ID is in: say so, and fold the form away */
     var all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; }), into = card;
     if (all) {
       card.insertBefore(el('p', 'st-state', direct ? 'Almost home.' : 'You\u2019re all set.'), out);
-      card.insertBefore(el('p', '', direct ? 'We have every ID, and we\u2019ll have everything ready for you. Your door code comes a day before you arrive' + (deposit.paid ? '.' : ', once your deposit is in.') : 'We have every ID, and we\u2019ll have everything ready for you.'), out);
+      card.insertBefore(el('p', '', direct ? (deposit.paid ? 'Thank you. We have everything we need. Your door code and check-in details will reach you normally one day before you arrive.' : 'Thank you. We have every ID. Your door code and check-in details follow once your ' + deposit.amount + ' deposit is in' + (deposit.by ? ', by ' + deposit.by : '') + ', normally one day before you arrive.') : 'We have every ID, and we\u2019ll have everything ready for you.'), out);
       var guide = el('a', 'st-btn', 'Open your welcome guide'); guide.href = 'https://tinyurl.com/WelcomeToCascade'; guide.target = '_blank'; guide.rel = 'noopener noreferrer'; card.appendChild(guide);
       into = el('details', 'ai-more'); into.appendChild(el('summary', '', 'Change a photo')); card.appendChild(into);
     }
+    var gotN = all ? null : list.slice(0, 12).filter(function (p) { return p.known && p.known.has_id; }).length, recv = null;
+    if (gotN) { recv = el('details', 'ai-more'); recv.appendChild(el('summary', '', gotN === 1 ? '1 ID received' : gotN + ' IDs received')); }
     list.slice(0, 12).forEach(function (p, i) {
       var r = personRow(i + 1, p.name, p.known, i === bookerAt);
-      rows.push(r); into.appendChild(r.node);
+      rows.push(r); (recv && r.has ? recv : into).appendChild(r.node);
     });
+    if (recv) into.appendChild(recv);
 
-    var btn = el('button', 'st-btn', 'Send to Cascade'); btn.type = 'button';
+    var btn = el('button', 'st-btn', 'Send the IDs'); btn.type = 'button';
     function say(cls, text) { out.className = cls; out.textContent = text; }
     btn.addEventListener('click', function () {
       var send = [];

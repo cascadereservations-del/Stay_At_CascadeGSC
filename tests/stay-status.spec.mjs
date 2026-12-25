@@ -68,7 +68,7 @@ test.describe('booking status page', () => {
     await expect(page.locator('#stView')).not.toContainText('Remaining balance');
   });
 
-  test('confirmed and paid in full (payment = total, new rule): no balance row at all, the P800 deposit shown, and the gate code promised only with its condition', async ({ page }) => {
+  test('confirmed and paid in full (payment = total, new rule): no balance row at all, the P800 deposit shown, and the door code promised only with its condition', async ({ page }) => {
     await mock(page, confirmed({ money: { total: 4000, reservation_payment: 4000, balance_due_date: manilaDay(5), security_deposit: 800 } }));
     await page.goto(`/stay.html#t=${TOKEN}`);
     await expect(page.locator('#stView .st-state').first()).toHaveText('Your booking is confirmed');
@@ -78,13 +78,13 @@ test.describe('booking status page', () => {
     await expect(page.locator('#stView')).not.toContainText('Balance due');
     await expect(page.locator('#stView')).not.toContainText('Remaining balance');
     await expect(page.locator('#stView')).not.toContainText('1,000');
-    await expect(page.locator('#stView')).toContainText('once your payment, your IDs and the ₱800 deposit are in');
+    await expect(page.locator('#stView')).toContainText('once each guest’s ID and the ₱800 deposit are in');
   });
 
-  test('confirmed with a status deposit of 900: the gate-code line shows 900, not 800', async ({ page }) => {
+  test('confirmed with a status deposit of 900: the door-code line shows 900, not 800', async ({ page }) => {
     await mock(page, confirmed({ money: { ...money, security_deposit: 900 } }));
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('#stView')).toContainText('once your payment, your IDs and the ₱900 deposit are in');
+    await expect(page.locator('#stView')).toContainText('once each guest’s ID and the ₱900 deposit are in');
     await expect(page.locator('#stView')).not.toContainText('₱800');
   });
   test('confirmed with the balance due date already past (Manila date): no balance row, a settled guest owes nothing on screen', async ({ page }) => {
