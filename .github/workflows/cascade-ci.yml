@@ -24,6 +24,9 @@ jobs:
       - run: npm run test:content
       - run: node --test tests/production-contract.test.mjs tests/infrastructure/cascade-n8n.test.mjs
       - run: npm run test:platform-safety
+      # The checker the laptop runs first in a database release: a refusal shows here, before the owner is asked for a yes.
+      - run: node scripts/ci/check-release-contracts.mjs
+      - run: node --test tests/release/release-early-checks.test.mjs
       - run: node scripts/check-n8n-workflows.mjs
       - run: node scripts/audit/scan-secrets.mjs
       - run: node scripts/audit/check-edge-auth.mjs
