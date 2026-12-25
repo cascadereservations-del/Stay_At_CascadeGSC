@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "release_id": "nightly_prune_fix_20270209",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/nightly-prune-fix",
+    "commit": "3a96492292da008780d252c92288502490ebed88"
+  },
+  "migrations": [
+    "20270209000000_nightly_prune_fix.sql"
+  ],
+  "migration_sha256": {
+    "20270209000000_nightly_prune_fix.sql": "be0108072b1ce18220cec99c0b9bccff43813516717b2d444b4561486a83e459"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261224T172757Z",
+    "verified_at": "2026-12-24T17:35:58.781Z",
+    "production_rule": "Changes one word in the command of pg_cron job nightly-prune-logs: reconciliation_log is filtered on called_at, not created_at. No table, function, grant or other job changes. From its next run (17:00 UTC) the job deletes log rows older than 90 days, as designed. Measured 2026-12-24: reconciliation_log 10238 of 22547, calendar_sync_log 3759 of 6687, cron.job_run_details 14739 of 76020, telegram_pending 2 of 2.",
+    "notes": "The backup holds the public log rows; cron.job_run_details is not in it (run history of pg_cron, no business data). Rehearse with CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/nightly_prune_fix_pre.sql and the suite nightly_prune_fix."
+  },
+  "forward_verification": [
+    {
+      "name": "one_active_job_same_schedule",
+      "query": "select count(*) = 1 and bool_and(active and schedule = '0 17 * * *' and jobid = 18) from cron.job where jobname = 'nightly-prune-logs'",
+      "expect": true
+    },
+    {
+      "name": "command_is_the_reviewed_text",
+      "query": "select bool_and(md5(command) = '91226ca16952f24434f2f6d462d6739d') from cron.job where jobname = 'nightly-prune-logs'",
+      "expect": true
+    },
+    {
+      "name": "every_filter_column_exists",
+      "query": "select count(*) = 3 from information_schema.columns where (table_schema, table_name, column_name) in (('public','reconciliation_log','called_at'),('public','calendar_sync_log','synced_at'),('public','telegram_pending','expires_at'))",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; it restores the old command text. Log rows already deleted by a later run come back only from the backup.",
+    "steps": [
+      {
+        "name": "restore_old_command",
+        "action": "apply supabase/rollbacks/20270209_nightly_prune_fix.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "none",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-25 on backup cascade-supabase-20261224T165456Z (prefix cascade-migration-rehearsal-b48c82b072c5) with supabase/releases/support/nightly_prune_fix_pre.sql: forward 3/3; pgTAP nightly_prune_fix 9/9, which runs the real command; public tables 195 -> 195; leftovers 0."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000 (the live command is not the reviewed text)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite nightly_prune_fix has not passed on this commit",
+    "the Opus review of this SQL lane has not passed"
+  ]
+}
