@@ -1,0 +1,10 @@
+{
+  "release": "short-name",
+  "pins": [
+    { "repo": "Stay_At_CascadeGSC", "pr": 0, "head": "full commit of the pull request", "base": "main", "base_sha": "full commit that is live in main" },
+    { "repo": "Cascade-Staff", "pr": 0, "head": "full commit", "base": "main", "base_sha": "full commit" }
+  ],
+  "contracts": ["supabase/releases/<name>.release.json"],
+  "functions": ["every function this release deploys or relies on"],
+  "secrets": ["NAMES_ONLY"]
+}
