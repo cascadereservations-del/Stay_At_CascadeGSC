@@ -525,20 +525,19 @@
     if (!ok) timers.push(setTimeout(load, 60000));
     if (ok) loadIntake(token(), '');
   }
-  /* Lloyd, Dec 25: more hospitable, still clear on what to do. Never longer than the line it replaced (22 words). */
+  /* Lloyd, Dec 25 18:38 and 18:40: "since you are coming with companions, may we have..." their details, so we can register and prepare
+     for a smooth check-in and everyone's comfort on arrival. A main booker coming alone is asked for their ID in the same voice. */
   function nudge(list, bookerAt) {
     var me = list[bookerAt] && !(list[bookerAt].known && list[bookerAt].known.has_id);
     var co = list.filter(function (p, i) { return i !== bookerAt && !(p.known && p.known.has_id); });
-    var named = co.length > 0 && co.every(function (p) { return String(p.name || '').trim(); });
-    var who = co.length === 1 ? 'you both' : 'everyone';
-    if (!co.length) return 'We can\u2019t wait to welcome you. Share your ID before you arrive, so the gate is expecting you.';
-    if (named) {
-      var ids = co.length === 1 ? (me ? String(co[0].name).trim().split(/\s+/)[0] + '\u2019s' : 'their ID') : 'their IDs';
-      return 'We\u2019d love to welcome ' + (co.length === 1 ? String(co[0].name).trim().split(/\s+/)[0] : 'your companions') + '. Share ' + (me ? 'your ID and ' : '') + ids + ' before you arrive, so the gate is expecting ' + who + '.';
-    }
-    var theirs = co.length === 1 ? 'your companion\u2019s name and ID' : 'your companions\u2019 names and IDs';
-    if (me) return 'We\u2019d love to welcome you. Share your ID and ' + theirs + ' before you arrive, so the gate is expecting ' + who + '.';
-    return 'We\u2019d love to welcome ' + (co.length === 1 ? 'your companion' : 'your companions') + '. Share ' + (co.length === 1 ? 'their name and ID' : 'their names and IDs') + ' before you arrive, so the gate is expecting ' + who + '.';
+    if (!co.length) return 'For a smooth check-in, may we have your ID? We\u2019ll register you and prepare for your comfort on arrival.';
+    var one = co.length === 1, first = String(co[0].name || '').trim().split(/\s+/)[0];
+    var named = co.every(function (p) { return String(p.name || '').trim(); });
+    var since = named && one ? 'Since ' + first + ' is coming with you' : one ? 'Since you\u2019re coming with a companion' : 'Since you\u2019re coming with companions';
+    var theirs = named ? (one ? 'their ID' : 'their IDs') : (one ? 'their name and ID' : 'their names and IDs');
+    var ask = me ? (named ? 'your ID and theirs' : 'your ID and ' + theirs) : theirs;
+    var who = me ? (one ? 'you both' : 'everyone') : 'them';
+    return since + ', may we have ' + ask + '? We\u2019ll register ' + who + ' for a smooth check-in and prepare for ' + (one ? 'your' : 'everyone\u2019s') + ' comfort on arrival.';
   }
   function fillHero(ctx, t, sent) {
     var pl = people(ctx), list = pl.list, all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; });
