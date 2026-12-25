@@ -610,12 +610,13 @@ reset role;
 select ok((select lock_status = 'removed' and code is null from public.door_codes where id = current_setting('dc.a')::uuid), 'it counts as removed: digits wiped, not tried again');
 
 -- 9. History, and no digits where they do not belong
-select set_config('dc.diag', 'DIAG ' || clock_timestamp() || ' ' || coalesce((select string_agg(concat_ws(' ', d.kind, d.generated_from, d.lock_status, d.removed_reason, d.set_at::text, d.removed_at::text, d.valid_from::text, d.valid_to::text), ' | ') from public.door_codes d where d.stay_uid = 'zz-dc-a@test.invalid'), 'none seen') || ' EV ' || (select string_agg(concat_ws(' ', e.kind, e.at::text, e.detail::text), ' ; ' order by e.id) from public.door_code_events e join public.door_codes d on d.id = e.door_code_id where d.stay_uid = 'zz-dc-a@test.invalid'), true);
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
 set local role authenticated;
 select set_config('dc.h', public.staff_door_code_history_v1('zz-dc-a@test.invalid')::text, true);
-select ok((current_setting('dc.h')::jsonb #>> '{stays,0,stay_uid}') = 'zz-dc-a@test.invalid' and jsonb_array_length(current_setting('dc.h')::jsonb #> '{stays,0,codes}') = 3,
-          current_setting('dc.diag') || ' json ' || coalesce(jsonb_array_length(current_setting('dc.h')::jsonb #> '{stays,0,codes}'), -1));
+-- (door_code_notices_20270206, clock fix: the pass gives stay A, arriving today, a code only before its 2 PM check-in; after it, two codes)
+select ok((current_setting('dc.h')::jsonb #>> '{stays,0,stay_uid}') = 'zz-dc-a@test.invalid'
+          and jsonb_array_length(current_setting('dc.h')::jsonb #> '{stays,0,codes}') = case when now() < pg_temp.mnl(0, '14:00') then 3 else 2 end,
+          'history: this stay first, with all its codes (owner pick 2: before check-in time the pass gave it one while it had none)');
 select ok(current_setting('dc.h')::jsonb::text !~ '4821', 'a removed code keeps its label, never its digits');
 reset role;
 select ok(not exists (select 1 from public.door_code_events e where (e.detail - 'errcode')::text ~ '[0-9]{4}'), 'no event holds a code');
