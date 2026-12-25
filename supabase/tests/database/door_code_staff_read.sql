@@ -215,12 +215,13 @@ select is((select count(*)::int from public.door_code_events where door_code_id 
 
 -- 12. ADOPT ONLY (lock_writes off): a code recorded in the app that is already on the lock by hand (same digits, a timed code under the guest's first
 --     name) is marked on the lock with the lock's own window, kept as set by hand until the stay's dates change. Nothing is written to the lock.
+-- (door_code_notices_20270206: the pass's code updates for the codes set earlier in this file are left out of the alert count; door_code_notices tests them)
 create function pg_temp.n(t text) returns bigint language plpgsql as $$ declare v bigint := 0; begin
   if to_regclass(t) is not null then execute format('select count(*) from %s', t) into v; end if; return v; end $$;
 select set_config('dp.l', (select id::text from public.door_codes where stay_uid = 'zz-dp-later@test.invalid' and removed_at is null), true);
 select set_config('dp.key', public.door_code_stay_key_v1('dd500000-0000-4000-8000-0000000000a1', 'zz-dp-later@test.invalid'), true);
 select set_config('dp.cnt', (select pg_temp.n('public.automation_outbox') || '/' || pg_temp.n('public.guest_message_log') || '/' || pg_temp.n('public.staff_push_claims')
-                              || '/' || pg_temp.n('public.door_code_nudges')), true);
+                              || '/' || (select count(*) from public.door_code_nudges where reason <> 'code_update')), true);
 -- the lock's window, set by hand: from the day before check-in 12:00 to check-out day 13:00 (Manila); not the stay's own window
 select set_config('dp.ls', ((extract(epoch from ((public.manila_today() + 7) + time '12:00') at time zone 'Asia/Manila') * 1000)::bigint)::text, true);
 select set_config('dp.le', ((extract(epoch from ((public.manila_today() + 10) + time '13:00') at time zone 'Asia/Manila') * 1000)::bigint)::text, true);
@@ -260,7 +261,7 @@ select is((select count(*)::int from public.door_code_events where door_code_id 
             and detail = '{"op": "adopt", "hand_window": true}'::jsonb), 1, 'adopt only: event on_lock (adopt, hand window)');
 select is(current_setting('dp.r2')::jsonb -> 'nudges', '[]'::jsonb, 'adopt only: no alert');
 select is((select pg_temp.n('public.automation_outbox') || '/' || pg_temp.n('public.guest_message_log') || '/' || pg_temp.n('public.staff_push_claims')
-                  || '/' || pg_temp.n('public.door_code_nudges')), current_setting('dp.cnt'), 'adopt only: no guest message queued, no push claimed, no door code alert');
+                  || '/' || (select count(*) from public.door_code_nudges where reason <> 'code_update')), current_setting('dp.cnt'), 'adopt only: no guest message queued, no push claimed, no door code alert');
 select is((select count(*)::int from public.door_codes where stay_uid = 'zz-dp-later@test.invalid'), 1, 'adopt only: still one code for the stay (no second copy)');
 select set_config('role', 'service_role', true);
 select is(public.door_codes_report_v2(jsonb_build_object('lock', jsonb_build_array(
