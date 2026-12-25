@@ -52,7 +52,12 @@
       }
     ]
   },
-  "feature_flags": [],
+  "feature_flags": [
+    {
+      "name": "booking site request field (Stay PR 172)",
+      "required_state": "any. Without the field no booking's notes hold a request and the trigger does nothing."
+    }
+  ],
   "compatibility": {
     "mode": "additive",
     "old_reader": true,
