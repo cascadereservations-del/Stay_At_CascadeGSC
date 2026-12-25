@@ -1,0 +1,11 @@
+{
+  "release": "receipts-to-stock",
+  "pins": [
+    { "repo": "Stay_At_CascadeGSC", "pr": 175, "head": "dfbf3534189c2f3b74d6d806e9a42fe1da0e2552", "base": "main", "base_sha": "2f3da9155faa42bd47dd9590bb19bd2f9cee9635" },
+    { "repo": "Stay_At_CascadeGSC", "pr": 176, "head": "bbfaeb8eb7915e78ce6887c3733fdc554ca3315c", "base": "codex/cascade-waves-0-1-sol", "base_sha": "06ad1dccd825d8ef8912ff3a13f1c10104136826" },
+    { "repo": "Cascade-Staff", "pr": 78, "head": "6de13fd9b7393c311940ffc8159add581d001ab8", "base": "main", "base_sha": "c6dcbe041821c60b933766bf9590f7f6f55a1b96" }
+  ],
+  "contracts": ["supabase/releases/receipt_stock_memory_20270206.release.json"],
+  "functions": ["ocr-receipt"],
+  "secrets": ["OPENROUTER_API_KEY"]
+}
