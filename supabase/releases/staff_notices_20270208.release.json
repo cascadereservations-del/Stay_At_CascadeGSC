@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/app-notices-db",
-    "commit": "d40cf1f84fe45f0d07be1e8b58def10ac2cdd5fc"
+    "commit": "2a5cf011747822d7bc83c19ac70adfd8e05d301b"
   },
   "migrations": [
     "20270208000000_staff_notices.sql"
   ],
   "migration_sha256": {
-    "20270208000000_staff_notices.sql": "06db43a6a170e1e96d5ef2c6df1e998e7a3f6fc4e354c32949491be01877f13d"
+    "20270208000000_staff_notices.sql": "4e74f2c89409f0c2a34674be0944dfec02e922037c186110a9bca2c82da36745"
   },
   "backup": {
     "required": true,
