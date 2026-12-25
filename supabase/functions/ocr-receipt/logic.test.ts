@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from 'jsr:@std/assert@1';
-import { attachHandler, storeUpload, uploadLimit, UPLOAD_DAILY_LIMIT, checkSupplyPath, decodeFile, type Deps, NO_HINT, pairAllowed, sha256Hex, signHandler, SIGN_SECONDS, stockHint, supplyByPath, buildPrompt, decodeImage, gateAction, mapCategory, receiptPath, scrubMoney, shapeExtraction, validDate } from './logic.ts';
+import { attachHandler, draftLines, storeUpload, uploadLimit, UPLOAD_DAILY_LIMIT, checkSupplyPath, decodeFile, type Deps, NO_HINT, pairAllowed, sha256Hex, signHandler, SIGN_SECONDS, stockHint, supplyByPath, buildPrompt, decodeImage, gateAction, mapCategory, receiptPath, scrubMoney, shapeExtraction, validDate } from './logic.ts';
 
 Deno.test('buildPrompt swaps the hardcoded category list for the live slugs and ignores odd ones', () => {
   const base = 'x ONE of: supplies, utilities, cleaning, maintenance, repairs, platform_fees, other y';
@@ -327,6 +327,27 @@ Deno.test('supply by path: an own file is read and held as a draft; no second up
   assertEquals([ins.receipt_path, ins.created_by, ins.status, ins.property_id], [OWN_PATH, USER, 'draft', PROP]);
   assertEquals(ins.lines[0].match_item_id, 'item-1');
   assertEquals(f.removes, []);
+});
+
+Deno.test('supply by path: the draft keeps the order and parcel number, the photo hash, the year put right, and a line matched to what was confirmed before', async () => {
+  const f = fakeDb({ tables: { ...ITEMS, receipt_item_aliases: { data: [{ alias_norm: 'dove deeply nourish body wash 1 1 650', item_id: 'item-1', pack_factor: '2', pack_read: '2' }, { alias_norm: 'gone', item_id: 'item-gone', pack_factor: null }] }, inventory_receipt_drafts: { data: [], count: 0 }, transactions: { data: [] } }, objects: { [OWN_PATH]: JPEG } });
+  const y = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10), wrong = `${Number(y.slice(0, 4)) - 3}${y.slice(4)}`; // read three years early (29 February aside)
+  const read = { amount: 369, date: wrong, vendor: 'Watsons Official Store', order_no: null, tracking_no: 'PH99 0000000001Z', line_items: [{ description: 'DOVE Deeply Nourish Body Wash 1 + 1 650ml', qty: 1, unit_cost: 462, pack_size: 2 }, { description: 'Mystery thing', qty: null, unit_cost: null }] };
+  const r = await supplyByPath({ mode: 'supply', receipt_path: OWN_PATH }, { userId: USER }, deps(f, { read: () => Promise.resolve(read) }));
+  assertEquals(r.status, 200);
+  const ins = f.inserts.find((i) => i.table === 'inventory_receipt_drafts')!.row as Record<string, any>;
+  if (!wrong.endsWith('02-29')) assertEquals(ins.purchased_on, y);
+  assertEquals([ins.order_no, ins.tracking_no, ins.photo_sha256], [null, 'PH990000000001Z', await sha256Hex(JPEG)]);
+  assertEquals(ins.receipt_sha256, undefined, 'the scan limits count on this staying empty');
+  assertEquals([ins.lines[0].match_item_id, ins.lines[0].match_source, ins.lines[0].match_alias, ins.lines[0].pack_factor, ins.lines[0].pack_size, ins.lines[0].qty, ins.lines[0].auto], ['item-1', 'alias', 'dove deeply nourish body wash 1 1 650', 2, 2, 1, true]);
+  assertEquals([ins.lines[1].match_item_id, ins.lines[1].match_source, ins.lines[1].pack_size], [null, null, null]);
+});
+
+Deno.test('draftLines: a remembered line goes in by itself only when the count was read and the pack reads as it did before', () => {
+  const m = new Map([['tissue 12s', { item_id: 'i', pack_factor: 1, pack_read: 12 }], ['old name', { item_id: 'i', pack_factor: null, pack_read: null }]]);
+  const auto = (l: Partial<{ description: string; qty: number | null; pack_size: number }>) => draftLines([{ description: 'TISSUE 12S', qty: 2, unit_cost: null, ...l }], [], m)[0] as Record<string, unknown>;
+  assertEquals([auto({ pack_size: 12 }).auto, auto({}).auto, auto({ pack_size: 6 }).auto, auto({ pack_size: 12, qty: null }).auto, auto({ description: 'old name' }).auto], [true, false, false, false, false]);
+  assertEquals(auto({ description: 'something new' }).auto, undefined);
 });
 
 Deno.test('supply by path: another user\'s prefix, a wrong tail and a .pdf are refused before anything is read', async () => {

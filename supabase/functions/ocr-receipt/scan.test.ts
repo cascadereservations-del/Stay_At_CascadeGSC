@@ -205,10 +205,9 @@ Deno.test('scanHandler: a PDF is read with application/pdf and stored as .pdf; a
   assertEquals(log.reads, ['application/pdf']);
   assert(f.uploads[0].endsWith('.pdf'));
   assertEquals([o.body.ok, o.body.draft_id, o.body.auto_saved], [true, 'draft-1', true]);
-  assertEquals(log.rpc.length, 1);
-  assertEquals(log.rpc[0].fn, 'receipt_scan_post_v1');
-  assertEquals(log.rpc[0].args.p_idempotency_key, 'scan:auto:draft-1');
-  assertEquals(log.rpc[0].args.p_payment, { method: 'cash', card_last4: null, auto: true });
+  assertEquals(log.rpc.map((r) => r.fn), ['receipt_lookalike_v1', 'receipt_scan_post_v1'], 'asked first, then saved');
+  assertEquals(log.rpc[1].args.p_idempotency_key, 'scan:auto:draft-1');
+  assertEquals(log.rpc[1].args.p_payment, { method: 'cash', card_last4: null, auto: true });
   const row = f.inserts.find((i) => i.table === 'inventory_receipt_drafts')!.row;
   assertEquals(row.status, 'scan_review'); assertEquals(row.receipt_sha256, (row.receipt_sha256 as string).toLowerCase()); assertEquals((row.receipt_sha256 as string).length, 64);
 });
@@ -218,6 +217,14 @@ Deno.test('scanHandler: pending receipt is not auto-saved and no RPC is called; 
   const o = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, d);
   assertEquals([o.body.auto_saved, log.rpc.length], [false, 0]);
   assertEquals(f.inserts.find((i) => i.table === 'inventory_receipt_drafts')!.row.paid, false);
+});
+
+Deno.test('scanHandler: an earlier entry like it, or no clear answer, is left for a person: nothing is saved by itself', async () => {
+  for (const ans of [{ data: { ok: true, earlier: { kind: 'order' } }, error: null }, { data: null, error: { message: 'down' } }, { data: { ok: false, error: 'not_found' }, error: null }]) {
+    const f = fakeDb(ITEMS); const seen: string[] = []; const { d } = deps(f, { callerRpc: (fn: string) => { seen.push(fn); return Promise.resolve(ans); } });
+    const o = await scanHandler({ file_base64: JPEG, mime_type: 'image/jpeg' }, { userId: USER }, d);
+    assertEquals([o.status, o.body.auto_saved, seen], [200, false, ['receipt_lookalike_v1']]);
+  }
 });
 
 Deno.test('scanHandler: a refused post leaves the draft for review (auto_saved false)', async () => {
