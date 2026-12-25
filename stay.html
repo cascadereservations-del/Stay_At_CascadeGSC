@@ -386,6 +386,15 @@
     });
     into.appendChild(btn);
     card.appendChild(priv);
+    /* Finish later keeps a name typed without a photo, so nobody types it twice (the server takes a name alone) */
+    card.keepName = function (done) {
+      if (all) { done(); return; }
+      var r = rows[0], name = r.name.value.trim(), file = r.file.files && r.file.files[0];
+      if (!name || file || (list[at].known && name === (list[at].name || ''))) { done(); return; }
+      var fd = new FormData();
+      fd.append('people', JSON.stringify([{ name: name, id_type: r.type.value, contact: '', self: r.self }]));
+      fetch(FN + 'guest-intake', { method: 'POST', headers: { 'x-guest-token': t }, body: fd }).then(function () { done(); }, function () { done(); });
+    };
     return card;
   }
 
@@ -529,7 +538,7 @@
     }
     heroSlot.appendChild(el('p', '', nudge(list, pl.bookerAt)));
     var go = el('button', 'st-btn', 'Prepare my arrival'); go.type = 'button';
-    var open = function () { heroSlot.textContent = ''; var f = intakeForm(ctx, t, sent); f.className = 'st-step'; var later = el('button', 'st-later', 'Finish later'); later.type = 'button'; later.addEventListener('click', function () { fillHero(ctx, t, ''); }); f.insertBefore(later, f.lastChild); heroSlot.appendChild(f); return f; };
+    var open = function () { heroSlot.textContent = ''; var f = intakeForm(ctx, t, sent); f.className = 'st-step'; var later = el('button', 'st-later', 'Finish later'); later.type = 'button'; later.addEventListener('click', function () { later.disabled = true; f.keepName(function () { loadIntake(t, ''); }); }); f.insertBefore(later, f.lastChild); heroSlot.appendChild(f); return f; };
     go.addEventListener('click', function () { var f = open(); f.scrollIntoView({ behavior: 'smooth', block: 'start' }); var i = f.querySelector('input[type="text"]'); if (i) i.focus({ preventScroll: true }); });
     heroSlot.appendChild(go);
     if (sent) open();

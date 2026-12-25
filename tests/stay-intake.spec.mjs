@@ -99,6 +99,17 @@ test.describe('guest intake form', () => {
     expect(seen.submit).toHaveLength(0);
   });
 
+  test('Finish later keeps a companion name typed without a photo (a name alone is saved), then returns to the card', async ({ page }) => {
+    const seen = await mock(page, { intake: context({ people: [{ id: 'c1', name: 'Ben Cruz', has_id: true }] }) });
+    await page.goto(`/stay.html#t=${TOKEN}`); await prep(page);
+    await page.locator('.ai-person input[type="text"]').fill('Carla Reyes');
+    await page.getByRole('button', { name: 'Finish later' }).click();
+    await expect(page.getByRole('button', { name: 'Prepare my arrival' })).toBeVisible();
+    expect(seen.submit).toHaveLength(1);
+    expect(seen.submit[0].body).toContain('"name":"Carla Reyes"');
+    expect(seen.submit[0].body).not.toContain('name="photo_0"');
+  });
+
   test('a refused photo is shown by name with its reason, and the button works again', async ({ page }) => {
     await mock(page, { post: () => ({ ok: true, results: [{ name: 'Ben Cruz', ok: false, photo: false, reason: 'photo_type' }] }) });
     await page.goto(`/stay.html#t=${TOKEN}`); await prep(page);
