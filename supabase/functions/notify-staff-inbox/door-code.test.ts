@@ -97,11 +97,11 @@ Deno.test('safeguards: a critical door alert has its own push tag per reason (ne
 Deno.test('checkout_recent_use (owner pick 1, 25 Dec 08:17 the 6-hour rule): accepted, its own urgent tag, says kept up to six hours and the three endings; no Keep; no name, no number for one', async () => {
   const p = parseEvent({ kind: 'door_code', reason: 'checkout_recent_use', n: 1, key: 'checkout_recent_use:0011223344556677' });
   assert(p.ok);
-  const one = doorCodeBody('checkout_recent_use', 1), many = doorCodeBody('checkout_recent_use', 3);
+  const one = doorCodeBody('checkout_recent_use', 1, true), many = doorCodeBody('checkout_recent_use', 3, true);
   assertEquals(one, 'Door code used before check-out: kept up to six hours, until checked out, room ready or next guest.');
   assert(!/\d/.test(one) && !one.includes('Keep') && one.length < 100, one);
   assert(many.startsWith('3 door codes used before check-out') && many.includes('six hours') && many.includes('checked out') && many.includes('next guest'), many);
-  assert(doorCodeBody('checkout_recent_use', 99).length < 100);
+  assert(doorCodeBody('checkout_recent_use', 99, true).length < 100);
   assertEquals(doorCodeTag('checkout_recent_use'), 'door-urgent-checkout-recent-use');
   const f = fake();
   await runInbox(p.value, f.deps);
@@ -118,4 +118,20 @@ Deno.test('checkout_tight (review fix): a tight turnover\'s recent use: accepted
   const f = fake();
   await runInbox(p.value, f.deps);
   assertEquals((f.sent[0] as { tag: string }).tag, 'door-urgent-checkout-tight');
+});
+
+Deno.test('review fix: checkout_recent_use with lock writes off (or not said) never promises the lock keeps the code: held in the app, extend in TTLock if needed', async () => {
+  const one = doorCodeBody('checkout_recent_use', 1), many = doorCodeBody('checkout_recent_use', 99);
+  assertEquals(one, 'Door code used before check-out: held in the app up to six hours. Extend in TTLock if needed.');
+  assert(!/\d/.test(one) && one.length < 100 && many.length < 100 && many.startsWith('99 door codes') && many.includes('Extend in TTLock'), many);
+  assert(!one.includes('kept up to'), 'no promise that the lock keeps it');
+  const off = parseEvent({ kind: 'door_code', reason: 'checkout_recent_use', n: 1, key: 'checkout_recent_use:0011223344556677', lock_writes: false });
+  const on = parseEvent({ kind: 'door_code', reason: 'checkout_recent_use', n: 1, key: 'checkout_recent_use:0011223344556677', lock_writes: true });
+  assert(off.ok && on.ok);
+  assertEquals(off.value, { kind: 'door_code', reason: 'checkout_recent_use', n: 1, key: 'checkout_recent_use:0011223344556677' });
+  const f = fake(), g = fake();
+  await runInbox(off.value, f.deps);
+  await runInbox(on.value, g.deps);
+  assertEquals((f.sent[0] as { body: string }).body, one);
+  assertEquals((g.sent[0] as { body: string }).body, 'Door code used before check-out: kept up to six hours, until checked out, room ready or next guest.');
 });

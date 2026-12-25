@@ -94,9 +94,11 @@ Deno.test('deps: the report and the alert go where and how they should', async (
     (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
   await d.report({ nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] });
   assertEquals(calls, [['door_codes_report_v3', { p_report: { nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] } }]]);
-  assertEquals(await d.notify('lock_failed', 1, 'lock_failed:00ff'), true);
+  assertEquals(await d.notify('lock_failed', 1, 'lock_failed:00ff', false), true);
   assertEquals(hits[0].path, '/functions/v1/notify-staff-inbox');
-  assertEquals(JSON.parse(hits[0].body), { kind: 'door_code', reason: 'lock_failed', n: 1, key: 'lock_failed:00ff' });
+  assertEquals(JSON.parse(hits[0].body), { kind: 'door_code', reason: 'lock_failed', n: 1, key: 'lock_failed:00ff', lock_writes: false });
+  assertEquals(await d.notify('checkout_recent_use', 1, 'checkout_recent_use:00ff', true), true);
+  assertEquals(JSON.parse(hits[1].body).lock_writes, true, 'the lock-writes state goes with the push (its words for a held check-out)');
 });
 
 Deno.test('deps: report v3 or v2 missing (not applied yet): the report goes to the next one down (the entries left out); any other error stops', async () => {

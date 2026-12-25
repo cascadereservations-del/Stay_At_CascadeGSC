@@ -26,13 +26,13 @@ export function makeDeps(db: DbLike, env: Env, fetchFn: Fetch, nowMs: () => numb
     },
     connect: () => connectTTLock(env, fetchFn, nowMs),
     // owner/admin phones through notify-staff-inbox (kind door_code), with the cron secret like hazard-ingest. No name, code or stay in the body.
-    notify: async (reason, n, key) => {
+    notify: async (reason, n, key, lockWrites) => {
       const url = env('SUPABASE_URL');
       if (!url) return false;
       const r = await fetchFn(`${url.replace(/\/+$/, '')}/functions/v1/notify-staff-inbox`, {
         method: 'POST', signal: AbortSignal.timeout(15_000),
         headers: { 'Content-Type': 'application/json', 'x-cascade-cron-secret': env('CASCADE_CRON_SHARED_SECRET') ?? '' },
-        body: JSON.stringify({ kind: 'door_code', reason, n, key }),
+        body: JSON.stringify({ kind: 'door_code', reason, n, key, lock_writes: lockWrites === true }),
       });
       await r.body?.cancel().catch(() => {});
       return r.ok;

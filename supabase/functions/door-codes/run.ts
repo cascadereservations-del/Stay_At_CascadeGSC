@@ -63,7 +63,8 @@ export type Deps = {
   tick: () => Promise<Tick | null>;                                // null = the read failed
   report: (r: Report) => Promise<{ nudges: Nudge[] } | null>;      // null = the write failed
   connect: () => Promise<Connected>;
-  notify: (reason: string, n: number, key: string) => Promise<boolean>;
+  /** lockWrites: whether this run's lock writes are on (the push words for a held check-out say whether the lock keeps it) */
+  notify: (reason: string, n: number, key: string, lockWrites: boolean) => Promise<boolean>;
   log: (m: string) => void;
 };
 export type Summary = {
@@ -266,7 +267,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   for (const n of nudges) { const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]); }
   const sent: { reason: string; ref: string }[] = [];
   for (const [reason, list] of byReason) {
-    const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref))).catch(() => false);
+    const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref)), out.lock_writes === true).catch(() => false);
     if (pushed) for (const n of list) sent.push({ reason: n.reason, ref: n.ref });
     else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);
   }

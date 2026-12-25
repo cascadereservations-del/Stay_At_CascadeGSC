@@ -11,7 +11,9 @@ export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_to
   // review fix: a code used in the hour before check-out with the next guest arriving within the hour (no hold possible; it ended on time)
   'checkout_tight'] as const;
 export type DoorCodeReason = (typeof DOOR_CODE_REASONS)[number];
-export type DoorCodeEvent = { kind: 'door_code'; reason: DoorCodeReason; n: number; key: string };
+/** lockWrites: the door-codes job said lock writes are on (it moves a held end on the lock); absent = off or an older job, so the words promise nothing
+ *  about the lock (review fix: with lock writes off the lock still ends the code at check-out). */
+export type DoorCodeEvent = { kind: 'door_code'; reason: DoorCodeReason; n: number; key: string; lockWrites?: true };
 export const DOOR_CODE_URL = './#home';
 export const DOOR_CODE_TAG = 'door-code';
 /** Reasons a person must act on soon (a guest could be locked out or let in wrongly): each has its own push tag, so a later alert of another reason never
@@ -28,10 +30,10 @@ export function parseDoorCodeEvent(b: Record<string, unknown>): { ok: true; valu
   if (typeof b.reason !== 'string' || !(DOOR_CODE_REASONS as readonly string[]).includes(b.reason)) return { ok: false, reason: 'bad_reason' };
   if (typeof b.n !== 'number' || !Number.isInteger(b.n) || b.n < 1 || b.n > 99) return { ok: false, reason: 'bad_n' };
   if (typeof b.key !== 'string' || !KEY.test(b.key) || !b.key.startsWith(`${b.reason}:`)) return { ok: false, reason: 'bad_key' };
-  return { ok: true, value: { kind: 'door_code', reason: b.reason as DoorCodeReason, n: b.n, key: b.key } };
+  return { ok: true, value: { kind: 'door_code', reason: b.reason as DoorCodeReason, n: b.n, key: b.key, ...(b.lock_writes === true ? { lockWrites: true as const } : {}) } };
 }
 
-export function doorCodeBody(reason: DoorCodeReason, n: number): string {
+export function doorCodeBody(reason: DoorCodeReason, n: number, lockWrites = false): string {
   const many = n > 1;
   switch (reason) {
     case 'airbnb_no_code': return many ? `${n} Airbnb stays need a door code.` : 'An Airbnb stay needs a door code.';
@@ -54,8 +56,12 @@ export function doorCodeBody(reason: DoorCodeReason, n: number): string {
     case 'no_code_48h': return many ? `${n} guests arrive in 2 days without a door code on the lock.` : 'A guest arrives in 2 days without a door code on the lock.';
     case 'no_code_24h': return many ? `${n} guests arrive tomorrow without a door code on the lock.` : 'A guest arrives tomorrow without a door code on the lock.';
     case 'no_code_today': return many ? `${n} guests arrive today without a door code on the lock.` : 'A guest arrives today without a door code on the lock.';
-    // under 100 characters for the lock screen: the Remove code button is on the card the push opens
-    case 'checkout_recent_use': return many ? `${n} door codes used before check-out: kept up to six hours, until checked out, ready or next guest.`
+    // under 100 characters for the lock screen: the Remove code button is on the card the push opens. With lock writes off the job never moves the end on
+    // the lock (it still ends the code at check-out), so those words promise only the app's hold and say to extend it in TTLock if needed (review fix)
+    case 'checkout_recent_use': return !lockWrites
+      ? (many ? `${n} door codes used before check-out: held in the app up to six hours. Extend in TTLock if needed.`
+        : 'Door code used before check-out: held in the app up to six hours. Extend in TTLock if needed.')
+      : many ? `${n} door codes used before check-out: kept up to six hours, until checked out, ready or next guest.`
       : 'Door code used before check-out: kept up to six hours, until checked out, room ready or next guest.';
     case 'checkout_tight': return many ? `${n} door codes were used just before check-out, with the next guests right after. They ended on time.`
       : 'A door code was used just before check-out, with the next guest right after. It ended on time.';

@@ -17,7 +17,7 @@ type FakeOpts = {
   info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null; recordsFail?: boolean; passcodes?: LockPasscode[] | null;
 };
 function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
-  const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [], windows: string[] = [];
+  const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [], pushLocks: boolean[] = [], windows: string[] = [];
   let connects = 0; let lists = 0;
   const lock: TTLock = {
     passcodes: async () => { lists++; return o.passcodes === undefined ? [] : o.passcodes; },
@@ -33,10 +33,10 @@ function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
     tick: async () => tick === null ? null : { ok: true, enabled: true, lock_writes: true, jobs: [], tests: [], nudges: [], ...tick },
     report: async (r) => { reports.push(r); return { nudges: r.nudges_sent ? [] : (o.reportNudges ?? []) }; },
     connect: async () => { connects++; return o.connect ?? { ok: true, lock }; },
-    notify: async (reason, n, key) => { pushes.push({ reason, n, key }); return o.notifyOk ?? true; },
+    notify: async (reason, n, key, lockWrites) => { pushes.push({ reason, n, key }); pushLocks.push(lockWrites); return o.notifyOk ?? true; },
     log: () => {},
   };
-  return { deps, lockCalls, reads, reports, pushes, windows, connects: () => connects, lists: () => lists };
+  return { deps, lockCalls, reads, reports, pushes, pushLocks, windows, connects: () => connects, lists: () => lists };
 }
 const GOOD = { ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: T0 - 3_600_000, last_entry_type: 'passcode' };
 
@@ -457,4 +457,14 @@ Deno.test('a tight turnover\'s checkout_recent_use (ref :tight) pushes as checko
   assert(f.pushes[0].key.startsWith('checkout_tight:'));
   assertEquals(f.reports[1].nudges_sent, [{ reason: 'checkout_recent_use', ref: tight.ref }, { reason: 'checkout_recent_use', ref: held.ref }]);
   assertEquals(out.alerts_sent, 2);
+});
+
+Deno.test('review fix: the push for a held check-out carries whether lock writes are on (its words promise the lock keeps it only then)', async () => {
+  const held = { reason: 'checkout_recent_use', ref: `${B}:1801807200000`, stay_uid: 'zz-b' };
+  const off = fake({ nudges: [held], lock_writes: false });
+  await runDoorCodes(off.deps);
+  assertEquals([off.pushes.map((x) => x.reason), off.pushLocks], [['checkout_recent_use'], [false]]);
+  const on = fake({ nudges: [held], lock_writes: true });
+  await runDoorCodes(on.deps);
+  assertEquals([on.pushes.map((x) => x.reason), on.pushLocks], [['checkout_recent_use'], [true]]);
 });

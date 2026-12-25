@@ -144,7 +144,7 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
     message = { title: INBOX_TITLE, body: hazardBody(e.template, e.signal), url: NOTICE_URL, tag: NOTICE_TAG };
   } else if (e.kind === 'door_code') {
     subs = await d.recipients(); // the inbox topic phones: active owner/admin
-    message = { title: INBOX_TITLE, body: doorCodeBody(e.reason, e.n), url: DOOR_CODE_URL, tag: doorCodeTag(e.reason) }; // critical reasons: their own tag
+    message = { title: INBOX_TITLE, body: doorCodeBody(e.reason, e.n, e.lockWrites === true), url: DOOR_CODE_URL, tag: doorCodeTag(e.reason) }; // critical reasons: their own tag
   } else if (e.kind === 'guide_name') {
     subs = await d.recipients(); // the inbox topic phones: active owner/admin
     message = { title: INBOX_TITLE, body: GUIDE_NAME_BODY, url: GUIDE_NAME_URL, tag: GUIDE_NAME_TAG };
