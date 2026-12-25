@@ -35,7 +35,7 @@ begin
   foreach r in array array['public.r5_caller_role_v1()', 'public.current_staff_authorized(text,uuid)', 'public._stay_house_time_v1(text)', 'public.staff_redact_v1(text)',
                            'public.door_codes_settings_v1()', 'public.door_lock_property_v1(uuid)', 'public.door_code_stay_v1(uuid,text)', 'public.door_lock_needs_v1(uuid,timestamptz)',
                            'public.door_code_guest_in_v1(uuid,text)', 'public.door_code_kept_covers_v1(uuid,text)', 'public.airbnb_block_gaps_v1()',
-                           'public.staff_push_claim_v1(text)', 'public.s_inventory_actor_name_v1(uuid)', 'public.stay_continues_v1(uuid,date)'] loop
+                           'public.staff_push_claim_v1(text)', 'public.s_inventory_actor_name_v1(uuid)', 'public.stay_continues_v1(uuid,date)', 'public.s137_stay_v1(uuid,text)'] loop
     if to_regprocedure(r) is null then raise exception 'staff alerts: % is missing', r using errcode = '55000'; end if;
   end loop;
 end $g$;
@@ -311,6 +311,9 @@ create or replace function public.staff_alerts_tasks_clear_v1(p_now timestamptz 
 returns integer language plpgsql security definer set search_path = '' as $$
 declare t record; v_note text; v_n integer := 0; v_uuid constant text := '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'; v_day date;
 begin
+  -- what a guest asked for is over with the stay: off the lists, and its task closes below
+  update public.item_requests q set status = 'done', resolved_at = p_now, resolved_note = 'The stay is over.'
+   where q.status = 'open' and q.source = 'guest' and exists (select 1 from public.s137_stay_v1(q.property_id, q.stay_key) st where st.checkout_date < (p_now at time zone 'Asia/Manila')::date);
   for t in select f.id, f.property_id, f.source_kind, lower(f.source_ref) as ref, f.created_at from public.follow_up_tasks f
             where f.status in ('open', 'in_progress') and f.idempotency_key like 'system:%'
               and f.source_kind in ('supply_reminder', 'restock_reminder', 'stay_continues', 'meter_estimate_blocked', 'item_request') loop

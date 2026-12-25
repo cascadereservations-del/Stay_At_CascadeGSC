@@ -2,7 +2,7 @@
 -- The job takes its own clock (p_now), so the 15 and 30 minute rules and the night rule are tested at fixed Manila hours of one day (tomorrow's date + 100,
 -- far from any real row). What reads the wall clock (airbnb_block_gaps_v1, the app functions) is tested on its own at the end.
 begin;
-select plan(125);
+select plan(127);
 
 create function pg_temp.who(u text) returns text language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated', 'aal', 'aal2', 'iat', extract(epoch from now())::bigint)::text, true) $$;
@@ -232,6 +232,14 @@ insert into public.inventory_stock_movements(item_id, property_id, kind, quantit
 select i, '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'reconcile', 1, 9, 'Synthetic count', 'a1e00000-0000-4000-8000-0000000000a2', 'zz-al-count-' || i from unnest(array['a1e40000-0000-4000-8000-000000000001', 'a1e40000-0000-4000-8000-000000000002']::uuid[]) i;
 select is(public.staff_alerts_tasks_clear_v1(), 2, 'counted above the level: both close');
 select is((select string_agg(source_ref, ',' order by source_ref) from public.follow_up_tasks where title like 'Synthetic %' and status = 'open'), '2026-13-45:ZZ,not-an-id,zz-al-folio-1', 'an unreadable ref is left alone, and money never closes by itself');
+
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name) values
+  ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zzalpast', 'airbnb', 'confirmed', public.manila_today() - 9, public.manila_today() - 1, 'Zed Past'), ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zzaltoday', 'airbnb', 'confirmed', public.manila_today() - 9, public.manila_today(), 'Zoe Today');
+insert into public.item_requests(id, property_id, stay_key, requested_by, requester_role, items, source) select ('a1e60000-0000-4000-8000-00000000000' || n)::uuid, '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', k, 'a1e00000-0000-4000-8000-0000000000a2', 'admin', '[{"name":"cot","qty":1}]', src
+  from (values (1, 'zzalpast', 'guest'), (2, 'zzaltoday', 'guest'), (3, 'zzalpast', 'staff')) v(n, k, src);
+select public.system_task_open_v1('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'item_request', 'a1e60000-0000-4000-8000-000000000001', 'Synthetic cot');
+select is(public.staff_alerts_tasks_clear_v1(), 1, 'the stay is over: the task of what its guest asked for closes');
+select is((select string_agg(status, ',' order by id) from public.item_requests where id::text like 'a1e60000%'), 'done,open,open', 'only a guest''s request, and only after the check-out day');
 
 -- 10b. The review's cases: night, a lockout behind another chat, a forgotten alert, a closed chat, a missed code after check-out
 delete from public.staff_alerts; delete from public.calendar_events where uid like 'zz-al-%'; delete from public.concierge_handoffs where psid like 'zz-al-%'; delete from public.work_orders where title like 'Synthetic%'; delete from public.verifier_findings where key like '%zz-al'; delete from public.door_codes where stay_uid like 'zz-al-%';
