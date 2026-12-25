@@ -95,13 +95,13 @@ const KEY = 'cascade.book.v2', HOLD = 'cascade.hold.v2', MB10 = 10485760; /* the
 const TAKEN = 'Those dates have just been taken. Please choose new ones.', PAID_TAKEN = 'Someone booked these dates just before you. If you have already paid, please send us your receipt on Messenger, so your host can return your payment or offer you other dates.';
 const CLOSED = 'This request is no longer open. If you have already paid, please message us with your receipt and we will sort it out.';
 const BIG = 'That file is over 10 MB. Please choose a screenshot of your receipt instead.', TYPE = 'Please choose a JPG, PNG or PDF of your receipt. A screenshot works well.', HEIC = 'That photo is a HEIC file, which we cannot open. Please take a screenshot of it and choose the screenshot.';
-const WHO = ['guests', 'name', 'cc', 'phone', 'email', 'mates', 'co2', 'pay', 'dep']; /* kept with a hold, so it can be finished in another tab */
-const KEEP = ['tab', 'step', 'view', 'ci', 'co', 'guests', 'name', 'cc', 'phone', 'email', 'mates', 'co2', 'pay', 'dep', 'hold', 'posted', 'done'];
+const WHO = ['guests', 'name', 'cc', 'phone', 'email', 'mates', 'co2', 'req', 'rq2', 'pay', 'dep']; /* kept with a hold, so it can be finished in another tab */
+const KEEP = ['tab', 'step', 'view', 'ci', 'co', 'guests', 'name', 'cc', 'phone', 'email', 'mates', 'co2', 'req', 'rq2', 'pay', 'dep', 'hold', 'posted', 'done'];
 
 class Site extends window.DCLogic {
 constructor() {
   super();
-  this.state = { tab: 'home', step: 1, view: today().slice(0, 7), ci: '', co: '', guests: 2, name: '', cc: '+63', phone: '', email: '', mates: ['', ''], co2: false, pay: 'g', dep: 0, hold: null, posted: null, done: null,
+  this.state = { tab: 'home', step: 1, view: today().slice(0, 7), ci: '', co: '', guests: 2, name: '', cc: '+63', phone: '', email: '', mates: ['', ''], co2: false, req: '', rq2: false, pay: 'g', dep: 0, hold: null, posted: null, done: null,
     shot: 0, place: 0, story: 0, copied: '', zoom: false, q: false, big: false, rec: null, busy: '', err: {}, note: '', back: false, q1: null, qErr: 0, blocked: [], cal: '' };
   this.seen = {}; this.got = {};
 }
@@ -273,11 +273,11 @@ asked() { const s = this.state; return [s.hold, s.posted].find((b) => b && b.key
 mine() { const b = this.asked(); return !!b && (!b.until || Date.now() - new Date(b.until) < 4e6); } /* it may still show as booked: an ended hold is cleared from the calendar once an hour */
 mates() { const s = this.state; return s.mates.slice(0, s.guests - 1).map((x) => x.trim()).filter(Boolean); }
 /* what the host was told. When any of it changes, the request is sent again */
-sig() { const s = this.state; return JSON.stringify([s.name.trim(), this.phoneFull(), s.email.trim(), s.guests, this.mates(), s.pay, this.money().withDep]); }
+sig() { const s = this.state; return JSON.stringify([s.name.trim(), this.phoneFull(), s.email.trim(), s.guests, this.mates(), s.req.trim(), s.pay, this.money().withDep]); }
 told(b) { return !b.sig || b.sig === this.sig(); }
 payload() {
   const s = this.state, q = s.q1, mates = this.mates(), m = this.money();
-  const notes = [mates.length ? 'With: ' + mates.join(', ') : '', 'Paying by ' + (s.pay === 'b' ? 'bank transfer' : 'GCash'), m.withDep ? peso(RULE.deposit) + ' refundable deposit sent together' : ''].filter(Boolean).join('. ');
+  const notes = [s.req.trim() ? 'Please prepare: ' + s.req.trim() : '', mates.length ? 'With: ' + mates.join(', ') : '', 'Paying by ' + (s.pay === 'b' ? 'bank transfer' : 'GCash'), m.withDep ? peso(RULE.deposit) + ' refundable deposit sent together' : ''].filter(Boolean).join('. ');
   return { guest_name: s.name.trim(), guest_phone: this.phoneFull(), guest_email: s.email.trim() || undefined, checkin_date: s.ci, checkout_date: s.co, pax: s.guests, notes, companions: mates, deposit_included: m.withDep || undefined, replace_token: (s.posted || s.hold || {}).token || undefined, total_amount: q.total, deposit_amount: q.total, pay_full: true, contact_type: 'phone' };
 }
 money() { const s = this.state, away = s.ci ? span(today(), s.ci) : 99, must = away < 2, withDep = must || s.dep === 1; return { away, must, withDep, due: (s.q1 ? s.q1.total : 0) + (withDep ? RULE.deposit : 0) }; }
@@ -455,7 +455,7 @@ barsC: W && W.mv === 'ink' ? 'bars fone dk' : 'bars fone', inkL: W && W.v === 'i
 q: s.q, qB: s.q ? 'qsb on' : 'qsb', qC: s.q ? 'panel qs on' : 'panel qs', qShut: !s.q, help: () => this.setState({ q: !s.q }), showNext: s.tab !== 'reserve', nextName: NAMES[nt], nextTab: go[nt],
 resTitle: s.step === 4 && s.back ? 'Welcome back.' : s.step === 4 ? 'Almost yours.' : s.step === 5 ? 'We can’t wait\nto host you.' : s.step === 6 ? 'Almost\nhome.' : ready ? (n <= 7 ? ['', 'One night', 'Two nights', 'Three nights', 'Four nights', 'Five nights', 'Six nights', 'A whole week'][n] : n + ' nights') + ' to breathe.' : 'A night?\nA week?\nA month?',
 resSub: s.step === 4 ? (away >= RULE.holdDays ? 'Dates often fill early.' : 'We’re getting things ready for you.') : s.step === 5 ? 'We’ll leave the light on.' : s.step === 6 ? 'A few details, and the rest is ours to prepare.' : long ? 'For a month or longer, we’ll set it up with you personally.' : up ? (up[0] - n === 1 ? 'Linger one more night' : 'Linger two more nights') + ' and enjoy ' + up[1] + '% off every night.' : pct ? 'You’re enjoying ' + pct + '% off every night.' : n === 1 ? 'Linger a second night and enjoy 5% off both.' : 'The longer you linger, the gentler the rate.',
-s1: s.step === 1, s2: s.step === 2, s3: s.step === 3, s4: s.step === 4, s5: s.step === 5, nm: s.name, ph: s.phone, em: s.email, cc: s.cc, ccs: CCS.map((c) => ({ v: c[0], t: c[1] + ' ' + c[0], on: c[0] === s.cc })), setN: (e) => this.setState({ name: e.target.value, err: { ...E, name: '' } }), setE: (e) => this.setState({ email: e.target.value, err: { ...E, email: '' } }), setC: (e) => this.setState({ cc: e.target.value }),
+s1: s.step === 1, s2: s.step === 2, s3: s.step === 3, s4: s.step === 4, s5: s.step === 5, nm: s.name, ph: s.phone, em: s.email, cc: s.cc, ccs: CCS.map((c) => ({ v: c[0], t: c[1] + ' ' + c[0], on: c[0] === s.cc })), setN: (e) => this.setState({ name: e.target.value, err: { ...E, name: '' } }), setE: (e) => this.setState({ email: e.target.value, err: { ...E, email: '' } }), rq: s.req, rqAsk: !s.rq2, rqOpen: s.rq2, openRq: () => this.setState({ rq2: true }), setR: (e) => this.setState({ req: e.target.value }), setC: (e) => this.setState({ cc: e.target.value }),
 setP: (e) => { let v = e.target.value, c = s.cc; const hit = v.trim()[0] === '+' && CCS.map((x) => x[0]).filter((x) => v.trim().startsWith(x)).sort((a, b) => b.length - a.length)[0]; if (hit) { c = hit; v = v.trim().slice(hit.length).trim(); } this.setState({ phone: v, cc: c, err: { ...E, phone: '' } }); }, eN: E.name, eP: E.phone, eE: E.email, bN: !!E.name, bP: !!E.phone, bE: !!E.email,
 noCal,
 toOne: () => this.setState({ step: 1, note: '' }), toTwo: () => { if (noCal) this.loadCal(); else if (long) window.open(MSG + '?text=' + encodeURIComponent(sum), '_blank', 'noopener'); else if (ready && s.qErr) this.quote(); else if (Q1) this.setState({ step: 2, note: '' }); },

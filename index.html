@@ -402,6 +402,8 @@
 <div class="fl em"><label for="em">Email, for your confirmation</label><input id="em" type="email" autocomplete="email" maxlength="120" placeholder="Recommended" value="{{ em }}" onInput="{{ setE }}" aria-invalid="{{ bE }}" aria-describedby="emE"><sc-if value="{{ bE }}"><p id="emE" class="er" role="alert">{{ eE }}</p></sc-if></div>
 <sc-if value="{{ coAsk }}"><button type="button" class="tl2" aria-expanded="false" onClick="{{ openCo }}"><span>{{ coLab }}</span><small>Optional</small></button></sc-if>
 <sc-if value="{{ coOpen }}"><div class="flds"><sc-for list="{{ mates }}" as="c"><div class="fl"><label for="{{ c.id }}">{{ c.t }}</label><input id="{{ c.id }}" type="text" autocomplete="off" maxlength="80" value="{{ c.v }}" onInput="{{ c.put }}"></div></sc-for></div></sc-if>
+<sc-if value="{{ rqAsk }}"><button type="button" class="tl2" aria-expanded="false" onClick="{{ openRq }}"><span>Anything we should prepare?</span><small>Optional</small></button></sc-if>
+<sc-if value="{{ rqOpen }}"><div class="fl"><label for="rq">Anything we should prepare?</label><input id="rq" type="text" autocomplete="off" maxlength="140" placeholder="Like an extra bed or a late arrival" value="{{ rq }}" onInput="{{ setR }}"></div></sc-if>
 </div>
 <div class="end">
 <button type="button" class="solid cta" onClick="{{ toThree }}">Continue to payment</button></div>
