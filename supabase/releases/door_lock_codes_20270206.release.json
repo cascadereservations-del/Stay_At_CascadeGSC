@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/door-lock-codes",
-    "commit": "a72d19d383499d83e5daf543cb9b7678d7f66318"
+    "commit": "48a9ad38e2c8fe0f411ed087e1d6c9738fade4f1"
   },
   "migrations": [
     "20270206000500_door_lock_codes.sql"
