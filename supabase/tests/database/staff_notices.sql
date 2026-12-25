@@ -1,7 +1,7 @@
 -- staff_notices_20270208: what a booking still misses (the guest page's own rule), "Details missing" on Do now, Copy reminder, and the notices that were only in Telegram.
 -- MADE-UP people, stays, numbers and amounts only. Inside begin/rollback. The clock is the real one where the app reads it; the job gets fixed Manila hours.
 begin;
-select plan(99);
+select plan(101);
 
 create function pg_temp.id(p text) returns uuid language sql immutable as $$ select ('b5e00500-0000-4000-8000-0000000000' || p)::uuid $$;
 create function pg_temp.who(u text) returns void language sql as $$
@@ -110,6 +110,8 @@ select pg_temp.who('02');
 create temp table n on commit drop as select public.staff_notices_v1() as j;
 select is((select string_agg(concat_ws('/', x ->> 'name', x ->> 'day', x ->> 'needs', x ->> 'soon', x ->> 'copied_at' is not null), ' ' order by o) from n, jsonb_array_elements(j -> 'missing') with ordinality t(x, o)),
           concat('Zoe Sample/', pg_temp.d(1), '/1 ID and 1 more name with ID/', ((public.stay_missing_v1(pg_temp.id('d1')) ->> 'at_in')::timestamptz <= now() + interval '24 hours')::text, '/f Zara Sample/', pg_temp.d(5), '/1 ID, 1 more name with ID and the deposit/false/t'), 'admin: both bookings, and who was reminded');
+insert into public.follow_up_tasks(id, property_id, title, purpose, status, source_kind, source_ref) values (pg_temp.id('b7'), pg_temp.house(), 'zz IDs missing', 'other', 'open', 'guest_details', 'zz-1'), (pg_temp.id('b8'), pg_temp.house(), 'zz other', 'other', 'open', 'stay_continues', 'zz-2');
+select is(public.staff_notices_v1() -> 'tasks', jsonb_build_array(pg_temp.id('b7')), 'the older task for the same thing is named, so the app shows it once');
 select pg_temp.who('04'); select is(public.staff_notices_v1() -> 'missing', '[]'::jsonb, 'finance: no guest details');
 select pg_temp.who('03'); select is(public.staff_notices_v1(), '{"ok": true, "off": []}'::jsonb, 'cleaner: only dates that fell away');
 select set_config('request.jwt.claims', '', true); select is(public.staff_notices_v1() ->> 'ok', 'false', 'nobody signed in: nothing');
@@ -187,6 +189,9 @@ select is((select string_agg(c.name, ',' order by c.name) from public.guest_comp
 select is(public.staff_notice_act_v1('contact:' || pg_temp.id('f9'), 'save') ->> 'already', 'true', 'saved once');
 update public.airbnb_reservations set payout_email_message_id = 'zz-pay-1', payout_date = pg_temp.d(0), payout_amount = 3510 where id = pg_temp.id('d5');
 select ok(pg_temp.todo('payout') is null and (pg_temp.good('payout') ->> 'amount')::numeric = 3510, 'the payout e-mail moves it to good to know');
+update public.airbnb_reservations set payout_email_message_id = null, payout_date = null where id = pg_temp.id('d5'); select public.staff_notice_act_v1('payout:' || pg_temp.id('d5'), 'ok');
+select is(pg_temp.todo('payout'), null, 'or someone checked it on Airbnb');
+update public.airbnb_reservations set payout_email_message_id = 'zz-pay-1', payout_date = pg_temp.d(0) where id = pg_temp.id('d5');
 update public.booking_inquiries set receipt_image_path = 'zz/receipt.jpg' where id = pg_temp.id('c4');
 select is(pg_temp.todo('paid'), null, 'the receipt came: gone');
 

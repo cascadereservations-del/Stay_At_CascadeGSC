@@ -178,7 +178,8 @@ begin
   return query
     select 'payout'::text, 'payout:' || a.id, jsonb_build_object('name', a.guest_name, 'day', a.checkin_date, 'amount', a.host_payout, 'days', v_today - a.checkin_date), (a.checkin_date + 2)::timestamp at time zone 'Asia/Manila', true
       from public.airbnb_reservations a
-     where a.property_id = p_property_id and a.source = 'airbnb' and a.status = 'confirmed' and a.payout_email_message_id is null and a.payout_date is null and a.checkin_date between v_today - 60 and v_today - 2;
+     where a.property_id = p_property_id and a.source = 'airbnb' and a.status = 'confirmed' and a.payout_email_message_id is null and a.payout_date is null and a.checkin_date between v_today - 60 and v_today - 2
+       and not exists (select 1 from public.staff_notice_marks k where k.property_id = p_property_id and k.key = 'payout:' || a.id);
 
   -- power cuts: the state power-watch keeps (app_settings power_watch_notice:<date>), and Airbnb's own calendar as the proof
   return query
@@ -357,6 +358,8 @@ begin
   end if;
   if not v_all and v_role <> 'finance' then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
   return jsonb_build_object('ok', true,
+    -- the older tasks for the same things (daily-digest, calendar-sync): the app leaves them out of To do, the Tasks tab keeps them
+    'tasks', case when v_all then (select coalesce(jsonb_agg(f.id), '[]'::jsonb) from public.follow_up_tasks f where f.property_id = v_prop and f.status in ('open', 'in_progress') and f.source_kind in ('guest_details', 'calendar_block')) else '[]'::jsonb end,
     'missing', case when v_all then (select coalesce(jsonb_agg(jsonb_build_object('id', m ->> 'id', 'name', m ->> 'name', 'day', m ->> 'checkin_date', 'needs', public.stay_missing_words_v1(m), 'msg', public.stay_arrival_message_v1(m), 'soon', (m ->> 'at_in')::timestamptz <= now() + interval '24 hours', 'here', (m ->> 'at_in')::timestamptz <= now(),
                  'copied_at', (select k.at from public.staff_notice_marks k where k.property_id = v_prop and k.key = 'remind:' || (m ->> 'id'))) order by m ->> 'at_in', m ->> 'id'), '[]'::jsonb) from public.stay_missing_list_v1(v_prop) m) else '[]'::jsonb end,
     'todo', (select coalesce(jsonb_agg(jsonb_build_object('kind', t.kind, 'key', t.key, 'data', t.data, 'since', t.since) order by t.since), '[]'::jsonb) from public.staff_notice_todo_v1(v_prop) t where v_all or t.money),
@@ -397,7 +400,7 @@ begin
   if v_role is null or v_role not in ('owner', 'admin') or not public.current_staff_authorized('manage_operations', v_prop) then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
   v_me := coalesce(public.s_inventory_actor_name_v1(auth.uid()), 'Staff app');
 
-  if v_kind in ('cancelled', 'power_guest') and p_answer = 'ok' then
+  if v_kind in ('cancelled', 'power_guest', 'payout') and p_answer = 'ok' then
     if not exists (select 1 from public.staff_notice_todo_v1(v_prop) x where x.key = p_key) then return jsonb_build_object('ok', true, 'already', true); end if;
     insert into public.staff_notice_marks(property_id, key, by) values (v_prop, p_key, auth.uid()) on conflict do nothing;
     return jsonb_build_object('ok', true);
