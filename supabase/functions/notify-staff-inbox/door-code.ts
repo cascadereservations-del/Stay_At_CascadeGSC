@@ -5,7 +5,8 @@ export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_to
   // door_code_safeguards_20270206 (owner 25 Dec: nothing leaves without an admin): a booking missing or cancelled (code kept until Keep or Remove), a change
   // held (Apply or Keep), a later check-out not on the lock yet, no code yet (48 h, 24 h, arrival day), a code the pass skipped for an error
   'booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h', 'no_code_today', 'tick_error',
-  // the owner's pick 1 (25 Dec 06:15 "Build with both picks"): a code used in the hour before check-out is held at check-out (Keep or Remove), asked hourly
+  // the owner's pick 1 (25 Dec 06:15 "Build with both picks"; 08:17 the 6-hour rule): a code used in the hour before check-out is kept up to six hours and
+  // ends by itself when the guest is checked out, the room is ready or the next guest is in (Remove code in the app ends it now); said once, no repeat
   'checkout_recent_use',
   // review fix: a code used in the hour before check-out with the next guest arriving within the hour (no hold possible; it ended on time)
   'checkout_tight'] as const;
@@ -53,8 +54,9 @@ export function doorCodeBody(reason: DoorCodeReason, n: number): string {
     case 'no_code_48h': return many ? `${n} guests arrive in 2 days without a door code on the lock.` : 'A guest arrives in 2 days without a door code on the lock.';
     case 'no_code_24h': return many ? `${n} guests arrive tomorrow without a door code on the lock.` : 'A guest arrives tomorrow without a door code on the lock.';
     case 'no_code_today': return many ? `${n} guests arrive today without a door code on the lock.` : 'A guest arrives today without a door code on the lock.';
-    case 'checkout_recent_use': return many ? `${n} guests used their door code in the hour before check-out. The codes still work: Keep or Remove.`
-      : 'A guest used the door code in the hour before check-out. It still works: tap Keep or Remove.';
+    // under 100 characters for the lock screen: the Remove code button is on the card the push opens
+    case 'checkout_recent_use': return many ? `${n} door codes used before check-out: kept up to six hours, until checked out, ready or next guest.`
+      : 'Door code used before check-out: kept up to six hours, until checked out, room ready or next guest.';
     case 'checkout_tight': return many ? `${n} door codes were used just before check-out, with the next guests right after. They ended on time.`
       : 'A door code was used just before check-out, with the next guest right after. It ended on time.';
     case 'tick_error': return many ? `${n} door codes could not be checked. Tap to look.` : 'A door code could not be checked. Tap to look.';

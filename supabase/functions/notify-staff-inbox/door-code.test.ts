@@ -94,12 +94,14 @@ Deno.test('safeguards: a critical door alert has its own push tag per reason (ne
   assertEquals(f.sent[0], { title: 'Cascade Staff', body: 'A booking is missing or cancelled. Its door code is kept: tap Keep or Remove.', url: './#home', tag: 'door-urgent-booking-missing' });
 });
 
-Deno.test('checkout_recent_use (owner pick 1, 25 Dec): accepted, its own urgent tag, says the code still works and asks Keep or Remove; no name, no number for one', async () => {
+Deno.test('checkout_recent_use (owner pick 1, 25 Dec 08:17 the 6-hour rule): accepted, its own urgent tag, says kept up to six hours and the three endings; no Keep; no name, no number for one', async () => {
   const p = parseEvent({ kind: 'door_code', reason: 'checkout_recent_use', n: 1, key: 'checkout_recent_use:0011223344556677' });
   assert(p.ok);
   const one = doorCodeBody('checkout_recent_use', 1), many = doorCodeBody('checkout_recent_use', 3);
-  assert(one.includes('Keep or Remove') && one.includes('still works') && !/\d/.test(one), one);
-  assert(many.startsWith('3 guests used their door code'), many);
+  assertEquals(one, 'Door code used before check-out: kept up to six hours, until checked out, room ready or next guest.');
+  assert(!/\d/.test(one) && !one.includes('Keep') && one.length < 100, one);
+  assert(many.startsWith('3 door codes used before check-out') && many.includes('six hours') && many.includes('checked out') && many.includes('next guest'), many);
+  assert(doorCodeBody('checkout_recent_use', 99).length < 100);
   assertEquals(doorCodeTag('checkout_recent_use'), 'door-urgent-checkout-recent-use');
   const f = fake();
   await runInbox(p.value, f.deps);

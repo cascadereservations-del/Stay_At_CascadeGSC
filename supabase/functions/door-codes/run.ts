@@ -260,7 +260,8 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   out.alerts = nudges.length;
   if (!nudges.length) return out;
 
-  // one push per reason; a checkout_recent_use for a tight turnover (ref ...:tight: no hold, the code ended on the clock) has its own words
+  // one push per reason; a checkout_recent_use for a tight turnover (ref ...:tight: no hold, the code ended on the clock) has its own words. A held
+  // check-out's checkout_recent_use (kept up to six hours, ending by itself: owner 25 Dec 08:17) comes once; the database makes no hourly repeat of it
   const byReason = new Map<string, Nudge[]>();
   for (const n of nudges) { const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]); }
   const sent: { reason: string; ref: string }[] = [];
