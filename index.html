@@ -448,7 +448,7 @@
 <p class="p">Thank you for choosing Cascade.<br>It will be our joy to welcome you home.</p>
 <div class="tik"><div class="row"><div><span class="n">Check-in</span><p class="d">{{ dayIn }}</p><span class="n">From 2 PM</span></div><div><span class="n">Check-out</span><p class="d">{{ dayOut }}</p><span class="n">By 12 noon</span></div></div>
 <p class="rf"><span>{{ refB }}</span><span>{{ sentT }}</span></p></div>
-<p class="nx">{{ nextT }}</p>
+<sc-if value="{{ nextT }}"><p class="nx">{{ nextT }}</p></sc-if>
 <div class="end"><a class="solid cta" href="{{ hello }}" target="_blank" rel="noopener">Say hello on Messenger</a>
 <sc-if value="{{ stUrl }}"><a class="tl2" href="{{ stUrl }}"><span>View your booking</span></a></sc-if></div>
 </div></sc-if>

@@ -65,7 +65,7 @@ test.describe('booking', () => {
     await expect(page.locator('.tik')).toContainText('Booking 7C41A9E2'); await expect(page.locator('.tik')).toContainText('₱5,073 sent');
     expect(net.book).toHaveLength(1); expect(net.receipt).toHaveLength(1);
     expect(net.receipt[0].authorization).toBe('Bearer tok'); expect(net.receipt[0]['x-receipt-filename']).toBe('my_receipt.png');
-    await expect(page.getByRole('link', { name: 'View your booking' })).toHaveAttribute('href', TOKEN);
+    await expect(page.getByRole('link', { name: 'View your booking' })).toHaveAttribute('href', TOKEN); await expect(page.locator('.thx .nx')).toHaveCount(0);
     const hello = await page.getByRole('link', { name: 'Say hello on Messenger' }).getAttribute('href');
     expect(hello).toContain('https://www.messenger.com/t/699640026568720?text='); expect(decodeURIComponent(hello)).toContain('DIR-7C41A9E2');
     expect(net.errors).toEqual([]);
