@@ -44,11 +44,11 @@ select l from (select 'D grants ' || count(*) || ' ' || md5(coalesce(string_agg(
 union all
 select l from (select 'D keys ' || md5(coalesce(string_agg(to_jsonb(x)::text, ',' order by x.role::text), '')) from public.entry_default_keys x) q(l)
 union all
-select l from (select 'D functions ' || count(*) || ' ' || md5(coalesce(string_agg(p.oid::regprocedure::text || md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, '-'), ',' order by p.oid::regprocedure::text), '')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and p.proname like 'entry\_%') q(l)
+select l from (select 'D functions ' || count(*) || ' ' || md5(coalesce(string_agg(p.oid::regprocedure::text || md5(replace(pg_get_functiondef(p.oid), chr(13), '')) || coalesce(p.proacl::text, '-'), ',' order by p.oid::regprocedure::text), '')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and p.proname like 'entry\_%') q(l)
 ) s
 $l$;
 create function zz_dn_rehearsal.fp() returns text language sql stable as $f$ select md5(concat_ws('|',
-  (select string_agg(p.oid::regprocedure::text || ':' || md5(pg_get_functiondef(p.oid)) || ':' || coalesce(p.proacl::text, '-'), ',' order by p.oid::regprocedure::text)
+  (select string_agg(p.oid::regprocedure::text || ':' || md5(replace(pg_get_functiondef(p.oid), chr(13), '')) || ':' || coalesce(p.proacl::text, '-'), ',' order by p.oid::regprocedure::text)
      from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind in ('f', 'p')
        and not exists (select 1 from pg_depend x where x.classid = 'pg_proc'::regclass and x.objid = p.oid and x.deptype = 'e')),
   (select string_agg(c.relname || ':' || c.relkind::text || ':' || c.relrowsecurity::text || ':' || coalesce(c.relacl::text, '-'), ',' order by c.relname)

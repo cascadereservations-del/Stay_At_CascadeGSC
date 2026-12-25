@@ -3,7 +3,8 @@
 -- Counts and switches only: no names, no codes, no secrets, no TTLock ids.
 -- Before (A.6 and B.6) it must read:
 --   S setting present {"enabled": true, "lock_writes": false, "auto_send_direct": false}
---   S ledger door 20270206000000,20270206000100,20270206000200,20270206000400,20270206000500   (no 300 old notices draft, no 600 yet)
+--   S ledger door 20270206000000,20270206000100,20270206000200,20270206000400,20270206000500,20270206000550   (no 300 old notices draft, no 600 yet;
+--     550 = receipts to stock, live before this release. If receipts is not live, the list ends at ...500 instead: also fine. Anything else: stop.)
 --   S safeguards present (columns 15, tick yes)     S lock codes present (tables 3, door_codes columns 9, status columns 10, report v4 yes)
 --   S notices absent (reason code_update no, helpers 0, tick no)
 --   S cron door-codes-5m 1 */5 * * * * active true  S heartbeat door-codes-5m 1 last ok <within 10 minutes> ops_risk false

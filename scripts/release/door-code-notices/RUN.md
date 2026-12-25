@@ -77,7 +77,7 @@ A.5 Function versions, read (not pinned): `supabase functions list --project-ref
 notify-staff-inbox, entry-unlock). Then the drift check from `wt-dn-sol`: `node scripts/check-deploy-drift.mjs --only door-codes,notify-staff-inbox,entry-unlock`:
 all in sync. Any difference: stop (live is not what the release was built on).
 
-A.6 run `F/dn-state.sql > state-prep.txt`: it reads what its header lists (the setting exact; ledger door `...000,...100,...200,...400,...500`, no 300, no 600;
+A.6 run `F/dn-state.sql > state-prep.txt`: it reads what its header lists (the setting exact; ledger door `...000,...100,...200,...400,...500,...550` (550 = receipts; if receipts is not live it ends at `...500`, also fine), no 300, no 600;
 safeguards present; lock codes present; `S notices absent`; cron active; heartbeat within 10 minutes, ops_risk false; vault Set; owner accounts 1; lock list
 read within the last 2 hours). Codes ending / held: note them (they matter in PART B, not here).
 

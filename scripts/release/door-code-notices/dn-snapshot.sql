@@ -53,7 +53,7 @@ select l from (select 'D grants ' || count(*) || ' ' || md5(coalesce(string_agg(
 union all
 select l from (select 'D keys ' || md5(coalesce(string_agg(to_jsonb(x)::text, ',' order by x.role::text), '')) from public.entry_default_keys x) q(l)
 union all
-select l from (select 'D functions ' || count(*) || ' ' || md5(coalesce(string_agg(p.oid::regprocedure::text || md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, '-'), ',' order by p.oid::regprocedure::text), '')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and p.proname like 'entry\_%') q(l)
+select l from (select 'D functions ' || count(*) || ' ' || md5(coalesce(string_agg(p.oid::regprocedure::text || md5(replace(pg_get_functiondef(p.oid), chr(13), '')) || coalesce(p.proacl::text, '-'), ',' order by p.oid::regprocedure::text), '')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and p.proname like 'entry\_%') q(l)
 union all
 select l from (select 'X ' || left(md5(d.id::text), 10) || ' stay ' || left(md5(d.stay_uid), 10)
        || ' src ' || coalesce((select case when e.source = 'direct' or d.stay_uid ~* '^(direct:|cascade-direct-)' then 'direct' else e.source end from public.calendar_events e
