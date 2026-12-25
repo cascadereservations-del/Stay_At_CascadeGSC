@@ -1,6 +1,6 @@
 // deno test --allow-env release-expired-holds/report-reminders.test.ts - fakes only, synthetic data.
 import { assertEquals } from 'jsr:@std/assert@1';
-import { drain, type Deps, type Due, missingMessage, reminderBody } from './report-reminders.ts';
+import { drain, type Deps, type Due, missingMessage, reminderBody, reminderTitle } from './report-reminders.ts';
 import type { Sub } from './payout-notices.ts';
 
 const due = (date: string, over: Partial<Due> = {}): Due => ({ request_id: 'aaaaaaaa-0000-4000-8000-000000000001', ref: 'ABCD1234', payee_user_id: 'u1', checkout_date: date, stage: 1, owed_dates: ['2026-10-22', '2026-10-19'], ...over });
@@ -14,18 +14,23 @@ function world(rows: Due[], over: Partial<Deps> = {}) {
   return { deps, claims, releases, sents, pushes, logs, deleted };
 }
 
-Deno.test('body: hand-written dates, one / two / many, no amounts', () => {
-  assertEquals(reminderBody(['2026-10-19']), 'Paid ahead for 19 Oct. Please send the cleaning report.');
-  assertEquals(reminderBody(['2026-10-22', '2026-10-19']), 'Paid ahead for 19 Oct and 22 Oct. Please send the cleaning report for each.');
-  assertEquals(reminderBody(['2026-11-03', '2026-10-19', '2026-10-22']), 'Paid ahead for 19 Oct, 22 Oct and 3 Nov. Please send the cleaning report for each.');
-  assertEquals(reminderBody(['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04', '2026-10-05', '2026-10-06']), 'Paid ahead for 1 Oct, 2 Oct, 3 Oct, 4 Oct and 2 more. Please send the cleaning report for each.');
+Deno.test('words (Dec 25): the count of unsent reports, one / two / six, a repeated date counted once, no pay words, no dates', () => {
+  assertEquals([reminderTitle(['2026-10-19']), reminderBody(['2026-10-19'])], ['One cleaning report is not sent yet', 'When you have a moment, please send it.']);
+  assertEquals([reminderTitle(['2026-10-19', '2026-10-19'])], ['One cleaning report is not sent yet']);
+  assertEquals([reminderTitle(['2026-10-22', '2026-10-19']), reminderBody(['2026-10-22', '2026-10-19'])], ['2 cleaning reports are not sent yet', 'When you have a moment, please send them.']);
+  assertEquals([reminderTitle(['2026-11-03', '2026-10-19', '2026-10-22', '2026-10-19'])], ['3 cleaning reports are not sent yet']);
+  const six = ['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04', '2026-10-05', '2026-10-06'];
+  assertEquals([reminderTitle(six), reminderBody(six)], ['6 cleaning reports are not sent yet', 'When you have a moment, please send them.']);
+  for (const t of [reminderTitle(six), reminderBody(six), reminderTitle(['2026-10-19']), reminderBody(['2026-10-19'])]) {
+    assertEquals(/owed|paid|pay|ahead|₱|Oct/i.test(t), false, t);
+  }
 });
 Deno.test('one request with two owed dates: both rows claimed, ONE push with the contract text, both marked sent', async () => {
   const w = world([due('2026-10-19'), due('2026-10-22')]);
   assertEquals(await drain(w.deps), { groups: 1, sent: 1, failed: 0 });
   assertEquals(w.claims, ['2026-10-19', '2026-10-22']);
   assertEquals(w.sents, ['2026-10-19', '2026-10-22']);
-  assertEquals(w.pushes, [{ title: 'Cleaning report still owed', body: 'Paid ahead for 19 Oct and 22 Oct. Please send the cleaning report for each.', url: './checklist/', tag: 'report-owed' }]);
+  assertEquals(w.pushes, [{ title: '2 cleaning reports are not sent yet', body: 'When you have a moment, please send them.', url: './checklist/', tag: 'report-owed' }]);
   assertEquals(w.releases, []);
 });
 Deno.test('claim race: a lost first claim sends nothing; a lost later claim is not marked sent by us', async () => {
