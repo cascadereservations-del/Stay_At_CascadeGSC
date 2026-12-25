@@ -1,7 +1,7 @@
 -- receipt_stock_memory (migration 20270207000000). The badly read year no longer stops a receipt, a kept line is remembered, undo forgets it, and the check for a second entry asks
 -- only when it should: same photo, same order or parcel, or same item + price + day with no number to tell them apart. Fixtures use d7200000-... on their own property; everything rolls back.
 begin;
-select plan(48);
+select plan(49);
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.jwt(), auth.role() to anon, authenticated, service_role;
 create function pg_temp.id(p text) returns uuid language sql immutable as $$ select ('d7200000-0000-4000-8000-0000000000' || p)::uuid $$;
@@ -100,7 +100,7 @@ select pg_temp.draft('e3', 'a3', public.manila_today() - 4, 'Zz soap bar', 3, 52
 select pg_temp.as_user(pg_temp.id('a2'));
 select is(public.inventory_receipt_confirm_v2(pg_temp.id('e2'), pg_temp.lines('c1', 1), public.manila_today() - 3, 'zz7-key-000000013') ->> 'ok', 'true', 'a cleaner files the text under another item');
 reset role;
-select is((select item_id from public.receipt_item_aliases where property_id = pg_temp.id('b0') and alias_norm = 'zz soap bar'), pg_temp.id('c2'), 'the admin''s match is kept');
+select is((select item_id from public.receipt_item_aliases where property_id = pg_temp.id('b0') and alias_norm = 'zz soap bar'), pg_temp.id('c1'), 'and that is what is remembered: the last person who checked the line is right');
 select pg_temp.as_user(pg_temp.id('a3'));
 select is(public.inventory_receipt_confirm_v2(pg_temp.id('e3'), '[{"line_no":1,"new_item":{"name":"Zz Bar Soap","category":"Toiletries","unit":"pc"},"qty_units":36}]'::jsonb, public.manila_today() - 4, 'zz7-key-000000014') ->> 'ok', 'true', 'an admin files it as a new item, 36 for 3');
 reset role;
@@ -130,6 +130,9 @@ select pg_temp.as_user(pg_temp.id('a3'));
 create temp table r8 as select public.receipt_scan_post_v1(pg_temp.id('e7'), jsonb_build_array(jsonb_build_object('line_no', 1, 'kind', 'stock', 'item_id', pg_temp.id('c2'), 'packs', 1, 'pack_size', 1, 'line_total', 50, 'remember', true)), '{"method":"cash"}'::jsonb, 'zz7-key-scan-post-2') j;
 reset role;
 select ok((select forgotten_at is null and item_id = pg_temp.id('c2') from public.receipt_item_aliases where property_id = pg_temp.id('b0') and alias_norm = 'zz x'), 'saving it again with Remember wakes the match');
+update public.inventory_receipt_drafts set created_at = now() - interval '91 days' where property_id = pg_temp.id('b0') and order_no = 'ORDER1111' and id <> pg_temp.id('e4');
+select pg_temp.as_user(pg_temp.id('a3'));
+select is(public.receipt_lookalike_v1(pg_temp.id('e4')) -> 'earlier' ->> 'kind', 'item', 'an order number from months ago no longer counts; what is left is the same item, price and day of the scan above');
 select pg_temp.as_user(pg_temp.id('a1'));
 select is(public.receipt_lookalike_v1(pg_temp.id('e4')) ->> 'error', 'forbidden', 'a cleaner cannot ask about scans');
 reset role;

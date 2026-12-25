@@ -84,10 +84,10 @@ create or replace function public.s_receipt_lookalike_v1(p_d public.inventory_re
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare v_kind text; e public.inventory_receipt_drafts%rowtype; pu public.inventory_purchases%rowtype; v_sha text := coalesce(p_d.photo_sha256, p_d.receipt_sha256); v_items jsonb; v_by uuid;
 begin
-  -- the same photo, or the same order or parcel number
+  -- the same photo, or the same order or parcel number (90 days for an order number: small shops start their short numbers again)
   select x.* into e from public.inventory_receipt_drafts x
    where x.property_id = p_d.property_id and x.id <> p_d.id and x.status in ('confirmed', 'scan_posted', 'scan_waiting')
-     and (coalesce(x.photo_sha256, x.receipt_sha256) = v_sha or x.receipt_path = p_d.receipt_path or x.order_no = p_d.order_no or x.tracking_no = p_d.tracking_no)
+     and (coalesce(x.photo_sha256, x.receipt_sha256) = v_sha or x.receipt_path = p_d.receipt_path or (x.order_no = p_d.order_no and x.created_at > now() - interval '90 days') or x.tracking_no = p_d.tracking_no)
    order by x.created_at desc, x.id limit 1;
   if found then
     v_kind := case when coalesce(e.photo_sha256, e.receipt_sha256) = v_sha or e.receipt_path = p_d.receipt_path then 'photo' when e.order_no = p_d.order_no then 'order' else 'parcel' end;
@@ -163,8 +163,8 @@ begin
   v_res := public.s_inventory_receipt_confirm_core_v1(p_draft_id, p_lines, v_date, p_idempotency_key, false);
   if (v_res ->> 'ok')::boolean is not true then return v_res; end if;
 
-  -- the memory: one row per kept line, in the order the core booked them. A person without manage_inventory never changes someone else's match.
-  insert into public.receipt_item_aliases as a (property_id, alias_norm, item_id, pack_factor, pack_read, created_by)
+  -- the memory: one row per kept line, in the order the core booked them. The last person who checked the line is right.
+  insert into public.receipt_item_aliases(property_id, alias_norm, item_id, pack_factor, pack_read, created_by)
   select distinct on (k.norm) d.property_id, k.norm, q.item_id, case when k.factor = trunc(k.factor) then k.factor end, k.pack_read, auth.uid() -- a part count (2 on the receipt, 1 arrived) is not a pack size: the item is remembered, the count is asked again
     from (select row_number() over (order by (p.value ->> 'line_no')::integer) as n, public.s_d479_alias_norm_v1(l.value ->> 'description') as norm,
                  round((p.value ->> 'qty_units')::numeric / coalesce(nullif((l.value ->> 'qty')::numeric, 0), 1), 4) as factor,
@@ -175,8 +175,7 @@ begin
     join public.inventory_purchases q on q.id = x.purchase_ids[k.n]
    where char_length(k.norm) >= 3 and k.norm <> 'item' and k.factor > 0
    order by k.norm, k.n desc
-  on conflict (property_id, alias_norm) do update set item_id = excluded.item_id, pack_factor = excluded.pack_factor, pack_read = excluded.pack_read, created_by = excluded.created_by, forgotten_at = null
-   where v_manage or a.created_by = auth.uid() or a.forgotten_at is not null;
+  on conflict (property_id, alias_norm) do update set item_id = excluded.item_id, pack_factor = excluded.pack_factor, pack_read = excluded.pack_read, created_by = excluded.created_by, forgotten_at = null;
   return v_res;
 end;
 $$;
