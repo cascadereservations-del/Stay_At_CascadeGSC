@@ -4,6 +4,9 @@
 # PART A changes nothing live (checks, fresh worktrees, practice run, the golden table before). Run it any time before the owner's yes.
 # PART B is the live part: 11 edge functions from PR 179's head, a dry run of guest-messages, the merge of PR 179, the first hourly run read back.
 # Stops at the first failure. If any function is already live when a check fails, it runs undo.ps1 for the deployed ones (last first), then stops.
+# Before the release 9 functions run the base d5a1de72; airbnb-email-sync and messenger-concierge-canary run 93c3242c (the 24 Dec pricing release left them
+# there). Each is checked against, and undone to, its own live_ref (gw-functions.json). At the head those two also get the 24 Dec pricing and Cassy wording
+# changes already live in the other functions (b081c06d, a3fd3063, d01fa075, 268896dc): see RUN.md.
 # No database change, no SQL that writes (gw-dry.sql only asks the function for a dry run), no message to any guest from this script.
 # Never prints a secret: the cron secret stays in Vault, the GitHub and Supabase sign-ins stay in their tools.
 param(
@@ -22,6 +25,7 @@ $Repo = $Cfg.repo
 $Pr = $Cfg.pr
 $BaseSha = $Cfg.base_sha
 $HeadSha = $Cfg.head_sha
+$OldSha = $Cfg.old_sha
 $BaseBranch = $Cfg.base_branch
 $Owner = 'cascadereservations-del'
 $FnUrl = 'https://' + $Ref + '.supabase.co/functions/v1'
@@ -31,6 +35,7 @@ if (-not $RelRoot) { Write-Host 'STOP: this script must run from its release wor
 $RelRoot = $RelRoot -replace '/', '\'
 $Parent = Split-Path $RelRoot -Parent
 $WtBase = Join-Path $Parent 'wt-gw-base'
+$WtOld = Join-Path $Parent 'wt-gw-old'
 $WtFn = Join-Path $Parent 'wt-gw-fn'
 $LogDir = Join-Path $Parent 'rb-logs\guest-words-dec25'
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
@@ -50,7 +55,7 @@ function Stop-Release([string]$why) {
   if ($script:Deployed.Count -gt 0) {
     Log ('Live already: ' + ($script:Deployed -join ', ') + '. Running undo.ps1 for them now (last first).')
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Here 'undo.ps1') -Only ($script:Deployed -join ',') -Reason $why
-    if ($LASTEXITCODE -ne 0) { Log 'UNDO DID NOT FINISH: read its log in rb-logs\guest-words-dec25 and tell the coordinator at once.' } else { Log 'Undo finished: the functions are the base code again.' }
+    if ($LASTEXITCODE -ne 0) { Log 'UNDO DID NOT FINISH: read its log in rb-logs\guest-words-dec25 and tell the coordinator at once.' } else { Log 'Undo finished: the functions are their code from before the release again (9 at the base, 2 at 93c3242c).' }
   } else { Log 'Nothing live was changed by this run.' }
   exit 1
 }
@@ -98,15 +103,16 @@ Log ('ok      GitHub account ' + $login + ', can merge in ' + $Repo)
 
 function Fresh-Worktrees {
   Run 'fetch the pinned commits' { git -C $RelRoot fetch --quiet origin $BaseBranch 'claude/door-code-wording' } | Out-Null
-  foreach ($w in @(@($WtBase, $BaseSha), @($WtFn, $HeadSha))) {
+  foreach ($w in @(@($WtBase, $BaseSha), @($WtOld, $OldSha), @($WtFn, $HeadSha))) {
     if (Test-Path $w[0]) { Run ('remove the old worktree ' + $w[0]) { git -C $RelRoot worktree remove --force $w[0] } | Out-Null }
   }
   Run 'prune worktrees' { git -C $RelRoot worktree prune } | Out-Null
-  Run 'worktree at the base (what is live now)' { git -C $RelRoot worktree add --detach $WtBase $BaseSha } | Out-Null
+  Run 'worktree at the base (what 9 of the functions run now)' { git -C $RelRoot worktree add --detach $WtBase $BaseSha } | Out-Null
+  Run 'worktree at 93c3242c (what airbnb-email-sync and messenger-concierge-canary run now; their undo)' { git -C $RelRoot worktree add --detach $WtOld $OldSha } | Out-Null
   Run 'worktree at PR 179 head (what goes live)' { git -C $RelRoot worktree add --detach $WtFn $HeadSha } | Out-Null
 }
 function Check-Worktrees {
-  foreach ($w in @(@($WtBase, $BaseSha), @($WtFn, $HeadSha))) {
+  foreach ($w in @(@($WtBase, $BaseSha), @($WtOld, $OldSha), @($WtFn, $HeadSha))) {
     if (-not (Test-Path $w[0])) { Stop-Release ($w[0] + ' is missing: run PART A again') }
     $h = (& git -C $w[0] rev-parse HEAD | Out-String).Trim()
     if ($h -ne $w[1]) { Stop-Release ($w[0] + ' is at ' + $h + ', expected ' + $w[1]) }
@@ -118,7 +124,8 @@ function Check-Worktrees {
 function Early-Checks {
   $env:SOL_DIR = Fwd $WtBase
   $env:DB_DIR = Fwd $RelRoot
-  $o = Run 'early checks (GitHub account, PR 179 open, mergeable, behind 0, checks green; live state; the 11 live functions are the base code)' { & $Bash (Fwd (Join-Path $RelRoot 'scripts\release\early-checks.sh')) (Fwd (Join-Path $Here 'plan.json')) }
+  # plan.json names only the 9 functions whose live_ref is the base; the 2 at 93c3242c are compared by gw-check --ref live right after this (Gw-Live 'live')
+  $o = Run 'early checks (GitHub account, PR 179 open, mergeable, behind 0, checks green; live state; the 9 functions at the base are the base code)' { & $Bash (Fwd (Join-Path $RelRoot 'scripts\release\early-checks.sh')) (Fwd (Join-Path $Here 'plan.json')) }
   Need-Line $o 'EARLY CHECKS OK' 'early checks'
 }
 function Gw-Live([string]$sha, [string]$only, [string]$what) {
@@ -163,10 +170,10 @@ if ($Part -eq 'A') {
   Log '== PART A: nothing live changes'
   Fresh-Worktrees
   Check-Worktrees
-  $o = Run 'practice run, offline: release and undo send exactly the head and base files; the checker ignores line endings and catches a difference' { node (Join-Path $Here 'gw-check.mjs') rehearse --repo $WtFn }
+  $o = Run 'practice run, offline: release and undo send exactly the head files and each function''s live_ref files; the checker ignores line endings and catches a difference' { node (Join-Path $Here 'gw-check.mjs') rehearse --repo $WtFn }
   Need-Line $o 'REHEARSAL OK' 'practice run'
   Early-Checks
-  Gw-Live $BaseSha '' 'live code of the 11 functions against the base, line endings ignored; sign-in settings; changed files covered'
+  Gw-Live 'live' '' 'live code of the 11 functions, each against its own live_ref (9 at the base, airbnb-email-sync and messenger-concierge-canary at 93c3242c), line endings ignored; sign-in settings; changed files covered'
   Versions 'save' (Join-Path $LogDir 'versions-A.txt') | Out-Null
   $c = (& curl.exe -s -o NUL -w '%{http_code}' -X POST ($FnUrl + '/guest-messages') | Out-String).Trim()
   if ($c -ne '401') { Stop-Release ('guest-messages without the cron secret answered ' + $c + ', expected 401 (project reachable, function guarded)') }
@@ -176,7 +183,7 @@ if ($Part -eq 'A') {
     try { $o = Run 'guest-messages tests at PR 179 head' { & $Deno test --allow-env --allow-read supabase/functions/guest-messages/ } } finally { Pop-Location }
   } else { Log 'skip    guest-messages tests: deno is not on this computer (the online checks ran them on the head: source-and-security green)' }
   $gb = Join-Path $LogDir 'golden-before.md'
-  if (Golden ($FnUrl + '/messenger-concierge-canary') $WtBase $gb) { Log ('ok      golden table before (canary = base code): ' + $gb) }
+  if (Golden ($FnUrl + '/messenger-concierge-canary') $WtBase $gb) { Log ('ok      golden table before (canary = its live code, 93c3242c, without the 24 Dec pricing and Cassy wording): ' + $gb) }
   Log 'PART A done. Bring the owner the go-live question. PART A stays good until a pinned commit, the functions branch or a live function changes, 24 hours at most.'
   exit 0
 }
@@ -197,7 +204,7 @@ if (Test-Path $va) {
   Versions 'check' $va -Soft | Out-Null
   if ($script:LastCode -ne 0) { Log 'note    a version number moved since PART A: the code compare below decides (same code = go on)' }
 }
-Gw-Live $BaseSha '' 'FRESH: live code of the 11 functions is still the base code (lesson 3)'
+Gw-Live 'live' '' 'FRESH: live code of the 11 functions is still each one''s live_ref, 9 at the base and 2 at 93c3242c (lesson 3)'
 $vb = Join-Path $LogDir 'versions-B.txt'
 Versions 'save' $vb | Out-Null
 $since = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss') + '+00'
@@ -226,7 +233,7 @@ $gb = Join-Path $LogDir 'golden-before.md'
 $ga = Join-Path $LogDir 'golden-after.md'
 if (Test-Path $gb) {
   if (Golden ($FnUrl + '/messenger-concierge-canary') $WtFn $ga) {
-    Run 'golden: cases failing after but not before (a note for the summary; the two-word facts change is covered by the 460 messenger-concierge tests)' { node (Join-Path $Here 'gw-golden-compare.mjs') $gb $ga } -Soft | Out-Null
+    Run 'golden: cases failing after but not before (a note for the summary: the canary moved from 93c3242c, so the 24 Dec pricing and Cassy wording show here too; the two-word facts change is covered by the 460 messenger-concierge tests)' { node (Join-Path $Here 'gw-golden-compare.mjs') $gb $ga } -Soft | Out-Null
   }
 } else { Log 'skip    golden after: no golden table from PART A' }
 

@@ -6,6 +6,14 @@
   "base_branch": "codex/cascade-waves-0-1-sol",
   "base_sha": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a",
   "head_sha": "2888083ad2e145915851c0855191e2b3888bc658",
+  "old_sha": "93c3242cff23ce4d2086bdbadd904fe0b539cc91",
+  "old_sha_note": "airbnb-email-sync (live v142) and messenger-concierge-canary (live v35) were not deployed by the 24 Dec pricing release: their live code is 93c3242c (laptop PART A, 25 Dec). Deploying them at the head also brings them the 24 Dec pricing and Cassy wording changes already live in the other functions (b081c06d, a3fd3063, d01fa075, 268896dc). Each function is checked against, and undone to, its own live_ref.",
+  "old_changes": [
+    "b081c06d",
+    "a3fd3063",
+    "d01fa075",
+    "268896dc"
+  ],
   "changed_files": [
     "supabase/functions/_shared/cascade-core/facts.ts",
     "supabase/functions/guest-messages/index.ts",
@@ -14,16 +22,16 @@
     "supabase/functions/guest-messages/templates.test.ts"
   ],
   "deploy_order": [
-    { "slug": "messenger-concierge-canary", "verify_jwt": false, "why": "Cassy's canary, never wired to Facebook: the golden run probes it before live Cassy changes" },
-    { "slug": "airbnb-email-sync", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
-    { "slug": "release-expired-holds", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
-    { "slug": "submit-booking", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
-    { "slug": "telegram-expense", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
-    { "slug": "upload-booking-receipt", "verify_jwt": false, "why": "bundles facts.ts (no change in what it does)" },
-    { "slug": "guest-reply-draft", "verify_jwt": true, "why": "Cassy's facts in the owner's reply drafts: door code wording" },
-    { "slug": "staff-reply-context", "verify_jwt": true, "why": "Cassy's facts in the Staff app reply panel: door code wording" },
-    { "slug": "telegram-cassy", "verify_jwt": false, "why": "Cassy's facts in the Telegram drafts: door code wording" },
-    { "slug": "messenger-concierge", "verify_jwt": false, "why": "Cassy on Messenger: door code wording" },
-    { "slug": "guest-messages", "verify_jwt": false, "why": "the guest messages 1 and 2: the new words, asks only for what is missing" }
+    { "slug": "messenger-concierge-canary", "verify_jwt": false, "live_ref": "93c3242cff23ce4d2086bdbadd904fe0b539cc91", "why": "Cassy's canary, never wired to Facebook: the golden run probes it before live Cassy changes. Live is 93c3242c, so it also gets the 24 Dec pricing and Cassy wording already live in messenger-concierge" },
+    { "slug": "airbnb-email-sync", "verify_jwt": false, "live_ref": "93c3242cff23ce4d2086bdbadd904fe0b539cc91", "why": "bundles facts.ts (no change in what it does). Live is 93c3242c, so it also gets the 24 Dec pricing files; it uses only welcomeBack (persona.ts) and dmRange (booking.ts) from them, both unchanged" },
+    { "slug": "release-expired-holds", "verify_jwt": false, "live_ref": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a", "why": "bundles facts.ts (no change in what it does)" },
+    { "slug": "submit-booking", "verify_jwt": false, "live_ref": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a", "why": "bundles facts.ts (no change in what it does)" },
+    { "slug": "telegram-expense", "verify_jwt": false, "live_ref": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a", "why": "bundles facts.ts (no change in what it does)" },
+    { "slug": "upload-booking-receipt", "verify_jwt": false, "live_ref": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a", "why": "bundles facts.ts (no change in what it does)" },
+    { "slug": "guest-reply-draft", "verify_jwt": true, "live_ref": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a", "why": "Cassy's facts in the owner's reply drafts: door code wording" },
+    { "slug": "staff-reply-context", "verify_jwt": true, "live_ref": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a", "why": "Cassy's facts in the Staff app reply panel: door code wording" },
+    { "slug": "telegram-cassy", "verify_jwt": false, "live_ref": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a", "why": "Cassy's facts in the Telegram drafts: door code wording" },
+    { "slug": "messenger-concierge", "verify_jwt": false, "live_ref": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a", "why": "Cassy on Messenger: door code wording" },
+    { "slug": "guest-messages", "verify_jwt": false, "live_ref": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a", "why": "the guest messages 1 and 2: the new words, asks only for what is missing" }
   ]
 }
