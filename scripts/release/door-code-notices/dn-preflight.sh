@@ -9,7 +9,7 @@ STAY=repos/cascadereservations-del/Stay_At_CascadeGSC
 STAFF=repos/cascadereservations-del/Cascade-Staff
 # repo  pr  head (full)                                base ref                     base sha (full)
 PINS=(
-  "$STAY 170 b60d77a93ef4baa32b32293cd815910b81df9484 main ad257fe5b24fcf4db4edc766df0396896530fade"
+  "$STAY 170 f9ae9f251a1dd0c836ea3b9e985088d43925e879 main cbbd6b06c4f451b400a45b0e0da47656fbaf33f9"
   "$STAY 171 a94b5670a0d24652e17825e89207a1e6ada335f9 codex/cascade-waves-0-1-sol d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a"
   "$STAFF 79 6763276f75a9c469a9f3b9cb66399747e0565644 main 9fac41a0637017ac17ea6219cc4373c08411134a"
 )
@@ -35,7 +35,7 @@ for p in "${PINS[@]}"; do
 done
 # the test-193 clock fix is on main (from #174), the same blob #170 carries: main's CI stays green after 2 PM Manila without #177
 tmain="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=main" --jq .sha 2>/dev/null)"
-t170="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=b60d77a93ef4baa32b32293cd815910b81df9484" --jq .sha 2>/dev/null)"
+t170="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=f9ae9f251a1dd0c836ea3b9e985088d43925e879" --jq .sha 2>/dev/null)"
 [[ "$tmain" == 21f3c2505cedd1e1f0d97f59a7b1bf7f8c4cc85e && "$t170" == "$tmain" ]] \
   && say ok "main carries the test-193 clock fix (same blob as #170): #177 is not needed" \
   || say no "door_codes.sql test file: main ${tmain:-?}, #170 ${t170:-?} (expected both 21f3c250...)"

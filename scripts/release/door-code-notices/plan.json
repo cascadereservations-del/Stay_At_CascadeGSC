@@ -1,7 +1,7 @@
 {
   "release": "door-code-notices",
   "pins": [
-    { "repo": "Stay_At_CascadeGSC", "pr": 170, "head": "b60d77a93ef4baa32b32293cd815910b81df9484", "base": "main", "base_sha": "ad257fe5b24fcf4db4edc766df0396896530fade" },
+    { "repo": "Stay_At_CascadeGSC", "pr": 170, "head": "f9ae9f251a1dd0c836ea3b9e985088d43925e879", "base": "main", "base_sha": "cbbd6b06c4f451b400a45b0e0da47656fbaf33f9" },
     { "repo": "Stay_At_CascadeGSC", "pr": 171, "head": "a94b5670a0d24652e17825e89207a1e6ada335f9", "base": "codex/cascade-waves-0-1-sol", "base_sha": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a" },
     { "repo": "Cascade-Staff", "pr": 79, "head": "6763276f75a9c469a9f3b9cb66399747e0565644", "base": "main", "base_sha": "9fac41a0637017ac17ea6219cc4373c08411134a" }
   ],

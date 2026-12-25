@@ -24,18 +24,20 @@ door, never run the TTLock API check, never open the TTLock app to change anythi
 
 | What | Where | Commit (full) |
 |---|---|---|
-| Database (1 migration `20270206000600`, contract C, rollback) | Stay PR 170, `claude/door-code-notices-v2` into `main` | `b60d77a93ef4baa32b32293cd815910b81df9484` |
+| Database (1 migration `20270206000600`, contract C, rollback) | Stay PR 170, `claude/door-code-notices-v2` into `main` | `f9ae9f251a1dd0c836ea3b9e985088d43925e879` |
 | Functions door-codes, notify-staff-inbox | Stay PR 171, `claude/door-code-notices-fn-v2` into `codex/cascade-waves-0-1-sol` | `a94b5670a0d24652e17825e89207a1e6ada335f9` |
 | Staff app 3.11.17 (shell `cs-shell-v163`) | cascade-staff PR 79, `claude/late-checkout-warning` into `main` | `6763276f75a9c469a9f3b9cb66399747e0565644` |
 
-Bases (live now): Stay `main` `ad257fe5b24fcf4db4edc766df0396896530fade` (#181, the nightly clean-up file; receipts 550, the one-run checks #178 and the booking page #182 are in it), Stay `codex/cascade-waves-0-1-sol`
+Bases (live now): Stay `main` `cbbd6b06c4f451b400a45b0e0da47656fbaf33f9` (#183, booking site; receipts 550, the one-run checks #178, the booking page #182 and the nightly file #181 are in it), Stay `codex/cascade-waves-0-1-sol`
 `d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a`, cascade-staff `main` `9fac41a0637017ac17ea6219cc4373c08411134a` (3.11.16 receipts, `cs-shell-v162`). Every check run on
 the three heads passed. `dn-preflight.sh` and `scripts/release/early-checks.sh F/plan.json` check all of it.
+Staff PR 80 (simpler notifications, `claude/do-now` at `7741853c`) merges into #79's head without a conflict (checked 25 Dec evening: clean merge,
+unit tests pass, its small-phone browser test passes); PR 80 keeps 3.11.16, so the combined app goes out as #79's 3.11.17 / `cs-shell-v163`.
 
 **#177 is not in this release.** #174 (merged into main on 25 Dec) already brought the same test-193 clock fix to main, the same file blob, and main's
-CI is green on it after 2 PM Manila. #177 now adds nothing to main (close it). #170 was brought up to date with main by merge commits (`fb90dcfa`, then `7d0e403e` and `b60d77a9` on 25 Dec evening, no
+CI is green on it after 2 PM Manila. #177 now adds nothing to main (close it). #170 was brought up to date with main by merge commits (`fb90dcfa`, then `7d0e403e` `b60d77a9` and `f9ae9f25` on 25 Dec evening, no
 rebase: its migration, rollback and stamped contract are byte for byte as at `c9fa84f2`, and `source.commit` `658b67eb` stays in its history); main's tree
-after #170 merges is #170's own tree (`bcc01bcfab39affb212609398bf2b859f6e8cae7`).
+after #170 merges is #170's own tree (`6af9191cd788833fb489275ad718469ca5b963af`).
 
 F = `scripts/release/door-code-notices` in the `wt-dn-rel` worktree (this branch). C = `supabase/releases/door_code_notices_20270206.release.json` in
 `wt-dn-db` (it also holds main's `scripts/release/early-checks.sh`). Run the `*-on-host.sh` scripts from `wt-dn-db`, as in the door-codes-smart run. `$ref = 'qkgfhsdppslwunarczeq'`. "run X" = 
@@ -59,7 +61,7 @@ A.0 Clean up: `git worktree list` in the Stay repository and in cascade-staff; r
 (`git worktree remove --force <path>`, `git worktree prune`). Remove no other worktree.
 
 A.1 Worktrees, each checked by full sha with `git rev-parse HEAD`: `wt-dn-sol` (`d5a1de72...`), `wt-dn-fn` (PR 171 head `a94b5670...`), `wt-dn-db` (PR 170
-head `b60d77a9...`), `wt-dn-rel` (this branch), and in cascade-staff `wt-dn-app` (PR 79 head `6763276f...`). In `wt-dn-fn`: `git diff --stat d5a1de72 HEAD`
+head `f9ae9f25...`), `wt-dn-rel` (this branch), and in cascade-staff `wt-dn-app` (PR 79 head `6763276f...`). In `wt-dn-fn`: `git diff --stat d5a1de72 HEAD`
 lists only files under `supabase/functions/door-codes` and `supabase/functions/notify-staff-inbox` (nothing in `_shared`): PR 171's head is its base plus
 those two folders, so it is the tree to deploy from.
 
@@ -148,7 +150,7 @@ on the lock.
 
 B.12 Merges (release order 3), each a merge commit, never squash or rebase:
 1. (PR 177 is not merged: main already has its change.)
-2. PR 170: `gh pr ready 170`, `gh pr merge 170 --merge --match-head-commit b60d77a93ef4baa32b32293cd815910b81df9484`. Then `git fetch` and
+2. PR 170: `gh pr ready 170`, `gh pr merge 170 --merge --match-head-commit f9ae9f251a1dd0c836ea3b9e985088d43925e879`. Then `git fetch` and
    `git rev-parse origin/main^{tree}` prints `10548493749929df446d342f45f7fd70e537dd89` (#170's own tree). Main's CI: `gh run list --branch main --limit 3`,
    then `gh run watch <id> --exit-status` for the run of that merge commit: green (red: report it; it does not undo live).
 3. PR 171: `gh pr ready 171`, `gh pr merge 171 --merge --match-head-commit a94b5670a0d24652e17825e89207a1e6ada335f9`. Then
