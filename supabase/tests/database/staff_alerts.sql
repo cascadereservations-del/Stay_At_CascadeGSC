@@ -2,7 +2,7 @@
 -- The job takes its own clock (p_now), so the 15 and 30 minute rules and the night rule are tested at fixed Manila hours of one day (tomorrow's date + 100,
 -- far from any real row). What reads the wall clock (airbnb_block_gaps_v1, the app functions) is tested on its own at the end.
 begin;
-select plan(114);
+select plan(125);
 
 create function pg_temp.who(u text) returns text language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated', 'aal', 'aal2', 'iat', extract(epoch from now())::bigint)::text, true) $$;
@@ -232,6 +232,38 @@ insert into public.inventory_stock_movements(item_id, property_id, kind, quantit
 select i, '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'reconcile', 1, 9, 'Synthetic count', 'a1e00000-0000-4000-8000-0000000000a2', 'zz-al-count-' || i from unnest(array['a1e40000-0000-4000-8000-000000000001', 'a1e40000-0000-4000-8000-000000000002']::uuid[]) i;
 select is(public.staff_alerts_tasks_clear_v1(), 2, 'counted above the level: both close');
 select is((select string_agg(source_ref, ',' order by source_ref) from public.follow_up_tasks where title like 'Synthetic %' and status = 'open'), '2026-13-45:ZZ,not-an-id,zz-al-folio-1', 'an unreadable ref is left alone, and money never closes by itself');
+
+-- 10b. The review's cases: night, a lockout behind another chat, a forgotten alert, a closed chat, a missed code after check-out
+delete from public.staff_alerts; delete from public.calendar_events where uid like 'zz-al-%'; delete from public.concierge_handoffs where psid like 'zz-al-%'; delete from public.work_orders where title like 'Synthetic%'; delete from public.verifier_findings where key like '%zz-al'; delete from public.door_codes where stay_uid like 'zz-al-%';
+update public.app_settings set value = value || '{"enabled": true}' where key = 'door_codes';
+insert into public.staff_push_subscriptions(user_id, endpoint, p256dh, auth, topics) values ('a1e00000-0000-4000-8000-0000000000a2', 'https://push.test.invalid/alerts-2', repeat('k', 87), repeat('a', 22), array['notices']);
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name, created_at) values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-al-n1@test.invalid', 'airbnb', 'confirmed', pg_temp.d(20), pg_temp.d(22), 'Zoe Night', pg_temp.at(10, '10:00'));
+select ok('admins' = any (string_to_array(pg_temp.to_list(pg_temp.tick('v1', pg_temp.at(19, '20:00'))), ',')), 'evening before: the missing code buzzes');
+update public.staff_alerts set taken_by = 'a1e00000-0000-4000-8000-0000000000a2', taken_at = pg_temp.at(19, '20:05') where kind = 'door_code';
+select is(pg_temp.to_list(pg_temp.tick('v2', pg_temp.at(20, '00:10'))), '', 'just after midnight, arrival at 2 PM: nobody is woken');
+select is(pg_temp.to_list(pg_temp.tick('v3', pg_temp.at(20, '07:05'))), 'user', '7 AM of the day: whoever has it is reminded');
+select ok((pg_temp.at(21, '00:30') is not null) and pg_temp.to_list(pg_temp.tick('v4', pg_temp.at(21, '00:30'))) = 'user', 'check-in was yesterday and still no code: also at night');
+insert into public.concierge_handoffs(id, psid, guest_name, guest_text, risk, options, status, created_at) values
+  ('a1e10000-0000-4000-8000-000000000011', 'zz-al-7', 'Zed Test', 'made up', 'access', '[]', 'open', pg_temp.at(21, '01:00')), ('a1e10000-0000-4000-8000-000000000012', 'zz-al-7', 'Zed Test', 'made up', 'complaint', '[]', 'open', pg_temp.at(21, '01:01')),
+  ('a1e10000-0000-4000-8000-000000000013', 'zz-al-8', 'Zia Test', 'made up', 'complaint', '[]', 'open', pg_temp.at(21, '01:01'));
+select pg_temp.tick('v5', pg_temp.at(21, '01:05'));
+select is((pg_temp.al('guest', 'zz-al-8')).buzz_count, 1, 'a guest in the house asks for a person at night: it buzzes');
+update public.concierge_handoffs set status = 'sent' where id = 'a1e10000-0000-4000-8000-000000000011'; update public.concierge_handoffs set status = 'dismissed' where psid = 'zz-al-8';
+select pg_temp.tick('v6', pg_temp.at(21, '01:10'));
+select ok((pg_temp.al('guest', 'zz-al-7')).at_once and (pg_temp.al('guest', 'zz-al-7')).title = 'A guest can''t get in: Zed', 'the lockout was answered, another chat is open: still a lockout');
+select is((pg_temp.al('guest', 'zz-al-8')).closed_note, 'A person closed the chat.', 'a chat closed without an answer says so');
+update public.concierge_handoffs set status = 'sent' where psid = 'zz-al-7';
+select pg_temp.tick('v7', pg_temp.at(21, '01:15'));
+select ok((pg_temp.al('guest', 'zz-al-7')).closed_at is null, 'both answered: it waits for Sorted');
+insert into public.door_codes(property_id, stay_uid, code, kind, valid_from, valid_to, lock_status, set_at, sent_at, lock_check, linked_at)
+values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-al-n1@test.invalid', '4821', 'custom', pg_temp.at(20, '14:00'), pg_temp.at(22, '12:00'), 'on_lock', pg_temp.at(21, '02:00'), pg_temp.at(21, '02:00'), 'not_found', pg_temp.at(21, '02:00'));
+select pg_temp.tick('v8', pg_temp.at(21, '08:00'));
+select is((pg_temp.al('door_code', 'zz-al-n1@test.invalid')).title, 'The door code is no longer on the lock: Zoe', 'gone from the lock');
+select pg_temp.tick('v9', pg_temp.at(22, '12:30'));
+select ok((pg_temp.al('door_code', 'zz-al-n1@test.invalid')).closed_at is null, 'the guest left without it coming back: a person closes it');
+delete from public.door_codes where stay_uid like 'zz-al-%'; delete from public.calendar_events where uid like 'zz-al-%';
+select pg_temp.tick('v10', pg_temp.at(25, '08:05'));
+select ok((select j -> 'morning' ->> 'body' from r where k = 'v10') like '%on Do now%', 'days later it is still in the 8 AM line');
 
 -- 11. The app, on the wall clock
 delete from public.staff_alerts; delete from public.calendar_events where uid like 'zz-al-%'; delete from public.hazard_alerts where id like 'zz-al-%';

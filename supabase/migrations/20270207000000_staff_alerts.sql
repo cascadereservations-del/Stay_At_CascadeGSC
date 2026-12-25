@@ -76,11 +76,12 @@ alter table public.staff_alerts enable row level security;
 revoke all on public.staff_alerts from public, anon, authenticated, service_role;
 
 -- 2. Facts ------------------------------------------------------------------------------------------------------------------------------------------------
--- A guest is in, or arrives today (Manila). Until the check-out time of the last day.
+-- A guest is in, or arrives today (Manila; before 7 AM only an arrival within 3 hours counts, so nothing buzzes at midnight for 2 PM). Until the check-out time of the last day.
 create or replace function public.staff_alert_guest_today_v1(p_property_id uuid, p_now timestamptz)
 returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.calendar_events c
                   where c.property_id = p_property_id and c.status = 'confirmed' and c.checkin_date <= (p_now at time zone 'Asia/Manila')::date
+                    and ((p_now at time zone 'Asia/Manila')::time >= time '07:00' or (c.checkin_date + coalesce(c.checkin_time, public._stay_house_time_v1('in'))) at time zone 'Asia/Manila' <= p_now + interval '3 hours')
                     and (c.checkout_date + coalesce(c.checkout_time, public._stay_house_time_v1('out'))) at time zone 'Asia/Manila' > p_now);
 $$;
 
@@ -128,7 +129,7 @@ begin
              case x.why when 'none' then 'no door code on the lock.' when 'gone' then 'a door code is no longer on the lock.' when 'early' then 'a door code ends before check-out.'
                         when 'refused' then 'the lock refused a door code.' else 'door code not sent.' end || ' The guest '
                || case when x.at_in <= p_now then 'should be in already.' when (x.at_in at time zone 'Asia/Manila')::date = v_today then 'arrives today at ' || to_char(x.at_in at time zone 'Asia/Manila', 'FMHH12:MI am') || '.' else 'arrives tomorrow.' end,
-             './#home'::text, false, case when x.why in ('gone', 'early') then x.checkin_date <= v_today else x.checkin_date = v_today end, x.at_in - interval '24 hours',
+             './#home'::text, false, x.checkin_date <= v_today and ((p_now at time zone 'Asia/Manila')::time >= time '07:00' or x.at_in <= p_now + interval '3 hours'), x.at_in - interval '24 hours',
              x.at_in > p_now or x.created_at > p_now - interval '24 hours' or x.why in ('gone', 'early')
         from (select c.uid, c.checkin_date, c.created_at, (c.checkin_date + coalesce(c.checkin_time, v_in)) at time zone 'Asia/Manila' as at_in,
                      (c.checkout_date + coalesce(c.checkout_time, v_out)) at time zone 'Asia/Manila' as at_out,
@@ -186,7 +187,7 @@ begin
   -- receipt: the same rule as unreviewed_booking_receipts_v1, on the job's own clock
   return query
     select v_prop, 'receipt'::text, b.id::text, 'Payment to check' || coalesce(': ' || nullif(left(public.staff_redact_v1(split_part(btrim(b.guest_name), ' ', 1)), 20), ''), ''),
-           'The receipt came ' || to_char(b.updated_at at time zone 'Asia/Manila', 'FMDD FMMon, FMHH12:MI am') || '.', 'a guest''s payment has waited 3 hours.'::text, './#inquiries'::text,
+           'The receipt came ' || to_char(b.updated_at at time zone 'Asia/Manila', 'FMDD FMMon, FMHH12:MI am') || '.', 'a guest''s payment has waited 3 hours.'::text, './#bookings'::text,
            false, false, b.updated_at, b.updated_at > p_now - interval '14 days'
       from public.booking_inquiries b
      where b.source = 'direct' and b.status = 'pending' and b.receipt_image_path is not null and b.updated_at <= p_now - interval '3 hours'
@@ -219,7 +220,7 @@ begin
   case p_kind
     when 'guest' then
       -- a reply does not prove that a locked-out guest got in
-      return case when not p_at_once then 'Someone answered the guest.' end;
+      return case when not p_at_once then case when (select g.status from public.concierge_handoffs g where g.psid = p_ref order by g.created_at desc limit 1) = 'dismissed' then 'A person closed the chat.' else 'Someone answered the guest.' end end;
     when 'door_code' then
       if not (select x.enabled from public.door_codes_settings_v1() x) then return 'Door codes are switched off.'; end if;
       if p_ref like 'same:%' then return 'The two stays no longer share a code.'; end if;
@@ -227,7 +228,8 @@ begin
       if public.door_code_guest_in_v1(p_property_id, p_ref) is not null then return 'The guest is in.'; end if;
       if public.door_code_kept_covers_v1(p_property_id, p_ref) then return 'An earlier code covers this stay.'; end if;
       select x.sent_at, x.lock_status into d from public.door_codes x where x.property_id = p_property_id and x.stay_uid = p_ref order by x.removed_at desc nulls first, x.set_at desc limit 1;
-      if d.sent_at is not null and d.lock_status = 'on_lock' then return 'The code is on the lock and sent.'; end if;
+      if d.sent_at is not null and d.lock_status = 'on_lock' and exists (select 1 from public.calendar_events c where c.property_id = p_property_id and c.uid = p_ref and c.status = 'confirmed'
+                    and (c.checkout_date + coalesce(c.checkout_time, public._stay_house_time_v1('out'))) at time zone 'Asia/Manila' > p_now) then return 'The code is on the lock and sent.'; end if;
       if exists (select 1 from public.calendar_events c where c.property_id = p_property_id and c.uid = p_ref and c.status = 'confirmed'
                     and (c.checkin_date + coalesce(c.checkin_time, public._stay_house_time_v1('in'))) at time zone 'Asia/Manila' > p_now + interval '24 hours') then return 'The arrival moved to a later day.'; end if;
       return null;
@@ -269,7 +271,7 @@ begin
   for c in select * from jsonb_to_recordset(v_causes) as x(property_id uuid, kind text, ref text, title text, detail text, push text, url text, at_once boolean, hot boolean, since timestamptz, opens boolean) loop
     select * into a from public.staff_alerts s where s.property_id = c.property_id and s.kind = c.kind and s.ref = c.ref and s.closed_at is null;
     if found then
-      update public.staff_alerts s set title = c.title, detail = c.detail, push = c.push, url = c.url, at_once = c.at_once, hot = c.hot, since = c.since, gone_at = null where s.id = a.id;
+      update public.staff_alerts s set title = case when s.at_once and not c.at_once then s.title else c.title end, detail = c.detail, push = case when s.at_once and not c.at_once then s.push else c.push end, url = c.url, at_once = s.at_once or c.at_once, hot = c.hot, since = c.since, gone_at = null where s.id = a.id;
       -- it became a lockout, or an answered guest asks again: start over, whoever had it
       if (c.at_once and not a.at_once) or (c.kind = 'guest' and a.gone_at is not null) then
         update public.staff_alerts s set buzz_count = 0, last_buzz_at = null, taken_by = null, taken_at = null, telegram_at = null where s.id = a.id;
@@ -410,7 +412,7 @@ begin
     -- an answered lockout waits for someone to tap Sorted: reminded like a taken one. Any other alert whose cause is gone is only on the screen.
     continue when a.gone_at is not null and not (a.kind = 'guest' and a.at_once);
     v_taken := a.taken_at is not null or a.gone_at is not null;
-    v_quiet_ok := not v_night or a.kind = 'danger' or (a.hot and (a.kind <> 'guest' or a.at_once));
+    v_quiet_ok := not v_night or a.kind = 'danger' or a.hot;
     v_n := a.buzz_count + 1;
     if a.kind = 'danger' then v_due := a.buzz_count = 0;
     elsif not v_quiet_ok then v_due := false;
@@ -448,9 +450,9 @@ begin
   if v_local::time >= time '08:00' and v_local::time < time '12:00' then
     v_wait := public.staff_alerts_waiting_v1(v_prop, p_now);
     v_n := (select count(*) from jsonb_object_keys(v_wait));
-    if v_n > 0 and public.staff_push_claim_v1('alerts_morning:' || v_local::date) then
+    if v_n + v_open > 0 and public.staff_push_claim_v1('alerts_morning:' || v_local::date) then
       v_morning := jsonb_build_object('to', 'admins', 'title', 'Cascade Staff', 'url', './#home', 'tag', 'morning', 'urgent', false, 'ttl', 14400, 'body',
-        v_n || case when v_n = 1 then ' thing' else ' things' end || ' to do today, ' || case when v_open = 0 then 'none urgent' else v_open || ' more on Do now' end || '. Tap to see them.');
+        case when v_n = 0 then v_open || ' still open on Do now' else v_n || case when v_n = 1 then ' thing' else ' things' end || ' to do today, ' || case when v_open = 0 then 'none urgent' else v_open || ' more on Do now' end end || '. Tap to see them.');
     end if;
   end if;
   return jsonb_build_object('ok', true, 'open', v_open, 'cleared_tasks', v_cleared, 'pushes', v_pushes, 'morning', v_morning, 'telegram',
