@@ -68,9 +68,10 @@ go-live); the code-notice drafts (Stay PRs 163, 164; the ledger must not hold `2
 4. Secrets, names only: `supabase secrets list --project-ref $ref`. Write `Set` or `Not set` for TTLOCK_CLIENT_ID, TTLOCK_CLIENT_SECRET, TTLOCK_USERNAME,
    TTLOCK_PASSWORD, CASCADE_CRON_SHARED_SECRET. Copy no other column. Any `Not set`: stop.
 5. `supabase functions list --project-ref $ref`: note the versions of door-codes, notify-staff-inbox, release-expired-holds, notify-cleaner-payment and
-   entry-unlock (entry-unlock reads 25, as in the door-code-safeguards run; another number: stop).
+   entry-unlock (entry-unlock reads 27: its code is unchanged since 24 Dec; the 25 Dec 10:50 read-only check set and unset a temporary secret, which raised its version by 2. Another number: stop).
 6. Drift check from `wt-ds-sol`: `node scripts/check-deploy-drift.mjs --only door-codes,notify-staff-inbox,release-expired-holds,notify-cleaner-payment,entry-unlock`:
-   all in sync. Otherwise stop.
+   all in sync, with one known exception: release-expired-holds may differ only in the two shared pricing files (the 24 Dec pricing release did not
+   redeploy it; it uses only the site address from them, unchanged). Step 4 redeploys it and clears this. Any other difference: stop.
 7. `node F/ds-quotes.mjs > quotes-before.txt` (81 lines).
 
 Changed so far: nothing.
@@ -180,7 +181,7 @@ Changed so far: everything of the release is live (functions, database, Staff 3.
    digits than the ones sent: tell the owner), `no_code_*` reminders as before: say which and how many. A FAIL on 13 that the M lines show is ordinary
    activity (a guest writing in): say the kind and count. A new direct booking in these minutes shows on 12: say so. Any other FAIL: undo.
 3. `supabase functions list`: door-codes, notify-staff-inbox, release-expired-holds and notify-cleaner-payment each one version higher than in 1.5;
-   entry-unlock the same (25).
+   entry-unlock the same (27).
 4. run `F/ds-state.sql > state-after.txt`: the setting unchanged; `S lock list`, `S lock copy`, `S code lock reads` (counts only) for the report.
 5. Drift check from the merged sol commit: `--only door-codes,notify-staff-inbox,release-expired-holds,notify-cleaner-payment,entry-unlock`: all in sync.
 
