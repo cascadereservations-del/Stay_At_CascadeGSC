@@ -1,4 +1,7 @@
 // ocr-receipt — receipt OCR for the Cascade Smart Finance Layer.
+// v14 (25 Dec 2026): the model is told today's date and a misread year is put right (facts.ts). Mode supply reads the order and parcel number and the pack size, keeps the photo's
+//   hash, and matches a line to what a person confirmed for the same text before (receipt_item_aliases). Mode scan no longer saves by itself when receipt_lookalike_v1 finds an
+//   earlier entry like it. Needs migration 20270206000550_receipt_stock_memory first.
 // v13 (D-479): mode scan {file_base64, mime_type} (jpg, png, webp, pdf; approve_payment): priced read, alias + score + one LLM suggestion call, draft scan_review, auto-save through receipt_scan_post_v1 with the caller's token. Logic in scan.ts. vision.ts sends a PDF to OpenRouter as a file part.
 // v12 (s134, D-405): expense receipts. New modes: sign {ids} (signed 300 s links, only pairs expense_receipt_paths_v1 returns for the caller) and attach {file_base64, mime_type, read?}
 //   (store + sha256 + upload proof row + optional read, no ledger row). extract and attach also store a PDF (<= 5 MB, %PDF-, never read). extract/attach answers gain sha256 and
@@ -51,10 +54,11 @@ import { VISION_PROMPTS } from '../_shared/vision-prompts.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { withObservability } from '../_shared/observability.ts';
 import { requireStaffAccess, staffAuthResponse, type StaffIdentity } from '../_shared/staff-auth.ts';
-import { attachHandler, buildPrompt, decodeFile, decodeImage, draftLines, formatLineItemsForNotes, gateAction, clamp01, isPdfMime, loadCandidates, loadSlugs, mapCategory, normalizeLineItems, NO_HINT, receiptPath, signHandler, stockHintFor, storeUpload, supplyByPath, supplyLimit, shapeExtraction, validDate, type Deps } from './logic.ts';
+import { attachHandler, buildPrompt, decodeFile, decodeImage, formatLineItemsForNotes, gateAction, clamp01, isPdfMime, loadSlugs, mapCategory, normalizeLineItems, NO_HINT, receiptPath, signHandler, stockHintFor, storeUpload, supplyByPath, supplyLimit, supplyRow, shapeExtraction, validDate, type Deps } from './logic.ts';
 // v9 (session 27): the vision call lives in cascade-core/vision.ts, shared with telegram-expense and
 // upload-booking-receipt (booking PRD task 2). Same env contract; this file only parses.
 import { scanHandler, SCAN_PROMPT } from './scan.ts';
+import { SUPPLY_KEYS, withToday } from './facts.ts';
 import { chatJson } from '../_shared/cascade-core/providers.ts';
 import { VISION_PROVIDER as PROVIDER, hasVisionKey, bytesToBase64, visionExtractText } from '../_shared/cascade-core/vision.ts';
 
@@ -87,6 +91,7 @@ async function tgSend(chatId: number | string, text: string): Promise<void> {
 }
 
 const EXTRACTION_PROMPT = VISION_PROMPTS.expense_receipt.prompt as string; // text lives in _shared/vision-prompts.ts
+const SUPPLY_PROMPT = EXTRACTION_PROMPT + SUPPLY_KEYS;
 
 function parseExtraction(textOut: string): any {
   try {
@@ -98,7 +103,7 @@ function parseExtraction(textOut: string): any {
 }
 
 async function extractReceipt(b64: string, mime: string, prompt = EXTRACTION_PROMPT): Promise<{ parsed: any; raw: string }> {
-  const raw = await visionExtractText(prompt, b64, mime, 'Cascade Finance OCR');
+  const raw = await visionExtractText(withToday(prompt), b64, mime, 'Cascade Finance OCR');
   return { parsed: parseExtraction(raw), raw };
 }
 
@@ -111,7 +116,7 @@ function buildDeps(db: any, callerToken?: string): Deps {
     : null;
   return {
     db, propertyId: PROPERTY_ID, newId: () => crypto.randomUUID(), toB64: bytesToBase64,
-    read: hasVisionKey() ? async (b64, mime, slugs) => (await extractReceipt(b64, mime, slugs ? buildPrompt(EXTRACTION_PROMPT, slugs) : EXTRACTION_PROMPT)).parsed : null,
+    read: hasVisionKey() ? async (b64, mime, slugs) => (await extractReceipt(b64, mime, slugs ? buildPrompt(EXTRACTION_PROMPT, slugs) : SUPPLY_PROMPT)).parsed : null,
     callerRpc: async (fn, args) => {
       if (!caller) return { data: null, error: { message: 'caller_client_unavailable' } };
       try { const r = await caller.rpc(fn, args); return { data: r.data, error: r.error }; }
@@ -141,7 +146,7 @@ async function extractMode(body: any, who: StaffIdentity): Promise<Response> {
   try {
     const r = await extractReceipt(bytesToBase64(img.bytes), img.mime, buildPrompt(EXTRACTION_PROMPT, slugs));
     const x = shapeExtraction(r.parsed, new Set(slugs));
-    return json({ ok: true, receipt_path: path, amount: x.amount, date: x.date, vendor: x.vendor, category: x.category, line_items: x.line_items, confidence: x.confidence, raw: r.parsed, stock_hint: await stockHintFor(db, PROPERTY_ID, x.line_items), ...proof });
+    return json({ ok: true, receipt_path: path, amount: x.amount, date: x.date, ...(x.date_read ? { date_read: x.date_read } : {}), vendor: x.vendor, category: x.category, line_items: x.line_items, confidence: x.confidence, raw: r.parsed, stock_hint: await stockHintFor(db, PROPERTY_ID, x.line_items), ...proof });
   } catch (e) {
     console.warn('ocr_extract_failed', String(e).slice(0, 300));
     return json({ ok: false, error: 'ocr_failed', receipt_path: path, sha256: st.sha256, hash_recorded: st.hashOk }, 502);
@@ -166,21 +171,16 @@ async function supplyMode(body: any, who: StaffIdentity): Promise<Response> {
   const path = receiptPath(PROPERTY_ID, who.userId, img.ext, crypto.randomUUID());
   const up = await db.storage.from(RECEIPTS_BUCKET).upload(path, img.bytes, { contentType: img.mime, upsert: false });
   if (up.error) { console.warn('ocr_supply_upload_failed', up.error.message); return json({ ok: false, error: 'upload_failed' }, 500); }
-  let x: ReturnType<typeof shapeExtraction>;
+  let ins: Record<string, unknown> | null;
   try {
-    x = shapeExtraction((await extractReceipt(bytesToBase64(img.bytes), img.mime)).parsed, new Set(['other']));
-    if (!x.line_items.length) throw new Error('no_lines_read'); // an unreadable photo parses to an empty receipt: that is a failed read, not a draft
+    ins = await supplyRow(db, PROPERTY_ID, who.userId, path, img.bytes, (await extractReceipt(bytesToBase64(img.bytes), img.mime, SUPPLY_PROMPT)).parsed); // D-330: no price in the text a cleaner can read; unit_cost stays in its own field
   } catch (e) {
     console.warn('ocr_supply_failed', String(e).slice(0, 300));
     await db.storage.from(RECEIPTS_BUCKET).remove([path]).catch(() => {}); // nothing refers to the photo
     return json({ ok: false, error: 'ocr_failed' }, 502);
   }
-  const c = await loadCandidates(db, PROPERTY_ID);
-  if (!c.ok) return json({ ok: false, error: 'load_failed' }, 500);
-  const lines = draftLines(x.line_items, c.cands); // D-330: no price in the text a cleaner can read; unit_cost stays in its own field
-  const { data: row, error } = await db.from('inventory_receipt_drafts').insert({
-    property_id: PROPERTY_ID, created_by: who.userId, receipt_path: path, vendor: x.vendor, purchased_on: x.date, total: x.amount, lines, status: 'draft',
-  }).select('id').single();
+  if (!ins) return json({ ok: false, error: 'load_failed' }, 500);
+  const { data: row, error } = await db.from('inventory_receipt_drafts').insert(ins).select('id').single();
   if (error || !row) {
     console.warn('ocr_supply_insert_failed', String(error?.message).slice(0, 200));
     await db.storage.from(RECEIPTS_BUCKET).remove([path]).catch(() => {}); // no draft refers to the photo
@@ -218,7 +218,7 @@ Deno.serve(withObservability({ functionName: 'ocr-receipt', route: 'finance' }, 
     const base = buildDeps(db, who.accessToken);
     const o = await scanHandler(body, who, {
       db, propertyId: PROPERTY_ID, newId: base.newId, toB64: bytesToBase64,
-      read: async (b64, mime) => parseExtraction(await visionExtractText(SCAN_PROMPT, b64, mime, 'Cascade Receipt Scan')),
+      read: async (b64, mime) => parseExtraction(await visionExtractText(withToday(SCAN_PROMPT), b64, mime, 'Cascade Receipt Scan')),
       chat: (system, question, maxTokens) => chatJson({ system, history: [], question, title: 'Cascade Receipt Match', temperature: 0, maxTokens, timeoutMs: 40_000 }),
       callerRpc: base.callerRpc,
     });

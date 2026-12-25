@@ -1,5 +1,6 @@
 // ocr-receipt pure helpers (s89): no I/O, so logic.test.ts covers them. index.ts keeps the request handling.
 import { matchLine, type Candidate } from './match.ts';
+import { type Alias, loadAliases, recentDate, refNo, rememberedFor } from './facts.ts';
 
 export const EXTRACT_MIMES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 export const MAX_IMAGE_B64_CHARS = 8_000_000; // about 6 MB of image, under the bucket's 10 MB limit
@@ -33,7 +34,7 @@ export function validDate(d: unknown, now = Date.now()): string | null {
   return s;
 }
 
-export type LineItem = { description: string; qty: number | null; unit_cost: number | null };
+export type LineItem = { description: string; qty: number | null; unit_cost: number | null; pack_size?: number }; // pack_size only when it was asked for (stock) and read
 
 function positiveNumberOrNull(n: unknown): number | null {
   const x = Number(n);
@@ -54,7 +55,8 @@ export function normalizeLineItems(raw: unknown): LineItem[] {
         const e = entry as any;
         const description = String(e.description ?? '').trim();
         if (!description) return null;
-        return { description: description.slice(0, 200), qty: positiveNumberOrNull(e.qty), unit_cost: positiveNumberOrNull(e.unit_cost) };
+        const pack = positiveNumberOrNull(e.pack_size);
+        return { description: description.slice(0, 200), qty: positiveNumberOrNull(e.qty), unit_cost: positiveNumberOrNull(e.unit_cost), ...(pack ? { pack_size: pack } : {}) };
       }
       return null;
     })
@@ -97,14 +99,14 @@ export function decodeImage(b64: unknown, mime: unknown):
 /** expense-receipts/<property>/<staff user>/<uuid>.<ext>: the prefix admin_save_transaction_v1 accepts. */
 export const receiptPath = (propertyId: string, userId: string, ext: string, id: string) => `${propertyId}/${userId}/${id}.${ext}`;
 
-export type Extracted = { amount: number | null; date: string | null; vendor: string | null; category: string; line_items: LineItem[]; confidence: number };
+export type Extracted = { amount: number | null; date: string | null; date_read?: string; vendor: string | null; category: string; line_items: LineItem[]; confidence: number };
 
 // deno-lint-ignore no-explicit-any
 export function shapeExtraction(parsed: any, valid: Set<string>, now = Date.now()): Extracted {
-  const amount = Number(parsed?.amount);
+  const amount = Number(parsed?.amount), on = recentDate(validDate(parsed?.date, now), now);
   return {
     amount: isFinite(amount) && amount > 0 ? amount : null,
-    date: validDate(parsed?.date, now),
+    date: on.date, ...(on.read ? { date_read: on.read } : {}), // date_read = a misread year that was put right
     vendor: parsed?.vendor ? String(parsed.vendor).slice(0, 200) : null,
     category: mapCategory(parsed?.category_hint, valid),
     line_items: normalizeLineItems(parsed?.line_items),
@@ -199,7 +201,7 @@ export type Deps = {
   db: Db; // service role
   propertyId: string;
   newId: () => string;
-  /** The vision read, or null when no key is configured. `slugs` null = the function's default prompt. Returns the parsed model answer. */
+  /** The vision read, or null when no key is configured. `slugs` null = the stock prompt (expense keys + SUPPLY_KEYS). Returns the parsed model answer. */
   read: ((b64: string, mime: string, slugs: string[] | null) => Promise<unknown>) | null;
   toB64: (bytes: Uint8Array) => string;
   /** The caller's own token on the RPC (that call is the gate for `sign`). */
@@ -225,13 +227,29 @@ export async function loadCandidates(db: Db, propertyId: string): Promise<{ ok: 
   for (const o of (opts.error ? [] : opts.data ?? []) as Array<{ item_id: string; title: string }>) names.get(o.item_id)?.push(String(o.title ?? ''));
   return { ok: true, cands: [...names].map(([item_id, n]) => ({ item_id, names: n.filter(Boolean) })) };
 }
-/** The draft's lines: price scrubbed from the text (D-330), each matched to stock. */
-export function draftLines(items: LineItem[], cands: Candidate[]) {
+/** The draft's lines: price scrubbed from the text (D-330), each matched to stock: what a person confirmed for this text before, else the nearest name. */
+export function draftLines(items: LineItem[], cands: Candidate[], aliases: Map<string, Alias> = new Map()) {
   return items.map((l, i) => {
-    const description = scrubMoney(l.description);
+    const description = scrubMoney(l.description), pack_size = l.pack_size ?? null;
+    const base = { line_no: i + 1, description, qty: l.qty, unit_cost: l.unit_cost, pack_size };
+    const k = rememberedFor(description, aliases);
+    if (k) return { ...base, match_item_id: k.item_id, match_score: 1, match_source: 'alias', match_alias: k.alias, pack_factor: k.pack_factor,
+      auto: l.qty !== null && (k.pack_read ?? null) === pack_size && (k.pack_factor === 1 || (k.pack_factor !== null && k.pack_factor === pack_size)) }; // may go in by itself: the count was read, the pack reads as it did when a person confirmed it, and the units are the count or the printed pack (never a one-off correction)
     const m = matchLine(description, cands);
-    return { line_no: i + 1, description, qty: l.qty, unit_cost: l.unit_cost, match_item_id: m.item_id, match_score: m.score };
+    return { ...base, match_item_id: m.item_id, match_score: m.score, match_source: m.item_id ? 'score' : null };
   });
+}
+
+/** One staff receipt read into an inventory_receipt_drafts row (mode supply, by photo or by path). Throws when no line was read; null when the item list could not be loaded. */
+// deno-lint-ignore no-explicit-any
+export async function supplyRow(db: Db, propertyId: string, userId: string, path: string, bytes: Uint8Array, parsed: any): Promise<Record<string, unknown> | null> {
+  const x = shapeExtraction(parsed, new Set(['other']));
+  if (!x.line_items.length) throw new Error('no_lines_read'); // an unreadable photo parses to an empty receipt: that is a failed read, not a draft
+  const c = await loadCandidates(db, propertyId);
+  if (!c.ok) return null;
+  const aliases = await loadAliases(db, propertyId, new Set(c.cands.map((k) => k.item_id)));
+  return { property_id: propertyId, created_by: userId, receipt_path: path, vendor: x.vendor, purchased_on: x.date, total: x.amount, lines: draftLines(x.line_items, c.cands, aliases), status: 'draft',
+    order_no: refNo(parsed?.order_no), tracking_no: refNo(parsed?.tracking_no), photo_sha256: await sha256Hex(bytes) };
 }
 
 /** How many read lines match an active item or option title (the matcher mode `supply` uses), and the matched item names. No model call. */
@@ -287,7 +305,7 @@ export async function storeUpload(f: Extract<DecodedFile, { ok: true }>, who: Wh
   return { ok: true, path, sha256, hashOk };
 }
 
-export type Suggest = { amount: number | null; date: string | null; vendor: string | null; category: string; line_items: LineItem[]; confidence: number };
+export type Suggest = { amount: number | null; date: string | null; date_read?: string; vendor: string | null; category: string; line_items: LineItem[]; confidence: number };
 
 /** mode attach {file_base64, mime_type, read?}: store, hash, record proof, read an image. It writes no ledger row; the app then calls expense_receipt_set_v1. */
 // deno-lint-ignore no-explicit-any
@@ -305,7 +323,7 @@ export async function attachHandler(body: any, who: Who, d: Deps): Promise<Out> 
   try {
     const slugs = await loadSlugs(d.db, d.propertyId);
     const x = shapeExtraction(await d.read(d.toB64(f.bytes), f.mime, slugs), new Set(slugs));
-    const suggest: Suggest = { amount: x.amount, date: x.date, vendor: x.vendor, category: x.category, line_items: x.line_items, confidence: x.confidence };
+    const suggest: Suggest = { amount: x.amount, date: x.date, ...(x.date_read ? { date_read: x.date_read } : {}), vendor: x.vendor, category: x.category, line_items: x.line_items, confidence: x.confidence };
     return out(200, { ...base, suggest, stock_hint: await stockHintFor(d.db, d.propertyId, x.line_items) });
   } catch (e) {
     console.warn('ocr_attach_read_failed', String(e).slice(0, 200));
@@ -411,19 +429,15 @@ export async function supplyByPath(body: any, who: Who, d: Deps): Promise<Out> {
   const img = decodeImage(b64, MIME_OF_EXT[path.slice(path.lastIndexOf('.') + 1)]);
   if (!img.ok) return out(img.status, { ok: false, error: img.error });
   if (!d.read) return out(500, { ok: false, error: 'no_vision_key' });
-  let x: ReturnType<typeof shapeExtraction>;
+  let ins: Record<string, unknown> | null;
   try {
-    x = shapeExtraction(await d.read(b64, img.mime, null), new Set(['other']));
-    if (!x.line_items.length) throw new Error('no_lines_read');
+    ins = await supplyRow(d.db, d.propertyId, who.userId, path, bytes, await d.read(b64, img.mime, null));
   } catch (e) {
     console.warn('ocr_supply_failed', String(e).slice(0, 300));
     return out(502, { ok: false, error: 'ocr_failed' }); // the object stays: it may be on an expense
   }
-  const c = await loadCandidates(d.db, d.propertyId);
-  if (!c.ok) return out(500, { ok: false, error: 'load_failed' });
-  const { data: row, error } = await d.db.from('inventory_receipt_drafts').insert({
-    property_id: d.propertyId, created_by: who.userId, receipt_path: path, vendor: x.vendor, purchased_on: x.date, total: x.amount, lines: draftLines(x.line_items, c.cands), status: 'draft',
-  }).select('id').single();
+  if (!ins) return out(500, { ok: false, error: 'load_failed' });
+  const { data: row, error } = await d.db.from('inventory_receipt_drafts').insert(ins).select('id').single();
   if (error || !row) { console.warn('ocr_supply_insert_failed', String(error?.message).slice(0, 200)); return out(500, { ok: false, error: 'insert_failed' }); }
   return out(200, { ok: true, draft_id: row.id });
 }
