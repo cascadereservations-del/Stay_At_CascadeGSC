@@ -17,14 +17,26 @@ export function makeDeps(db: DbLike, env: Env, fetchFn: Fetch, nowMs: () => numb
     report: async (r: Report) => {
       // v3 (door_code_safeguards_20270206) also takes the code uses (entries); without it they are left out and the rest goes to v2, then v1
       const gone = (e: { code?: string } | null) => !!e && (e.code === 'PGRST202' || e.code === '42883');
-      const { entries: _entries, ...rest } = r;
-      let { data, error } = await db.rpc('door_codes_report_v3', { p_report: r });
+      // v4 (door_lock_codes_20270206) also takes the lock's passcode list and the history read on link; without it they are left out
+      const { entries: _entries, list: _list, backfill: _backfill, ...rest } = r;
+      const { list: _l3, backfill: _b3, ...v3 } = r;
+      let { data, error } = await db.rpc('door_codes_report_v4', { p_report: r });
+      if (gone(error)) ({ data, error } = await db.rpc('door_codes_report_v3', { p_report: v3 }));
       if (gone(error)) ({ data, error } = await db.rpc('door_codes_report_v2', { p_report: rest }));
       if (gone(error)) ({ data, error } = await db.rpc('door_codes_report_v1', { p_report: rest }));
       if (error) { console.error('door_codes_report failed:', error.code); return null; }
       return { nudges: (data?.nudges ?? []) as Nudge[] };
     },
-    connect: () => connectTTLock(env, fetchFn, nowMs),
+    // door_lock_codes_20270206: the sign-in cache (absent before that release: every run signs in, as before). The token is never logged.
+    connect: () => connectTTLock(env, fetchFn, nowMs, {
+      get: async () => {
+        const { data, error } = await db.rpc('door_lock_token_v1', {});
+        return !error && data && typeof data.token === 'string' ? data.token : null;
+      },
+      put: async (token, expiresAtMs) => {
+        await db.rpc('door_lock_token_put_v1', { p_token: token, p_expires_at: token && expiresAtMs ? new Date(expiresAtMs).toISOString() : null });
+      },
+    }),
     // owner/admin phones through notify-staff-inbox (kind door_code), with the cron secret like hazard-ingest. No name, code or stay in the body.
     notify: async (reason, n, key, lockWrites) => {
       const url = env('SUPABASE_URL');

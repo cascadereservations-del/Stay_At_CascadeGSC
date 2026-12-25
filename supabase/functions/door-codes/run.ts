@@ -26,6 +26,13 @@
 //   back as a change done when the lock has that window. The report goes to v3, then v2, then v1 (whichever is applied).
 //   An add that adopts a passcode whose delete (a removed row of the same stay, same digits) waits in the same run takes it over: that delete goes back as
 //   done with no TTLock call, so the adopted code is never deleted straight after (no lockout).
+//   DOOR LOCK CODES (door_lock_codes_20270206, owner 25 Dec: "What's in the lock is superior than any list"): when the database asks (tick.reads.list:
+//   hourly, every 15 minutes while a code for a check-in within 48 h is not in the list, at once after a typed code or "Check the lock"), the lock's
+//   passcode list is read whole (every page; null when not read whole) and sent to door_codes_report_v4 as {list: {ok, entries}} ({ok: false} when it could
+//   not be read: the database then changes nothing). The database compares the digits, keeps them only for an entry tied to a stay, links typed codes by
+//   digits (permanent entries included) and raises the alerts. A code just tied to its entry gets one records read for its use history (tick.backfill,
+//   {backfill: [{id, at_ms}]}). The adopt-only step is not used by that database (its adopt list is empty). GUARD: a change or delete for an entry the
+//   database protects (tick.protect: house, unsorted, no end date) is never sent to TTLock, whatever the job list says.
 // Never opens the door. No code, name or phone is logged or returned: counts only.
 import type { Connected, LockPasscode, LockRecord } from './ttlock.ts';
 
@@ -37,7 +44,7 @@ export type Job = { id: string; op: 'add' | 'change' | 'delete'; code: string | 
 export type TestCheck = { id: string; code: string; since_ms: number; expired: boolean };
 export type Nudge = { reason: string; ref: string; stay_uid: string | null };
 /** Which read-only reads this run makes (door_lock_reads_v1). Left out = both (an older database). */
-export type Reads = { gateway?: boolean; entry?: boolean };
+export type Reads = { gateway?: boolean; entry?: boolean; list?: boolean };
 /** A code recorded in the app that waits for the lock, looked for on the lock while lock_writes is false (adopt only). name = its lock name (first name first). */
 export type AdoptCheck = { id: string; code: string; name: string | null };
 /** door_code_safeguards: a code on the lock whose window changed in the app while lock_writes is off (a later check-out, set by hand in the TTLock app):
@@ -45,8 +52,12 @@ export type AdoptCheck = { id: string; code: string; name: string | null };
 export type VerifyCheck = { id: string; pwd_id: number; start_ms: number; end_ms: number };
 /** door_code_safeguards: the codes whose uses are looked for in the records read for the last entry (hourly). */
 export type UseCheck = { id: string; code: string };
+/** door_lock_codes: a code just tied to its lock entry: its use history from since_ms (one records read for all of them). */
+export type BackfillCheck = { id: string; code: string; since_ms: number };
 export type Tick = { ok: boolean; enabled: boolean; lock_writes: boolean; jobs: Job[]; tests: TestCheck[]; nudges: Nudge[]; reads?: Reads; adopt?: AdoptCheck[];
-  verify?: VerifyCheck[]; uses?: UseCheck[] };
+  verify?: VerifyCheck[]; uses?: UseCheck[]; backfill?: BackfillCheck[]; protect?: number[] };
+/** door_lock_codes: one entry of the lock's passcode list as the database takes it (door_codes_report_v4). */
+export type ListEntry = { id: number; name: string; type: number; start_ms: number; end_ms: number; code: string };
 /** hand + start_ms/end_ms: an adopt-only answer (lock_writes false): the lock's own window, kept as set by hand. */
 export type LockResult = { id: string; op: Job['op']; ok: boolean; pwd_id?: number | null; errcode?: number | null; errmsg?: string | null; adopted?: true; clash?: true;
   hand?: true; start_ms?: number; end_ms?: number; verified?: true };
@@ -57,7 +68,9 @@ export type LockStatus = {
 };
 export type Report = { lock?: LockResult[]; tests?: { id: string; seen: boolean; at_ms?: number }[]; nudges_sent?: { reason: string; ref: string }[]; status?: LockStatus;
   /** door_code_safeguards (door_codes_report_v3): successful entries with a code, for its 'entry' history and last use. Never digits. */
-  entries?: { id: string; at_ms: number }[] };
+  entries?: { id: string; at_ms: number }[];
+  /** door_lock_codes (door_codes_report_v4): the lock's passcode list read whole, or {ok: false}; the use history of codes just tied to their entry. */
+  list?: { ok: true; entries: ListEntry[] } | { ok: false }; backfill?: { id: string; at_ms: number[] }[] };
 
 export type Deps = {
   tick: () => Promise<Tick | null>;                                // null = the read failed
@@ -77,6 +90,8 @@ export type Summary = {
   lock_codes?: number; lock_codes_ids?: string;
   /** door_code_safeguards: code uses found in the records; codes whose new window was found on the lock (lock_writes off) */
   entries?: number; verified?: number;
+  /** door_lock_codes: the passcode list read for the database (true / false = could not be read whole); codes whose history was read; jobs the guard held */
+  list_read?: boolean; backfilled?: number; protected_skipped?: number;
 };
 /** A short hash of the passcode ids on the lock (sorted), to tell whether the list changed between runs. No digits, no names. */
 export async function idsKey(list: LockPasscode[]): Promise<string> {
@@ -123,11 +138,15 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   if (!t.enabled) return { ...out, skipped: 'off' };
   out.lock_writes = t.lock_writes === true;
   // lock_writes false: no job reaches TTLock, even if the list is not empty
-  const jobs = out.lock_writes ? (t.jobs ?? []).filter((j) => j.op === 'delete' ? j.pwd_id != null : j.op === 'change' ? j.pwd_id != null : j.op === 'add' && CODE.test(j.code ?? '')) : [];
+  const allJobs = out.lock_writes ? (t.jobs ?? []).filter((j) => j.op === 'delete' ? j.pwd_id != null : j.op === 'change' ? j.pwd_id != null : j.op === 'add' && CODE.test(j.code ?? '')) : [];
+  // DOOR LOCK CODES GUARD: never a change or delete of an entry the database protects (house, unsorted, no end date)
+  const protect = new Set((t.protect ?? []).filter((x) => Number.isFinite(x)));
+  const jobs = allJobs.filter((j) => j.op === 'add' || !protect.has(j.pwd_id!));
+  if (jobs.length < allJobs.length) { out.protected_skipped = allJobs.length - jobs.length; d.log(`guest codes job: ${out.protected_skipped} job(s) for protected lock entries not sent`); }
   // a Test only reads the lock records (read-only), so it is looked for also while lock_writes is false (a code adopted from the lock can be tested)
   const tests = (t.tests ?? []).filter((x) => CODE.test(x.code ?? ''));
   // adopt only: never with lock_writes on (then an add adopts on its own, above the add)
-  const adopt = out.lock_writes ? [] : (t.adopt ?? []).filter((a) => CODE.test(a.code ?? ''));
+  const adopt = out.lock_writes || t.reads?.list !== undefined ? [] : (t.adopt ?? []).filter((a) => CODE.test(a.code ?? ''));
   const verify = out.lock_writes ? [] : (t.verify ?? []).filter((v) => Number.isFinite(v.pwd_id) && v.end_ms > v.start_ms);
   const uses = (t.uses ?? []).filter((u) => CODE.test(u.code ?? ''));
   // door_code_safeguards: adds and changes first, deletes last (the database orders them so; a replaced code comes off only once its new one is on)
@@ -188,6 +207,28 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
       report.lock!.push({ id: v.id, op: 'change', ok: true, pwd_id: v.pwd_id, verified: true });
     }
   }
+  // DOOR LOCK CODES: the lock's passcode list for the database (read whole or not at all); the history read for codes just tied to their entry
+  if (t.reads?.list === true) {
+    const list = await readList();
+    out.list_read = list !== null;
+    if (list) {
+      out.lock_codes = list.length; out.lock_codes_ids = await idsKey(list);
+      report.list = { ok: true, entries: list.map((p) => ({ id: p.id, name: p.name.slice(0, 100), type: p.type, start_ms: p.startMs, end_ms: p.endMs, code: p.code })) };
+    } else {
+      report.list = { ok: false };
+      if (c.ok) d.log('guest codes job: the lock passcode list could not be read whole; nothing is decided from it');
+    }
+  }
+  const backfill = (t.backfill ?? []).filter((b) => CODE.test(b.code ?? '') && Number.isFinite(b.since_ms)).slice(0, 5);
+  if (backfill.length && c.ok) {
+    const recs = await c.lock.records(Math.min(...backfill.map((b) => b.since_ms)));
+    if (recs === null) d.log('guest codes job: the history read failed; tried again on a later pass');
+    else {
+      report.backfill = backfill.map((b) => ({ id: b.id, at_ms: [...new Set(recs.filter((r) => r.type === 4 && r.success && r.code === b.code && r.lockDate >= b.since_ms - 60_000)
+        .map((r) => r.lockDate))].sort((x, y) => x - y).slice(0, 300) }));
+      out.backfilled = backfill.length;
+    }
+  }
   // a test whose 5 minutes are over and that could not be looked for (sign-in or the records read failed) still ends: not seen, so test_failed and
   // its alert happen instead of a test that waits for ever
   const notSeen = (why: string) => {
@@ -202,7 +243,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
       notSeen(c.step);
     } else {
       // the lock's own passcodes, read once, only when a code is to be added
-      const list = jobs.some((j) => j.op === 'add') ? await c.lock.passcodes() : [];
+      const list = jobs.some((j) => j.op === 'add') ? await readList() : [];  // one read a run, shared with the list read
       if (list === null) d.log('guest codes job: the lock passcode list could not be read; no code is added this run');
       else if (jobs.some((j) => j.op === 'add')) { out.lock_codes = list.length; out.lock_codes_ids = await idsKey(list); }
       // LOCKOUT GUARD: a removed row's delete still waiting in this run for the very passcode an add adopts (the same digits, the same guest) must not

@@ -86,7 +86,7 @@ Deno.test('safeguards: a critical door alert has its own push tag per reason (ne
   assertEquals(doorCodeTag('no_code_today'), 'door-urgent-no-code-today');
   assertEquals(doorCodeTag('battery_low'), 'door-code');
   assertEquals(doorCodeTag('no_code_48h'), 'door-code');
-  assertEquals(new Set(DOOR_CODE_REASONS.map(doorCodeTag)).size, 10, 'nine critical tags plus the shared one');
+  assertEquals(new Set(DOOR_CODE_REASONS.map(doorCodeTag)).size, 13, 'twelve critical tags plus the shared one (door_lock_codes: still open, missing and ends early are critical)');
   const f = fake();
   const p = parseEvent({ kind: 'door_code', reason: 'booking_missing', n: 1, key: 'booking_missing:0011223344556677' });
   assert(p.ok);
@@ -134,4 +134,29 @@ Deno.test('review fix: checkout_recent_use with lock writes off (or not said) ne
   await runInbox(on.value, g.deps);
   assertEquals((f.sent[0] as { body: string }).body, one);
   assertEquals((g.sent[0] as { body: string }).body, 'Door code used before check-out: kept up to six hours, until checked out, room ready or next guest.');
+});
+
+Deno.test('door lock codes: the four alerts from the lock list parse, have plain words without names or digits, and a code still open after check-out is urgent', () => {
+  for (const r of ['lock_code_no_end', 'lock_code_still_open', 'lock_code_unclear', 'lock_code_leftover'] as const) {
+    const p = parseEvent({ kind: 'door_code', reason: r, n: 1, key: `${r}:0011223344556677` });
+    assert(p.ok, r);
+    for (const n of [1, 99]) { const b = doorCodeBody(r, n); assert(b.length < 100 && !/\d{3,}/.test(b), b); }
+  }
+  assertEquals(doorCodeTag('lock_code_still_open'), 'door-urgent-lock-code-still-open');
+  assertEquals(doorCodeTag('lock_code_no_end'), 'door-code');
+  assertEquals(doorCodeBody('lock_code_still_open', 1), 'A guest checked out and the door code still opens the door. Delete it in TTLock.');
+});
+
+Deno.test('door lock codes review fix: a code no longer on the lock, or ending on the lock before check-out, is a critical push with plain words', async () => {
+  for (const r of ['lock_code_missing', 'lock_code_ends_early'] as const) {
+    const p = parseEvent({ kind: 'door_code', reason: r, n: 1, key: `${r}:0011223344556677` });
+    assert(p.ok, r);
+    assertEquals(doorCodeTag(r), `door-urgent-${r.replace(/_/g, '-')}`);
+    for (const n of [1, 99]) { const b = doorCodeBody(r, n); assert(b.length < 100 && !/\d{3,}/.test(b), b); }
+    const f = fake();
+    await runInbox(p.value, f.deps);
+    assertEquals((f.sent[0] as { tag: string }).tag, doorCodeTag(r));
+  }
+  assertEquals(doorCodeBody('lock_code_missing', 1), "A guest's door code is no longer on the lock. Tap to check.");
+  assertEquals(doorCodeBody('lock_code_ends_early', 1), "A guest's door code ends on the lock before check-out. Fix it in TTLock.");
 });

@@ -18,6 +18,8 @@ await import('./index.ts');
 
 const hits: { host: string; path: string; body: string }[] = [];
 let tickAnswer: unknown = {};
+let tokenAnswer: unknown = null;       // door_lock_token_v1: null (no saved sign-in) or {token}
+let lockListAnswer: unknown = null;    // set to make /v3/lock/list refuse (a saved token TTLock no longer takes)
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) => {
   const req = new Request(input, init);
@@ -26,11 +28,17 @@ globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) =>
   if (u.host === 'euapi.ttlock.com') {
     const tt: Record<string, unknown> = { '/oauth2/token': { access_token: 'tok-fake' }, '/v3/lock/list': { list: [{ lockId: 77, electricQuantity: 40, hasGateway: 1 }] },
       '/v3/gateway/list': { list: [{ gatewayId: 5, isOnline: 1 }] }, '/v3/lockRecord/list': { list: [] },
-      '/v3/lock/listKeyboardPwd': { list: [{ keyboardPwdId: 9001, keyboardPwd: '4821', keyboardPwdName: 'Za', keyboardPwdType: 3, startDate: 1_000_000_000_000, endDate: 1_000_086_400_000 }] } };
+      '/v3/lock/listKeyboardPwd': { list: [{ keyboardPwdId: 9001, keyboardPwd: '4821', keyboardPwdName: 'Za', keyboardPwdType: 3, startDate: 1_000_000_000_000, endDate: 1_000_086_400_000 }], pages: 1, total: 1 } };
+    if (u.pathname === '/v3/lock/list' && lockListAnswer) {
+      const body = new URLSearchParams(hits[hits.length - 1].body);
+      if (body.get('accessToken') === 'tok-cached') return new Response(JSON.stringify(lockListAnswer), { headers: { 'Content-Type': 'application/json' } });
+    }
     return new Response(JSON.stringify(tt[u.pathname] ?? { errcode: -1 }), { headers: { 'Content-Type': 'application/json' } });
   }
   if (u.pathname === '/rest/v1/rpc/door_codes_tick_v1') return new Response(JSON.stringify(tickAnswer), { headers: { 'Content-Type': 'application/json' } });
   if (u.pathname === '/rest/v1/rpc/record_job_heartbeat') return new Response('null', { headers: { 'Content-Type': 'application/json' } });
+  if (u.pathname === '/rest/v1/rpc/door_lock_token_v1') return new Response(JSON.stringify(tokenAnswer), { headers: { 'Content-Type': 'application/json' } });
+  if (u.pathname === '/rest/v1/rpc/door_lock_token_put_v1') return new Response('true', { headers: { 'Content-Type': 'application/json' } });
   return new Response(JSON.stringify({ ok: true, nudges: [] }), { headers: { 'Content-Type': 'application/json' } });
 }) as typeof fetch;
 
@@ -57,10 +65,11 @@ Deno.test('lock_writes false: TTLock sees only the read-only state reads; the st
     'sign-in and reads only: no code is added, changed or deleted');
   assert(!hits.some((h) => h.body.includes('4821')), 'the code never leaves the database');
   assertEquals(hits.filter((h) => h.path.startsWith('/rest/v1/rpc/')).map((h) => h.path.slice(13)),
-    ['record_job_heartbeat', 'door_codes_tick_v1', 'door_codes_report_v3', 'record_job_heartbeat']);
+    ['record_job_heartbeat', 'door_codes_tick_v1', 'door_lock_token_v1', 'door_lock_token_put_v1', 'door_codes_report_v4', 'record_job_heartbeat']);
   assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_tick_v1'))!.body), {});
-  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v3'))!.body),
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v4'))!.body),
     { p_report: { status: { ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: null, last_entry_type: null } } });
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_lock_token_put_v1'))!.body).p_token, 'tok-fake', 'the new sign-in is saved for the next runs');
 });
 
 Deno.test('adopt only (lock_writes false): the passcode list is read, the code found there goes back with its id and window; nothing is written', async () => {
@@ -74,7 +83,7 @@ Deno.test('adopt only (lock_writes false): the passcode list is read, the code f
   assertEquals(hits.filter((h) => h.host === 'euapi.ttlock.com').map((h) => h.path), ['/oauth2/token', '/v3/lock/list', '/v3/lock/listKeyboardPwd'],
     'sign-in and reads only: no keyboardPwd add, change or delete');
   assert(!hits.some((h) => h.host === 'euapi.ttlock.com' && h.body.includes('4821')), 'the digits are never sent to TTLock');
-  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v3'))!.body).p_report.lock,
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v4'))!.body).p_report.lock,
     [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', op: 'add', ok: true, pwd_id: 9001, adopted: true, hand: true, start_ms: 1_000_000_000_000, end_ms: 1_000_086_400_000 }]);
 });
 
@@ -84,7 +93,36 @@ Deno.test('TTLock call budget: with nothing due, a run is the sign-in and the lo
   const r = await post({ 'x-cascade-cron-secret': ENV.CASCADE_CRON_SHARED_SECRET });
   assertEquals(r.status, 200);
   assertEquals(hits.filter((h) => h.host === 'euapi.ttlock.com').map((h) => h.path), ['/oauth2/token', '/v3/lock/list']);
-  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v3'))!.body), { p_report: { status: { ok: true, battery: 40 } } });
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v4'))!.body), { p_report: { status: { ok: true, battery: 40 } } });
+});
+
+Deno.test('door lock codes: the passcode list read when the database asks goes to report v4 whole (digits to the database only); nothing written', async () => {
+  hits.length = 0;
+  tickAnswer = { ok: true, enabled: true, lock_writes: false, nudges: [], jobs: [], tests: [], adopt: [], reads: { gateway: false, entry: false, list: true } };
+  const r = await post({ 'x-cascade-cron-secret': ENV.CASCADE_CRON_SHARED_SECRET });
+  assertEquals(r.status, 200);
+  assertEquals((await r.json()).list_read, true);
+  assertEquals(hits.filter((h) => h.host === 'euapi.ttlock.com').map((h) => h.path), ['/oauth2/token', '/v3/lock/list', '/v3/lock/listKeyboardPwd'], 'reads only');
+  assertEquals(JSON.parse(hits.find((h) => h.path.endsWith('door_codes_report_v4'))!.body).p_report.list,
+    { ok: true, entries: [{ id: 9001, name: 'Za', type: 3, start_ms: 1_000_000_000_000, end_ms: 1_000_086_400_000, code: '4821' }] });
+  assert(!hits.some((h) => h.host === 'euapi.ttlock.com' && h.body.includes('4821')), 'the digits never go to TTLock');
+});
+
+Deno.test('door lock codes: a saved sign-in is reused (no /oauth2/token); one TTLock refuses signs in again and replaces it', async () => {
+  hits.length = 0;
+  tokenAnswer = { token: 'tok-cached', expires_at: '2027-03-01T00:00:00Z' };
+  tickAnswer = { ok: true, enabled: true, lock_writes: false, nudges: [], jobs: [], tests: [], reads: { gateway: false, entry: false } };
+  let r = await post({ 'x-cascade-cron-secret': ENV.CASCADE_CRON_SHARED_SECRET });
+  assertEquals(r.status, 200);
+  assertEquals(hits.filter((h) => h.host === 'euapi.ttlock.com').map((h) => h.path), ['/v3/lock/list'], 'one call: the lock list with the saved sign-in');
+  assert(!hits.some((h) => h.path.endsWith('door_lock_token_put_v1')));
+  hits.length = 0;
+  lockListAnswer = { errcode: 10004, errmsg: 'invalid token' };
+  r = await post({ 'x-cascade-cron-secret': ENV.CASCADE_CRON_SHARED_SECRET });
+  assertEquals(r.status, 200);
+  assertEquals(hits.filter((h) => h.host === 'euapi.ttlock.com').map((h) => h.path), ['/v3/lock/list', '/oauth2/token', '/v3/lock/list']);
+  assertEquals(hits.filter((h) => h.path.endsWith('door_lock_token_put_v1')).map((h) => JSON.parse(h.body).p_token), [null, 'tok-fake'], 'cleared, then the new one saved');
+  tokenAnswer = null; lockListAnswer = null;
 });
 
 Deno.test('deps: the report and the alert go where and how they should', async () => {
@@ -93,7 +131,7 @@ Deno.test('deps: the report and the alert go where and how they should', async (
   const d = makeDeps({ rpc: (fn, args) => { calls.push([fn, args]); return Promise.resolve({ data: { ok: true, nudges: [] }, error: null }); } },
     (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
   await d.report({ nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] });
-  assertEquals(calls, [['door_codes_report_v3', { p_report: { nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] } }]]);
+  assertEquals(calls, [['door_codes_report_v4', { p_report: { nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] } }]]);
   assertEquals(await d.notify('lock_failed', 1, 'lock_failed:00ff', false), true);
   assertEquals(hits[0].path, '/functions/v1/notify-staff-inbox');
   assertEquals(JSON.parse(hits[0].body), { kind: 'door_code', reason: 'lock_failed', n: 1, key: 'lock_failed:00ff', lock_writes: false });
@@ -101,17 +139,19 @@ Deno.test('deps: the report and the alert go where and how they should', async (
   assertEquals(JSON.parse(hits[1].body).lock_writes, true, 'the lock-writes state goes with the push (its words for a held check-out)');
 });
 
-Deno.test('deps: report v3 or v2 missing (not applied yet): the report goes to the next one down (the entries left out); any other error stops', async () => {
+Deno.test('deps: report v4, v3 or v2 missing (not applied yet): the report goes to the next one down (list, history, entries left out); any other error stops', async () => {
   const calls: [string, unknown][] = [];
-  const d = makeDeps({ rpc: (fn, a) => { calls.push([fn, a]); return Promise.resolve(fn === 'door_codes_report_v3' || fn === 'door_codes_report_v2' ? { data: null, error: { code: fn.endsWith('3') ? '42883' : 'PGRST202' } } : { data: { ok: true, nudges: [{ reason: 'lock_failed', ref: 'y', stay_uid: null }] }, error: null }); } },
+  const d = makeDeps({ rpc: (fn, a) => { calls.push([fn, a]); return Promise.resolve(fn === 'door_codes_report_v4' || fn === 'door_codes_report_v3' || fn === 'door_codes_report_v2' ? { data: null, error: { code: fn.endsWith('3') ? '42883' : 'PGRST202' } } : { data: { ok: true, nudges: [{ reason: 'lock_failed', ref: 'y', stay_uid: null }] }, error: null }); } },
     (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
   const lock = [{ id: 'x', op: 'add' as const, ok: true, pwd_id: 1, adopted: true as const }];
-  assertEquals(await d.report({ lock, entries: [{ id: 'x', at_ms: 1 }] }), { nudges: [{ reason: 'lock_failed', ref: 'y', stay_uid: null }] });
-  assertEquals(calls, [['door_codes_report_v3', { p_report: { lock, entries: [{ id: 'x', at_ms: 1 }] } }], ['door_codes_report_v2', { p_report: { lock } }], ['door_codes_report_v1', { p_report: { lock } }]]);
+  const list = { ok: false as const }, backfill = [{ id: 'x', at_ms: [1] }];
+  assertEquals(await d.report({ lock, entries: [{ id: 'x', at_ms: 1 }], list, backfill }), { nudges: [{ reason: 'lock_failed', ref: 'y', stay_uid: null }] });
+  assertEquals(calls, [['door_codes_report_v4', { p_report: { lock, entries: [{ id: 'x', at_ms: 1 }], list, backfill } }],
+    ['door_codes_report_v3', { p_report: { lock, entries: [{ id: 'x', at_ms: 1 }] } }], ['door_codes_report_v2', { p_report: { lock } }], ['door_codes_report_v1', { p_report: { lock } }]]);
   const e = makeDeps({ rpc: (fn) => { calls.push([fn, null]); return Promise.resolve({ data: null, error: { code: '42501' } }); } }, (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
   calls.length = 0;
   assertEquals(await e.report({}), null);
-  assertEquals(calls.map((c) => c[0]), ['door_codes_report_v3']);
+  assertEquals(calls.map((c) => c[0]), ['door_codes_report_v4']);
 });
 
 Deno.test('no file of the function can open the door, and TTLock paths are only the eight allowed', async () => {

@@ -9,7 +9,13 @@ export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_to
   // ends by itself when the guest is checked out, the room is ready or the next guest is in (Remove code in the app ends it now); said once, no repeat
   'checkout_recent_use',
   // review fix: a code used in the hour before check-out with the next guest arriving within the hour (no hold possible; it ended on time)
-  'checkout_tight'] as const;
+  'checkout_tight',
+  // door_lock_codes_20270206 (owner 25 Dec: "What's in the lock is superior than any list"): from the lock's own passcode list, once then daily while true:
+  // a stay's lock code with no end date, a code that still opens after check-out (and after the 6-hour hold), the lock and the app not agreeing for a stay
+  // (two candidates, a past stay's leftover typed, or other digits than the ones sent), an old guest code left on the lock
+  'lock_code_no_end', 'lock_code_still_open', 'lock_code_unclear', 'lock_code_leftover',
+  // review fix: a guest staying or arriving within 24 hours whose code is no longer on the lock, or whose code ends on the lock before check-out
+  'lock_code_missing', 'lock_code_ends_early'] as const;
 export type DoorCodeReason = (typeof DOOR_CODE_REASONS)[number];
 /** lockWrites: the door-codes job said lock writes are on (it moves a held end on the lock); absent = off or an older job, so the words promise nothing
  *  about the lock (review fix: with lock writes off the lock still ends the code at check-out). */
@@ -19,7 +25,7 @@ export const DOOR_CODE_TAG = 'door-code';
 /** Reasons a person must act on soon (a guest could be locked out or let in wrongly): each has its own push tag, so a later alert of another reason never
  *  replaces it on the phone (one tag per reason; the same reason again replaces itself, its daily repeat included). The rest share 'door-code'. */
 export const DOOR_CODE_CRITICAL: readonly DoorCodeReason[] = ['booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_today', 'lock_failed', 'lock_unreachable',
-  'tick_error', 'checkout_recent_use', 'checkout_tight'];
+  'tick_error', 'checkout_recent_use', 'checkout_tight', 'lock_code_still_open', 'lock_code_missing', 'lock_code_ends_early'];
 export function doorCodeTag(reason: DoorCodeReason): string {
   return DOOR_CODE_CRITICAL.includes(reason) ? `door-urgent-${reason.replace(/_/g, '-')}` : DOOR_CODE_TAG;
 }
@@ -66,5 +72,15 @@ export function doorCodeBody(reason: DoorCodeReason, n: number, lockWrites = fal
     case 'checkout_tight': return many ? `${n} door codes were used just before check-out, with the next guests right after. They ended on time.`
       : 'A door code was used just before check-out, with the next guest right after. It ended on time.';
     case 'tick_error': return many ? `${n} door codes could not be checked. Tap to look.` : 'A door code could not be checked. Tap to look.';
+    case 'lock_code_no_end': return many ? `${n} door codes on the lock have no end date. They open after check-out too.`
+      : 'A door code on the lock has no end date. It opens after check-out too.';
+    case 'lock_code_still_open': return many ? `${n} guests checked out and their door codes still open the door. Delete them in TTLock.`
+      : 'A guest checked out and the door code still opens the door. Delete it in TTLock.';
+    case 'lock_code_unclear': return many ? `${n} door codes need you: the lock and the app don't agree. Tap to check.`
+      : "A door code needs you: the lock and the app don't agree. Tap to check.";
+    case 'lock_code_leftover': return many ? `${n} old guest codes are still on the lock. Delete them in TTLock.` : 'An old guest code is still on the lock. Delete it in TTLock.';
+    case 'lock_code_missing': return many ? `${n} guests' door codes are no longer on the lock. Tap to check.` : "A guest's door code is no longer on the lock. Tap to check.";
+    case 'lock_code_ends_early': return many ? `${n} guests' door codes end on the lock before check-out. Fix them in TTLock.`
+      : "A guest's door code ends on the lock before check-out. Fix it in TTLock.";
   }
 }
