@@ -411,7 +411,7 @@ begin
   end if;
 
   if v_kind = 'contact' and p_answer = 'save' then
-    delete from public.telegram_pending x where x.id::text = v_ref and x.kind = 'guest_save' and x.expires_at > now() and x.payload #>> '{plan,via}' = 'airbnb' returning * into t;
+    update public.telegram_pending x set expires_at = now() where x.id::text = v_ref and x.kind = 'guest_save' and x.expires_at > now() and x.payload #>> '{plan,via}' = 'airbnb' returning * into t; -- used up: Telegram's own Save finds it expired
     if t.id is null then return jsonb_build_object('ok', true, 'already', true); end if;
     v_guest := (t.payload #>> '{plan,guestId}')::uuid;
     if t.payload #>> '{plan,phone}' is not null then
