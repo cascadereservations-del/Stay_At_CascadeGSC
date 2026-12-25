@@ -20,7 +20,7 @@ import { heartbeat } from '../_shared/heartbeat.ts';
 import { cronSecretMatches } from '../_shared/cron-auth.ts';
 import { autoKeyboard } from '../_shared/cascade-core/format.ts';
 import { fbSendText, setFlowStep, threadForBooking } from '../_shared/cascade-core/messenger.ts';
-import { depositPaid, hideStayLink, mintStayLink } from './stay.ts';
+import { depositPaid, hideStayLink, mintStayLink, readMissing } from './stay.ts';
 import { SUBJECT, channelFor, chunks, declineReason, doorCodeCard, messageCards, render, type BuiltinKey, type Channel, type Fields, type Key } from './templates.ts';
 import { channelForTemplate, fetchDue, needsComplaintCheck, remindOutcome, templateIdOf, templateSubject, templateText, templateTexts, type Due, type Tpl, type TplTexts } from './controls.ts';
 
@@ -160,7 +160,11 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
         if (lockErr) { results.push({ ref, key, status: lockErr.code === '23505' ? 'already_taken' : 'lock_failed: ' + lockErr.message }); continue; }
 
         // Message 1 carries the guest's private booking page (names and IDs). Made only now, when it is really going out: never on a dry run, a reminder or a hold.
-        if (key === 'confirmation' && plan.channel !== 'card_only') fields.stay_link = await mintStayLink(db, b.id, b.checkout_date);
+        // Message 2 carries it too, with only what is still missing (Lloyd, Dec 25: one warm message before arrival, one button).
+        if ((key === 'confirmation' || key === 'pre_arrival') && plan.channel !== 'card_only') {
+          fields.stay_link = await mintStayLink(db, b.id, b.checkout_date);
+          fields.missing = await readMissing(db, fields.stay_link);
+        }
 
         let channel = plan.channel, err: string | null = null;
         const subject = templateSubject(key, tx, key.startsWith('tpl:') ? '' : SUBJECT[key as BuiltinKey]);
