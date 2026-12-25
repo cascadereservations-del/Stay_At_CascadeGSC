@@ -1,9 +1,9 @@
-# Door code notices live: one DB change (code_update to owner/admin), two functions, Staff 3.11.16 (late check-out warning). Nothing is written to the lock.
+# Door code notices live: one DB change (code_update to owner/admin), two functions, Staff 3.11.17 (late check-out warning). Nothing is written to the lock.
 
 Two parts. **PART A** is prep and changes nothing live: run it any time before the owner's go-live yes. **PART B** is the live run: start it only after the
 owner's own go-live yes for this release, quoted at the top of the run log (the coordinator gives it; a yes for an earlier release does not count).
 
-What this release is (owner, 24 Dec 22:31 Manila: "also notify marifel & admin about the code updates ..."; Staff 3.11.16, owner 25 Dec 14:40: "Yes, draft
+What this release is (owner, 24 Dec 22:31 Manila: "also notify marifel & admin about the code updates ..."; Staff 3.11.17, owner 25 Dec 14:40: "Yes, draft
 it"): the owner/admin phones get one push per stay when a stay's door code is added, changed, linked from the lock or removed (at most one per stay per 10
 minutes, first name and dates only, never a code); and the Staff app asks once before a later check-out on a day another guest checks in.
 It does NOT cover `lock_writes`, automatic codes, any lock write, the Dec 26 code test, or any message to a guest.
@@ -24,18 +24,18 @@ door, never run the TTLock API check, never open the TTLock app to change anythi
 
 | What | Where | Commit (full) |
 |---|---|---|
-| Database (1 migration `20270206000600`, contract C, rollback) | Stay PR 170, `claude/door-code-notices-v2` into `main` | `fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd` |
-| Functions door-codes, notify-staff-inbox | Stay PR 171, `claude/door-code-notices-fn-v2` into `codex/cascade-waves-0-1-sol` | `c3222bade3b8fd0d566f398320bed4571f45b6f2` |
-| Staff app 3.11.16 (shell `cs-shell-v162`) | cascade-staff PR 79, `claude/late-checkout-warning` into `main` | `63a9befef6bac85a4e1916d760af5888b2cfc7b4` |
+| Database (1 migration `20270206000600`, contract C, rollback) | Stay PR 170, `claude/door-code-notices-v2` into `main` | `b60d77a93ef4baa32b32293cd815910b81df9484` |
+| Functions door-codes, notify-staff-inbox | Stay PR 171, `claude/door-code-notices-fn-v2` into `codex/cascade-waves-0-1-sol` | `a94b5670a0d24652e17825e89207a1e6ada335f9` |
+| Staff app 3.11.17 (shell `cs-shell-v163`) | cascade-staff PR 79, `claude/late-checkout-warning` into `main` | `6763276f75a9c469a9f3b9cb66399747e0565644` |
 
-Bases (live now): Stay `main` `2f3da9155faa42bd47dd9590bb19bd2f9cee9635` (#174, the release early checks), Stay `codex/cascade-waves-0-1-sol`
-`06ad1dccd825d8ef8912ff3a13f1c10104136826`, cascade-staff `main` `c6dcbe041821c60b933766bf9590f7f6f55a1b96` (3.11.15, `cs-shell-v161`). Every check run on
+Bases (live now): Stay `main` `ad257fe5b24fcf4db4edc766df0396896530fade` (#181, the nightly clean-up file; receipts 550, the one-run checks #178 and the booking page #182 are in it), Stay `codex/cascade-waves-0-1-sol`
+`d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a`, cascade-staff `main` `9fac41a0637017ac17ea6219cc4373c08411134a` (3.11.16 receipts, `cs-shell-v162`). Every check run on
 the three heads passed. `dn-preflight.sh` and `scripts/release/early-checks.sh F/plan.json` check all of it.
 
 **#177 is not in this release.** #174 (merged into main on 25 Dec) already brought the same test-193 clock fix to main, the same file blob, and main's
-CI is green on it after 2 PM Manila. #177 now adds nothing to main (close it). #170 was brought up to date with main by a merge commit (`fb90dcfa`, no
+CI is green on it after 2 PM Manila. #177 now adds nothing to main (close it). #170 was brought up to date with main by merge commits (`fb90dcfa`, then `7d0e403e` and `b60d77a9` on 25 Dec evening, no
 rebase: its migration, rollback and stamped contract are byte for byte as at `c9fa84f2`, and `source.commit` `658b67eb` stays in its history); main's tree
-after #170 merges is #170's own tree (`10548493749929df446d342f45f7fd70e537dd89`).
+after #170 merges is #170's own tree (`bcc01bcfab39affb212609398bf2b859f6e8cae7`).
 
 F = `scripts/release/door-code-notices` in the `wt-dn-rel` worktree (this branch). C = `supabase/releases/door_code_notices_20270206.release.json` in
 `wt-dn-db` (it also holds main's `scripts/release/early-checks.sh`). Run the `*-on-host.sh` scripts from `wt-dn-db`, as in the door-codes-smart run. `$ref = 'qkgfhsdppslwunarczeq'`. "run X" = 
@@ -48,7 +48,7 @@ F = `scripts/release/door-code-notices` in the `wt-dn-rel` worktree (this branch
 - The live door-codes would push code updates grouped, with generic words. The new one pushes each code update on its own with the stay's words and tag.
 - The new door-codes on the old database never sees a code_update (the old pass makes none) and does exactly what it does today: B.8 proves it live.
 - notify-staff-inbox before door-codes: the new door-codes sends stay words only on code_update, which only the new inbox understands.
-- Staff 3.11.16 needs no server change (`staff_door_code_late_v1` is live); it goes last so the server part is proved first.
+- Staff 3.11.17 needs no server change (`staff_door_code_late_v1` is live); it goes last so the server part is proved first.
 
 **Not part of this run:** `lock_writes` / `auto_send_direct`; typing, linking or sending a code; the house codes tick; draft PR 163 (the ledger must not hold
 `20270206000300`); `ttlock-code-proof`; entry-unlock; Home Assistant; the Dec 26 code test.
@@ -58,8 +58,8 @@ F = `scripts/release/door-code-notices` in the `wt-dn-rel` worktree (this branch
 A.0 Clean up: `git worktree list` in the Stay repository and in cascade-staff; remove any `wt-dn-` path left by an earlier try
 (`git worktree remove --force <path>`, `git worktree prune`). Remove no other worktree.
 
-A.1 Worktrees, each checked by full sha with `git rev-parse HEAD`: `wt-dn-sol` (`06ad1dcc...`), `wt-dn-fn` (PR 171 head `c3222bad...`), `wt-dn-db` (PR 170
-head `fb90dcfa...`), `wt-dn-rel` (this branch), and in cascade-staff `wt-dn-app` (PR 79 head `63a9befe...`). In `wt-dn-fn`: `git diff --stat 06ad1dcc HEAD`
+A.1 Worktrees, each checked by full sha with `git rev-parse HEAD`: `wt-dn-sol` (`d5a1de72...`), `wt-dn-fn` (PR 171 head `a94b5670...`), `wt-dn-db` (PR 170
+head `b60d77a9...`), `wt-dn-rel` (this branch), and in cascade-staff `wt-dn-app` (PR 79 head `6763276f...`). In `wt-dn-fn`: `git diff --stat d5a1de72 HEAD`
 lists only files under `supabase/functions/door-codes` and `supabase/functions/notify-staff-inbox` (nothing in `_shared`): PR 171's head is its base plus
 those two folders, so it is the tree to deploy from.
 
@@ -148,14 +148,14 @@ on the lock.
 
 B.12 Merges (release order 3), each a merge commit, never squash or rebase:
 1. (PR 177 is not merged: main already has its change.)
-2. PR 170: `gh pr ready 170`, `gh pr merge 170 --merge --match-head-commit fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd`. Then `git fetch` and
+2. PR 170: `gh pr ready 170`, `gh pr merge 170 --merge --match-head-commit b60d77a93ef4baa32b32293cd815910b81df9484`. Then `git fetch` and
    `git rev-parse origin/main^{tree}` prints `10548493749929df446d342f45f7fd70e537dd89` (#170's own tree). Main's CI: `gh run list --branch main --limit 3`,
    then `gh run watch <id> --exit-status` for the run of that merge commit: green (red: report it; it does not undo live).
-3. PR 171: `gh pr ready 171`, `gh pr merge 171 --merge --match-head-commit c3222bade3b8fd0d566f398320bed4571f45b6f2`. Then
-   `git diff --stat <sol after the merge> c3222bad -- supabase/functions/door-codes supabase/functions/notify-staff-inbox supabase/functions/_shared` is empty.
-4. cascade-staff PR 79: `gh pr ready 79`, `gh pr merge 79 --merge --match-head-commit 63a9befef6bac85a4e1916d760af5888b2cfc7b4`.
+3. PR 171: `gh pr ready 171`, `gh pr merge 171 --merge --match-head-commit a94b5670a0d24652e17825e89207a1e6ada335f9`. Then
+   `git diff --stat <sol after the merge> a94b5670 -- supabase/functions/door-codes supabase/functions/notify-staff-inbox supabase/functions/_shared` is empty.
+4. cascade-staff PR 79: `gh pr ready 79`, `gh pr merge 79 --merge --match-head-commit 6763276f75a9c469a9f3b9cb66399747e0565644`.
 
-B.13 Wait for the live Staff app: `node F/dn-wait-pages.mjs` until `LIVE: cs-shell-v162 and 3.11.16` (it says when the answer stays the same for 2 minutes).
+B.13 Wait for the live Staff app: `node F/dn-wait-pages.mjs` until `LIVE: cs-shell-v163 and 3.11.17` (it says when the answer stays the same for 2 minutes).
 
 B.14 Demo screens, live app with demo data only (`index.html?demo&role=<role>`); no page error on any:
 - Owner and admin, `&door=late` (the guest in the house leaves today, the next guest arrives today): on the Door code card tap `+2 h`: one warning in
@@ -165,7 +165,7 @@ B.14 Demo screens, live app with demo data only (`index.html?demo&role=<role>`);
 - Cleaner, `&door=late`: unchanged (no +1 h / +2 h, no warning, nothing new in What's new). Supplies and finance: open Today: nothing new.
 Open nothing with real guest data; tap no Save anyway, Save, Link, Send or Check the lock on real data.
 
-Changed so far: everything of the release is live (two functions, the migration, the three merges, Staff 3.11.16); nothing on the lock.
+Changed so far: everything of the release is live (two functions, the migration, the three merges, Staff 3.11.17); nothing on the lock.
 
 B.15 After (prove it):
 1. run `F/dn-snapshot.sql > snap-after.txt`, then `node F/dn-compare.mjs snap-before.txt snap-after.txt`: three `ok` lines (1 every N C F B T E P K D line
@@ -185,13 +185,13 @@ B.15 After (prove it):
 5. Drift check from the merged sol commit: `--only door-codes,notify-staff-inbox,entry-unlock`: all in sync.
 
 # UNDO (only when a live check fails; only what is already live, in this order; the lock is never touched)
-1. Staff app (only if B.12.4 merged): on cascade-staff `main`, `git revert -m 1` of the PR 79 merge (the files are 3.11.15 again), then move the shell name on
-   to `cs-shell-v163` in `sw.js` (CACHE_NAME) and `app.js` (PC_SHELL), never back to v161, so phones holding v162 drop it; one commit, push, wait for Pages
-   (`sw.js` reads `cs-shell-v163`, `app.js` `3.11.15`).
+1. Staff app (only if B.12.4 merged): on cascade-staff `main`, `git revert -m 1` of the PR 79 merge (the files are 3.11.16 again), then move the shell name on
+   to `cs-shell-v164` in `sw.js` (CACHE_NAME) and `app.js` (PC_SHELL), never back to v162, so phones holding v163 drop it; one commit, push, wait for Pages
+   (`sw.js` reads `cs-shell-v164`, `app.js` `3.11.16`).
 2. Database (only if B.9 applied): run `F/undo-dn-db.sql`. One transaction: the rollback file word for word and the ledger row 20270206000600; it refuses
    (55000) while lock_writes is on and if a part is left. Rehearsed in A.8. Then `F/dn-schema.sql` reads the same line as schema-before.txt and
    `dn-compare.mjs snap-before.txt <new snapshot>` reads ok on 1, 2 and 3.
-3. Functions (only if B.7 deployed): deploy notify-staff-inbox and door-codes from `wt-dn-sol` (`06ad1dcc`) with `--use-api --no-verify-jwt --yes`. Drift
+3. Functions (only if B.7 deployed): deploy notify-staff-inbox and door-codes from `wt-dn-sol` (`d5a1de72`) with `--use-api --no-verify-jwt --yes`. Drift
    check `--only door-codes,notify-staff-inbox,entry-unlock` from `wt-dn-sol`: in sync. (Database first, then functions: the old notify-staff-inbox refuses
    code_update, and the old door-codes groups it with generic words; the new functions on the old database are proved by B.8.)
 4. Git: `git revert -m 1` of the merges that happened: PR 171 on `codex/cascade-waves-0-1-sol`; PR 170 on Stay `main` (main keeps the

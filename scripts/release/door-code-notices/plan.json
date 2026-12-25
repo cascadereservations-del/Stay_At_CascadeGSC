@@ -1,9 +1,9 @@
 {
   "release": "door-code-notices",
   "pins": [
-    { "repo": "Stay_At_CascadeGSC", "pr": 170, "head": "fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd", "base": "main", "base_sha": "2f3da9155faa42bd47dd9590bb19bd2f9cee9635" },
-    { "repo": "Stay_At_CascadeGSC", "pr": 171, "head": "c3222bade3b8fd0d566f398320bed4571f45b6f2", "base": "codex/cascade-waves-0-1-sol", "base_sha": "06ad1dccd825d8ef8912ff3a13f1c10104136826" },
-    { "repo": "Cascade-Staff", "pr": 79, "head": "63a9befef6bac85a4e1916d760af5888b2cfc7b4", "base": "main", "base_sha": "c6dcbe041821c60b933766bf9590f7f6f55a1b96" }
+    { "repo": "Stay_At_CascadeGSC", "pr": 170, "head": "b60d77a93ef4baa32b32293cd815910b81df9484", "base": "main", "base_sha": "ad257fe5b24fcf4db4edc766df0396896530fade" },
+    { "repo": "Stay_At_CascadeGSC", "pr": 171, "head": "a94b5670a0d24652e17825e89207a1e6ada335f9", "base": "codex/cascade-waves-0-1-sol", "base_sha": "d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a" },
+    { "repo": "Cascade-Staff", "pr": 79, "head": "6763276f75a9c469a9f3b9cb66399747e0565644", "base": "main", "base_sha": "9fac41a0637017ac17ea6219cc4373c08411134a" }
   ],
   "contracts": ["supabase/releases/door_code_notices_20270206.release.json"],
   "functions": ["door-codes", "notify-staff-inbox", "entry-unlock"],

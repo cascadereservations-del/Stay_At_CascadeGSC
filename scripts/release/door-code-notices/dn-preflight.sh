@@ -9,9 +9,9 @@ STAY=repos/cascadereservations-del/Stay_At_CascadeGSC
 STAFF=repos/cascadereservations-del/Cascade-Staff
 # repo  pr  head (full)                                base ref                     base sha (full)
 PINS=(
-  "$STAY 170 fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd main 2f3da9155faa42bd47dd9590bb19bd2f9cee9635"
-  "$STAY 171 c3222bade3b8fd0d566f398320bed4571f45b6f2 codex/cascade-waves-0-1-sol 06ad1dccd825d8ef8912ff3a13f1c10104136826"
-  "$STAFF 79 63a9befef6bac85a4e1916d760af5888b2cfc7b4 main c6dcbe041821c60b933766bf9590f7f6f55a1b96"
+  "$STAY 170 b60d77a93ef4baa32b32293cd815910b81df9484 main ad257fe5b24fcf4db4edc766df0396896530fade"
+  "$STAY 171 a94b5670a0d24652e17825e89207a1e6ada335f9 codex/cascade-waves-0-1-sol d5a1de72b2a7a33269e8e0eb1b83ec06e2fd317a"
+  "$STAFF 79 6763276f75a9c469a9f3b9cb66399747e0565644 main 9fac41a0637017ac17ea6219cc4373c08411134a"
 )
 bad=0
 say() { if [[ "$1" == ok ]]; then echo "ok      $2"; else echo "NOT OK  $2"; bad=1; fi; }
@@ -35,7 +35,7 @@ for p in "${PINS[@]}"; do
 done
 # the test-193 clock fix is on main (from #174), the same blob #170 carries: main's CI stays green after 2 PM Manila without #177
 tmain="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=main" --jq .sha 2>/dev/null)"
-t170="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=fb90dcfa3a51a0e231e569a7a1082c5f6c79cfcd" --jq .sha 2>/dev/null)"
+t170="$(gh api "$STAY/contents/supabase/tests/database/door_codes.sql?ref=b60d77a93ef4baa32b32293cd815910b81df9484" --jq .sha 2>/dev/null)"
 [[ "$tmain" == 21f3c2505cedd1e1f0d97f59a7b1bf7f8c4cc85e && "$t170" == "$tmain" ]] \
   && say ok "main carries the test-193 clock fix (same blob as #170): #177 is not needed" \
   || say no "door_codes.sql test file: main ${tmain:-?}, #170 ${t170:-?} (expected both 21f3c250...)"
