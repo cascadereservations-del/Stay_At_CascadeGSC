@@ -18,6 +18,7 @@ type FakeOpts = {
 };
 function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
   const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [], pushLocks: boolean[] = [], windows: string[] = [];
+  const stays: unknown[] = [];
   let connects = 0; let lists = 0;
   const lock: TTLock = {
     passcodes: async () => { lists++; return o.passcodes === undefined ? [] : o.passcodes; },
@@ -33,10 +34,10 @@ function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
     tick: async () => tick === null ? null : { ok: true, enabled: true, lock_writes: true, jobs: [], tests: [], nudges: [], ...tick },
     report: async (r) => { reports.push(r); return { nudges: r.nudges_sent ? [] : (o.reportNudges ?? []) }; },
     connect: async () => { connects++; return o.connect ?? { ok: true, lock }; },
-    notify: async (reason, n, key, lockWrites) => { pushes.push({ reason, n, key }); pushLocks.push(lockWrites); return o.notifyOk ?? true; },
+    notify: async (reason, n, key, lockWrites, stay) => { pushes.push({ reason, n, key }); pushLocks.push(lockWrites); stays.push(stay); return o.notifyOk ?? true; },
     log: () => {},
   };
-  return { deps, lockCalls, reads, reports, pushes, pushLocks, windows, connects: () => connects, lists: () => lists };
+  return { deps, lockCalls, reads, reports, pushes, pushLocks, stays, windows, connects: () => connects, lists: () => lists };
 }
 const GOOD = { ok: true, battery: 40, gateway_online: true, entry_read: true, last_entry_at_ms: T0 - 3_600_000, last_entry_type: 'passcode' };
 
@@ -185,6 +186,36 @@ Deno.test('alerts: one push per reason with the count; a push that fails is not 
   const g = fake({ nudges }, { notifyOk: false });
   assertEquals((await runDoorCodes(g.deps)).alerts_sent, 0);
   assertEquals(g.reports, [{ status: GOOD }]);
+});
+
+// door_code_notices_20270206: made-up guests and dates; the words come from the database, never a code
+Deno.test('code updates: one push per stay with its words, never grouped; the other reasons as before; a failed push is not marked sent', async () => {
+  const ana = { reason: 'code_update', ref: 'cu:0a1b2c3d4e5f:41', stay_uid: 'zz-a', what: 'on_lock', first: 'Ana', from: '2027-01-05', to: '2027-01-08', tag: '0a1b2c3d4e5f' };
+  const ben = { reason: 'code_update', ref: 'cu:5f4e3d2c1b0a:42', stay_uid: 'zz-b', what: 'removed', first: 'Ben', from: '2027-01-09', to: '2027-01-11', tag: '5f4e3d2c1b0a' };
+  const nudges = [ana, { reason: 'no_code_24h', ref: 'zz-c', stay_uid: 'zz-c' }, ben, { reason: 'no_code_24h', ref: 'zz-d', stay_uid: 'zz-d' }];
+  const f = fake({ nudges, lock_writes: false });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.pushes, [
+    { reason: 'no_code_24h', n: 2, key: await nudgeKey('no_code_24h', ['zz-c', 'zz-d']) },
+    { reason: 'code_update', n: 1, key: await nudgeKey('code_update', [ana.ref]) },
+    { reason: 'code_update', n: 1, key: await nudgeKey('code_update', [ben.ref]) },
+  ]);
+  assertEquals(f.stays, [undefined, { what: 'on_lock', first: 'Ana', from: '2027-01-05', to: '2027-01-08', tag: '0a1b2c3d4e5f' },
+    { what: 'removed', first: 'Ben', from: '2027-01-09', to: '2027-01-11', tag: '5f4e3d2c1b0a' }]);
+  assertEquals(f.reports[1], { nudges_sent: [{ reason: 'no_code_24h', ref: 'zz-c' }, { reason: 'no_code_24h', ref: 'zz-d' }, { reason: 'code_update', ref: ana.ref },
+    { reason: 'code_update', ref: ben.ref }] });
+  assertEquals(out.alerts_sent, 4);
+  assert(!JSON.stringify(f.stays).includes('4821'));
+  const g = fake({ nudges: [ana] }, { notifyOk: false });
+  assertEquals((await runDoorCodes(g.deps)).alerts_sent, 0);
+  assertEquals(g.reports, [{ status: GOOD }]);
+});
+
+Deno.test('code updates without words (an unexpected shape): grouped like any reason, no stay passed', async () => {
+  const f = fake({ nudges: [{ reason: 'code_update', ref: 'cu:0a1b2c3d4e5f:41', stay_uid: 'zz-a' }, { reason: 'code_update', ref: 'cu:5f4e3d2c1b0a:42', stay_uid: 'zz-b' }] });
+  await runDoorCodes(f.deps);
+  assertEquals(f.pushes.map((p) => [p.reason, p.n]), [['code_update', 2]]);
+  assertEquals(f.stays, [undefined]);
 });
 
 Deno.test('nudgeKey: the same alerts give the same key in any order', async () => {

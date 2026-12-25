@@ -42,7 +42,10 @@ import type { Connected, LockPasscode, LockRecord } from './ttlock.ts';
  *  test move the start with one change (op 'change', changeType 2). Sent to TTLock as given; this file never moves them. */
 export type Job = { id: string; op: 'add' | 'change' | 'delete'; code: string | null; name: string | null; start_ms: number; end_ms: number; pwd_id: number | null };
 export type TestCheck = { id: string; code: string; since_ms: number; expired: boolean };
-export type Nudge = { reason: string; ref: string; stay_uid: string | null };
+export type Nudge = { reason: string; ref: string; stay_uid: string | null } & Partial<NoticeStay>;
+/** door_code_notices_20270206: a code update's words from the database (where the stay's code stands now; first name, letters only; dates; the stay's tag).
+ *  Never a code. Passed to notify-staff-inbox as they are; it checks every part again. */
+export type NoticeStay = { what: string; first: string; from: string; to: string; tag: string };
 /** Which read-only reads this run makes (door_lock_reads_v1). Left out = both (an older database). */
 export type Reads = { gateway?: boolean; entry?: boolean; list?: boolean };
 /** A code recorded in the app that waits for the lock, looked for on the lock while lock_writes is false (adopt only). name = its lock name (first name first). */
@@ -77,7 +80,7 @@ export type Deps = {
   report: (r: Report) => Promise<{ nudges: Nudge[] } | null>;      // null = the write failed
   connect: () => Promise<Connected>;
   /** lockWrites: whether this run's lock writes are on (the push words for a held check-out say whether the lock keeps it) */
-  notify: (reason: string, n: number, key: string, lockWrites: boolean) => Promise<boolean>;
+  notify: (reason: string, n: number, key: string, lockWrites: boolean, stay?: Partial<NoticeStay>) => Promise<boolean>;
   log: (m: string) => void;
 };
 export type Summary = {
@@ -304,13 +307,24 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
 
   // one push per reason; a checkout_recent_use for a tight turnover (ref ...:tight: no hold, the code ended on the clock) has its own words. A held
   // check-out's checkout_recent_use (kept up to six hours, ending by itself: owner 25 Dec 08:17) comes once; the database makes no hourly repeat of it
+  // door_code_notices: a code update is one push per stay with its own words (the database gives at most one per stay per 10 minutes), never grouped
   const byReason = new Map<string, Nudge[]>();
-  for (const n of nudges) { const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]); }
+  const single: Nudge[] = [];
+  for (const n of nudges) {
+    if (n.reason === 'code_update' && n.what) { single.push(n); continue; }
+    const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]);
+  }
   const sent: { reason: string; ref: string }[] = [];
   for (const [reason, list] of byReason) {
     const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref)), out.lock_writes === true).catch(() => false);
     if (pushed) for (const n of list) sent.push({ reason: n.reason, ref: n.ref });
     else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);
+  }
+  for (const n of single) {
+    const stay = { what: n.what, first: n.first, from: n.from, to: n.to, tag: n.tag };
+    const pushed = await d.notify(n.reason, 1, await nudgeKey(n.reason, [n.ref]), out.lock_writes === true, stay).catch(() => false);
+    if (pushed) sent.push({ reason: n.reason, ref: n.ref });
+    else d.log('guest codes job: a code update was not sent; it is tried again in an hour');
   }
   out.alerts_sent = sent.length;
   if (sent.length && !(await d.report({ nudges_sent: sent }))) return { ...out, ok: false, reason: 'report_failed' };
