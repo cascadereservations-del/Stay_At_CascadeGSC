@@ -268,12 +268,12 @@ valid(s) {
 /* a Philippine number may be typed as 0917..., 917..., 63917... or 0063917... */
 phoneFull() { const s = this.state, p = s.phone.trim(); if (s.cc !== '+63') return s.cc + ' ' + p; const m = p.replace(/\D/g, '').match(/^(?:00)?630?(9\d{9})$/); return '+63 ' + (m ? m[1] : p.replace(/^0+/, '')); }
 key() { const s = this.state; return s.ci + '|' + s.co; }
-/* the hold's end in Manila time, e.g. Sat Dec 26, 3:50 PM */ soon() { const s = this.state; return !!s.ci && span(today(), s.ci) < 2; }
+/* after paying: the check-in is within a day */ soon() { const s = this.state; return !!s.ci && span(today(), s.ci) < 2; }
 need(dn) { const s = this.state, left = s.guests - 1 - this.mates().length, by = s.ci ? addDays(s.ci, -1) : '';
   return [left > 0 ? (s.guests === 2 ? 'Your companion’s name' : left === 1 ? 'The name of your other companion' : 'Your 2 companions’ names') : '',
     (s.guests > 1 ? 'A valid ID for each of you' : 'A valid ID') + ', once we confirm your payment',
     dn.withDep || !by ? '' : 'Your ' + peso(RULE.deposit) + ' refundable deposit, by ' + wd(by) + ' ' + fmt(by)].filter(Boolean); }
-holdAt() { const u = new Date(Date.parse(this.state.hold.until) + 288e5), d = u.toISOString().slice(0, 10), h = u.getUTCHours(); return wd(d) + ' ' + fmt(d) + ', ' + (h % 12 || 12) + ':' + pad(u.getUTCMinutes()) + '\u00a0' + (h < 12 ? 'AM' : 'PM'); } holdLive() { const h = this.state.hold; return !!(h && h.key === this.key() && h.until && new Date(h.until) > new Date()); }
+/* the hold's end in Manila time, e.g. Sat Dec 26, 3:50 PM */ holdAt() { const u = new Date(Date.parse(this.state.hold.until) + 288e5), d = u.toISOString().slice(0, 10), h = u.getUTCHours(); return wd(d) + ' ' + fmt(d) + ', ' + (h % 12 || 12) + ':' + pad(u.getUTCMinutes()) + '\u00a0' + (h < 12 ? 'AM' : 'PM'); } holdLive() { const h = this.state.hold; return !!(h && h.key === this.key() && h.until && new Date(h.until) > new Date()); }
 asked() { const s = this.state; return [s.hold, s.posted].find((b) => b && b.key === this.key()); } /* the guest's own earlier request for these dates */
 mine() { const b = this.asked(); return !!b && (!b.until || Date.now() - new Date(b.until) < 4e6); } /* it may still show as booked: an ended hold is cleared from the calendar once an hour */
 mates() { const s = this.state; return s.mates.slice(0, s.guests - 1).map((x) => x.trim()).filter(Boolean); }
