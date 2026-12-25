@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "release_id": "receipt_stock_memory_20270206",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/receipt-stock-memory-db",
+    "commit": "e7cb29324e366091cb328eb5376c536d3ebbec97"
+  },
+  "migrations": [
+    "20270206000550_receipt_stock_memory.sql"
+  ],
+  "migration_sha256": {
+    "20270206000550_receipt_stock_memory.sql": "632733fcfbad59059f995614d3cb7f82216e60a2c7db360ecbf0aaf452a81d48"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
+    "verified_at": "2026-12-21T03:28:21.285Z",
+    "production_rule": "Lloyd, 25 Dec 2026 11:07 and 11:09: fix Add to stock, remember which item a receipt line is, update stock by itself with a smart check for double entries. Five functions patched behind md5 guards, three new functions, five new nullable columns. No stored row changes.",
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suite receipt_stock_memory (49)."
+  },
+  "forward_verification": [
+    {
+      "name": "rsm_core_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'b56a05edd06bd5f952ff0da2f3e299e9' from pg_proc where oid = 'public.s_inventory_receipt_confirm_core_v1(uuid,jsonb,date,text,boolean)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "rsm_undo_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '0472b270ecf54f117e38703cd624cc89' from pg_proc where oid = 'public.inventory_receipt_undo_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "rsm_draft_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '1df6b91f4fe168a00cb5dfd67acc62cf' from pg_proc where oid = 'public.inventory_receipt_draft_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "rsm_scan_core_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '0e0400cb709ba8e6fbdfcc2a84020081' from pg_proc where oid = 'public.s_d479_scan_post_core_v1(uuid,jsonb,jsonb,text,boolean)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "rsm_scan_undo_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'a9230dc96d6bb2ff855e818761a8dc9b' from pg_proc where oid = 'public.receipt_scan_undo_v1(uuid,text)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "rsm_confirm_v2_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'e1a77ee471248a87c62fed08ef80888d' from pg_proc where oid = 'public.inventory_receipt_confirm_v2(uuid,jsonb,date,text,boolean)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "rsm_lookalike_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'f41eb476a7512daa9357e0c01b142a38' from pg_proc where oid = 'public.receipt_lookalike_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "rsm_lookalike_core_is_new",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '0058f864ee58b04c72339eeb7cf893f5' from pg_proc where oid = 'public.s_receipt_lookalike_v1(public.inventory_receipt_drafts,date,jsonb)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "rsm_columns_there",
+      "query": "select count(*) = 5 from information_schema.columns where table_schema = 'public' and ((table_name = 'inventory_receipt_drafts' and column_name in ('order_no', 'tracking_no', 'photo_sha256')) or (table_name = 'receipt_item_aliases' and column_name in ('forgotten_at', 'pack_read')))",
+      "expect": true
+    },
+    {
+      "name": "rsm_signed_in_only",
+      "query": "select has_function_privilege('authenticated', 'public.inventory_receipt_confirm_v2(uuid,jsonb,date,text,boolean)', 'execute') and not has_function_privilege('anon', 'public.inventory_receipt_confirm_v2(uuid,jsonb,date,text,boolean)', 'execute') and has_function_privilege('authenticated', 'public.receipt_lookalike_v1(uuid)', 'execute') and not has_function_privilege('anon', 'public.receipt_lookalike_v1(uuid)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "rsm_cores_stay_private",
+      "query": "select not has_function_privilege('authenticated', 'public.s_inventory_receipt_confirm_core_v1(uuid,jsonb,date,text,boolean)', 'execute') and not has_function_privilege('authenticated', 'public.s_receipt_lookalike_v1(public.inventory_receipt_drafts,date,jsonb)', 'execute') and not has_function_privilege('authenticated', 'public.s_d479_scan_post_core_v1(uuid,jsonb,jsonb,text,boolean)', 'execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, after the Staff app is back on the earlier version (its Report supply calls inventory_receipt_confirm_v2). supabase/rollbacks/20270206_receipt_stock_memory.sql puts the five earlier bodies back and drops the three new functions; the columns, the remembered matches and the stock already added stay.",
+    "steps": [
+      {
+        "name": "revert_app_and_reader",
+        "action": "Staff app back to the earlier version, then ocr-receipt back to v13"
+      },
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270206_receipt_stock_memory.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "order_of_release",
+      "required_state": "This migration first, then the edge function ocr-receipt (v14), then the Staff app."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed on a local copy built from the migrations: apply, rollback (all 910 public functions with the same body, grants, settings and comment as before), apply (same as the first time). The live app and ocr-receipt v13 keep working on the new database: v1 of the confirm is the same function with the date fix. Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the rehearsal pgTAP suite receipt_stock_memory (49/49) has not passed on this commit"
+  ],
+  "risks": [
+    "A match a person gets wrong goes in by itself the next time the same line shows up. The page names what was added and offers Undo, and Undo makes the app ask again.",
+    "Two different purchases of the same item at the same price on the same day, with no order number on either receipt, are asked about once."
+  ]
+}

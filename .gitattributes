@@ -42,3 +42,7 @@ supabase/migrations/2027011[0-3]*.sql text eol=lf
 supabase/rollbacks/2027011[0-3]_*.sql text eol=lf
 supabase/releases/20270113_verifier_cleanup.release.json text eol=lf
 supabase/tests/database/verifier_cleanup.sql text eol=lf
+# Every database file and release file stays LF on every checkout. A function sent from a CRLF checkout keeps those characters in the live database, and an
+# undo then looks like a change when it is none (receipts practice run, 25 Dec 2026). Functions already live with them keep them until they are next replaced.
+supabase/**/*.sql text eol=lf
+scripts/release/** text eol=lf

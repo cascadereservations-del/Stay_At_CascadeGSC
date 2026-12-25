@@ -377,7 +377,7 @@
 <section class="{{ panelC }}" aria-label="Reserve" data-clarity-mask="true" data-nosnippet>
 <div class="sheen" aria-hidden="true"></div>
 <sc-if value="{{ s1 }}"><div class="stp">
-<div role="img" aria-label="Step 1 of 3" class="pgs"><span class="pg on"></span><span class="pg"></span><span class="pg"></span></div>
+<div role="img" aria-label="Step 1 of 3: Dates" class="pgs"><span class="pg on"></span><span class="pg"></span><span class="pg"></span></div><div class="pgl" aria-hidden="true"><span class="on">Dates</span><span>Details</span><span>Pay</span></div>
 <button type="button" class="bk" onClick="{{ go.studio }}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l-6 6 6 6"></path></svg><span>Back to the studio</span></button>
 <div class="hd"><h2>{{ monthName }}</h2><div class="ar"><button type="button" aria-label="Previous month" onClick="{{ prev }}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l-6 6 6 6"></path></svg></button><button type="button" aria-label="Next month" onClick="{{ next }}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4l6 6-6 6"></path></svg></button></div></div>
 <div class="grid"><sc-for list="{{ dows }}" as="w"><div class="dow">{{ w.t }}</div></sc-for><sc-for list="{{ days }}" as="d"><button type="button" class="day" onClick="{{ d.pick }}" disabled="{{ d.off }}" aria-label="{{ d.label }}" aria-pressed="{{ d.on }}" style="{{ d.style }}">{{ d.n }}</button></sc-for></div>
@@ -392,7 +392,7 @@
 <sc-if value="{{ withDep }}"><div class="ln"><span>Refundable deposit</span><b>{{ depT }}</b></div></sc-if><div class="ln top tot"><span>Total today</span><b>{{ dueText }}</b></div><sc-if value="{{ later }}"><div class="ln"><span>Refundable deposit<small>{{ depWhen }}</small></span><b>{{ depT }}</b></div></sc-if>
 <figure><blockquote>{{ sideQ }}</blockquote><figcaption class="n">{{ sideW }}</figcaption></figure>
 </aside><div class="main">
-<div role="img" aria-label="Step 2 of 3" class="pgs"><span class="pg on"></span><span class="pg on"></span><span class="pg"></span></div>
+<div role="img" aria-label="Step 2 of 3: Details" class="pgs"><span class="pg on"></span><span class="pg on"></span><span class="pg"></span></div><div class="pgl" aria-hidden="true"><span>Dates</span><span class="on">Details</span><span>Pay</span></div>
 <button type="button" class="bk" onClick="{{ toOne }}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l-6 6 6 6"></path></svg><span>{{ stay }}</span></button>
 <div class="hd"><h2>Who are we welcoming?</h2></div>
 <div class="flds">
@@ -402,6 +402,8 @@
 <div class="fl em"><label for="em">Email, for your confirmation</label><input id="em" type="email" autocomplete="email" maxlength="120" placeholder="Recommended" value="{{ em }}" onInput="{{ setE }}" aria-invalid="{{ bE }}" aria-describedby="emE"><sc-if value="{{ bE }}"><p id="emE" class="er" role="alert">{{ eE }}</p></sc-if></div>
 <sc-if value="{{ coAsk }}"><button type="button" class="tl2" aria-expanded="false" onClick="{{ openCo }}"><span>{{ coLab }}</span><small>Optional</small></button></sc-if>
 <sc-if value="{{ coOpen }}"><div class="flds"><sc-for list="{{ mates }}" as="c"><div class="fl"><label for="{{ c.id }}">{{ c.t }}</label><input id="{{ c.id }}" type="text" autocomplete="off" maxlength="80" value="{{ c.v }}" onInput="{{ c.put }}"></div></sc-for></div></sc-if>
+<sc-if value="{{ rqAsk }}"><button type="button" class="tl2" aria-expanded="false" onClick="{{ openRq }}"><span>Anything we should prepare?</span><small>Optional</small></button></sc-if>
+<sc-if value="{{ rqOpen }}"><div class="fl"><label for="rq">Anything we should prepare?</label><input id="rq" type="text" autocomplete="off" maxlength="140" placeholder="Like an extra bed or a late arrival" value="{{ rq }}" onInput="{{ setR }}"></div></sc-if>
 </div>
 <div class="end">
 <button type="button" class="solid cta" onClick="{{ toThree }}">Continue to payment</button></div>
@@ -414,7 +416,7 @@
 <sc-if value="{{ saves }}"><p class="sv"><b>{{ saveBig }}</b><small>compared with Airbnb. An estimate, as their prices change.</small></p></sc-if>
 <figure><blockquote>{{ sideQ }}</blockquote><figcaption class="n">{{ sideW }}</figcaption></figure>
 </aside><div class="main">
-<div role="img" aria-label="Step 3 of 3" class="pgs"><span class="pg on"></span><span class="pg on"></span><span class="pg on"></span></div>
+<div role="img" aria-label="Step 3 of 3: Pay" class="pgs"><span class="pg on"></span><span class="pg on"></span><span class="pg on"></span></div><div class="pgl" aria-hidden="true"><span>Dates</span><span>Details</span><span class="on">Pay</span></div>
 <button type="button" class="bk" onClick="{{ toTwo }}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l-6 6 6 6"></path></svg><span>Your details</span></button>
 <div class="hd"><h2>One last step, then rest.</h2></div>
 <div class="amt"><div><span>{{ totL }}</span><strong>{{ dueText }}</strong></div><em><b>{{ stay }}</b>{{ nightsText }}, {{ guests }}</em><sc-if value="{{ saves }}"><p><b>You save about {{ svT }}</b>{{ svL }}</p></sc-if></div>
@@ -427,10 +429,11 @@
 </div></div></div></sc-if>
 
 <sc-if value="{{ s4 }}"><div class="stp">
-<div role="img" aria-label="Step 3 of 3" class="pgs"><span class="pg on"></span><span class="pg on"></span><span class="pg on"></span></div>
+<div role="img" aria-label="Step 3 of 3: Pay" class="pgs"><span class="pg on"></span><span class="pg on"></span><span class="pg on"></span></div><div class="pgl" aria-hidden="true"><span>Dates</span><span>Details</span><span class="on">Pay</span></div>
 <button type="button" class="bk" onClick="{{ otherWay }}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l-6 6 6 6"></path></svg><span>Payment options</span></button>
 <div class="hd"><h2>{{ s4T }}</h2></div>
 <p class="desk p">{{ scanT }}</p><p class="mb p">{{ saveT }}</p>
+<sc-if value="{{ holdOn }}"><ul class="sure hl mb"><li><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.500"></circle><path d="M10 5.800V10l2.800 1.800"></path></svg><span>{{ holdT }}</span></li></ul></sc-if>
 <sc-if value="{{ noRec }}"><div class="payb"><div class="duo" role="radiogroup" aria-label="Pay with"><sc-for list="{{ ways }}" as="w"><button type="button" role="radio" aria-checked="{{ w.on }}" onClick="{{ w.pick }}"><span class="{{ w.lg }}" role="img" aria-label="{{ w.q }}"></span></button></sc-for></div>
 <div class="{{ qpC }}"><div class="top2"><span>Amount to send</span><b>{{ dueText }}</b></div><div class="mid"><button type="button" class="qb" aria-label="{{ zoomA }}" onClick="{{ zoomQr }}"><sc-if value="{{ qrG }}"><img class="qr" width="600" height="600" src="assets/images/qr-gcash.png" alt="GCash QR code for Marifel Suzanne Boncales" onError="{{ qrErr }}"></sc-if><sc-if value="{{ qrU }}"><img class="qr" width="600" height="600" src="assets/images/qr-unionbank.png" alt="UnionBank QR code for Marifel Suzanne Boncales" onError="{{ qrErr }}"></sc-if></button></div><div class="own2"><span>{{ acD }}</span><b>{{ acT }}</b></div></div>
 <div class="way mb2"><button type="button" onClick="{{ save }}">Save the QR</button><button type="button" aria-live="polite" onClick="{{ copyAmt }}">{{ amtT }}</button><button type="button" aria-live="polite" onClick="{{ again }}">{{ openT }}</button></div>
