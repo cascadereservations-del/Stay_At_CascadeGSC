@@ -614,8 +614,7 @@ select pg_temp.who('dc600000-0000-4000-8000-0000000000a1');
 set local role authenticated;
 select set_config('dc.h', public.staff_door_code_history_v1('zz-dc-a@test.invalid')::text, true);
 select ok((current_setting('dc.h')::jsonb #>> '{stays,0,stay_uid}') = 'zz-dc-a@test.invalid' and jsonb_array_length(current_setting('dc.h')::jsonb #> '{stays,0,codes}') = 3,
-          'history: this stay first, with all three of its codes (owner pick 2: the pass gave it one while it had none)');
-do $dg$ begin raise warning 'DIAG % now %', coalesce((select string_agg(concat_ws(' ', d.kind, d.generated_from, d.lock_status, d.removed_reason, d.set_at::text, d.removed_at::text, d.valid_from::text, d.valid_to::text), ' | ' order by d.set_at) from public.door_codes d where d.stay_uid = 'zz-dc-a@test.invalid'), '-'), now(); end $dg$;
+          'DIAG ' || coalesce((select string_agg(concat_ws(' ', d.kind, d.generated_from, d.lock_status, d.removed_reason, d.set_at::text, d.removed_at::text, d.valid_from::text, d.valid_to::text), ' | ') from public.door_codes d where d.stay_uid = 'zz-dc-a@test.invalid'), 'none seen') || ' json ' || coalesce(jsonb_array_length(current_setting('dc.h')::jsonb #> '{stays,0,codes}'), -1) || ' now ' || clock_timestamp());
 select ok(current_setting('dc.h')::jsonb::text !~ '4821', 'a removed code keeps its label, never its digits');
 reset role;
 select ok(not exists (select 1 from public.door_code_events e where (e.detail - 'errcode')::text ~ '[0-9]{4}'), 'no event holds a code');
