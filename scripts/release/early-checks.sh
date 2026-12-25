@@ -53,7 +53,8 @@ echo '--- tools and accounts'
 for t in gh node openssl timeout; do command -v "$t" >/dev/null && ok "$t is here" || no "$t is missing"; done
 # Other work on the same computer can make another GitHub account the active one at any moment (24 and 25 Dec). This run takes the Cascade account's own
 # sign-in for itself and leaves the active account alone. The merges need the same line first: export GH_TOKEN="$(gh auth token --user cascadereservations-del)"
-if token="$(timeout 30 gh auth token --user "$OWNER" 2>/dev/null </dev/null | tr -d '\r\n')" && [[ -n "$token" ]]; then export GH_TOKEN="$token"; ok "GitHub: this run uses the account $OWNER"; fi
+if token="$(timeout 30 gh auth token --user "$OWNER" 2>/dev/null </dev/null | tr -d '\r\n')" && [[ -n "$token" ]]; then export GH_TOKEN="$token"; ok "GitHub: this run uses the account $OWNER"
+else echo "note    GitHub: no sign-in for $OWNER was found here, so this run uses the active account"; fi
 unset token
 while read -r repo; do
   need "GitHub account can merge in $repo" "$(gha "repos/$OWNER/$repo" --jq .permissions.push)" true

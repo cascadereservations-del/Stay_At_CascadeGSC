@@ -20,7 +20,7 @@ In 3.11.15 the steps that changed something live took 9 min 29 s (13:41:50 to 13
 1. Every pull request is up to date with what is live, and its online checks are green. `check-release-contracts.mjs` is one of them.
 2. Write the plan file (`scripts/release/plan.example.json`) and the RUN file on the release branch.
    Start every run, the merges included, with `export GH_TOKEN="$(gh auth token --user cascadereservations-del)"`: other work on the same computer can make another
-   GitHub account the active one at any moment. The early checks do this for themselves.
+   GitHub account the active one at any moment. The early checks do this for themselves. Use fresh worktrees: an old one keeps the line endings it was made with.
 3. `SOL_DIR=<functions worktree> DB_DIR=<database worktree> bash scripts/release/early-checks.sh <plan.json>`. About 2 minutes, plus about 10 seconds a function.
    It lists every difference and never ends at the first: settle them all, then run it once more. It also reads, without changing anything, the live list of
    database changes against the files here, and the plan's `state` file against the lines it must read. Do not write "no later change" in a RUN or state file: a later number

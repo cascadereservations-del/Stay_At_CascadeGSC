@@ -13,13 +13,13 @@ import { NEEDS_FILE_FROM } from '../ci/check-release-contracts.mjs';
 export const LIVE_NEEDS_FILE_FROM = '20261225000000';
 const lines = (text) => text.replace(/\r/g, '').split('\n').map((l) => l.trimEnd());
 
-/** One read-only transaction that only reads: begin transaction read only; selects; rollback; and no psql command that runs, writes or reveals anything. */
+/** One read-only transaction that only reads: begin transaction read only; selects; rollback; with plain quotes only, and no psql command but pset and echo. */
 export function readsOnly(sql) {
   const bare = sql.replace(/^\uFEFF/, '').replace(/'(?:''|[^'])*'|--.*$|\/\*[\s\S]*?\*\//gm, (m) => (m[0] === "'" ? "''" : ' '));
-  if (/`/.test(sql) || (bare.match(/\\\w*|\\./g) ?? []).some((c) => !/^\\(pset|echo|gset|if|elif|else|endif)$/.test(c))) return false;
+  if (/`/.test(sql) || /[$"]|\be''/i.test(bare) || (bare.match(/\\\w*|\\./g) ?? []).some((c) => !/^\\(pset|echo)$/.test(c))) return false;
   const parts = bare.replace(/^\s*\\.*$/gm, '').split(';').map((p) => p.trim());
-  return parts.pop() === '' && /^begin transaction read only$/i.test(parts.shift() ?? '') && /^rollback$/i.test(parts.pop() ?? '')
-    && parts.length > 0 && parts.every((p) => /^(select|with|set local)\s/i.test(p));
+  return parts.pop() === '' && /^begin transaction( isolation level repeatable read)? read only$/i.test(parts.shift() ?? '') && /^rollback$/i.test(parts.pop() ?? '')
+    && parts.length > 0 && parts.every((p) => /^(select|with)\s|^set local timezone to ''$/i.test(p));
 }
 
 /** What is live against the files here. `files`: migration file names; `release`: the ones this release will apply. */
