@@ -4,7 +4,7 @@
 --   app_settings 'staff_alerts'   {"repeat": true}, seeded only when absent. Owner/admin change it like any other setting. false = every alert buzzes once.
 --   staff_alerts                  one row per alert: opened, last buzz, who has it, when and why it closed (it is also the history).
 --   staff_alert_causes_v1         the open causes, read from facts that exist already. Eight kinds:
---     guest      Cassy handed a chat over (concierge_handoffs open)          door_code  a guest arrives within 24 h and the code is missing, unsent or refused
+--     guest      Cassy handed a chat over (concierge_handoffs open)          door_code  a guest arrives within 24 h and the code is not on the lock, not sent or ends too soon
 --     lock       the door lock has been offline 30 minutes                   double     two confirmed stays overlap, or a direct stay is open on Airbnb
 --     blocks     a problem that blocks the next guest (work_orders)          receipt    a guest's payment receipt has waited 3 hours
 --     check      a red system check on bookings, money or credit             danger     tsunami warning, quake of M6+ here, wind signal 3+
@@ -13,6 +13,7 @@
 --   staff_alerts_tick_v1          the 5-minute job (service role): sync, close finished tasks, then claim the buzzes that are due and return them. A buzz is
 --                                 claimed before it is sent: a crash loses one buzz (the next is 15 minutes later) and never sends one twice.
 --   staff_alerts_report_v1        how many phones each push reached. None = the owner and Telegram at once.
+--   staff_alerts_live_v1          is that job alive? The older senders ask before a push it has taken over (the switch-over and the way back).
 --   staff_alerts_v1, staff_alert_take_v1, staff_alert_sorted_v1   the app: the list (open, and cleared in the last 30 days), "I've got it", "Sorted".
 --
 -- THE RULES. Buzz at the start, after 15 and after 30 minutes (the owner joins, Telegram with sound), then every 30 until someone takes it. Lockout and safety: the
@@ -32,7 +33,8 @@ begin
     if to_regclass(r) is null then raise exception 'staff alerts: % is missing', r using errcode = '55000'; end if;
   end loop;
   foreach r in array array['public.r5_caller_role_v1()', 'public.current_staff_authorized(text,uuid)', 'public._stay_house_time_v1(text)', 'public.staff_redact_v1(text)',
-                           'public.door_codes_settings_v1()', 'public.door_lock_property_v1(uuid)', 'public.door_code_stay_v1(uuid,text)', 'public.airbnb_block_gaps_v1()',
+                           'public.door_codes_settings_v1()', 'public.door_lock_property_v1(uuid)', 'public.door_code_stay_v1(uuid,text)', 'public.door_lock_needs_v1(uuid,timestamptz)',
+                           'public.door_code_guest_in_v1(uuid,text)', 'public.door_code_kept_covers_v1(uuid,text)', 'public.airbnb_block_gaps_v1()',
                            'public.staff_push_claim_v1(text)', 'public.s_inventory_actor_name_v1(uuid)', 'public.stay_continues_v1(uuid,date)'] loop
     if to_regprocedure(r) is null then raise exception 'staff alerts: % is missing', r using errcode = '55000'; end if;
   end loop;
@@ -114,20 +116,29 @@ begin
                    (array_agg(nullif(left(public.staff_redact_v1(split_part(btrim(coalesce(g.guest_name, '')), ' ', 1)), 20), '') order by g.created_at desc))[1] as who
               from public.concierge_handoffs g where g.status = 'open' group by g.psid) h;
 
-  -- door_code: from 24 hours before check-in until the guest leaves. A stay first seen after check-in opens one only when it was booked in the last day.
+  -- door_code: the lock is the record (door_lock_codes_20270206). From 24 hours before check-in until the guest leaves: no code on the lock, a code not sent,
+  -- a code that is gone from the lock or ends before check-out. "Guest in" (or an earlier code kept for these days) settles a missing or unsent one.
+  -- A stay first seen after check-in opens one only when it was booked in the last day, or when the lock itself lost the code.
   if s.enabled then
     return query
       select v_prop, 'door_code'::text, x.uid,
-             case x.why when 'none' then 'No door code yet' when 'refused' then 'The lock refused the door code' else 'Door code not sent' end || coalesce(': ' || (select st.first_name from public.door_code_stay_v1(v_prop, x.uid) st), ''),
+             case x.why when 'none' then 'No door code on the lock' when 'gone' then 'The door code is no longer on the lock' when 'early' then 'The door code ends before check-out'
+                        when 'refused' then 'The lock refused the door code' else 'Door code not sent' end || coalesce(': ' || (select st.first_name from public.door_code_stay_v1(v_prop, x.uid) st), ''),
              'Arrives ' || to_char(x.at_in at time zone 'Asia/Manila', 'FMDy, FMMon FMDD') || ' at ' || to_char(x.at_in at time zone 'Asia/Manila', 'FMHH12:MI am') || '.',
-             case x.why when 'none' then 'no door code yet.' when 'refused' then 'the lock refused a door code.' else 'door code not sent.' end || ' The guest '
+             case x.why when 'none' then 'no door code on the lock.' when 'gone' then 'a door code is no longer on the lock.' when 'early' then 'a door code ends before check-out.'
+                        when 'refused' then 'the lock refused a door code.' else 'door code not sent.' end || ' The guest '
                || case when x.at_in <= p_now then 'should be in already.' when (x.at_in at time zone 'Asia/Manila')::date = v_today then 'arrives today at ' || to_char(x.at_in at time zone 'Asia/Manila', 'FMHH12:MI am') || '.' else 'arrives tomorrow.' end,
-             './#home', false, x.checkin_date <= v_today, x.at_in - interval '24 hours', x.at_in > p_now or x.created_at > p_now - interval '24 hours'
+             './#home'::text, false, case when x.why in ('gone', 'early') then x.checkin_date <= v_today else x.checkin_date = v_today end, x.at_in - interval '24 hours',
+             x.at_in > p_now or x.created_at > p_now - interval '24 hours' or x.why in ('gone', 'early')
         from (select c.uid, c.checkin_date, c.created_at, (c.checkin_date + coalesce(c.checkin_time, v_in)) at time zone 'Asia/Manila' as at_in,
                      (c.checkout_date + coalesce(c.checkout_time, v_out)) at time zone 'Asia/Manila' as at_out,
-                     case when d.id is null then 'none' when s.lock_writes and d.lock_status = 'failed' then 'refused' when d.sent_at is null then 'unsent' end as why
+                     case when k.reason = 'missing' then 'gone' when k.reason = 'ends_early' then 'early'
+                          when public.door_code_guest_in_v1(c.property_id, c.uid) is not null or public.door_code_kept_covers_v1(c.property_id, c.uid) then null
+                          when s.lock_writes and d.lock_status = 'failed' then 'refused' when d.id is null or d.lock_status <> 'on_lock' then 'none' when d.sent_at is null then 'unsent' end as why
                 from public.calendar_events c
                 left join public.door_codes d on d.property_id = c.property_id and d.stay_uid = c.uid and d.removed_at is null
+                left join lateral (select n ->> 'reason' as reason from jsonb_array_elements(public.door_lock_needs_v1(v_prop, p_now)) n
+                                    where n ->> 'stay_uid' = c.uid and n ->> 'reason' in ('missing', 'ends_early') order by 1 desc limit 1) k on true
                where c.property_id = v_prop and c.status = 'confirmed' and c.checkin_date between v_today - 60 and v_today + 2) x
        where x.why is not null and x.at_in <= p_now + interval '24 hours' and x.at_out > p_now and x.created_at <= p_now - interval '15 minutes';
 
@@ -212,8 +223,10 @@ begin
       if not (select x.enabled from public.door_codes_settings_v1() x) then return 'Door codes are switched off.'; end if;
       if p_ref like 'same:%' then return 'The two stays no longer share a code.'; end if;
       if not exists (select 1 from public.calendar_events c where c.property_id = p_property_id and c.uid = p_ref and c.status = 'confirmed') then return 'The stay is no longer booked.'; end if;
-      select x.sent_at, x.lock_status, x.lock_error into d from public.door_codes x where x.property_id = p_property_id and x.stay_uid = p_ref order by x.removed_at desc nulls first, x.set_at desc limit 1;
-      if d.sent_at is not null and not (d.lock_status = 'failed' and (select x.lock_writes from public.door_codes_settings_v1() x)) then return 'The code is set and sent.'; end if;
+      if public.door_code_guest_in_v1(p_property_id, p_ref) is not null then return 'The guest is in.'; end if;
+      if public.door_code_kept_covers_v1(p_property_id, p_ref) then return 'An earlier code covers this stay.'; end if;
+      select x.sent_at, x.lock_status into d from public.door_codes x where x.property_id = p_property_id and x.stay_uid = p_ref order by x.removed_at desc nulls first, x.set_at desc limit 1;
+      if d.sent_at is not null and d.lock_status = 'on_lock' then return 'The code is on the lock and sent.'; end if;
       if exists (select 1 from public.calendar_events c where c.property_id = p_property_id and c.uid = p_ref and c.status = 'confirmed'
                     and (c.checkin_date + coalesce(c.checkin_time, public._stay_house_time_v1('in'))) at time zone 'Asia/Manila' > p_now + interval '24 hours') then return 'The arrival moved to a later day.'; end if;
       return null;
@@ -339,7 +352,8 @@ returns jsonb language sql stable security definer set search_path = '' as $$
   n(k, v) as (
     select 'door_codes', (select count(*) from public.calendar_events c, t where c.property_id = p_property_id and c.status = 'confirmed' and c.checkin_date between t.d + 1 and t.d + 30
                              and (select s.enabled from public.door_codes_settings_v1() s)
-                             and not exists (select 1 from public.door_codes x where x.property_id = c.property_id and x.stay_uid = c.uid and x.removed_at is null)
+                             and not exists (select 1 from public.door_codes x where x.property_id = c.property_id and x.stay_uid = c.uid and x.removed_at is null and x.lock_status = 'on_lock')
+                             and not public.door_code_kept_covers_v1(c.property_id, c.uid)
                              and not exists (select 1 from public.staff_alerts a where a.kind = 'door_code' and a.ref = c.uid and a.closed_at is null))
     union all select 'bookings', (select count(*) from public.booking_inquiries b, t where b.status = 'pending' and b.source = 'direct' and b.checkin_date >= t.d
                              and not exists (select 1 from public.staff_alerts a where a.kind = 'receipt' and a.ref = b.id::text and a.closed_at is null))
@@ -466,6 +480,13 @@ begin
            (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'text', 'Do now: ' || s.push || ' No phone could be reached.') order by s.opened_at), '[]'::jsonb) from public.staff_alerts s where s.id = any (v_tg)));
 end $$;
 
+-- The 5-minute job ran in the last 15 minutes. The other senders ask this before a push that Do now (or the 8 AM line) has taken over: while the job is alive
+-- they stay quiet, and when it stops, or was never installed, they send as before. That is the whole switch-over, and the way back.
+create or replace function public.staff_alerts_live_v1()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.job_heartbeats h where h.job_name = 'staff-alerts-5m' and h.last_succeeded_at > now() - interval '15 minutes');
+$$;
+
 -- 7. The app ------------------------------------------------------------------------------------------------------------------------------------------------
 -- owner and admin: everything. finance: payments only. Reading brings the list up to date first, so a thing done a minute ago is already gone.
 create or replace function public.staff_alerts_v1()
@@ -529,10 +550,10 @@ declare f text;
 begin
   foreach f in array array['staff_alert_guest_today_v1(uuid,timestamptz)', 'staff_alert_feed_fresh_v1(uuid,timestamptz)', 'staff_alert_causes_v1(timestamptz)', 'staff_alert_fixed_v1(uuid,text,text,boolean,timestamptz)',
                            'staff_alerts_sync_v1(timestamptz)', 'staff_alerts_tasks_clear_v1(timestamptz)', 'staff_alerts_waiting_v1(uuid,timestamptz)', 'staff_alert_push_v1(text,uuid[],timestamptz,uuid)',
-                           'staff_alert_recipients_v1(text,uuid)', 'staff_alerts_tick_v1(timestamptz)', 'staff_alerts_report_v1(jsonb,timestamptz)',
+                           'staff_alert_recipients_v1(text,uuid)', 'staff_alerts_tick_v1(timestamptz)', 'staff_alerts_report_v1(jsonb,timestamptz)', 'staff_alerts_live_v1()',
                            'staff_alerts_v1()', 'staff_alert_take_v1(uuid,boolean)', 'staff_alert_sorted_v1(uuid,text)'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated, service_role', f);
   end loop;
 end $g$;
-grant execute on function public.staff_alert_recipients_v1(text, uuid), public.staff_alerts_tick_v1(timestamptz), public.staff_alerts_report_v1(jsonb, timestamptz) to service_role;
+grant execute on function public.staff_alert_recipients_v1(text, uuid), public.staff_alerts_tick_v1(timestamptz), public.staff_alerts_report_v1(jsonb, timestamptz), public.staff_alerts_live_v1() to service_role;
 grant execute on function public.staff_alerts_v1(), public.staff_alert_take_v1(uuid, boolean), public.staff_alert_sorted_v1(uuid, text) to authenticated;

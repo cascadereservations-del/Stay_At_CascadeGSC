@@ -9,6 +9,7 @@ drop function if exists public.staff_alert_take_v1(uuid, boolean);
 drop function if exists public.staff_alert_sorted_v1(uuid, text);
 drop function if exists public.staff_alerts_tick_v1(timestamptz);
 drop function if exists public.staff_alerts_report_v1(jsonb, timestamptz);
+drop function if exists public.staff_alerts_live_v1();
 drop function if exists public.staff_alert_push_v1(text, uuid[], timestamptz, uuid);
 drop function if exists public.staff_alert_recipients_v1(text, uuid);
 drop function if exists public.staff_alerts_waiting_v1(uuid, timestamptz);

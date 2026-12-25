@@ -2,7 +2,7 @@
 -- The job takes its own clock (p_now), so the 15 and 30 minute rules and the night rule are tested at fixed Manila hours of one day (tomorrow's date + 100,
 -- far from any real row). What reads the wall clock (airbnb_block_gaps_v1, the app functions) is tested on its own at the end.
 begin;
-select plan(106);
+select plan(113);
 
 create function pg_temp.who(u text) returns text language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated', 'aal', 'aal2', 'iat', extract(epoch from now())::bigint)::text, true) $$;
@@ -16,11 +16,11 @@ create temp table r(k text primary key, j jsonb) on commit drop;
 create function pg_temp.tick(p_k text, p_at timestamptz) returns jsonb language plpgsql as $$ declare v jsonb; begin v := public.staff_alerts_tick_v1(p_at); insert into r values (p_k, v) on conflict (k) do update set j = excluded.j; return v; end $$;
 
 -- 1. Shape and rights
-select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) and count(*) = 14 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ '^staff_alerts?_'), 'all 14 functions: security definer, empty search_path');
+select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) and count(*) = 15 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ '^staff_alerts?_'), 'all 15 functions: security definer, empty search_path');
 select ok((select bool_and(has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute') and not has_function_privilege('service_role', f, 'execute'))
              from unnest(array['public.staff_alerts_v1()', 'public.staff_alert_take_v1(uuid,boolean)', 'public.staff_alert_sorted_v1(uuid,text)']) f), 'app functions: signed-in people only');
 select ok((select bool_and(has_function_privilege('service_role', f, 'execute') and not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'))
-             from unnest(array['public.staff_alerts_tick_v1(timestamptz)', 'public.staff_alerts_report_v1(jsonb,timestamptz)', 'public.staff_alert_recipients_v1(text,uuid)']) f), 'job functions: the service role only');
+             from unnest(array['public.staff_alerts_tick_v1(timestamptz)', 'public.staff_alerts_report_v1(jsonb,timestamptz)', 'public.staff_alert_recipients_v1(text,uuid)', 'public.staff_alerts_live_v1()']) f), 'job functions: the service role only');
 select ok((select bool_and(not has_function_privilege(r, p.oid, 'execute')) from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
             where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_alert_causes_v1', 'staff_alert_fixed_v1', 'staff_alerts_sync_v1', 'staff_alerts_tasks_clear_v1', 'staff_alerts_waiting_v1', 'staff_alert_push_v1', 'staff_alert_guest_today_v1', 'staff_alert_feed_fresh_v1')), 'the helpers are internal');
 select ok((select c.relrowsecurity from pg_class c where c.oid = 'public.staff_alerts'::regclass)
@@ -102,23 +102,34 @@ select '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', v.uid, 'airbnb', 'confirmed', pg_
 from (values ('zz-al-s1@test.invalid', 2, 4, 'Zeno Alpha', pg_temp.at(-5, '10:00')), ('zz-al-s2@test.invalid', 9, 11, 'Zia Bravo', pg_temp.at(-5, '10:00'))) v(uid, a, b, name, at);
 select is(pg_temp.to_list(pg_temp.tick('d1', pg_temp.at(1, '13:50'))), '', 'arrival in more than 24 hours: not urgent');
 select is(pg_temp.to_list(pg_temp.tick('d2', pg_temp.at(1, '14:00'))), 'admins', '24 hours before check-in and no code: do now');
-select is(pg_temp.body((select j from r where k = 'd2'), 'admins'), 'Do now: no door code yet. The guest arrives tomorrow.', 'the words: no name, no code');
-select is((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).title, 'No door code yet: Zeno', 'the app says whose');
+select is(pg_temp.body((select j from r where k = 'd2'), 'admins'), 'Do now: no door code on the lock. The guest arrives tomorrow.', 'the words: no name, no code');
+select is((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).title, 'No door code on the lock: Zeno', 'the app says whose');
 insert into public.door_codes(property_id, stay_uid, code, kind, valid_from, valid_to, lock_status, set_at)
-values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-al-s1@test.invalid', '4821', 'custom', pg_temp.at(2, '14:00'), pg_temp.at(4, '12:00'), 'failed', pg_temp.at(1, '14:05'));
+values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-al-s1@test.invalid', '4821', 'custom', pg_temp.at(2, '14:00'), pg_temp.at(4, '12:00'), 'pending', pg_temp.at(1, '14:05'));
 select pg_temp.tick('d3', pg_temp.at(1, '14:10'));
-select is((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).title, 'Door code not sent: Zeno', 'the code is made but not sent: the same alert, new words (codes are not on the lock yet, so its refusal does not count)');
-update public.app_settings set value = value || '{"lock_writes": true}' where key = 'door_codes';
+select is((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).title, 'No door code on the lock: Zeno', 'saved in the app but not on the lock: still no code');
+update public.door_codes set lock_status = 'on_lock' where stay_uid = 'zz-al-s1@test.invalid';
 select pg_temp.tick('d4', pg_temp.at(1, '14:12'));
-select is((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).title, 'The lock refused the door code: Zeno', 'with codes on the lock, a refusal counts');
-update public.door_codes set lock_status = 'on_lock', sent_at = pg_temp.at(1, '14:20') where stay_uid = 'zz-al-s1@test.invalid';
+select is((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).title, 'Door code not sent: Zeno', 'on the lock but not sent: the same alert, new words');
+update public.door_codes set sent_at = pg_temp.at(1, '14:20') where stay_uid = 'zz-al-s1@test.invalid';
 select pg_temp.tick('d5', pg_temp.at(1, '14:25'));
-select is((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).closed_note, 'The code is set and sent.', 'set and sent: closed');
+select is((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).closed_note, 'The code is on the lock and sent.', 'on the lock and sent: closed');
+update public.door_codes set lock_check = 'not_found', linked_at = pg_temp.at(1, '14:10') where stay_uid = 'zz-al-s1@test.invalid';
+select is(pg_temp.to_list(pg_temp.tick('d5a', pg_temp.at(3, '10:00'))), 'admins', 'the lock lost the code while the guest is staying: do now');
+select is((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).title, 'The door code is no longer on the lock: Zeno', 'and it says so');
+update public.door_codes set lock_check = null where stay_uid = 'zz-al-s1@test.invalid';
+select pg_temp.tick('d5b', pg_temp.at(3, '10:05'));
+select ok((pg_temp.al('door_code', 'zz-al-s1@test.invalid')).closed_at is not null, 'back on the lock: closed');
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name, created_at)
 values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-al-s3@test.invalid', 'direct', 'confirmed', pg_temp.d(5), pg_temp.d(6), 'Zed Charlie', pg_temp.at(5, '16:00'));
 select is(pg_temp.to_list(pg_temp.tick('d6', pg_temp.at(5, '16:10'))), '', 'a booking 10 minutes old: its code is still being made');
 select is(pg_temp.to_list(pg_temp.tick('d7', pg_temp.at(5, '16:15'))), 'admins', 'booked for today, after check-in time, 15 minutes old: do now');
 select is(pg_temp.to_list(pg_temp.tick('d8', pg_temp.at(5, '21:30'))), 'admins', 'arrives today: buzzes at night too');
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by) values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'zz-al-s3testinvalid', 'checked_in', 'stay', 'done', 'a1e00000-0000-4000-8000-0000000000a2');
+select pg_temp.tick('d8a', pg_temp.at(5, '21:35'));
+select is((pg_temp.al('door_code', 'zz-al-s3@test.invalid')).closed_note, 'The guest is in.', 'marked in: closed');
+delete from public.staff_stay_marks where stay_key = 'zz-al-s3testinvalid';
+select pg_temp.tick('d8b', pg_temp.at(5, '21:40'));
 select pg_temp.tick('d9', pg_temp.at(6, '13:00'));
 select ok((pg_temp.al('door_code', 'zz-al-s3@test.invalid')).closed_at is null and (pg_temp.al('door_code', 'zz-al-s3@test.invalid')).gone_at is not null, 'the guest left and nobody sent the code: it stays as missed');
 select is(pg_temp.to_list(pg_temp.tick('d10', pg_temp.at(6, '15:00'))), '', 'missed: on the screen, no buzz');
@@ -192,6 +203,13 @@ update public.app_settings set value = '{"repeat": false}' where key = 'staff_al
 select is(pg_temp.to_list(pg_temp.tick('x4', pg_temp.at(14, '11:00'))), '', 'repeats off: one buzz only');
 update public.app_settings set value = '{"repeat": true}' where key = 'staff_alerts';
 update public.concierge_handoffs set status = 'sent';
+
+delete from public.job_heartbeats where job_name = 'staff-alerts-5m';
+select ok(not public.staff_alerts_live_v1(), 'no job installed: the older pushes keep running');
+insert into public.job_heartbeats(job_name, expected_interval_seconds, last_succeeded_at) values ('staff-alerts-5m', 600, now()) on conflict (job_name) do update set last_succeeded_at = now();
+select ok(public.staff_alerts_live_v1(), 'the job ran just now: they may stay quiet');
+update public.job_heartbeats set last_succeeded_at = now() - interval '16 minutes' where job_name = 'staff-alerts-5m';
+select ok(not public.staff_alerts_live_v1(), 'the job stopped: they are back');
 
 -- 9. The 8 AM line
 select is((pg_temp.tick('m1', pg_temp.at(15, '07:55'))) -> 'morning', 'null'::jsonb, 'not before 8');
