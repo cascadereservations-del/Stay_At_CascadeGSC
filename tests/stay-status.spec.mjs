@@ -50,7 +50,8 @@ test.describe('booking status page', () => {
     await mock(page, status({ state: 'under_review', hold_expires_at: null, can_upload_receipt: false, receipt_upload_token: null,
       timeline: [{ key: 'requested', done: true }, { key: 'paid', done: true }, { key: 'confirmed', done: false }, { key: 'arrival', done: false }] }));
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.getByText('We have your receipt')).toBeVisible();
+    await expect(page.locator('#stView h1')).toHaveText('We have your payment.'); // one card: never says confirmed before an admin does
+    await expect(page.locator('#stView')).not.toContainText(/confirmed/i);
     await expect(page.getByRole('button', { name: 'Upload receipt' })).toHaveCount(0);
     await expect(page.locator('#stView')).toContainText('under review');
   });
@@ -61,36 +62,36 @@ test.describe('booking status page', () => {
   test('confirmed: verified payment, "Balance due" while it is still ahead, and the arrival-details promise', async ({ page }) => {
     await mock(page, confirmed());
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('#stView .st-state').first()).toHaveText('Your booking is confirmed');
-    await expect(page.locator('.st-steps li.done')).toHaveCount(3);
+    await expect(page.locator('#stView h1')).toHaveText(/^Your stay is confirmed/);
+    await expect(page.locator('.st-tik')).toContainText('2 guests · Booking ABCD1234');
     await expect(page.locator('#stView')).toContainText('verified');
-    await expect(page.locator('#stView dt', { hasText: 'Balance due' })).toBeVisible();
+    await expect(page.locator('#stView dt', { hasText: 'Balance due' })).toHaveCount(1); // under the folded Payment row
     await expect(page.locator('#stView')).not.toContainText('Remaining balance');
   });
 
-  test('confirmed and paid in full (payment = total, new rule): no balance row at all, the P800 deposit shown, and the gate code promised only with its condition', async ({ page }) => {
+  test('confirmed and paid in full (payment = total, new rule): no balance row at all, the P800 deposit shown, and the door code promised only with its condition (Stay terms)', async ({ page }) => {
     await mock(page, confirmed({ money: { total: 4000, reservation_payment: 4000, balance_due_date: manilaDay(5), security_deposit: 800 } }));
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('#stView .st-state').first()).toHaveText('Your booking is confirmed');
+    await expect(page.locator('#stView h1')).toHaveText(/^Your stay is confirmed/);
     await expect(page.locator('#stView')).toContainText('Payment for your stay');
     await expect(page.locator('#stView')).toContainText('₱4,000');
     await expect(page.locator('#stView')).toContainText('₱800 refundable');
     await expect(page.locator('#stView')).not.toContainText('Balance due');
     await expect(page.locator('#stView')).not.toContainText('Remaining balance');
     await expect(page.locator('#stView')).not.toContainText('1,000');
-    await expect(page.locator('#stView')).toContainText('once your payment, your IDs and the ₱800 deposit are in');
+    await expect(page.locator('#stView')).toContainText('door PIN is sent once your payment, IDs and the deposit are in'); // Stay terms, folded
   });
 
   test('confirmed with a status deposit of 900: the gate-code line shows 900, not 800', async ({ page }) => {
     await mock(page, confirmed({ money: { ...money, security_deposit: 900 } }));
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('#stView')).toContainText('once your payment, your IDs and the ₱900 deposit are in');
+    await expect(page.locator('#stView')).toContainText('₱900 refundable');
     await expect(page.locator('#stView')).not.toContainText('₱800');
   });
   test('confirmed with the balance due date already past (Manila date): no balance row, a settled guest owes nothing on screen', async ({ page }) => {
     await mock(page, confirmed({ money: { ...money, balance_due_date: manilaDay(-1) } }));
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('#stView .st-state').first()).toHaveText('Your booking is confirmed');
+    await expect(page.locator('#stView h1')).toHaveText(/^Your stay is confirmed/);
     await expect(page.locator('#stView')).toContainText('Total stay');
     await expect(page.locator('#stView')).not.toContainText('Balance due');
     await expect(page.locator('#stView')).not.toContainText('Remaining balance');

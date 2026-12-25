@@ -92,7 +92,7 @@ test.describe('booking', () => {
   });
 
   test('with the deposit and a companion, the booking carries both in its note and still totals the stay alone', async ({ page }) => {
-    const net = await open(page); await toPay(page, 11, 14); await page.locator('.bk:visible').click(); await page.getByText('Add your companion’s name').click(); await page.fill('#mate0', 'Ben Cruz'); await cta(page).click();
+    const net = await open(page); await toPay(page, 11, 14); await page.locator('.bk:visible').click(); await expect(page.getByRole('button', { name: 'Add your companion’s name' })).not.toContainText('Optional'); await page.getByText('Add your companion’s name').click(); await page.fill('#mate0', 'Ben Cruz'); await cta(page).click();
     await page.locator('.sw').click(); await page.getByRole('radio', { name: 'UnionBank' }).click(); await expect(cta(page)).toHaveText('Pay ₱5,873 with UnionBank'); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible();
     expect(net.book[0].notes).toBe('With: Ben Cruz. Paying by bank transfer. ₱800 refundable deposit sent together'); expect(net.book[0]).toMatchObject({ total_amount: 5073, companions: ['Ben Cruz'], deposit_included: true });
   });
