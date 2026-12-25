@@ -13,7 +13,9 @@ export const DOOR_CODE_REASONS = ['airbnb_no_code', 'not_sent_24h', 'not_sent_to
   // door_lock_codes_20270206 (owner 25 Dec: "What's in the lock is superior than any list"): from the lock's own passcode list, once then daily while true:
   // a stay's lock code with no end date, a code that still opens after check-out (and after the 6-hour hold), the lock and the app not agreeing for a stay
   // (two candidates, a past stay's leftover typed, or other digits than the ones sent), an old guest code left on the lock
-  'lock_code_no_end', 'lock_code_still_open', 'lock_code_unclear', 'lock_code_leftover'] as const;
+  'lock_code_no_end', 'lock_code_still_open', 'lock_code_unclear', 'lock_code_leftover',
+  // review fix: a guest staying or arriving within 24 hours whose code is no longer on the lock, or whose code ends on the lock before check-out
+  'lock_code_missing', 'lock_code_ends_early'] as const;
 export type DoorCodeReason = (typeof DOOR_CODE_REASONS)[number];
 /** lockWrites: the door-codes job said lock writes are on (it moves a held end on the lock); absent = off or an older job, so the words promise nothing
  *  about the lock (review fix: with lock writes off the lock still ends the code at check-out). */
@@ -23,7 +25,7 @@ export const DOOR_CODE_TAG = 'door-code';
 /** Reasons a person must act on soon (a guest could be locked out or let in wrongly): each has its own push tag, so a later alert of another reason never
  *  replaces it on the phone (one tag per reason; the same reason again replaces itself, its daily repeat included). The rest share 'door-code'. */
 export const DOOR_CODE_CRITICAL: readonly DoorCodeReason[] = ['booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_today', 'lock_failed', 'lock_unreachable',
-  'tick_error', 'checkout_recent_use', 'checkout_tight', 'lock_code_still_open'];
+  'tick_error', 'checkout_recent_use', 'checkout_tight', 'lock_code_still_open', 'lock_code_missing', 'lock_code_ends_early'];
 export function doorCodeTag(reason: DoorCodeReason): string {
   return DOOR_CODE_CRITICAL.includes(reason) ? `door-urgent-${reason.replace(/_/g, '-')}` : DOOR_CODE_TAG;
 }
@@ -77,5 +79,8 @@ export function doorCodeBody(reason: DoorCodeReason, n: number, lockWrites = fal
     case 'lock_code_unclear': return many ? `${n} door codes need you: the lock and the app don't agree. Tap to check.`
       : "A door code needs you: the lock and the app don't agree. Tap to check.";
     case 'lock_code_leftover': return many ? `${n} old guest codes are still on the lock. Delete them in TTLock.` : 'An old guest code is still on the lock. Delete it in TTLock.';
+    case 'lock_code_missing': return many ? `${n} guests' door codes are no longer on the lock. Tap to check.` : "A guest's door code is no longer on the lock. Tap to check.";
+    case 'lock_code_ends_early': return many ? `${n} guests' door codes end on the lock before check-out. Fix them in TTLock.`
+      : "A guest's door code ends on the lock before check-out. Fix it in TTLock.";
   }
 }

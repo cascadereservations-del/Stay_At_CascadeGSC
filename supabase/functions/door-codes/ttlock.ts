@@ -139,21 +139,32 @@ export async function connectTTLock(env: Env, fetchFn: Fetch, nowMs: () => numbe
           return out;
         } catch { return null; }
       },
+      // review fix: whole or nothing. The first page's pages and total say how much there is; every page up to pages is read; the list counts as read only
+      // when it holds exactly total entries, each with a numeric id. Anything else (no pages or total, more than 5 pages or 500 entries, an empty page
+      // before the last, an entry without a numeric id, a count that does not match) is a failed read (null): nothing is decided from it.
       passcodes: async () => {
         try {
           const out: LockPasscode[] = [];
+          let pages = 0, total = -1;
           for (let page = 1; page <= 5; page++) {
             const r = await post('/v3/lock/listKeyboardPwd', { ...b, pageNo: String(page), pageSize: '100', orderBy: '1', date: String(nowMs()) });
             if (!Array.isArray(r?.list)) return null;
-            for (const x of r!.list as Record<string, unknown>[]) {
-              if (typeof x.keyboardPwdId !== 'number') continue;
+            if (page === 1) {
+              if (typeof r!.pages !== 'number' || typeof r!.total !== 'number' || !Number.isInteger(r!.pages) || !Number.isInteger(r!.total)) return null;
+              pages = r!.pages as number; total = r!.total as number;
+              if (total < 0 || total > 500 || pages > 5 || (total > 0 && pages < 1)) return null;
+            }
+            const list = r!.list as Record<string, unknown>[];
+            if (!list.length && out.length < total) return null; // an empty page while entries are still owed
+            for (const x of list) {
+              if (typeof x.keyboardPwdId !== 'number' || !Number.isInteger(x.keyboardPwdId) || x.keyboardPwdId <= 0) return null;
               out.push({ id: x.keyboardPwdId, code: String(x.keyboardPwd ?? ''), name: typeof x.keyboardPwdName === 'string' ? x.keyboardPwdName : '',
                 type: typeof x.keyboardPwdType === 'number' ? x.keyboardPwdType : -1,
                 startMs: typeof x.startDate === 'number' ? x.startDate : 0, endMs: typeof x.endDate === 'number' ? x.endDate : 0 });
             }
-            if ((r!.list as unknown[]).length < 100) return out;
+            if (page >= pages) break;
           }
-          return null; // more than 500: not read in full, so nothing is decided from it
+          return out.length === total ? out : null;
         } catch { return null; }
       },
       info,

@@ -124,14 +124,14 @@ Deno.test('lock state: no gateway bound means offline without asking; an unreada
 
 Deno.test('the passcode list (read-only, before an add): the exact fields, every page, and null when it cannot be read whole', async () => {
   const one = { keyboardPwdId: 9001, keyboardPwd: '4821', keyboardPwdName: 'Za by hand', keyboardPwdType: 3, startDate: NOW, endDate: NOW + 3_600_000 };
-  const f = fakeTT({ '/v3/lock/listKeyboardPwd': { list: [one, { keyboardPwd: '1111' }] } });
+  const f = fakeTT({ '/v3/lock/listKeyboardPwd': { list: [one], pageNo: 1, pageSize: 100, pages: 1, total: 1 } });
   const c = await connectTTLock((k) => ENV[k], f.fetchFn, () => NOW);
   assert(c.ok);
-  assertEquals(await c.lock.passcodes(), [{ id: 9001, code: '4821', name: 'Za by hand', type: 3, startMs: NOW, endMs: NOW + 3_600_000 }], 'a row without an id is left out');
+  assertEquals(await c.lock.passcodes(), [{ id: 9001, code: '4821', name: 'Za by hand', type: 3, startMs: NOW, endMs: NOW + 3_600_000 }]);
   assertEquals(f.calls[2], { path: '/v3/lock/listKeyboardPwd', form: { clientId: 'cid-fake', accessToken: 'tok-fake', lockId: '77', pageNo: '1', pageSize: '100', orderBy: '1', date: String(NOW) } });
   let page = 0;
-  const full = Array.from({ length: 100 }, (_, i) => ({ ...one, keyboardPwdId: i, keyboardPwd: String(5000 + i) }));
-  const g = fakeTT({ '/v3/lock/listKeyboardPwd': { get list() { page++; return page === 1 ? full : [one]; } } });
+  const full = Array.from({ length: 100 }, (_, i) => ({ ...one, keyboardPwdId: i + 1, keyboardPwd: String(5000 + i) }));
+  const g = fakeTT({ '/v3/lock/listKeyboardPwd': { get list() { page++; return page === 1 ? full : [one]; }, pages: 2, total: 101 } });
   const c2 = await connectTTLock((k) => ENV[k], g.fetchFn, () => NOW);
   assert(c2.ok);
   assertEquals((await c2.lock.passcodes())?.length, 101, 'two pages');
@@ -139,4 +139,26 @@ Deno.test('the passcode list (read-only, before an add): the exact fields, every
   const c3 = await connectTTLock((k) => ENV[k], h.fetchFn, () => NOW);
   assert(c3.ok);
   assertEquals(await c3.lock.passcodes(), null);
+});
+
+Deno.test('review fix: the passcode list is whole or a failed read (pages and total decide)', async () => {
+  const one = { keyboardPwdId: 9001, keyboardPwd: '4821', keyboardPwdName: 'Za', keyboardPwdType: 3, startDate: NOW, endDate: NOW + 3_600_000 };
+  const read = async (answer: unknown) => {
+    const f = fakeTT({ '/v3/lock/listKeyboardPwd': answer });
+    const c = await connectTTLock((k) => ENV[k], f.fetchFn, () => NOW);
+    assert(c.ok);
+    return { got: await c.lock.passcodes(), lists: f.calls.filter((x) => x.path === '/v3/lock/listKeyboardPwd').length };
+  };
+  assertEquals((await read({ list: [one, { keyboardPwd: '1111' }], pages: 1, total: 2 })).got, null, 'an entry without a numeric id: failed, not left out');
+  assertEquals((await read({ list: [one, { ...one, keyboardPwdId: '9002' }], pages: 1, total: 2 })).got, null, 'an id given as text: failed');
+  assertEquals((await read({ list: [one] })).got, null, 'no pages or total in the answer: failed');
+  assertEquals((await read({ list: [one], pages: 1, total: 3 })).got, null, 'fewer entries than total: failed');
+  assertEquals((await read({ list: [one, { ...one, keyboardPwdId: 9002 }], pages: 1, total: 1 })).got, null, 'more entries than total: failed');
+  assertEquals((await read({ list: [], pages: 1, total: 4 })).got, null, 'an empty list while total says 4: failed');
+  assertEquals((await read({ list: [one], pages: 6, total: 501 })).got, null, 'over 500 or 5 pages: failed, without reading on');
+  assertEquals((await read({ list: [one], pages: 6, total: 501 })).lists, 1);
+  let n = 0;
+  const pg = await read({ get list() { n++; return n === 1 ? Array.from({ length: 100 }, (_, i) => ({ ...one, keyboardPwdId: i + 1 })) : []; }, pages: 2, total: 150 });
+  assertEquals(pg.got, null, 'an empty second page while 50 are owed: failed');
+  assertEquals((await read({ list: [], pages: 0, total: 0 })).got, [], 'a lock that really has none: an empty list (the database believes it only twice in a row)');
 });

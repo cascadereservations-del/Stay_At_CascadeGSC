@@ -28,7 +28,7 @@ globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) =>
   if (u.host === 'euapi.ttlock.com') {
     const tt: Record<string, unknown> = { '/oauth2/token': { access_token: 'tok-fake' }, '/v3/lock/list': { list: [{ lockId: 77, electricQuantity: 40, hasGateway: 1 }] },
       '/v3/gateway/list': { list: [{ gatewayId: 5, isOnline: 1 }] }, '/v3/lockRecord/list': { list: [] },
-      '/v3/lock/listKeyboardPwd': { list: [{ keyboardPwdId: 9001, keyboardPwd: '4821', keyboardPwdName: 'Za', keyboardPwdType: 3, startDate: 1_000_000_000_000, endDate: 1_000_086_400_000 }] } };
+      '/v3/lock/listKeyboardPwd': { list: [{ keyboardPwdId: 9001, keyboardPwd: '4821', keyboardPwdName: 'Za', keyboardPwdType: 3, startDate: 1_000_000_000_000, endDate: 1_000_086_400_000 }], pages: 1, total: 1 } };
     if (u.pathname === '/v3/lock/list' && lockListAnswer) {
       const body = new URLSearchParams(hits[hits.length - 1].body);
       if (body.get('accessToken') === 'tok-cached') return new Response(JSON.stringify(lockListAnswer), { headers: { 'Content-Type': 'application/json' } });
