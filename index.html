@@ -402,7 +402,7 @@
 <div class="fl em"><label for="em">Email, for your confirmation</label><input id="em" type="email" autocomplete="email" maxlength="120" placeholder="Recommended" value="{{ em }}" onInput="{{ setE }}" aria-invalid="{{ bE }}" aria-describedby="emE"><sc-if value="{{ bE }}"><p id="emE" class="er" role="alert">{{ eE }}</p></sc-if></div>
 <sc-if value="{{ coAsk }}"><button type="button" class="tl2" aria-expanded="false" onClick="{{ openCo }}"><span>{{ coLab }}</span></button></sc-if>
 <sc-if value="{{ coOpen }}"><div class="flds"><sc-for list="{{ mates }}" as="c"><div class="fl"><label for="{{ c.id }}">{{ c.t }}</label><input id="{{ c.id }}" type="text" autocomplete="off" maxlength="80" value="{{ c.v }}" onInput="{{ c.put }}"></div></sc-for></div></sc-if>
-<sc-if value="{{ rqAsk }}"><button type="button" class="tl2" aria-expanded="false" onClick="{{ openRq }}"><span>Anything we should prepare?</span><small>Optional</small></button></sc-if>
+<sc-if value="{{ rqAsk }}"><button type="button" class="tl2" aria-expanded="false" onClick="{{ openRq }}"><span>Anything we should prepare?</span></button></sc-if>
 <sc-if value="{{ rqOpen }}"><div class="fl"><label for="rq">Anything we should prepare?</label><input id="rq" type="text" autocomplete="off" maxlength="140" placeholder="Like an extra bed or a late arrival" value="{{ rq }}" onInput="{{ setR }}"></div></sc-if>
 </div>
 <div class="end">
@@ -450,7 +450,7 @@
 <p class="rf"><span>{{ refB }}</span><span>{{ sentT }}</span></p></div>
 <p class="nx">{{ nextT }}</p>
 <div class="end"><a class="solid cta" href="{{ hello }}" target="_blank" rel="noopener">Say hello on Messenger</a>
-<sc-if value="{{ stUrl }}"><a class="tl2" href="{{ stUrl }}"><span>Get ready for your arrival</span></a></sc-if></div>
+<sc-if value="{{ stUrl }}"><a class="tl2" href="{{ stUrl }}"><span>View your booking</span></a></sc-if></div>
 </div></sc-if>
 
 <sc-if value="{{ bigQr }}"><button type="button" class="qf" aria-label="Close the large QR code" onClick="{{ zoomQr }}"><b>{{ dueText }}</b><span>{{ acT }}</span><sc-if value="{{ qrG }}"><img class="qrb" width="600" height="600" src="assets/images/qr-gcash.png" alt="GCash QR code for Marifel Suzanne Boncales" onError="{{ qrErr }}"></sc-if><sc-if value="{{ qrU }}"><img class="qrb" width="600" height="600" src="assets/images/qr-unionbank.png" alt="UnionBank QR code for Marifel Suzanne Boncales" onError="{{ qrErr }}"></sc-if><span>{{ acD }}</span><small>Tap anywhere to close</small></button></sc-if>
