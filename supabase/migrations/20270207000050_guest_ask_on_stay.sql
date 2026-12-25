@@ -33,9 +33,10 @@ create unique index if not exists item_requests_site_uq on public.item_requests(
 -- last of each is the site's and anything like it before that is the guest's.
 create or replace function public.guest_site_ask_v1(p_notes text)
 returns text language sql immutable set search_path = '' as $$
-  select nullif(btrim(left(regexp_replace(regexp_replace(regexp_replace(
+  select case when w.t !~* '^(none|no|nope|nothing|n/?a|wala|[-.]+)[.!]*$' then nullif(w.t, '') end -- "None" is not a request
+    from (select btrim(left(regexp_replace(regexp_replace(regexp_replace(
            substring(p_notes from '(?:^|\. )Please prepare: (.*)$'),
-           '^(.*)\. Paying by (bank transfer|GCash)(\. .*)?$', '\1'), '^(.*)\. With: .*$', '\1'), '[[:space:][:cntrl:]]+', ' ', 'g'), 300)), '');
+           '^(.*)\. Paying by (bank transfer|GCash)(\. .*)?$', '\1'), '^(.*)\. With: .*$', '\1'), '[[:space:][:cntrl:]]+', ' ', 'g'), 300)) as t) w;
 $$;
 revoke all on function public.guest_site_ask_v1(text) from public, anon, authenticated, service_role;
 comment on function public.guest_site_ask_v1(text) is 'What the guest typed under "Anything we should prepare?" on the booking site, out of the booking''s notes. Internal.';
@@ -45,7 +46,7 @@ returns uuid language plpgsql volatile security definer set search_path = '' as 
 declare
   v_ask text; v_key text := public.s137_stay_key_v1(p_uid); v_items jsonb; v_all text; v_by uuid := auth.uid(); v_role text; v_req uuid; v_rid uuid; v_st record; v_due timestamptz;
 begin
-  if p_uid is null or p_uid !~ '^(direct:|cascade-direct-)[0-9a-fA-F-]{36}$' then return null; end if;
+  if p_uid is null or p_uid !~ '^cascade-direct-[0-9a-fA-F-]{36}$' then return null; end if; -- the uid a direct stay has once it is confirmed: the app's key comes from it
   select public.guest_site_ask_v1(b.notes) into v_ask from public.booking_inquiries b
    where b.id = right(p_uid, 36)::uuid and b.property_id = p_property_id and b.source = 'direct';
   if v_ask is null then return null; end if;
@@ -53,10 +54,15 @@ begin
   -- a stay that came back after a cancel: its request too, unless a person had removed it
   update public.item_requests q set status = 'open', resolved_at = null, resolved_note = null
    where q.property_id = p_property_id and q.stay_key = v_key and q.channel = 'site' and q.status = 'removed' and q.resolved_by is null returning q.id into v_req;
-  if v_req is not null then return v_req; end if;
+  if v_req is not null then
+    update public.follow_up_tasks f set status = 'open', completed_at = null, completed_by = null, completion_note = null, updated_at = now(), version = f.version + 1
+     where f.idempotency_key = 'system:item_request:' || v_req::text and f.status = 'done';
+    update public.supply_reminders s set push_status = null where s.request_id = v_req and s.kind = 'item_request_new' and s.pushed_at is null and s.push_status = 'request_removed';
+    return v_req;
+  end if;
 
   -- | and [ ] mean something in saved notes, never in a guest's words
-  select jsonb_agg(jsonb_build_object('item_id', null, 'name', upper(left(l.label, 1)) || substr(l.label, 2), 'qty', 1) order by l.o), string_agg(l.label, '' order by l.o) into v_items, v_all
+  select jsonb_agg(jsonb_build_object('item_id', null, 'name', upper(left(l.label, 1)) || substr(l.label, 2, 79), 'qty', 1) order by l.o), string_agg(l.label, '' order by l.o) into v_items, v_all
     from public.guest_request_items_v1('Request: ' || translate(v_ask, '|[]', '   ')) l;
   if v_items is null then return null; end if;
 
@@ -116,10 +122,10 @@ end $$;
 revoke all on function public.fn_calendar_guest_ask() from public, anon, authenticated, service_role;
 drop trigger if exists calendar_guest_ask on public.calendar_events;
 create trigger calendar_guest_ask after insert or update of status, uid on public.calendar_events
-for each row when (new.source = 'direct' and new.status in ('confirmed', 'cancelled') and new.uid ~ '^(direct:|cascade-direct-)[0-9a-fA-F-]{36}$')
+for each row when (new.source = 'direct' and new.status in ('confirmed', 'cancelled') and new.uid ~ '^cascade-direct-[0-9a-fA-F-]{36}$')
 execute function public.fn_calendar_guest_ask();
 
 -- Stays confirmed between the site's change and this one: on the lists, no push.
 select public.guest_ask_to_stay_v1(c.property_id, c.uid, false)
   from public.calendar_events c
- where c.source = 'direct' and c.status = 'confirmed' and c.checkout_date >= (now() at time zone 'Asia/Manila')::date and c.uid ~ '^(direct:|cascade-direct-)[0-9a-fA-F-]{36}$';
+ where c.source = 'direct' and c.status = 'confirmed' and c.checkout_date >= (now() at time zone 'Asia/Manila')::date and c.uid ~ '^cascade-direct-[0-9a-fA-F-]{36}$';

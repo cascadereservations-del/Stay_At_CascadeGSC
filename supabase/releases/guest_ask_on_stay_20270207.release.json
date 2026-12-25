@@ -38,7 +38,7 @@
     },
     {
       "name": "guest_ask_confirmed_stays_have_theirs",
-      "query": "select not exists (select 1 from public.calendar_events c join public.booking_inquiries b on b.id = right(c.uid, 36)::uuid and b.source = 'direct' where c.source = 'direct' and c.status = 'confirmed' and c.uid ~ '^(direct:|cascade-direct-)[0-9a-fA-F-]{36}$' and c.checkout_date >= public.manila_today() and public.guest_site_ask_v1(b.notes) is not null and not exists (select 1 from public.item_requests q where q.stay_key = public.s137_stay_key_v1(c.uid) and q.channel = 'site'))",
+      "query": "select not exists (select 1 from public.calendar_events c join public.booking_inquiries b on b.id = right(c.uid, 36)::uuid and b.source = 'direct' where c.source = 'direct' and c.status = 'confirmed' and c.uid ~ '^cascade-direct-[0-9a-fA-F-]{36}$' and c.checkout_date >= public.manila_today() and exists (select 1 from public.guest_request_items_v1('Request: ' || translate(public.guest_site_ask_v1(b.notes), '|[]', '   '))) and not exists (select 1 from public.item_requests q where q.stay_key = public.s137_stay_key_v1(c.uid) and q.channel = 'site'))",
       "expect": true
     }
   ],

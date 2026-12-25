@@ -1,7 +1,7 @@
 -- guest_ask_on_stay (20270207000050): "Anything we should prepare?" from the booking site reaches both checklists when the booking is confirmed.
 -- MADE-UP people, stays and words only. Inside begin/rollback.
 begin;
-select plan(40);
+select plan(46);
 
 create function pg_temp.id(p text) returns uuid language sql immutable as $$ select ('e5000500-0000-4000-8000-0000000000' || p)::uuid $$;
 create function pg_temp.d(n int) returns date language sql stable as $$ select public.manila_today() + n $$;
@@ -20,6 +20,8 @@ select is(public.guest_site_ask_v1(E'Please prepare: two\n\tpillows'), 'two pill
 select is(public.guest_site_ask_v1('With: Zia Test. Paying by GCash'), null, 'no request, nothing');
 select is(public.guest_site_ask_v1('Please prepare: . Paying by GCash'), null, 'empty words, nothing');
 select is(public.guest_site_ask_v1(null), null, 'no notes, nothing');
+select is((select count(public.guest_site_ask_v1('Please prepare: ' || w || '. Paying by GCash'))::int from unnest(array['None', 'no', 'N/A', 'na', 'Nothing!', 'wala', '-', 'NONE.']) w), 0, '"None" is not a request');
+select is(public.guest_site_ask_v1('Please prepare: no onions. Paying by GCash'), 'no onions', 'but "no onions" is');
 
 -- 2. The house, its people, four bookings that wait
 insert into auth.users(id, email) select pg_temp.id(u), 'zz-ask-' || u || '@example.com' from unnest(array['01', '02', '03']) u;
@@ -65,6 +67,8 @@ select is((pg_temp.req('c1')).status, 'removed', 'a cancelled stay: off the list
 select is((select f.status from public.follow_up_tasks f where f.idempotency_key = 'system:item_request:' || (pg_temp.req('c1')).id), 'done', 'and its task closes');
 update public.calendar_events set status = 'confirmed' where uid = 'cascade-direct-' || pg_temp.id('c1');
 select is((pg_temp.req('c1')).status, 'open', 'confirmed again: back on the lists');
+select is((select f.status from public.follow_up_tasks f where f.idempotency_key = 'system:item_request:' || (pg_temp.req('c1')).id), 'open', 'with its task');
+select is((select count(*)::int from public.supply_reminders s where s.request_id = (pg_temp.req('c1')).id and s.push_status = 'request_removed'), 0, 'and a push that still waited for the morning');
 select pg_temp.as_user(pg_temp.id('02'));
 select is(public.item_request_remove_v1(array[(pg_temp.req('c1')).id]) ->> 'removed', '1', 'an admin removes it');
 update public.calendar_events set status = 'cancelled' where uid = 'cascade-direct-' || pg_temp.id('c1');
@@ -88,6 +92,8 @@ select isnt(public.guest_ask_to_stay_v1(pg_temp.id('b1'), 'cascade-direct-' || p
 select is((select count(*)::int from public.supply_reminders s where s.request_id = (pg_temp.req('c4')).id), 0, 'with no push');
 
 -- 7. Airbnb stays and rights
+select ok((select bool_and(char_length(x ->> 'name') <= 80) from public.item_requests q, jsonb_array_elements(q.items) x where q.property_id = pg_temp.id('b1')), 'every line fits the app''s 80 letters');
+select is(public.guest_ask_to_stay_v1(pg_temp.id('b1'), 'direct:' || pg_temp.id('c3'), true), null, 'a hold has no checklist yet');
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name) values (pg_temp.id('b1'), 'zz-ask-air', 'airbnb', 'confirmed', pg_temp.d(60), pg_temp.d(61), 'Zu Sample');
 select is(public.guest_ask_to_stay_v1(pg_temp.id('b1'), 'zz-ask-air', true), null, 'an Airbnb stay has none');
 select is(public.guest_ask_to_stay_v1(pg_temp.id('b1'), null, true), null, 'no stay, nothing');
