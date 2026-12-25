@@ -50,7 +50,7 @@ test.describe('guest intake form', () => {
     await expect(page.locator('.ai-person').first().locator('legend')).toHaveText('You');
     await expect(page.locator('.ai-person').first().locator('input[type="text"]')).toHaveValue('Ben Cruz');
     await expect(page.locator('.ai-person input[type="tel"], .ai-person select')).toHaveCount(0); // name and ID photo only
-    await expect(page.locator('.st-step')).toContainText('we never record the ID number');
+    await expect(page.locator('.st-step .ai-idbox')).toBeVisible(); await expect(page.locator('.st-step')).toContainText('A photo of valid ID'); await expect(page.locator('.st-step')).not.toContainText('Kept private');
     await expect(page.locator('.st-step a[href="privacy.html"]')).toBeVisible();
     expect(seen.context).toHaveLength(1);
     expect(seen.context[0].body).toEqual({ token: TOKEN, action: 'context' });
