@@ -468,3 +468,65 @@ Deno.test('review fix: the push for a held check-out carries whether lock writes
   await runDoorCodes(on.deps);
   assertEquals([on.pushes.map((x) => x.reason), on.pushLocks], [['checkout_recent_use'], [true]]);
 });
+
+// door_lock_codes_20270206 (reads only): the lock's passcode list for the database, the history read on link, the guard
+const P1: LockPasscode = { id: 70001, code: '4821', name: 'Ana', type: 2, startMs: 0, endMs: 0 };
+const P2: LockPasscode = { id: 70002, code: '6390', name: 'Ben 3-5', type: 3, startMs: MNL(3, 14), endMs: MNL(5, 12) };
+
+Deno.test('door lock codes: the database asks (reads.list): the list is read once, whole, and goes back with its digits; nothing is written', async () => {
+  const f = fake({ lock_writes: false, reads: { gateway: false, entry: false, list: true }, adopt: [{ id: A, code: '4821', name: 'Za' }] }, { passcodes: [P1, P2] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lists(), 1);
+  assertEquals(f.lockCalls, []);
+  assertEquals(f.reports[0].list, { ok: true, entries: [
+    { id: 70001, name: 'Ana', type: 2, start_ms: 0, end_ms: 0, code: '4821' }, { id: 70002, name: 'Ben 3-5', type: 3, start_ms: MNL(3, 14), end_ms: MNL(5, 12), code: '6390' }] });
+  assertEquals(f.reports[0].lock, undefined, 'no adopt step (the first-name rule is gone): the database links by digits');
+  assertEquals([out.list_read, out.lock_codes, out.adopt_checked], [true, 2, undefined]);
+});
+
+Deno.test('door lock codes: the list not read whole, or no sign-in: {ok: false} goes back (the database changes nothing)', async () => {
+  const f = fake({ lock_writes: false, reads: { gateway: false, entry: false, list: true } }, { passcodes: null });
+  assertEquals((await runDoorCodes(f.deps)).list_read, false);
+  assertEquals(f.reports[0].list, { ok: false });
+  const g = fake({ lock_writes: false, reads: { list: true } }, { connect: { ok: false, step: 'sign_in', errcode: 10003, errmsg: 'x' } });
+  await runDoorCodes(g.deps);
+  assertEquals(g.reports[0].list, { ok: false });
+});
+
+Deno.test('door lock codes: not asked: no list read (budget)', async () => {
+  const f = fake({ lock_writes: false, reads: { gateway: false, entry: false, list: false } }, { passcodes: [P1] });
+  await runDoorCodes(f.deps);
+  assertEquals(f.lists(), 0);
+  assertEquals(f.reports[0].list, undefined);
+});
+
+Deno.test('door lock codes: the history of codes just linked: one records read from the earliest, passcode opens of each code only, each time once', async () => {
+  const recs = [{ type: 4, success: true, code: '4821', lockDate: MNL(4, 15) }, { type: 4, success: true, code: '4821', lockDate: MNL(4, 15) },
+    { type: 4, success: false, code: '4821', lockDate: MNL(4, 16) }, { type: 7, success: true, code: '', lockDate: MNL(4, 17) },
+    { type: 4, success: true, code: '6390', lockDate: MNL(5, 9) }, { type: 4, success: true, code: '4821', lockDate: MNL(2, 9) }];
+  const f = fake({ lock_writes: false, reads: { gateway: false, entry: false }, backfill: [{ id: A, code: '4821', since_ms: MNL(3, 14) }, { id: B, code: '6390', since_ms: MNL(4, 14) }] },
+    { records: recs });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, [`records ${MNL(3, 14)}`]);
+  assertEquals(f.reports[0].backfill, [{ id: A, at_ms: [MNL(4, 15)] }, { id: B, at_ms: [MNL(5, 9)] }]);
+  assertEquals(out.backfilled, 2);
+  const g = fake({ lock_writes: false, backfill: [{ id: A, code: '4821', since_ms: MNL(3, 14) }] }, { recordsFail: true });
+  await runDoorCodes(g.deps);
+  assertEquals(g.reports[0].backfill, undefined, 'the read failed: asked again on a later pass');
+});
+
+Deno.test('door lock codes GUARD: with lock writes on, a change or delete of a protected entry (house, unsorted, no end) is never sent', async () => {
+  const f = fake({ lock_writes: true, jobs: [add, change, del], protect: [901, 902] });
+  const out = await runDoorCodes(f.deps);
+  assertEquals(f.lockCalls, ['add 4821 Za 5-8 Jan 3F2A']);
+  assertEquals([out.jobs, out.protected_skipped], [1, 2]);
+});
+
+Deno.test('door lock codes: TTLock calls a month (estimate): the saved sign-in saves one call a run; the list hourly plus on demand', () => {
+  const runs = 288 * 31, hours = 24 * 31;
+  const lockList = runs, gateway = hours, records = hours, list = hours, wakes = 40 * 31 * 2, signIns = 2;
+  const typical = lockList + gateway + records + list + signIns;       // no wakes, gateway online
+  const worst = typical + wakes + 3 * hours + 3 * hours;              // 40 wakes a day (each a lock list and a passcode list), the 15-minute list and gateway reads all month
+  assertEquals(typical, 11_162);
+  assert(worst < 20_000, `worst case ${worst}`);
+});
