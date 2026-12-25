@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "release_id": "receipt_stock_memory_20270207",
+  "release_id": "receipt_stock_memory_20270206",
   "phase": "expand",
   "source": {
     "branch": "claude/receipt-stock-memory-db",
-    "commit": "73cdcc117fe660a33058965444492ab4c87c89dd"
+    "commit": "e7cb29324e366091cb328eb5376c536d3ebbec97"
   },
   "migrations": [
-    "20270207000000_receipt_stock_memory.sql"
+    "20270206000550_receipt_stock_memory.sql"
   ],
   "migration_sha256": {
-    "20270207000000_receipt_stock_memory.sql": "95f5cdc27651c37d69fc213c711556e66609768f1c90076b564212aa4189ff48"
+    "20270206000550_receipt_stock_memory.sql": "632733fcfbad59059f995614d3cb7f82216e60a2c7db360ecbf0aaf452a81d48"
   },
   "backup": {
     "required": true,
@@ -79,7 +79,7 @@
   ],
   "rollback": {
     "strategy": "compensating",
-    "safe_until": "any time, after the Staff app is back on the earlier version (its Report supply calls inventory_receipt_confirm_v2). supabase/rollbacks/20270207_receipt_stock_memory.sql puts the five earlier bodies back and drops the three new functions; the columns, the remembered matches and the stock already added stay.",
+    "safe_until": "any time, after the Staff app is back on the earlier version (its Report supply calls inventory_receipt_confirm_v2). supabase/rollbacks/20270206_receipt_stock_memory.sql puts the five earlier bodies back and drops the three new functions; the columns, the remembered matches and the stock already added stay.",
     "steps": [
       {
         "name": "revert_app_and_reader",
@@ -87,7 +87,7 @@
       },
       {
         "name": "revert_release",
-        "action": "apply supabase/rollbacks/20270207_receipt_stock_memory.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+        "action": "apply supabase/rollbacks/20270206_receipt_stock_memory.sql with run-sql-on-host.sh (the file has its own begin/commit)"
       }
     ]
   },
