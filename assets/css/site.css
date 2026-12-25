@@ -244,4 +244,4 @@ html[data-fit] .lock .g .g2,html[data-fit="4"] .lock .u,html[data-fit="5"] .lock
 @media (prefers-reduced-motion:reduce){.hintS,.hintS *,.hintS i::before,.hintS i::after,.ask{animation:none!important}.hintS i::after{transform:translateX(-32px)}.hintS span{text-shadow:0 1px 10px rgba(38,28,24,.9),0 0 14px rgba(255,214,140,.8)}}
 .sure.hl{margin:2px 0 0;display:none}@container (max-width:760px){.sure.hl{display:flex}}
 /* the Airbnb line on one row on phones (Lloyd, Dec 25: the "% less" line alone, in green) */
-@container (max-width:760px){.amt p b{font-size:min(17px,4.15cqi);letter-spacing:-.01em}}
+@container (max-width:760px){.amt p b{font-size:clamp(13px,3.75cqi,17px);letter-spacing:-.01em}}
