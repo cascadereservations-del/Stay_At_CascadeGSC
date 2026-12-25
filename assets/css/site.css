@@ -15,6 +15,7 @@ a{color:inherit}a:hover{color:#6B4F3C}
 .fl label{position:absolute;left:16px;top:7px;font-size:14px;line-height:1.3;color:#54453C;pointer-events:none}.fl input,.fl select{width:100%;height:58px;padding:22px 16px 4px;border:0;border-radius:16px;background:none;font-size:17px;outline:none!important}.chip{flex:1;min-width:0;min-height:52px;padding:4px 2px;border:1px solid transparent;border-radius:13px;background:none;font-size:16px;line-height:1.25;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:background-color .2s ease}.chip small{font-size:14px;color:#54453C}.chip[aria-pressed=true]{background:rgba(255,255,255,.86);border-color:rgba(74,55,47,.62);box-shadow:0 4px 12px rgba(46,33,28,.12)}
 .well{display:flex;gap:3px;padding:3px;border-radius:16px;background:rgba(107,79,60,.13);box-shadow:inset 0 1px 3px rgba(46,33,28,.14)}
 .pg{flex:1;height:4px;border-radius:4px;background:rgba(74,55,47,.22)}.pg.on{background:#2E211C}
+.pgl{display:flex;gap:5px;margin-top:6px}.pgl span{flex:1;font-size:14px;line-height:1.2;color:#54453C}.pgl .on{color:#2B211C;font-weight:600}
 .day:not(:disabled):hover{box-shadow:inset 0 0 0 1px #6B4F3C}.day:disabled{cursor:default}
 .pl{position:relative;border:0;background:none;padding:0;min-height:48px;font-family:"Cormorant Garamond",Georgia,serif!important;font-style:italic;font-size:26px!important;opacity:.9;transition:opacity .2s ease,transform .3s cubic-bezier(.16,1,.3,1)}.pl:hover,.pl[aria-pressed=true]{opacity:1}.pl[aria-pressed=true]{transform:translateX(26px)}.pl[aria-pressed=true]::before{content:"";position:absolute;left:-26px;top:50%;width:16px;height:1px;background:#F8F2E8}
 .stage{position:absolute;inset:-14px;transform:translate3d(calc(var(--mx,0)*-12px),calc(var(--my,0)*-9px),0);transition:transform .9s cubic-bezier(.16,1,.3,1)}.stage.zoom{transform:scale(1.9) translate3d(calc(var(--mx,0)*-22%),calc(var(--my,0)*-22%),0);transition-duration:1.1s}
@@ -236,3 +237,4 @@ html[data-fit] .lock .g .g2,html[data-fit="4"] .lock .u,html[data-fit="5"] .lock
 .ask .y{background:#F3E3C8}
 @container (max-width:760px){.ask{bottom:84px}.fone.hintS{display:flex}.qhero{height:138px}}
 @media (prefers-reduced-motion:reduce){.hintS,.hintS *,.hintS i::before,.hintS i::after,.ask{animation:none!important}.hintS i::after{transform:translateX(-32px)}.hintS span{text-shadow:0 1px 10px rgba(38,28,24,.9),0 0 14px rgba(255,214,140,.8)}}
+.sure.hl{margin:2px 0 0;display:none}@container (max-width:760px){.sure.hl{display:flex}}

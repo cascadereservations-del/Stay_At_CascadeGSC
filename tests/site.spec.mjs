@@ -92,9 +92,23 @@ test.describe('booking', () => {
   });
 
   test('with the deposit and a companion, the booking carries both in its note and still totals the stay alone', async ({ page }) => {
-    const net = await open(page); await toPay(page, 11, 14); await page.locator('.bk:visible').click(); await page.getByText('Add your companion’s name').click(); await page.fill('#mate0', 'Ben Cruz'); await cta(page).click();
+    const net = await open(page); await toPay(page, 11, 14); await page.locator('.bk:visible').click(); await expect(page.getByRole('button', { name: 'Add your companion’s name' })).not.toContainText('Optional'); await page.getByText('Add your companion’s name').click(); await page.fill('#mate0', 'Ben Cruz'); await cta(page).click();
     await page.locator('.sw').click(); await page.getByRole('radio', { name: 'UnionBank' }).click(); await expect(cta(page)).toHaveText('Pay ₱5,873 with UnionBank'); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible();
     expect(net.book[0].notes).toBe('With: Ben Cruz. Paying by bank transfer. ₱800 refundable deposit sent together'); expect(net.book[0]).toMatchObject({ total_amount: 5073, companions: ['Ben Cruz'], deposit_included: true });
+  });
+
+  test('a request for the host goes first in the booking note, and stays optional', async ({ page }) => {
+    const net = await open(page); await toPay(page, 11, 14); await page.locator('.bk:visible').click(); await expect(page.locator('#rq')).toHaveCount(0);
+    await page.getByRole('button', { name: /Anything we should prepare/ }).click(); await page.fill('#rq', 'An extra bed, please'); await cta(page).click(); await cta(page).click(); await expect(page.locator('.qp')).toBeVisible();
+    expect(net.book[0].notes).toBe('Please prepare: An extra bed, please. Paying by GCash');
+  });
+
+  test('when the calendar skips to next month, it says why; a held booking shows until when', async ({ page }) => {
+    const end = new Date(Date.UTC(now().getUTCFullYear(), now().getUTCMonth() + 1, 1)), left = Math.round((end - now()) / DAY) + 1;
+    await open(page, { blocked: [{ checkin_date: iso(0), checkout_date: iso(left) }] }); await page.goto('/#reserve'); await expect(page.locator('.card .grid')).toBeVisible();
+    await expect(page.locator('.card')).toContainText('Only a few nights are left in ' + MON[now().getUTCMonth()] + ', so we opened ' + MON[end.getUTCMonth()] + '.');
+    await page.unrouteAll(); await open(page); await page.evaluate(() => sessionStorage.clear()); await page.reload(); await toPay(page, 11, 14); await cta(page).click();
+    await expect(page.locator('.card .desk.p')).toContainText(/Held until \w{3} \w{3} \d+, \d+:\d\d\u00a0(AM|PM)\./);
   });
 
   test('a dropped connection never makes a second booking', async ({ page }) => {

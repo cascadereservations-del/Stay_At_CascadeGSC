@@ -58,6 +58,24 @@
   .st-steps li.done::after { content: " (done)"; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .st-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 56px; padding: 0 1.8em; border: 1px solid #A8834F; border-radius: 99px; background: #FBF3E4 url(assets/images/site/linen-button.webp) center / 500px 70px; color: #2B1C10 !important; font: 600 17px/1.2 "Hanken Grotesk", system-ui, sans-serif; text-decoration: none; cursor: pointer; box-shadow: 0 10px 24px rgba(120,84,40,.2); transition: transform .1s ease; }
   .st-btn:active { transform: scale(.97); } .st-btn:disabled { opacity: .6; cursor: default; }
+  /* one-card booking page (Lloyd, Dec 25: elegant, the booking and a thank-you, one gentle nudge) */
+  .st-hero { text-align: center; padding-top: 1.6rem; }
+  .st-hero .st-tick { display: block; width: 52px; height: 52px; margin: 0 auto .5rem; }
+  .st-hero h2 { margin: 0 0 .5rem; color: var(--ink); font: italic 600 36px/1.05 var(--serif); letter-spacing: -.01em; text-wrap: balance; }
+  .st-hero p.st-lead { margin: 0 0 1.1rem; color: #43342C; }
+  .st-tik { text-align: left; padding: 14px 16px; border-radius: 20px; background: linear-gradient(135deg, #FBEBCB, #F6DDC9 62%, #E9DDCB); box-shadow: inset 0 0 0 1px rgba(255,252,244,.8), 0 10px 26px rgba(140,92,34,.12); }
+  .st-tik .row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); text-align: center; }
+  .st-tik .row > div + div { border-left: 1px solid rgba(122,82,38,.22); }
+  .st-tik .n { display: block; font-size: 14px; color: #5F4326; }
+  .st-tik .d { display: block; margin: 2px 0; font: 600 26px/1.1 var(--serif); color: #3A2413; font-feature-settings: "lnum"; }
+  .st-tik .rf { margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed rgba(122,82,38,.4); font-size: 15px; color: #5F4326; text-align: center; }
+  .st-step { text-align: left; margin-top: .4rem; } .st-step .st-btn { width: 100%; } .st-step > .st-note:last-child, .st-step .st-later { display: block; margin: .9rem auto 0; text-align: center; } .st-later { background: none; border: 0; min-height: 44px; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; } .st-step h2 { margin: 0 0 .4rem; color: var(--ink); font: 600 26px/1.1 var(--serif); }
+  .st-next { margin-top: 1.1rem; } .st-next p { margin: 0 0 .9rem; } .st-next .st-btn { margin: 0 auto; }
+  .st-more details { border-top: 1px solid var(--line); } .st-more details:first-child { border-top: 0; }
+  .st-more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--ink); font-weight: 500; list-style: none; }
+  .st-more summary::-webkit-details-marker { display: none; } .st-more summary::after { content: "+"; margin-left: auto; color: var(--soft); } .st-more details[open] > summary::after { content: "\2212"; }
+  .st-more details > :not(summary) { margin-bottom: .9rem; }
+  .st-more #stPolicy { margin: 0 0 .9rem; padding: 0; border: 0; background: none; box-shadow: none; } .st-more #stPolicy h2 { display: none; }
   .st-card .st-note { font-size: 15px; color: var(--soft); } .st-card .st-err { color: #8C2F1B; font-weight: 500; }
   .st-neutral { text-align: center; padding: 2.2rem 1.4rem; }
   .st-card input[type="file"] { max-width: 100%; font: inherit; font-size: 15px; margin: 0 0 1rem; }
@@ -69,6 +87,7 @@
   .ai-field input, .ai-field select { display: block; box-sizing: border-box; width: 100%; min-height: 50px; margin-top: .2rem; padding: .5rem .9rem; border: 1px solid rgba(74,55,47,.62); border-radius: 14px; background: rgba(255,255,255,.7); color: var(--ink); font: inherit; font-size: 17px; }
   .ai-field input[readonly] { background: rgba(255,255,255,.3); }
   .ai-file { margin: 0; } .ai-file > input[type="file"] { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; margin: 0; opacity: 0; pointer-events: none; }
+  .ai-idbox { margin-top: .2rem; padding: .5rem; border: 1px solid rgba(74,55,47,.62); border-radius: 14px; background: rgba(255,255,255,.7); } .ai-idbox .ai-pick { margin: 0; gap: .5rem; } .ai-idbox .ai-pick button { font-size: 15px; padding: 0 .4rem; }
   .ai-pick { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin: .7rem 0 0; }
   .ai-pick button { min-height: 52px; border: 1px solid rgba(122,82,38,.42); border-radius: 16px; background: rgba(255,253,248,.8); color: var(--ink); font: 500 16px/1.2 "Hanken Grotesk", system-ui, sans-serif; cursor: pointer; } .ai-pick button:active { transform: scale(.97); }
   .ai-shot { display: flex; align-items: center; gap: .8rem; margin: .7rem 0 0; font-weight: 500; } .ai-shot[hidden] { display: none; } .ai-shot img { width: 78px; height: 52px; object-fit: cover; border-radius: 8px; box-shadow: 0 0 0 1px rgba(122,82,38,.35); }
@@ -235,18 +254,17 @@
     l.appendChild(input);
     return l;
   }
-  function personRow(n, name, known, isSelf) {
+  function personRow(n, name, known, isSelf, of) {
     var box = el('fieldset', 'ai-person');
-    box.appendChild(el('legend', '', isSelf ? 'Guest ' + n + ' (you)' : 'Guest ' + n));
+    box.appendChild(el('legend', '', isSelf ? 'You' : 'Your companion'));
     var nameIn = el('input'); nameIn.type = 'text'; nameIn.value = name || ''; nameIn.maxLength = 80; nameIn.autocomplete = isSelf ? 'name' : 'off';
     if (known) nameIn.readOnly = true;
     box.appendChild(field('Full name', nameIn));
-    var contactIn = el('input'); contactIn.type = 'tel'; contactIn.autocomplete = isSelf ? 'tel' : 'off'; contactIn.maxLength = 20; contactIn.placeholder = 'Optional';
-    box.appendChild(field('Mobile number', contactIn));
+    var contactIn = el('input'); contactIn.type = 'tel'; contactIn.autocomplete = isSelf ? 'tel' : 'off'; contactIn.maxLength = 20;
+    if (isSelf && !direct) box.appendChild(field('Mobile number', contactIn)); /* a companion gives a name and an ID only; a direct booker gave a number when booking */
     var typeIn = el('select');
     ID_TYPES.forEach(function (t) { var o = el('option', '', t[1]); o.value = t[0]; typeIn.appendChild(o); });
     typeIn.value = (known && known.id_type) || '';
-    box.appendChild(field('ID type', typeIn));
     var got = el('p', 'ai-got', 'ID received'); got.hidden = !(known && known.has_id);
     box.appendChild(got);
     var fileIn = el('input'); fileIn.type = 'file'; fileIn.accept = 'image/*';
@@ -257,7 +275,11 @@
     cam.type = lib.type = 'button';
     cam.addEventListener('click', function () { fileIn.setAttribute('capture', 'environment'); fileIn.click(); });
     lib.addEventListener('click', function () { fileIn.removeAttribute('capture'); fileIn.click(); });
-    pick.appendChild(cam); pick.appendChild(lib); box.appendChild(pick);
+    pick.appendChild(cam); pick.appendChild(lib);
+    if (of) { /* Lloyd, Dec 25: "Full name" + box, "A photo of valid ID" + box holding the two buttons */
+      var idf = el('div', 'ai-field'); idf.appendChild(document.createTextNode('A photo of valid ID'));
+      var idb = el('div', 'ai-idbox'); idb.appendChild(pick); idf.appendChild(idb); box.appendChild(idf);
+    } else box.appendChild(pick);
     fileIn.addEventListener('change', function () {
       var f = fileIn.files && fileIn.files[0]; shot.textContent = ''; shot.hidden = !f; if (!f) return;
       var img = el('img'); img.alt = ''; img.onload = function () { URL.revokeObjectURL(img.src); }; img.onerror = function () { img.remove(); }; img.src = URL.createObjectURL(f);
@@ -277,41 +299,52 @@
     return !direct || deposit.paid ? 'Thank you. We have your details, and there is nothing more to do before you arrive.' : 'Thank you. We have your details.';
   }
 
-  function intakeForm(ctx, t, sent) {
-    var card = el('section', 'st-card');
-    card.appendChild(el('h2', '', 'Before you arrive'));
-    card.appendChild(el('p', '', 'A valid ID for each guest lets us register you at the village gate for a smooth arrival. Lay it flat with all four corners showing. It is kept private, and we never record the ID number.'));
-    var priv = el('p', 'st-note', 'How we handle your details: ');
-    var a = el('a', '', 'Privacy'); a.href = 'privacy.html';
-    priv.appendChild(a);
-    card.appendChild(priv);
-    var out = el('p', 'st-note'); out.setAttribute('role', 'status');
-    card.appendChild(out);
-
-    var people = ctx.people || [], rows = [], bookerAt = -1;
-    people.forEach(function (p, i) { if (bookerAt < 0 && exactName(p.name, ctx.guest_name)) bookerAt = i; });
-    people.forEach(function (p, i) { if (bookerAt < 0 && ctx.guest_name && sameName(p.name, ctx.guest_name)) bookerAt = i; });
+  function people(ctx) {
+    var src = ctx.people || [], bookerAt = -1;
+    src.forEach(function (p, i) { if (bookerAt < 0 && exactName(p.name, ctx.guest_name)) bookerAt = i; });
+    src.forEach(function (p, i) { if (bookerAt < 0 && ctx.guest_name && sameName(p.name, ctx.guest_name)) bookerAt = i; });
     /* saved false: a name typed at booking, no record yet, so the guest can still correct it */
-    var list = people.map(function (p) { return { name: p.name, known: p.saved === false ? null : p }; });
+    var list = src.map(function (p) { return { name: p.name, known: p.saved === false ? null : p }; });
     if (bookerAt < 0) { list.unshift({ name: ctx.guest_name || '', known: null }); bookerAt = 0; }
     while (list.length < Math.max(1, Number(ctx.pax) || 1)) list.push({ name: '', known: null });
-    if (sent) { out.className = 'ai-got'; out.textContent = thanks(list.slice(0, 12)); }
+    return { list: list.slice(0, 12), bookerAt: bookerAt };
+  }
+  /* Prepare your arrival (Lloyd, Dec 25: part of the check-in, never paperwork): one guest at a time, a name and an ID photo, only for guests still missing */
+  function intakeForm(ctx, t, sent, bare) {
+    var card = el('section', 'st-card');
+    var pl = people(ctx), list = pl.list, bookerAt = pl.bookerAt, rows = [];
     /* every guest's ID is in: say so, and fold the form away */
     var all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; }), into = card;
-    if (all) {
+    if (!bare) card.appendChild(el('h2', '', all ? 'Before you arrive' : 'Prepare your arrival'));
+    var out = el('p', 'st-note'); out.setAttribute('role', 'status');
+    card.appendChild(out);
+    if (all && bare) {
+      list.forEach(function (p, i) { var r = personRow(i + 1, p.name, p.known, i === bookerAt); rows.push(r); card.appendChild(r.node); });
+    } else if (all) {
+      if (sent) { out.className = 'ai-got'; out.textContent = thanks(list); }
       card.insertBefore(el('p', 'st-state', direct ? 'Almost home.' : 'You\u2019re all set.'), out);
       card.insertBefore(el('p', '', direct ? 'We have every ID, and we\u2019ll have everything ready for you. Your door code comes a day before you arrive' + (deposit.paid ? '.' : ', once your deposit is in.') : 'We have every ID, and we\u2019ll have everything ready for you.'), out);
       var guide = el('a', 'st-btn', 'Open your welcome guide'); guide.href = 'https://tinyurl.com/WelcomeToCascade'; guide.target = '_blank'; guide.rel = 'noopener noreferrer'; card.appendChild(guide);
       into = el('details', 'ai-more'); into.appendChild(el('summary', '', 'Change a photo')); card.appendChild(into);
+      list.forEach(function (p, i) { var r = personRow(i + 1, p.name, p.known, i === bookerAt); rows.push(r); into.appendChild(r.node); });
+    } else {
+      if (sent) { out.className = 'ai-got'; out.textContent = 'Thank you, saved.'; }
+      var wait0 = list.map(function (p, i) { return p.known && p.known.has_id ? -1 : i; }).filter(function (i) { return i >= 0; })[0];
+      card.insertBefore(el('p', '', wait0 === bookerAt ? 'A photo of your ID lets us register you at the gate.' : 'Who is coming with you? We\u2019ll let the gate know.'), out);
+      var wait = [];
+      list.forEach(function (p, i) { if (!(p.known && p.known.has_id)) wait.push(i); });
+      var at = wait[0];
+      var r = personRow(at + 1, list[at].name, list[at].known, at === bookerAt, list.length);
+      rows.push(r); card.appendChild(r.node);
     }
-    list.slice(0, 12).forEach(function (p, i) {
-      var r = personRow(i + 1, p.name, p.known, i === bookerAt);
-      rows.push(r); into.appendChild(r.node);
-    });
+    var priv = el('p', 'st-note', 'How we handle your details: ');
+    var a = el('a', '', 'Privacy'); a.href = 'privacy.html';
+    priv.appendChild(a);
 
-    var btn = el('button', 'st-btn', 'Send to Cascade'); btn.type = 'button';
+    var btn = el('button', 'st-btn', all ? 'Save' : (wait.length > 1 ? 'Continue' : 'Done')); btn.type = 'button';
     function say(cls, text) { out.className = cls; out.textContent = text; }
     btn.addEventListener('click', function () {
+      if (!all && !(rows[0].file.files && rows[0].file.files[0])) { say('st-err', 'Add a photo of the ID to continue. You can come back to this any time.'); return; }
       var send = [];
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i], name = r.name.value.trim(), file = r.file.files && r.file.files[0], contact = r.contact.value.trim();
@@ -356,6 +389,16 @@
       });
     });
     into.appendChild(btn);
+    card.appendChild(priv);
+    /* Finish later keeps a name typed without a photo, so nobody types it twice (the server takes a name alone) */
+    card.keepName = function (done) {
+      if (all) { done(); return; }
+      var r = rows[0], name = r.name.value.trim(), file = r.file.files && r.file.files[0];
+      if (!name || file || (list[at].known && name === (list[at].name || ''))) { done(); return; }
+      var fd = new FormData();
+      fd.append('people', JSON.stringify([{ name: name, id_type: r.type.value, contact: '', self: r.self }]));
+      fetch(FN + 'guest-intake', { method: 'POST', headers: { 'x-guest-token': t }, body: fd }).then(function () { done(); }, function () { done(); });
+    };
     return card;
   }
 
@@ -365,6 +408,7 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (seq !== intakeSeq || !d || !d.intake || !d.intake.can_save) return;
+        if (direct && heroSlot && heroSlot.isConnected) { fillHero(d.intake, t, sent); return; }
         arrive.textContent = '';
         arrive.appendChild(intakeForm(d.intake, t, sent));
       })
@@ -374,6 +418,8 @@
   function render(s) {
     /* D-323: an Airbnb link opens only the Before you arrive section: no booking status, no money */
     if (s.state === 'intake_only') { direct = false; setView(el('p', 'st-note', 'Your stay is booked through Airbnb. This page is only for adding your guests before you arrive.')); policy.hidden = true; loadIntake(token(), ''); return; }
+    if (s.state === 'confirmed' || s.state === 'under_review') { stayCard(s); return; }
+    if (!policy.isConnected) arrive.parentNode.insertBefore(policy, arrive.nextSibling);
     var copy = TEXT[s.state];
     if (!copy) { neutral('We could not read this booking', 'Please contact us with your reference and we will help.', false); return; }
     var frag = document.createDocumentFragment();
@@ -434,6 +480,81 @@
     if (s.money && s.money.security_deposit > 0) policy.querySelector('[data-deposit]').textContent = peso(s.money.security_deposit);
     if (s.state === 'under_review') timers.push(setTimeout(load, 60000));
     if (s.state === 'confirmed') loadIntake(token(), '');
+  }
+
+  /* confirmed or being checked: one card with the booking and a thank-you; everything else under quiet rows */
+  var heroSlot = null, heroHead = null, heroMore = null;
+  function short(iso) { var d = new Date(iso + 'T00:00:00'); return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', ''); }
+  function clock(t) { return String(t || '').replace(':00 ', ' '); }
+  function fold(box, title, node) { var d = el('details'); d.appendChild(el('summary', '', title)); d.appendChild(node); box.appendChild(d); return d; }
+  function stayCard(s) {
+    var ok = s.state === 'confirmed', holder = el('div'), hero = el('section', 'st-card st-hero');
+    hero.appendChild(mark(ok));
+    heroHead = el('h2', '', ok ? 'Your stay is confirmed.' : 'We have your receipt.');
+    hero.appendChild(heroHead);
+    hero.appendChild(el('p', 'st-lead', ok ? 'Thank you. We look forward to welcoming you.' : 'Thank you. We\u2019re checking it now, and this page updates on its own.'));
+    var tik = el('div', 'st-tik'), r = el('div', 'row');
+    [['Check-in', s.checkin_date, 'From ' + clock(s.checkin_time)], ['Check-out', s.checkout_date, 'By ' + clock(s.checkout_time)]].forEach(function (x) {
+      var c = el('div'); c.appendChild(el('span', 'n', x[0])); c.appendChild(el('span', 'd', short(x[1]))); c.appendChild(el('span', 'n', x[2])); r.appendChild(c);
+    });
+    tik.appendChild(r);
+    tik.appendChild(el('p', 'rf', (s.pax ? s.pax + (s.pax === 1 ? ' guest' : ' guests') + ' \u00b7 ' : '') + 'Booking ' + s.ref));
+    hero.appendChild(tik);
+    heroSlot = el('div', 'st-next'); hero.appendChild(heroSlot);
+    holder.appendChild(hero);
+
+    heroMore = el('section', 'st-card st-more');
+    if (s.money) {
+      var m = s.money, g = el('dl', 'st-grid');
+      deposit = { paid: m.security_deposit_paid, amount: peso(m.security_deposit), by: m.balance_due_date ? day(m.balance_due_date) : '' };
+      row(g, 'Total stay', peso(m.total));
+      row(g, 'Payment for your stay', peso(m.reservation_payment) + (ok ? ', verified' : ', under review'));
+      var rest = (typeof m.total === 'number' && typeof m.reservation_payment === 'number') ? Math.max(0, m.total - m.reservation_payment) : null;
+      var today = new Date(isFinite(Date.parse(s.server_now)) ? Date.parse(s.server_now) : Date.now()).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+      var settled = ok && typeof m.balance_due_date === 'string' && m.balance_due_date < today;
+      if (!settled && rest !== 0) row(g, ok ? 'Balance due' : 'Remaining balance', rest === null ? 'to follow' : peso(rest) + ' by ' + day(m.balance_due_date));
+      row(g, 'Security deposit', peso(m.security_deposit) + ' refundable' + (deposit.paid ? ', received' : m.balance_due_date ? ', by ' + day(m.balance_due_date) : ''));
+      fold(heroMore, 'Payment', g);
+    }
+    if (ok) fold(heroMore, 'Address and directions', el('p', '', 'We\u2019ll send your exact address and directions in your confirmation message.'));
+    if (s.money) { fold(heroMore, 'Stay terms', policy); policy.hidden = false; if (s.money.security_deposit > 0) policy.querySelector('[data-deposit]').textContent = peso(s.money.security_deposit); }
+    holder.appendChild(heroMore);
+    setView(holder);
+    if (!ok) timers.push(setTimeout(load, 60000));
+    if (ok) loadIntake(token(), '');
+  }
+  function nudge(list, bookerAt) {
+    var me = list[bookerAt] && !(list[bookerAt].known && list[bookerAt].known.has_id), co = list.filter(function (p, i) { return i !== bookerAt && !(p.known && p.known.has_id); }).length;
+    var what = [me ? 'your ID' : '', co ? (co === 1 ? 'your companion\u2019s name and ID' : 'your companions\u2019 names and IDs') : ''].filter(Boolean).join(' and ');
+    return 'Share ' + what + ' when it suits you, so we can register you at the gate and have everything ready.';
+  }
+  function fillHero(ctx, t, sent) {
+    var pl = people(ctx), list = pl.list, all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; });
+    var first = String(ctx.guest_name || '').trim().split(/\s+/)[0];
+    if (first) heroHead.textContent = 'Your stay is confirmed, ' + first + '.';
+    heroSlot.textContent = '';
+    if (all) {
+      heroSlot.appendChild(el('p', '', 'Almost home. Your door code comes a day before you arrive' + (deposit.paid !== true ? ', once your ' + deposit.amount + ' refundable deposit is in. You can send it in our chat.' : '.')));
+      var guide = el('a', 'st-btn', 'Open your welcome guide'); guide.href = 'https://tinyurl.com/WelcomeToCascade'; guide.target = '_blank'; guide.rel = 'noopener noreferrer'; heroSlot.appendChild(guide);
+      var old = heroMore.querySelector('.st-fix'); if (old) old.remove();
+      fold(heroMore, 'Change a photo', intakeForm(ctx, t, sent, true)).className = 'st-fix';
+      return;
+    }
+    heroSlot.appendChild(el('p', '', nudge(list, pl.bookerAt)));
+    var go = el('button', 'st-btn', 'Prepare my arrival'); go.type = 'button';
+    var open = function () { heroSlot.textContent = ''; var f = intakeForm(ctx, t, sent); f.className = 'st-step'; var later = el('button', 'st-later', 'Finish later'); later.type = 'button'; later.addEventListener('click', function () { later.disabled = true; f.keepName(function () { loadIntake(t, ''); }); }); f.insertBefore(later, f.lastChild); heroSlot.appendChild(f); return f; };
+    go.addEventListener('click', function () { var f = open(); f.scrollIntoView({ behavior: 'smooth', block: 'start' }); var i = f.querySelector('input[type="text"]'); if (i) i.focus({ preventScroll: true }); });
+    heroSlot.appendChild(go);
+    if (sent) open();
+  }
+
+  /* the tick (confirmed) or a clock (being checked), built without markup strings */
+  function mark(ok) {
+    var NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), c = document.createElementNS(NS, 'circle'), p = document.createElementNS(NS, 'path');
+    [['class', 'st-tick'], ['aria-hidden', 'true'], ['viewBox', '0 0 60 60'], ['fill', 'none'], ['stroke', ok ? '#5E744B' : '#8A6A3E'], ['stroke-width', '1.5'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']].forEach(function (a) { s.setAttribute(a[0], a[1]); });
+    c.setAttribute('cx', '30'); c.setAttribute('cy', '30'); c.setAttribute('r', '27');
+    p.setAttribute('d', ok ? 'M19 31l8 8 15-17' : 'M30 17v14l9 6'); p.setAttribute('stroke-width', '2');
+    s.appendChild(c); s.appendChild(p); return s;
   }
 
   function load() {
