@@ -120,7 +120,9 @@ select is(pg_temp.uids(current_setting('sg.p1')::jsonb, 'booking_missing'),
 select ok((select x @> jsonb_build_object('first', 'Sa', 'from', public.manila_today() - 1, 'to', public.manila_today() + 2)
              from jsonb_array_elements(pg_temp.alerts(current_setting('sg.p1')::jsonb, 'booking_missing')) x where x ->> 'stay_uid' = 'zz-sg-a@test.invalid'),
           'the first alert carries the first name and dates');
-select ok((current_setting('sg.p1')::jsonb -> 'nudges')::text !~ '5307|6150|7064|8172|2935|4613', 'no alert carries a code');
+-- review fix: the refs (an id and a time in ms) are left out of this look, since a time like ...8172... matched a code by chance (failed by the clock)
+select ok(coalesce((select jsonb_agg(x - 'ref') from jsonb_array_elements(current_setting('sg.p1')::jsonb -> 'nudges') x)::text, '') !~ '5307|6150|7064|8172|2935|4613',
+          'no alert carries a code');
 select ok(exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('zz-sg-c@test.invalid')).id and e.kind = 'booking_missing'
                     and e.detail = '{"source": "airbnb", "cancel_mail": true, "cancelled_in_app": false}')
           and exists (select 1 from public.door_code_events e where e.door_code_id = (pg_temp.dc('direct:db700000-0000-4000-8000-0000000000d1')).id and e.kind = 'booking_missing'
@@ -140,8 +142,11 @@ select set_config('sg.p3', pg_temp.pass(now() + interval '49 hours')::text, true
 select ok((select bool_and(x ->> 'ref' like '%:d2') from jsonb_array_elements(pg_temp.alerts(current_setting('sg.p3')::jsonb, 'booking_missing')) x)
           and (select string_agg(x ->> 'stay_uid', ',' order by x ->> 'stay_uid') from jsonb_array_elements(pg_temp.alerts(current_setting('sg.p3')::jsonb, 'booking_missing')) x
                 where x ->> 'stay_uid' <> 'zz-sg-a@test.invalid')
-              = 'direct:db700000-0000-4000-8000-0000000000d1,zz-sg-b@test.invalid,zz-sg-c@test.invalid,zz-sg-d@test.invalid,zz-sg-e@test.invalid',
-          'day 2: again (the unsent day 1 is dropped)'); -- A's stay ends at check-out two days on: after midday it is over by this pass, so A is left out (the test passed or failed by the hour it ran)
+              = 'direct:db700000-0000-4000-8000-0000000000d1,zz-sg-b@test.invalid,zz-sg-c@test.invalid,zz-sg-d@test.invalid,zz-sg-e@test.invalid'
+          -- review fix: A's stay ends at check-out two days on, so A is in this pass's alert exactly when the pass is before that check-out (not just ignored)
+          and exists (select 1 from jsonb_array_elements(pg_temp.alerts(current_setting('sg.p3')::jsonb, 'booking_missing')) x where x ->> 'stay_uid' = 'zz-sg-a@test.invalid')
+              = (now() + interval '49 hours' < pg_temp.mnl(2, public._stay_house_time_v1('out'))),
+          'day 2: again (the unsent day 1 is dropped); A only while the pass is before its check-out');
 -- the routine end still removes it by itself: B's window ends at check-out. Review fix 4: a code on the lock first waits for one read of the lock records
 -- at or after its end (10 minutes at most), so a use in its last minutes is seen before it goes
 select ok(pg_temp.pass(pg_temp.mnl(5, '12:01')) is not null and (select removed_at is null from pg_temp.dc('zz-sg-b@test.invalid')),

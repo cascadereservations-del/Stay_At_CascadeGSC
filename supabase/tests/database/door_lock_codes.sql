@@ -1,9 +1,10 @@
 -- door_lock_codes_20270206: smart door code handling, release 1 (reads only). The lock is the record: the passcode list copy, links by digits (timed or no
 -- end), the house list by entry id, one state per code, the four alerts, the clock never ending a code the lock still opens, a sent code never swapped.
--- MADE-UP property, people, stays, lock entries and codes only (Guest A is Ana; 4821, 6390, 7254, 3168, 8547, 2709, 9436, 5913, 6402, 1357 are invented).
+-- MADE-UP property, people, stays, lock entries and codes only (Guest A is Ana; 4821, 6390, 7254, 3168, 8547, 2709, 9436, 5913, 6402, 1357, 7319, 8264 are
+-- invented).
 -- Inside begin/rollback. Dates count from today in Manila.
 begin;
-select plan(88);
+select plan(106);
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
@@ -223,9 +224,9 @@ select pg_temp.read((select jsonb_agg(case when x ->> 'id' = '70002' then x || '
 select ok((pg_temp.dc('zz-lk-b@test.invalid')).code = '1357' and (pg_temp.dc('zz-lk-b@test.invalid')).ttlock_pwd_id = 70002 and pg_temp.st('zz-lk-b@test.invalid') = 'taken_over',
           'B not sent: takes the lock''s digits, "updated from the lock"');
 select ok(exists (select 1 from public.door_code_events e join public.door_codes d on d.id = e.door_code_id where d.stay_uid = 'zz-lk-b@test.invalid' and e.kind = 'taken_from_lock')
-          and (select code from public.door_codes where stay_uid = 'zz-lk-b@test.invalid' and removed_at is not null order by set_at desc limit 1) = '6390'
+          and (select code from public.door_codes where stay_uid = 'zz-lk-b@test.invalid' and removed_at is not null order by set_at desc limit 1) is null
           and (select ttlock_pwd_id from public.door_codes where stay_uid = 'zz-lk-b@test.invalid' and removed_at is not null order by set_at desc limit 1) is null,
-          'event taken_from_lock; the earlier row keeps its value and is detached (no lock delete can come from it)');
+          'event taken_from_lock; the earlier row is detached and its digits wiped (review fix 8: no lock delete can come from it, no old digits linger)');
 
 -- 14. An entry that disappears: "Not in the lock's list", nothing removed in the app; the same digits under a new id relink
 select pg_temp.read((select jsonb_agg(x) from jsonb_array_elements(pg_temp.base()) x where x ->> 'id' <> '70009'));
@@ -300,6 +301,88 @@ update public.app_settings set value = value || '{"lock_writes": true}'::jsonb w
 update public.door_codes set lock_status = 'pending' where id = (pg_temp.dc('zz-lk-j@test.invalid')).id;
 select ok(not exists (select 1 from jsonb_array_elements(pg_temp.pass(now()) -> 'jobs') j where (j ->> 'pwd_id')::bigint = 70019), 'J''s no-end entry: no lock job');
 update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes';
+
+-- 21. Review fixes (made-up K "Kai", staying; L "Lu", arriving tomorrow)
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
+values ('d1500000-0000-4000-8000-0000000000a1', 'zz-lk-k@test.invalid', 'airbnb', 'confirmed', public.manila_today() - 1, public.manila_today() + 1, 'Kai Kilo'),
+       ('d1500000-0000-4000-8000-0000000000a1', 'zz-lk-l@test.invalid', 'airbnb', 'confirmed', public.manila_today() + 1, public.manila_today() + 3, 'Lu Lima');
+create function pg_temp.kl() returns jsonb language sql stable as $$ select pg_temp.base() || jsonb_build_array(
+  pg_temp.e(70020, 'Kai', 3, pg_temp.mnl(-1, '14:00'), pg_temp.mnl(1, '12:00'), '7319'),
+  pg_temp.e(70021, 'Lu', 3, pg_temp.mnl(1, '14:00'), pg_temp.mnl(2, '12:00'), '8264')) $$;   -- Lu's lock entry ends a day before her check-out
+create function pg_temp.needs(p_at timestamptz) returns text language sql as $$
+  select coalesce(string_agg((n ->> 'reason') || ':' || (n ->> 'stay_uid'), ',' order by n ->> 'reason', n ->> 'stay_uid'), '')
+    from jsonb_array_elements(public.door_lock_needs_v1('d1500000-0000-4000-8000-0000000000a1', p_at)) n where n ->> 'stay_uid' in ('zz-lk-k@test.invalid', 'zz-lk-l@test.invalid') $$;
+update public.door_lock_status set wake_at = null, check_requested_at = null where property_id = 'd1500000-0000-4000-8000-0000000000a1';
+select pg_temp.who('d1600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select ok(public.staff_door_code_set_v2('zz-lk-k@test.invalid', '7319') ->> 'ok' = 'true' and public.staff_door_code_set_v2('zz-lk-l@test.invalid', '8264') ->> 'ok' = 'true',
+          'K and L type the codes the lock has');
+reset role;
+select pg_temp.read(pg_temp.kl());
+select ok((pg_temp.dc('zz-lk-k@test.invalid')).ttlock_pwd_id = 70020 and (pg_temp.dc('zz-lk-l@test.invalid')).ttlock_pwd_id = 70021, 'both linked by digits');
+-- fix 1: Lu's lock end is before her check-out: a Needs you row and a critical alert while she is within 24 hours of arriving (or staying)
+select ok(pg_temp.needs((select checkin_at - interval '23 hours' from public.door_lock_stay_at_v1('d1500000-0000-4000-8000-0000000000a1', 'zz-lk-l@test.invalid')))
+            = 'ends_early:zz-lk-l@test.invalid'
+          and pg_temp.needs((select checkin_at - interval '25 hours' from public.door_lock_stay_at_v1('d1500000-0000-4000-8000-0000000000a1', 'zz-lk-l@test.invalid'))) = '',
+          'fix 1: "Lu''s code ends on the lock before check-out": within 24 h of arriving, not earlier');
+select ok(exists (select 1 from jsonb_array_elements(public.door_lock_reconcile_v1('d1500000-0000-4000-8000-0000000000a1', pg_temp.kl(),
+                    (select checkin_at - interval '2 hours' from public.door_lock_stay_at_v1('d1500000-0000-4000-8000-0000000000a1', 'zz-lk-l@test.invalid')))) n
+                   where n ->> 'reason' = 'lock_code_ends_early' and n ->> 'ref' like 'ends_early:70021:%'), 'fix 1: alert lock_code_ends_early (critical push)');
+-- fix 1: Kai's linked entry disappears from the lock while he is staying
+select set_config('lk.r21', pg_temp.read((select jsonb_agg(x) from jsonb_array_elements(pg_temp.kl()) x where x ->> 'id' <> '70020'))::text, true);
+select ok((pg_temp.dc('zz-lk-k@test.invalid')).lock_check = 'not_found' and pg_temp.needs(now()) like '%missing:zz-lk-k@test.invalid%',
+          'fix 1: "Kai''s code is no longer on the lock": a Needs you row');
+select ok(exists (select 1 from jsonb_array_elements(current_setting('lk.r21')::jsonb -> 'nudges') n where n ->> 'reason' = 'lock_code_missing' and n ->> 'stay_uid' = 'zz-lk-k@test.invalid'),
+          'fix 1: alert lock_code_missing (critical push)');
+select ok(pg_temp.needs(pg_temp.mnl(1, '12:30')) not like '%missing:zz-lk-k%', 'fix 1: after his check-out: no missing row');
+select pg_temp.read(pg_temp.kl());
+select ok((pg_temp.dc('zz-lk-k@test.invalid')).ttlock_pwd_id = 70020 and pg_temp.needs(now()) not like '%missing:zz-lk-k%', 'fix 1: back on the lock: relinked, the row goes');
+-- fix 2: lock times that differ count as on the lock only while the entry's end is ahead and it starts by check-in
+select ok(pg_temp.st('zz-lk-l@test.invalid') = 'window_differs' and pg_temp.card('zz-lk-l@test.invalid') -> 'send' @> '{"can": true, "on_lock": true}',
+          'fix 2: Lu''s entry starts at check-in and ends ahead: Send allowed (with "Lock ends before check-out")');
+select pg_temp.read((select jsonb_agg(case when x ->> 'id' = '70021' then x || jsonb_build_object('start_ms', pg_temp.ms(pg_temp.mnl(1, '18:00'))) else x end) from jsonb_array_elements(pg_temp.kl()) x));
+select ok(pg_temp.st('zz-lk-l@test.invalid') = 'window_differs' and pg_temp.card('zz-lk-l@test.invalid') -> 'send' @> '{"can": false, "on_lock": false}',
+          'fix 2: an entry that starts hours after check-in: no Send');
+select pg_temp.read(pg_temp.kl());
+select ok(public.door_lock_view_v1('d1500000-0000-4000-8000-0000000000a1', 'zz-lk-l@test.invalid', pg_temp.mnl(2, '18:00')) @> '{"state": "ended_on_lock", "amber": true}'
+          and public.door_code_send_view_v1('d1500000-0000-4000-8000-0000000000a1', 'zz-lk-l@test.invalid',
+                public.door_lock_view_v1('d1500000-0000-4000-8000-0000000000a1', 'zz-lk-l@test.invalid', pg_temp.mnl(2, '18:00')), pg_temp.mnl(2, '18:00')) @> '{"on_lock": false}',
+          'fix 2: the lock end passed before check-out: "Ended on the lock", never on the lock for Send');
+-- fix 4: an error inside the reconcile is a read that couldn't be used; the rest of the report still runs
+update public.door_lock_status set list_read_at = now() - interval '30 minutes', list_tried_at = now() - interval '30 minutes', battery = 50 where property_id = 'd1500000-0000-4000-8000-0000000000a1';
+create function pg_temp.boom() returns trigger language plpgsql as $$ begin raise exception 'made-up failure'; end $$;
+create trigger zz_boom before update on public.door_lock_codes for each row execute function pg_temp.boom();
+select lives_ok($$select pg_temp.report(jsonb_build_object('list', jsonb_build_object('ok', true, 'entries', pg_temp.kl()),
+                                                           'status', jsonb_build_object('ok', true, 'battery', 77, 'gateway_online', true)))$$,
+                'fix 4: an error in the reconcile does not stop the report');
+drop trigger zz_boom on public.door_lock_codes;
+select ok((select battery = 77 and list_read_at < now() - interval '29 minutes' and list_tried_at >= now() - interval '1 minute' from public.door_lock_status
+            where property_id = 'd1500000-0000-4000-8000-0000000000a1') and pg_temp.st('zz-lk-k@test.invalid') = 'couldnt_check',
+          'fix 4: the battery still reported; the list counts as "couldn''t check" (its read time unchanged)');
+-- fix 9: after a failed read, the next try comes 10 minutes later while the last try failed
+select ok(public.door_lock_list_due_v1('d1500000-0000-4000-8000-0000000000a1', now() + interval '10 minutes')
+          and not public.door_lock_list_due_v1('d1500000-0000-4000-8000-0000000000a1', now() + interval '5 minutes'), 'fix 9: retried 10 minutes after a failed read, not 5');
+-- fix 7: any entry not tied to a stay can be ticked as a house code, timed too; the save un-houses only entries still on the lock
+select pg_temp.read(pg_temp.kl() || jsonb_build_array(pg_temp.e(70030, 'Old spare', 3, pg_temp.mnl(-30, '14:00'), pg_temp.mnl(30, '12:00'), null)));
+select pg_temp.who('d1600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select ok((public.staff_door_lock_house_v1(array[70004, 70006, 70030]::bigint[]) ->> 'ok')::boolean, 'fix 7: timed entries (Spare one, Old spare) ticked as house codes');
+reset role;
+select pg_temp.read(pg_temp.kl());   -- Old spare is deleted on the lock
+select pg_temp.who('d1600000-0000-4000-8000-0000000000a1');
+set local role authenticated;
+select public.staff_door_lock_house_v1(array[70004, 70006]::bigint[]);
+reset role;
+select ok((pg_temp.lk(70006)).kind = 'house' and (pg_temp.lk(70030)).kind = 'house' and (pg_temp.lk(70030)).gone_at is not null,
+          'fix 7: Spare one stays house; the save leaves the gone entry''s tick as it was');
+-- fix 5: an empty list right after one with entries is not believed; a second empty read in a row is
+update public.door_lock_status set list_read_at = now() - interval '30 minutes', list_tried_at = now() - interval '30 minutes' where property_id = 'd1500000-0000-4000-8000-0000000000a1';
+select pg_temp.read('[]'::jsonb);
+select ok((pg_temp.dc('zz-lk-k@test.invalid')).ttlock_pwd_id = 70020 and pg_temp.st('zz-lk-k@test.invalid') = 'couldnt_check'
+          and (select count(*) from public.door_lock_codes where gone_at is null) > 0, 'fix 5: one empty read after a full one: nothing changed, "couldn''t check"');
+select pg_temp.read('[]'::jsonb);
+select ok((select count(*) from public.door_lock_codes where gone_at is null) = 0 and (pg_temp.dc('zz-lk-k@test.invalid')).lock_check = 'not_found',
+          'fix 5: a second empty read in a row: the lock really has none');
 
 -- 20. The sign-in cache
 set local role service_role;

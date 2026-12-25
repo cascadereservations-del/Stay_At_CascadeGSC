@@ -125,7 +125,8 @@ alter table public.door_lock_status
   add column if not exists wake_day           date,
   add column if not exists wake_n             integer check (wake_n >= 0),
   add column if not exists house_confirmed_at timestamptz,
-  add column if not exists house_confirmed_by uuid;
+  add column if not exists house_confirmed_by uuid,
+  add column if not exists list_empty_at      timestamptz;               -- review fix: an empty list right after one with entries is not believed at once
 
 alter table public.door_codes
   add column if not exists lock_check      text check (lock_check in ('linked', 'not_found', 'unclear', 'house', 'other', 'ask', 'differs_sent')),
@@ -146,7 +147,8 @@ comment on column public.door_codes.uses_read_at is 'door_lock_codes_20270206: t
 alter table public.door_code_nudges drop constraint if exists door_code_nudges_reason_check;
 alter table public.door_code_nudges add constraint door_code_nudges_reason_check check (reason in ('airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed',
   'test_failed', 'code_clash', 'battery_low', 'lock_unreachable', 'lock_back', 'booking_missing', 'window_hold', 'late_not_on_lock', 'no_code_48h', 'no_code_24h',
-  'no_code_today', 'tick_error', 'checkout_recent_use', 'lock_code_no_end', 'lock_code_still_open', 'lock_code_unclear', 'lock_code_leftover'));
+  'no_code_today', 'tick_error', 'checkout_recent_use', 'lock_code_no_end', 'lock_code_still_open', 'lock_code_unclear', 'lock_code_leftover',
+  'lock_code_missing', 'lock_code_ends_early'));
 alter table public.door_code_events drop constraint if exists door_code_events_kind_check;
 alter table public.door_code_events add constraint door_code_events_kind_check check (kind in ('set', 'changed', 'dates_moved', 'on_lock', 'lock_failed', 'test_started',
   'tested', 'test_failed', 'sent', 'unsent', 'removed', 'entry', 'start_moved', 'allowed_early', 'booking_missing', 'booking_back', 'missing_kept', 'window_held',
@@ -235,7 +237,8 @@ end $$;
 
 -- Tie a stay's code to its lock entry (typed digits, an admin's Link tap, or the lock's own digits). Never writes to the lock and never deletes anything there:
 -- the stay's active code with the same digits is linked in place; otherwise a new code row with the lock's digits replaces it (door_code_put_v1: changed, and
--- Sent goes back off) and the replaced row is detached from its lock entry (it keeps its digits; no lock delete can ever come from it). Returns the code id.
+-- Sent goes back off) and the replaced row is detached from its lock entry and its digits wiped (review fix: no lock delete can ever come from it, and
+-- no old digits linger). Returns the code id.
 create or replace function public.door_code_link_put_v1(p_property_id uuid, p_uid text, p_pwd_id bigint, p_digits text, p_how text, p_by uuid, p_now timestamptz default now())
 returns uuid language plpgsql volatile security definer set search_path = '' as $$
 declare e public.door_lock_codes%rowtype; old public.door_codes%rowtype; v_id uuid; v_relink boolean;
@@ -249,8 +252,8 @@ begin
     v_id := old.id;
   else
     v_id := public.door_code_put_v1(p_property_id, p_uid, p_digits, 'custom', null, p_by, 'changed');
-    if old.id is not null and old.ttlock_pwd_id is not null then
-      update public.door_codes d set ttlock_pwd_id = null, lock_status = 'removed' where d.id = old.id;
+    if old.id is not null and old.id <> v_id then
+      update public.door_codes d set ttlock_pwd_id = null, lock_status = 'removed', code = null where d.id = old.id;
     end if;
     if p_how = 'lock' and old.id is not null then
       perform public.door_code_event_v1(v_id, 'taken_from_lock', null, jsonb_build_object('from', old.id));
@@ -298,13 +301,14 @@ begin
 end $$;
 
 -- Whether this pass reads the passcode list: never read; a read asked for; a typed code waiting; hourly; every 15 minutes while a code for a check-in within
--- 48 hours (or a guest staying) is not in the list.
+-- 48 hours (or a guest staying) is not in the list; 10 minutes after a failed read while the last try failed (review fix).
 create or replace function public.door_lock_list_due_v1(p_property_id uuid, p_now timestamptz)
 returns boolean language sql stable security definer set search_path = '' as $$
   select s.list_tried_at is null
       or (s.check_requested_at is not null and s.check_requested_at > s.list_tried_at)
       or exists (select 1 from public.door_code_typed t where t.property_id = p_property_id and t.answer is null and t.digits is not null)
       or s.list_tried_at <= p_now - interval '55 minutes'
+      or ((s.list_read_at is null or s.list_tried_at > s.list_read_at) and s.list_tried_at <= p_now - interval '9 minutes')
       or (s.list_tried_at <= p_now - interval '14 minutes'
           and exists (select 1 from public.door_codes d cross join lateral public.door_lock_stay_at_v1(d.property_id, d.stay_uid) st
                        where d.property_id = p_property_id and d.removed_at is null and d.ttlock_pwd_id is null and d.lock_check is distinct from 'linked'
@@ -321,8 +325,8 @@ $$;
 -- ONE STATE PER CODE (PLAN-v2 section 4). {state, checked_at, last_seen_at, lock_from, lock_to, end_vs ('before'|'after'), start_late, amber, delete_after,
 -- first, gateway_offline, checking, uses, suggestion (a Link offer), proposed (digits not on the lock), ask {pwd_id, name}, other_first, entry_name, no_end,
 -- pwd_id (the linked entry's TTLock id, for "Use the lock's code")}.
--- state: on_lock | no_end | window_differs | still_open | not_found | unclear | differs_sent | taken_over | couldnt_check | suggested | suggested_link | ask |
---        house | other | checking.
+-- state: on_lock | no_end | window_differs | ended_on_lock | still_open | not_found | unclear | differs_sent | taken_over | couldnt_check | suggested |
+--        suggested_link | ask | house | other | checking. ended_on_lock (review fix): the entry is still listed but its lock end has passed before check-out.
 create or replace function public.door_lock_view_v1(p_property_id uuid, p_uid text, p_now timestamptz default now())
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare d public.door_codes%rowtype; e public.door_lock_codes%rowtype; st record; rs jsonb; v_state text; v_amber boolean := false; v_end_vs text;
@@ -352,6 +356,7 @@ begin
     if st.checkout_at is not null and p_now >= st.checkout_at and (d.co_hold_since is null or p_now >= d.co_hold_to)
        and (e.end_at is null or e.end_at > p_now) then v_state := 'still_open';
     elsif e.end_at is null then v_state := 'no_end'; v_amber := true;
+    elsif e.end_at <= p_now and st.checkout_at is not null and p_now < st.checkout_at then v_state := 'ended_on_lock'; v_amber := true;
     elsif st.checkout_at is not null and (abs(extract(epoch from e.end_at - d.valid_to)) >= 3600 or (e.start_at is not null and e.start_at >= st.checkin_at + interval '1 hour')) then
       v_state := 'window_differs';
       if abs(extract(epoch from e.end_at - d.valid_to)) >= 3600 then v_end_vs := case when e.end_at < d.valid_to then 'before' else 'after' end; end if;
@@ -398,6 +403,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
 $$;
 
 -- Send: {due (not sent and before check-in), can (on the lock and the read under 60 minutes old), using (after check-in, a use seen since check-in), stale}.
+-- Review fix: lock times that differ count as on the lock only while the entry's end is ahead (or none) and it has started or starts by check-in.
 create or replace function public.door_code_send_view_v1(p_property_id uuid, p_uid text, p_lock jsonb, p_now timestamptz default now())
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare d public.door_codes%rowtype; st record; v_on boolean; v_fresh boolean;
@@ -405,7 +411,10 @@ begin
   select * into d from public.door_codes x where x.property_id = p_property_id and x.stay_uid = p_uid and x.removed_at is null;
   if d.id is null then return null; end if;
   select * into st from public.door_lock_stay_at_v1(p_property_id, p_uid);
-  v_on := p_lock ->> 'state' in ('on_lock', 'no_end', 'window_differs', 'taken_over');
+  v_on := p_lock ->> 'state' in ('on_lock', 'no_end', 'taken_over')
+          or (p_lock ->> 'state' = 'window_differs' and ((p_lock ->> 'lock_to') is null or (p_lock ->> 'lock_to')::timestamptz > p_now)
+              and ((p_lock ->> 'lock_from') is null or (p_lock ->> 'lock_from')::timestamptz <= p_now
+                   or (st.checkin_at is not null and (p_lock ->> 'lock_from')::timestamptz <= st.checkin_at)));
   v_fresh := (p_lock ->> 'checked_at') is not null and (p_lock ->> 'checked_at')::timestamptz > p_now - interval '60 minutes';
   return jsonb_build_object('due', d.sent_at is null and st.checkin_at is not null and p_now < st.checkin_at,
     'can', v_on and v_fresh and d.sent_at is null, 'on_lock', v_on, 'stale', v_on and not v_fresh,
@@ -449,6 +458,8 @@ $$;
 --   no_end      a stay's linked entry has no end date (it will open after check-out too)
 --   unclear     two entries could be the stay's, a past stay's leftover was typed, or the lock has another code than the one sent
 --   leftover    an unsorted entry that still opens and whose name points at a stay that ended in the last 30 days (and at no stay to come)
+--   missing     (review fix, critical) a stay staying or arriving within 24 h whose code was tied to a lock entry that is no longer in the lock's list
+--   ends_early  (review fix, critical) the same stays: the linked entry's own end on the lock is an hour or more before the stay's check-out
 create or replace function public.door_lock_needs_v1(p_property_id uuid, p_now timestamptz default now())
 returns jsonb language sql stable security definer set search_path = '' as $$
   with g as (
@@ -478,6 +489,18 @@ returns jsonb language sql stable security definer set search_path = '' as $$
       from g
      where g.end_at is null and g.checkout_at is not null and p_now < g.checkout_at
        and exists (select 1 from public.door_codes d where d.property_id = g.property_id and d.stay_uid = g.stay_uid and d.removed_at is null and d.ttlock_pwd_id = g.pwd_id)
+    union all
+    select 'missing', d.stay_uid, st.first_name, null::bigint, null::text, st.checkout_at, 1
+      from public.door_codes d cross join lateral public.door_lock_stay_at_v1(d.property_id, d.stay_uid) st
+     where d.property_id = p_property_id and d.removed_at is null and d.lock_check = 'not_found' and (d.linked_at is not null or d.ttlock_pwd_id is not null)
+       and st.checkin_at <= p_now + interval '24 hours' and p_now < st.checkout_at
+    union all
+    select 'ends_early', c.stay_uid, st.first_name, c.pwd_id, c.name, st.checkout_at, 1
+      from public.door_lock_codes c
+      join public.door_codes d on d.property_id = c.property_id and d.ttlock_pwd_id = c.pwd_id and d.stay_uid = c.stay_uid and d.removed_at is null
+      cross join lateral public.door_lock_stay_at_v1(c.property_id, c.stay_uid) st
+     where c.property_id = p_property_id and c.kind = 'guest' and c.gone_at is null and c.end_at is not null and c.end_at <= st.checkout_at - interval '1 hour'
+       and st.checkin_at <= p_now + interval '24 hours' and p_now < st.checkout_at
     union all
     select 'unclear', d.stay_uid, st.first_name, null::bigint, null::text, st.checkout_at, 2
       from public.door_codes d left join lateral public.door_lock_stay_at_v1(d.property_id, d.stay_uid) st on true
@@ -667,6 +690,7 @@ end $$;
 create or replace function public.door_codes_report_v4(p_report jsonb)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare v_prop uuid := public.door_lock_property_v1(null); v_list jsonb; v_ok boolean := false; v_n int; v_d int; v_nudges jsonb := '[]'::jsonb; v_out jsonb;
+        v_empty boolean := false; ls public.door_lock_status%rowtype;
         b jsonb; x jsonb; d public.door_codes%rowtype; v_at timestamptz; v_now timestamptz := now(); v_ids uuid[] := '{}';
 begin
   if jsonb_typeof(p_report) is distinct from 'object' then raise exception 'door codes report: an object is needed' using errcode = '22023'; end if;
@@ -681,11 +705,23 @@ begin
       exception when others then v_ok := false;
       end;
     end if;
+    -- review fix: an empty list right after a good read with entries is not believed (a cloud hiccup must not mark every code gone); a second empty read in a
+    -- row is (the lock really has none)
+    select * into ls from public.door_lock_status s where s.property_id = v_prop;
+    if v_ok and v_n = 0 and coalesce(ls.list_n, 0) > 0 and ls.list_empty_at is distinct from ls.list_tried_at then v_ok := false; v_empty := true; end if;
     if v_ok then
-      v_nudges := public.door_lock_reconcile_v1(v_prop, v_list -> 'entries', v_now);
-      update public.door_lock_status s set list_read_at = v_now, list_tried_at = v_now, list_n = v_n where s.property_id = v_prop;
+      -- review fix: an error while reconciling is a read that couldn't be used ("couldn't check"); the battery, gateway, tests and alerts below still run
+      begin
+        v_nudges := public.door_lock_reconcile_v1(v_prop, v_list -> 'entries', v_now);
+      exception when others then
+        v_ok := false; v_nudges := '[]'::jsonb;
+        raise warning 'door codes report: the lock list could not be reconciled (%)', sqlstate;
+      end;
+    end if;
+    if v_ok then
+      update public.door_lock_status s set list_read_at = v_now, list_tried_at = v_now, list_n = v_n, list_empty_at = null where s.property_id = v_prop;
     else
-      update public.door_lock_status s set list_tried_at = v_now where s.property_id = v_prop;
+      update public.door_lock_status s set list_tried_at = v_now, list_empty_at = case when v_empty then v_now end where s.property_id = v_prop;
     end if;
   end if;
   -- the history read made once when a code is linked (from the day before check-in; the lock records lag, so the words are "No use seen yet")
@@ -843,8 +879,9 @@ begin
   return public.staff_door_code_v1(p_stay_uid) || jsonb_build_object('linking', true);
 end $$;
 
--- The house list: the no-end entries an owner/admin ticks as house codes, by lock entry id (p_add false: the whole list, saved once; p_add true: only these,
+-- The house list: the entries an owner/admin ticks as house codes, by lock entry id (p_add false: the whole list, saved once; p_add true: only these,
 -- for "It's a house code" on the one-time question). A house entry is never tied to a guest; an entry tied to a stay with a code is refused (is_guest).
+-- Review fix: any entry not tied to a stay can be ticked, with or without an end date; the save un-houses only entries still on the lock.
 create or replace function public.staff_door_lock_house_v1(p_house bigint[], p_add boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare v_role text := public.r5_caller_role_v1(); v_prop uuid;
@@ -856,17 +893,18 @@ begin
   if p_house is null or p_add is null or cardinality(p_house) > 200 then return jsonb_build_object('ok', false, 'reason', 'invalid_input'); end if;
   perform pg_advisory_xact_lock(hashtext('door_codes:' || v_prop::text));
   if exists (select 1 from unnest(p_house) h where not exists (select 1 from public.door_lock_codes c where c.property_id = v_prop and c.pwd_id = h
-                                                                 and c.gone_at is null and c.end_at is null)) then
+                                                                 and c.gone_at is null)) then
     return jsonb_build_object('ok', false, 'reason', 'invalid_entry');
   end if;
-  if exists (select 1 from public.door_codes d where d.property_id = v_prop and d.removed_at is null and d.ttlock_pwd_id = any(p_house)) then
+  if exists (select 1 from public.door_codes d where d.property_id = v_prop and d.removed_at is null and d.ttlock_pwd_id = any(p_house))
+     or exists (select 1 from public.door_lock_codes c where c.property_id = v_prop and c.pwd_id = any(p_house) and c.kind = 'guest') then
     return jsonb_build_object('ok', false, 'reason', 'is_guest');
   end if;
   update public.door_lock_codes c set kind = 'house', stay_uid = null, digits = null, linked_how = null, linked_at = null, house_at = now(), house_by = auth.uid()
    where c.property_id = v_prop and c.pwd_id = any(p_house) and c.kind <> 'house';
   if not p_add then
     update public.door_lock_codes c set kind = 'unsorted', house_at = null, house_by = null
-     where c.property_id = v_prop and c.kind = 'house' and not (c.pwd_id = any(p_house));
+     where c.property_id = v_prop and c.kind = 'house' and c.gone_at is null and not (c.pwd_id = any(p_house));
     insert into public.door_lock_status (property_id) values (v_prop) on conflict (property_id) do nothing;
     update public.door_lock_status s set house_confirmed_at = now(), house_confirmed_by = auth.uid() where s.property_id = v_prop;
   end if;
@@ -962,6 +1000,7 @@ end $$;
 create or replace function public.door_code_read_v1(p_property_id uuid, p_uid text, p_manage boolean)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare d public.door_codes%rowtype; s record; w record; p record; cfg record; v_today date := public.manila_today(); v_err text; v_test text; v_day boolean;
+        v_on boolean;
 begin
   select * into cfg from public.door_codes_settings_v1();
   select * into d from public.door_codes x where x.property_id = p_property_id and x.stay_uid = p_uid and x.removed_at is null;
@@ -969,8 +1008,10 @@ begin
   v_test := public.door_code_test_state_v1(d, now());
   if not p_manage then
     v_day := public.door_code_test_day_v1(p_property_id, p_uid, v_today);
+    -- review fix: the cleaner's digits follow the lock list as the peek does (the linked entry still opens; not a code the lock has other digits for)
+    v_on := d.id is not null and public.door_lock_opens_v1(p_property_id, d.ttlock_pwd_id) and d.lock_check is distinct from 'differs_sent';
     return jsonb_build_object('ok', true,
-      'code', case when d.id is not null and v_day and d.tested_at is null and (d.lock_status = 'on_lock' or v_test = 'opening') then d.code end,
+      'code', case when v_on and v_day and d.tested_at is null then d.code end,
       'tested_at', d.tested_at, 'test_started_at', d.test_started_at, 'test', v_test, 'test_day', v_day);
   end if;
   v_err := d.lock_error;  -- DOOR LOCK CODES: no fixed lock-test wording (a read is the proof)

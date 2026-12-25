@@ -1,7 +1,7 @@
 -- Compensating rollback for door_lock_codes_20270206 (smart door code handling, release 1). It puts door_codes_tick_v1 and staff_door_code_v1 back as
 -- door_code_safeguards_20270206 had them, staff_door_code_sent_v1 and door_code_read_v1 as door_codes_20270206 had them and door_code_peek_at_v1 as
 -- door_code_staff_read_20270206 had it (word for word, with their grants and comments), drops the release's functions and its three tables (door_lock_codes,
--- door_code_typed, door_lock_token), removes its alerts (lock_code_no_end, lock_code_still_open, lock_code_unclear, lock_code_leftover) and history rows
+-- door_code_typed, door_lock_token), removes its alerts (lock_code_no_end, lock_code_still_open, lock_code_unclear, lock_code_leftover, lock_code_missing, lock_code_ends_early) and history rows
 -- (linked, lock_gone, taken_from_lock), puts the two checks back and drops the new door_codes and door_lock_status columns. The 'entry' rows written by the
 -- history read on link stay (that kind is older). door_codes rows linked to a lock entry keep their TTLock id and on_lock (as an adopted code would).
 -- Roll back the Staff app first (3.11.15: it calls staff_door_code_set_v2 and the lock list; without them the card falls back to the old Save).
@@ -578,7 +578,8 @@ drop function if exists public.door_lock_protected_v1(uuid, bigint);
 drop function if exists public.door_lock_opens_v1(uuid, bigint, timestamptz);
 drop function if exists public.door_lock_stay_at_v1(uuid, text);
 
-delete from public.door_code_nudges where reason in ('lock_code_no_end', 'lock_code_still_open', 'lock_code_unclear', 'lock_code_leftover');
+delete from public.door_code_nudges where reason in ('lock_code_no_end', 'lock_code_still_open', 'lock_code_unclear', 'lock_code_leftover', 'lock_code_missing',
+  'lock_code_ends_early');
 delete from public.door_code_events where kind in ('linked', 'lock_gone', 'taken_from_lock');
 alter table public.door_code_nudges drop constraint if exists door_code_nudges_reason_check;
 alter table public.door_code_nudges add constraint door_code_nudges_reason_check check (reason in ('airbnb_no_code', 'not_sent_24h', 'not_sent_today', 'lock_failed',
@@ -597,7 +598,7 @@ alter table public.door_codes drop column if exists lock_check, drop column if e
   drop column if exists lock_ask_pwd;
 alter table public.door_lock_status drop column if exists list_read_at, drop column if exists list_tried_at, drop column if exists list_n,
   drop column if exists check_requested_at, drop column if exists wake_at, drop column if exists wake_day, drop column if exists wake_n,
-  drop column if exists house_confirmed_at, drop column if exists house_confirmed_by;
+  drop column if exists house_confirmed_at, drop column if exists house_confirmed_by, drop column if exists list_empty_at;
 
 revoke all on function public.door_codes_tick_v1(timestamptz), public.staff_door_code_v1(text), public.staff_door_code_sent_v1(text,boolean),
   public.door_code_read_v1(uuid,text,boolean), public.door_code_peek_at_v1(text,timestamp) from public, anon, authenticated, service_role;
