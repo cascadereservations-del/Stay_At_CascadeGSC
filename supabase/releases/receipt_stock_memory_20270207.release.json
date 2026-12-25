@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/receipt-stock-memory-db",
-    "commit": "e166bb91bccda675d49920fb4df85ee4378c0970"
+    "commit": "73cdcc117fe660a33058965444492ab4c87c89dd"
   },
   "migrations": [
     "20270207000000_receipt_stock_memory.sql"
   ],
   "migration_sha256": {
-    "20270207000000_receipt_stock_memory.sql": "41a703d6e277b4b9e30048820f8a4e344a0b52f454ea2068461c2aa7dddc2622"
+    "20270207000000_receipt_stock_memory.sql": "95f5cdc27651c37d69fc213c711556e66609768f1c90076b564212aa4189ff48"
   },
   "backup": {
     "required": true,
@@ -18,7 +18,7 @@
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261221T031849Z",
     "verified_at": "2026-12-21T03:28:21.285Z",
     "production_rule": "Lloyd, 25 Dec 2026 11:07 and 11:09: fix Add to stock, remember which item a receipt line is, update stock by itself with a smart check for double entries. Five functions patched behind md5 guards, three new functions, five new nullable columns. No stored row changes.",
-    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suite receipt_stock_memory (48)."
+    "notes": "restore_point and verified_at are placeholders: restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit; the rollback carries its own. pgTAP suite receipt_stock_memory (49)."
   },
   "forward_verification": [
     {
@@ -48,7 +48,7 @@
     },
     {
       "name": "rsm_confirm_v2_is_new",
-      "query": "select md5(replace(prosrc, chr(13), '')) = 'f5b1fa8f96c5d23e57d2e3921007a56e' from pg_proc where oid = 'public.inventory_receipt_confirm_v2(uuid,jsonb,date,text,boolean)'::regprocedure",
+      "query": "select md5(replace(prosrc, chr(13), '')) = 'e1a77ee471248a87c62fed08ef80888d' from pg_proc where oid = 'public.inventory_receipt_confirm_v2(uuid,jsonb,date,text,boolean)'::regprocedure",
       "expect": true
     },
     {
@@ -58,7 +58,7 @@
     },
     {
       "name": "rsm_lookalike_core_is_new",
-      "query": "select md5(replace(prosrc, chr(13), '')) = '39bfdba9cd8c26f42826a28dc8c5500e' from pg_proc where oid = 'public.s_receipt_lookalike_v1(public.inventory_receipt_drafts,date,jsonb)'::regprocedure",
+      "query": "select md5(replace(prosrc, chr(13), '')) = '0058f864ee58b04c72339eeb7cf893f5' from pg_proc where oid = 'public.s_receipt_lookalike_v1(public.inventory_receipt_drafts,date,jsonb)'::regprocedure",
       "expect": true
     },
     {
@@ -112,7 +112,7 @@
   "stop_conditions": [
     "any forward verification query returns anything other than its expected value",
     "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
-    "the rehearsal pgTAP suite receipt_stock_memory (48/48) has not passed on this commit"
+    "the rehearsal pgTAP suite receipt_stock_memory (49/49) has not passed on this commit"
   ],
   "risks": [
     "A match a person gets wrong goes in by itself the next time the same line shows up. The page names what was added and offers Undo, and Undo makes the app ask again.",
