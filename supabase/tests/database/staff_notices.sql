@@ -110,7 +110,7 @@ select pg_temp.who('02');
 create temp table n on commit drop as select public.staff_notices_v1() as j;
 select is((select string_agg(concat_ws('/', x ->> 'name', x ->> 'day', x ->> 'needs', x ->> 'soon', x ->> 'copied_at' is not null), ' ' order by o) from n, jsonb_array_elements(j -> 'missing') with ordinality t(x, o)),
           concat('Zoe Sample/', pg_temp.d(1), '/1 ID and 1 more name with ID/', ((public.stay_missing_v1(pg_temp.id('d1')) ->> 'at_in')::timestamptz <= now() + interval '24 hours')::text, '/f Zara Sample/', pg_temp.d(5), '/1 ID, 1 more name with ID and the deposit/false/t'), 'admin: both bookings, and who was reminded');
-insert into public.follow_up_tasks(id, property_id, title, purpose, status, source_kind, source_ref) values (pg_temp.id('b7'), pg_temp.house(), 'zz IDs missing', 'other', 'open', 'guest_details', 'zz-1'), (pg_temp.id('b8'), pg_temp.house(), 'zz other', 'other', 'open', 'stay_continues', 'zz-2');
+insert into public.follow_up_tasks(id, property_id, title, purpose, status, source_kind, source_ref) values (pg_temp.id('b7'), pg_temp.house(), 'zz IDs missing', 'other', 'open', 'guest_details', pg_temp.d(5) || ':' || pg_temp.id('a1')), (pg_temp.id('b9'), pg_temp.house(), 'zz mobile only', 'other', 'open', 'guest_details', pg_temp.d(9) || ':' || pg_temp.id('a4')), (pg_temp.id('b8'), pg_temp.house(), 'zz other', 'other', 'open', 'stay_continues', 'zz-2');
 select is(public.staff_notices_v1() -> 'tasks', jsonb_build_array(pg_temp.id('b7')), 'the older task for the same thing is named, so the app shows it once');
 select pg_temp.who('04'); select is(public.staff_notices_v1() -> 'missing', '[]'::jsonb, 'finance: no guest details');
 select pg_temp.who('03'); select is(public.staff_notices_v1(), '{"ok": true, "off": []}'::jsonb, 'cleaner: only dates that fell away');
@@ -220,10 +220,12 @@ select is(pg_temp.todo('power_guest') ->> 'name', 'Zara Sample', 'a guest is boo
 select ok(pg_temp.bodies(public.staff_notice_pushes_v1(pg_temp.at(0, '11:00'))) like 'admins: A guest is booked on the day of the power cut%', 'one buzz to admins');
 select public.staff_notice_act_v1('power_guest:' || pg_temp.d(5) || ':cascade-direct-' || pg_temp.id('c1'), 'ok');
 select is(pg_temp.todo('power_guest'), null, 'OK');
-select is(public.staff_notice_act_v1('power:' || pg_temp.d(5), 'undo') ->> 'ok', 'true', 'Undo');
-select is((select value ->> 'status' from public.app_settings where key = 'power_watch_notice:' || pg_temp.d(5)), 'undone', 'the job won''t block it again');
+select is(public.staff_notice_act_v1('power:' || pg_temp.d(5), 'undo') ->> 'reason', 'bad_request', 'no such button');
 
 -- 10. Good to know: the rest, and finance
+insert into public.booking_payments(property_id, booking_id, kind, direction, amount, received_on, method, idempotency_key, created_at) values
+  (pg_temp.house(), pg_temp.id('c1'), 'stay', 'in', 3000, pg_temp.d(-9), 'cash', 'zz-notice-stay-c1-0001', now() - interval '9 days'), (pg_temp.house(), pg_temp.id('c1'), 'stay', 'in', 2000, pg_temp.d(0), 'cash', 'zz-notice-stay-c1-0002', now());
+select ok(not exists (select 1 from public.staff_notice_good_v1(pg_temp.house()) g where g.kind = 'booking' and g.data ->> 'name' = 'Zara Sample'), 'a later payment does not make an old booking new');
 insert into public.guest_companion_history(companion_id, guest_id, reason, changed_at) values (pg_temp.id('e2'), pg_temp.id('a1'), 'guest form upload', now());
 select is(concat(pg_temp.good('ids') ->> 'name', ': ', pg_temp.good('ids') ->> 'still'), 'Zara Sample: 1 ID, 1 more name with ID and the deposit', 'a guest sent IDs, and what is still missing');
 update public.booking_inquiries set status = 'expired' where id = pg_temp.id('c4');

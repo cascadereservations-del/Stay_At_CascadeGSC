@@ -26,9 +26,8 @@ begin
       return case when d.m is null then 'The stay is no longer booked.' when not (d.m ->> 'open')::boolean then 'Everything is in.' when (d.m ->> 'at_in')::timestamptz <= p_now then 'The check-in time has come.'
                   when (d.m ->> 'at_in')::timestamptz > p_now + interval '24 hours' then 'The arrival moved to a later day.' end;
     when 'danger' then return 'The warning ended.';$a$, $b$    when 'danger' then return 'The warning ended.';$b$]),
-    ('public.staff_alerts_waiting_v1(uuid,timestamptz)', 'abd3f5c00c3cebd84c080565ddf93da0', '0b582ac498c0bfd43078d1dac6a58ae2', array[
+    ('public.staff_alerts_waiting_v1(uuid,timestamptz)', 'c5d8d9f44d58c25b24351d9d07d65ffc', '0b582ac498c0bfd43078d1dac6a58ae2', array[
       $a$from public.verifier_findings f where f.status = 'open' and f.check_id <> 'V6' and not exists$a$, $b$from public.verifier_findings f where f.status = 'open' and not exists$b$, $a$coalesce(f.source_kind, '') not in ('low_stock', 'item_request', 'guest_details', 'calendar_block'))
-    union all select 'details', (select count(*) from public.stay_missing_list_v1(p_property_id, p_now) m where not exists (select 1 from public.staff_alerts a where a.kind = 'details' and a.ref = m ->> 'id' and a.closed_at is null))
     union all select 'notices', (select count(*) from public.staff_notice_todo_v1(p_property_id, p_now))$a$, $b$coalesce(f.source_kind, '') not in ('low_stock', 'item_request'))$b$]),
     ('public.staff_alert_recipients_v1(text,uuid)', 'c8c5919ee8534bf84c7a497cc7d98842', 'c9160e7fc4d612a7bf03970dc494bb58', array[
       $a$when 'everyone' then true when 'prep' then p.role in ('cleaner', 'inspector', 'supplies')$a$, $b$when 'everyone' then true$b$]),

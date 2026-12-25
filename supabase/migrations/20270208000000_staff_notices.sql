@@ -10,7 +10,7 @@
 --                              Refused while the app's own arrival message to that guest is still to go (stay_arrival_message_v1), so nobody gets the same ask twice.
 --   staff_notices_v1           the app's one read: missing, todo (seven kinds) and good (five kinds), each from the same facts Telegram uses. Owner and admin: all. Finance:
 --                              money only. Cleaner, inspector, supplies: a cancelled arrival's date, no name.
---   staff_notice_act_v1        the buttons: OK, Blocked on Airbnb, Undo, Open the night, Keep it blocked, the answer to "what is it?", Save.
+--   staff_notice_act_v1        the buttons: OK, Blocked on Airbnb, Open the night, Keep it blocked, the answer to "what is it?", Save.
 --   staff_notice_pushes_v1     two single buzzes, by day only: a cancelled arrival within 3 days, and a guest who booked the night of a power cut. Sent by the 5-minute job.
 --   staff_notice_marks         who tapped OK, or copied a reminder, and when.
 -- No person's name is written here; the lock-screen words carry no name, contact, amount or item.
@@ -135,7 +135,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('state', case when x.state = 'next' then 'next' when x.state in ('sent', 'sent_by_hand') then 'sent' else 'held' end, 'at', x.at_ts)
     from public.message_states_v1(p_now, ((m ->> 'checkin_date')::date - 40)::timestamp at time zone 'Asia/Manila', ((m ->> 'checkout_date')::date + 40)::timestamp at time zone 'Asia/Manila',
                                   (m ->> 'property_id')::uuid, (m ->> 'id')::uuid) x
-   where m ->> 'kind' = 'direct' and x.message_key = 'pre_arrival' and x.state in ('next', 'sent', 'sent_by_hand', 'needs_you', 'held', 'remind') limit 1;
+   where m ->> 'kind' = 'direct' and x.message_key = 'pre_arrival' and x.state in ('next', 'sent', 'sent_by_hand', 'needs_you', 'held') limit 1;
 $$;
 
 -- The stay's guest still owes details and is due within 24 hours: the code is not late, it waits (his rule: the code goes out once everything is in).
@@ -238,13 +238,15 @@ returns table(kind text, data jsonb, at timestamptz, money boolean) language sql
     from public.airbnb_reservations a where a.property_id = p_property_id and a.source = 'airbnb' and a.status = 'confirmed' and a.created_at > p_now - interval '24 hours'
   union all
   select 'booking', jsonb_build_object('name', c.guest_name, 'day', c.checkin_date, 'nights', c.checkout_date - c.checkin_date, 'source', 'Direct'), r.at, false
-    from public.calendar_events c join lateral (select max(p.created_at) as at from public.booking_payments p where p.booking_id::text = right(c.uid, 36) and p.kind = 'stay' and p.direction = 'in') r on true
+    from public.calendar_events c join lateral (select min(p.created_at) as at from public.booking_payments p where p.booking_id::text = right(c.uid, 36) and p.kind = 'stay' and p.direction = 'in') r on true
    where c.property_id = p_property_id and c.uid like 'cascade-direct-%' and c.status = 'confirmed' and coalesce(r.at, c.created_at) > p_now - interval '24 hours'
   union all
   select 'ids', jsonb_build_object('name', max(g.name), 'people', count(distinct h.companion_id), 'still', (
-           select public.stay_missing_words_v1(m) from public.stay_missing_list_v1(p_property_id, p_now, 400) m
-             left join public.booking_inquiries b on b.id::text = m ->> 'id' left join public.airbnb_reservations a on a.id::text = m ->> 'id'
-            where coalesce(b.guest_id, a.guest_id) = h.guest_id limit 1)), max(h.changed_at), false
+           select public.stay_missing_words_v1(z.m) from (
+             select public.stay_missing_v1(b.id) as m, b.checkin_date from public.booking_inquiries b where b.guest_id = h.guest_id and b.source = 'direct' and b.status = 'confirmed' and b.checkout_date >= (p_now at time zone 'Asia/Manila')::date
+             union all
+             select public.stay_missing_v1(a.id), a.checkin_date from public.airbnb_reservations a where a.guest_id = h.guest_id and a.source = 'airbnb' and a.status = 'confirmed' and a.checkout_date >= (p_now at time zone 'Asia/Manila')::date) z
+            where (z.m ->> 'open')::boolean order by z.checkin_date limit 1)), max(h.changed_at), false
     from public.guest_companion_history h join public.guests g on g.id = h.guest_id and g.property_id = p_property_id
    where h.reason like 'guest form %' and h.changed_at > p_now - interval '24 hours' group by h.guest_id
   union all
@@ -311,10 +313,9 @@ begin
       return case when d.m is null then 'The stay is no longer booked.' when not (d.m ->> 'open')::boolean then 'Everything is in.' when (d.m ->> 'at_in')::timestamptz <= p_now then 'The check-in time has come.'
                   when (d.m ->> 'at_in')::timestamptz > p_now + interval '24 hours' then 'The arrival moved to a later day.' end;
     when 'danger' then return 'The warning ended.';$b$]),
-    ('public.staff_alerts_waiting_v1(uuid,timestamptz)', '0b582ac498c0bfd43078d1dac6a58ae2', 'abd3f5c00c3cebd84c080565ddf93da0', array[
+    ('public.staff_alerts_waiting_v1(uuid,timestamptz)', '0b582ac498c0bfd43078d1dac6a58ae2', 'c5d8d9f44d58c25b24351d9d07d65ffc', array[
       $a$from public.verifier_findings f where f.status = 'open' and not exists$a$, $b$from public.verifier_findings f where f.status = 'open' and f.check_id <> 'V6' and not exists$b$,
       $a$coalesce(f.source_kind, '') not in ('low_stock', 'item_request'))$a$, $b$coalesce(f.source_kind, '') not in ('low_stock', 'item_request', 'guest_details', 'calendar_block'))
-    union all select 'details', (select count(*) from public.stay_missing_list_v1(p_property_id, p_now) m where not exists (select 1 from public.staff_alerts a where a.kind = 'details' and a.ref = m ->> 'id' and a.closed_at is null))
     union all select 'notices', (select count(*) from public.staff_notice_todo_v1(p_property_id, p_now))$b$]),
     ('public.staff_alert_recipients_v1(text,uuid)', 'c9160e7fc4d612a7bf03970dc494bb58', 'c8c5919ee8534bf84c7a497cc7d98842', array[
       $a$when 'everyone' then true$a$, $b$when 'everyone' then true when 'prep' then p.role in ('cleaner', 'inspector', 'supplies')$b$]),
@@ -359,7 +360,10 @@ begin
   if not v_all and v_role <> 'finance' then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
   return jsonb_build_object('ok', true,
     -- the older tasks for the same things (daily-digest, calendar-sync): the app leaves them out of To do, the Tasks tab keeps them
-    'tasks', case when v_all then (select coalesce(jsonb_agg(f.id), '[]'::jsonb) from public.follow_up_tasks f where f.property_id = v_prop and f.status in ('open', 'in_progress') and f.source_kind in ('guest_details', 'calendar_block')) else '[]'::jsonb end,
+    'tasks', case when v_all then (select coalesce(jsonb_agg(f.id), '[]'::jsonb) from public.follow_up_tasks f where f.property_id = v_prop and f.status in ('open', 'in_progress')
+               and (f.source_kind = 'calendar_block' or (f.source_kind = 'guest_details' and exists ( -- '<check-in>:<guest>': only while the list says it; a task that is left with the mobile number alone stays
+                 select 1 from public.stay_missing_list_v1(v_prop) m left join public.booking_inquiries b on b.id::text = m ->> 'id' left join public.airbnb_reservations a on a.id::text = m ->> 'id'
+                  where f.source_ref = (m ->> 'checkin_date') || ':' || coalesce(b.guest_id, a.guest_id)::text)))) else '[]'::jsonb end,
     'missing', case when v_all then (select coalesce(jsonb_agg(jsonb_build_object('id', m ->> 'id', 'name', m ->> 'name', 'day', m ->> 'checkin_date', 'needs', public.stay_missing_words_v1(m), 'msg', public.stay_arrival_message_v1(m), 'soon', (m ->> 'at_in')::timestamptz <= now() + interval '24 hours', 'here', (m ->> 'at_in')::timestamptz <= now(),
                  'copied_at', (select k.at from public.staff_notice_marks k where k.property_id = v_prop and k.key = 'remind:' || (m ->> 'id'))) order by m ->> 'at_in', m ->> 'id'), '[]'::jsonb) from public.stay_missing_list_v1(v_prop) m) else '[]'::jsonb end,
     'todo', (select coalesce(jsonb_agg(jsonb_build_object('kind', t.kind, 'key', t.key, 'data', t.data, 'since', t.since) order by t.since), '[]'::jsonb) from public.staff_notice_todo_v1(v_prop) t where v_all or t.money),
@@ -390,7 +394,7 @@ begin
     'ids', m -> 'ids', 'own', m -> 'own', 'blank', m -> 'blank', 'deposit', m -> 'deposit', 'deposit_by', m ->> 'deposit_by', 'kind', m ->> 'kind', 'token', v_token);
 end $$;
 
--- The buttons. p_answer: ok | done | undo | open | keep | save | brownout, maint, owner, direct, other.
+-- The buttons. p_answer: ok | done | open | keep | save | brownout, maint, owner, direct, other.
 create or replace function public.staff_notice_act_v1(p_key text, p_answer text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -428,7 +432,7 @@ begin
     return jsonb_build_object('ok', true);
   end if;
 
-  if v_kind in ('power', 'power_off') and p_answer in ('done', 'undo', 'open', 'keep') and v_ref ~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$' then -- the pw: buttons (telegram-expense, _shared/cascade-core/brownout.ts)
+  if v_kind in ('power', 'power_off') and p_answer in ('done', 'open', 'keep') and v_ref ~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$' then -- the pw: buttons (telegram-expense, _shared/cascade-core/brownout.ts)
     v_date := v_ref::date;
     select s.value into st from public.app_settings s where s.key = 'power_watch_notice:' || v_ref for update;
     if st is null then return jsonb_build_object('ok', true, 'already', true); end if;
@@ -449,16 +453,14 @@ begin
       end if;
       return jsonb_build_object('ok', true);
     end if;
-    -- releaseNotice: undo frees our nights and keeps the notice; open also takes it off the board. A night another active notice needs stays held.
-    if st ->> 'status' = 'released' or (st ->> 'status' = 'undone' and p_answer = 'undo') then return jsonb_build_object('ok', true, 'already', true); end if;
+    -- releaseNotice (open): frees our nights and takes the notice off the board. A night another active notice needs stays held.
+    if st ->> 'status' = 'released' then return jsonb_build_object('ok', true, 'already', true); end if;
     select coalesce(array_agg('brownout:' || n), '{}') into v_free from jsonb_array_elements_text(coalesce(st -> 'blocked', '[]'::jsonb)) n
      where not exists (select 1 from public.app_settings o where o.key like 'power\_watch\_notice:%' and o.key <> 'power_watch_notice:' || v_ref and o.value ->> 'status' = 'active' and coalesce(o.value -> 'blocked', '[]'::jsonb) ? n);
     update public.calendar_events c set status = 'cancelled', updated_at = now() where c.property_id = v_prop and c.source = 'manual' and c.uid = any (v_free) and c.status <> 'cancelled';
-    if p_answer = 'open' then
-      update public.ops_notices o set is_active = false, updated_at = now()
-       where o.property_id = v_prop and case when st ->> 'noticeId' is not null then o.id::text = st ->> 'noticeId' else o.notice_type = 'brownout' and o.effective_date = v_date end;
-    end if;
-    update public.app_settings s set value = s.value || jsonb_build_object('status', case when p_answer = 'undo' then 'undone' else 'released' end, 'blocked', '[]'::jsonb, 'releasedAt', now(), 'releasedBy', v_me, 'card', null), updated_at = now()
+    update public.ops_notices o set is_active = false, updated_at = now()
+     where o.property_id = v_prop and case when st ->> 'noticeId' is not null then o.id::text = st ->> 'noticeId' else o.notice_type = 'brownout' and o.effective_date = v_date end;
+    update public.app_settings s set value = s.value || jsonb_build_object('status', 'released', 'blocked', '[]'::jsonb, 'releasedAt', now(), 'releasedBy', v_me, 'card', null), updated_at = now()
      where s.key = 'power_watch_notice:' || v_ref;
     -- nothing here touches Airbnb: when its calendar still shows the block, the app says so
     return jsonb_build_object('ok', true, 'nights', cardinality(v_free));
