@@ -20,8 +20,8 @@ In 3.11.15 the steps that changed something live took 9 min 29 s (13:41:50 to 13
 2. Write the plan file (`scripts/release/plan.example.json`) and the RUN file on the release branch.
 3. `SOL_DIR=<functions worktree> DB_DIR=<database worktree> bash scripts/release/early-checks.sh <plan.json>`. About 2 minutes, plus about 10 seconds a function.
    It lists every difference and never ends at the first: settle them all, then run it once more. It also reads, without changing anything, the live list of
-   database changes against the files here, and the plan's `state` file against the lines it must read. Do not write "no later change" in a RUN or state file:
-   the comparison says which later numbers are live, and that is no stop as long as their files are here.
+   database changes against the files here, and the plan's `state` file against the lines it must read. Do not write "no later change" in a RUN or state file: a later number
+   that is live is no stop as long as its file is here, and this comparison is the one that checks it.
 4. Snapshot and the schema fingerprint, saved as `before`.
 5. Backup, restore proof and practice run, including the rehearsed undo and applying it a second time.
 6. A stop here costs nobody anything: fix it and start again at 1.

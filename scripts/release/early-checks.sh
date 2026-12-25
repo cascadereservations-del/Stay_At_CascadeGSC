@@ -42,6 +42,7 @@ items="$(node -e '
   for (const x of p.secrets ?? []) out.push(["secret", x]);
   if (p.state) {
     if (!p.state.sql || !(p.state.expect ?? []).length) throw new Error("state needs an sql file and the lines it must read");
+    if (p.state.expect.some((l) => !/^S \S/.test(l))) throw new Error("an expected state line starts with S");
     out.push(["state", p.state.sql]);
   }
   process.stdout.write(out.map((r) => r.join("\t")).join("\n") + "\n");
@@ -93,20 +94,22 @@ if [[ ${#contracts[@]} -gt 0 || -n "$state" ]]; then
   if [[ "$(MSYS_NO_PATHCONV=1 timeout 40 "$SSH_BIN" -n -o BatchMode=yes -o ConnectTimeout=15 "$SSH_HOST" "docker image inspect $images >/dev/null 2>&1 && echo ready" 2>/dev/null | tr -d '\r')" == ready ]]; then ok "$SSH_HOST answers and has the database images"
   else reach=0; no "$SSH_HOST does not answer within 40 seconds, or its database images are missing"; fi
   url_file="${CASCADE_SUPABASE_URL_FILE:-$HOME/Cascade-Secrets/supabase-production-db-url.txt}"
-  for f in "$url_file" "${CASCADE_SUPABASE_PASSPHRASE_FILE:-$HOME/Cascade-Secrets/supabase-backup-passphrase.txt}"; do
+  keys=("$url_file")
+  # Only a database change needs a backup; a plan with a state file alone does not.
+  [[ ${#contracts[@]} -eq 0 ]] || keys+=("${CASCADE_SUPABASE_PASSPHRASE_FILE:-$HOME/Cascade-Secrets/supabase-backup-passphrase.txt}")
+  for f in "${keys[@]}"; do
     if [[ -s "$f" ]]; then ok "$(basename "$f"): Set"; else no "$(basename "$f"): Not set"; fi
   done
 
   [[ -s "$url_file" ]] || reach=0
 
   echo '--- live database, read only'
-  # Reads one SQL file over the same path as the release. The file must open a read-only transaction and never commit, so it cannot change anything.
+  CHECKS="$HERE/scripts/release/live-checks.mjs"
+  # No answer from the comparison is a stop too, never a silent pass.
+  told() { echo "$1"; if grep -q '^NOT OK' <<<"$1"; then bad=1; elif ! grep -q '^ok ' <<<"$1"; then no 'the comparison gave no answer'; fi; }
+  # Reads one SQL file over the same path as the release. The file is our own and reviewed; the guard catches a slip that would change something or show a key.
   live_sql() {
-    if ! node -e '
-      const s = require("fs").readFileSync(process.argv[1], "utf8").replace(/^\uFEFF/, "").replace(/--.*$/gm, "").trim();
-      const one = /^begin transaction read only;/i.test(s) && /\brollback;$/i.test(s) && s.match(/\brollback\b/gi).length === 1;
-      process.exit(one && !/\bcommit\b|\bread\s+write\b|transaction_read_only|(^|;)\s*(end|abort)(\s+(transaction|work))?\s*;|\\!/im.test(s.replace(/^[^;]*;/, "")) ? 0 : 1)' "$1"; then
-      echo 'the file is missing or is not one read-only transaction' >&2; return 1; fi
+    [[ "$(node "$CHECKS" guard "$1" 2>/dev/null)" == ok ]] || { echo 'the file is missing or is not one read-only transaction' >&2; return 1; }
     timeout -k 40 120 bash "$HERE/scripts/migrations/run-sql-on-host.sh" "$1" </dev/null
   }
   if [[ $reach -eq 0 ]]; then no 'the live database was not read: see the lines above'
@@ -114,12 +117,12 @@ if [[ ${#contracts[@]} -gt 0 || -n "$state" ]]; then
     said="$(mktemp)"
     if [[ ${#contracts[@]} -gt 0 ]]; then
       if got="$(live_sql "$HERE/scripts/release/ledger.sql" 2>"$said")"; then
-        node "$HERE/scripts/release/live-checks.mjs" ledger "$DB_DIR/supabase/migrations" "$PLAN" "$DB_DIR" <<<"$got" || bad=1
+        told "$(node "$CHECKS" ledger "$DB_DIR/supabase/migrations" "$PLAN" "$DB_DIR" <<<"$got")"
       else no "the live list of database changes could not be read: $(tail -n 1 "$said")"; fi
     fi
     if [[ -n "$state" ]]; then
       if got="$(live_sql "$(dirname "$PLAN")/$state" 2>"$said")"; then
-        node "$HERE/scripts/release/live-checks.mjs" state "$PLAN" <<<"$got" || bad=1
+        told "$(node "$CHECKS" state "$PLAN" <<<"$got")"
       else no "the live state could not be read ($state): $(tail -n 1 "$said")"; fi
     fi
     rm -f "$said"

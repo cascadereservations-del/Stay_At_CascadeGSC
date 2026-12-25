@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import test from 'node:test';
 import { checkReleases } from '../../scripts/ci/check-release-contracts.mjs';
-import { compareLedger, compareState } from '../../scripts/release/live-checks.mjs';
+import { compareLedger, compareState, readsOnly } from '../../scripts/release/live-checks.mjs';
 
 const root = resolve(import.meta.dirname, '..', '..');
 const HEAD = 'a'.repeat(40);
@@ -68,7 +68,7 @@ const host = (ledger, state) => `case "$*" in
   *"bash -s"*) cat >/dev/null; if grep -q "'V '" "$STAND_IN/run.sql"; then printf '%s\\n' ${ledger.map((l) => `'${l}'`).join(' ')}; else printf '%s\\n' ${state.map((l) => `'${l}'`).join(' ')}; fi ;;
 esac`;
 
-function early({ gh = {}, ledger = LEDGER, state = [], stateSql, here = ['20270204000000_advisor_evidence.sql'], ssh = host(ledger, state), drift, driftFile, secrets = '[{"name":"KEY_ONE"}]', plan = {}, releases, noSol = false } = {}) {
+function early({ gh = {}, ledger = LEDGER, state = [], stateSql, here = ['20270204000000_advisor_evidence.sql'], ssh = host(ledger, state), drift, driftFile, secrets = '[{"name":"KEY_ONE"}]', plan = {}, releases, noSol = false, url = ['postgres', '://u:p@localhost/postgres'].join('') } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'early-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -88,7 +88,7 @@ function early({ gh = {}, ledger = LEDGER, state = [], stateSql, here = ['202702
   const sol = join(dir, 'sol', 'scripts');
   mkdirSync(sol, { recursive: true });
   writeFileSync(join(sol, 'check-deploy-drift.mjs'), driftFile ?? `console.log(${drift ?? 0} ? '! door-codes  deployed differs from HEAD' : 'in sync'); process.exit(${drift ?? 0});`);
-  writeFileSync(join(dir, 'url'), ['postgres', '://u:p@localhost/postgres'].join(''));
+  writeFileSync(join(dir, 'url'), url);
   writeFileSync(join(dir, 'pass'), 'x');
   const db = repo(releases ?? { 'a.release.json': { '20270301000000_a.sql': SAFE } });
   for (const m of here) writeFileSync(join(db, 'supabase', 'migrations', m), SAFE);
@@ -146,20 +146,28 @@ test('a live state that reads as expected passes', () => {
   const r = early({ plan: withState, stateSql: STATE_SQL, state: ['S columns 0', 'S blockers 0'] });
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /live state reads as expected \(2 lines\)/);
-  assert.match(r.out, /list of database changes is the repository's/);
+  assert.match(r.out, /ok {6}every recent database change/);
 });
 
-test('a state file that is not one read-only transaction is never run', () => {
-  for (const sql of ['select 1;', STATE_SQL + 'delete from public.guests;', STATE_SQL.replace('rollback;', 'commit;'), STATE_SQL.replace('rollback;', 'end; select 1; rollback;'), STATE_SQL.replace('rollback;', 'select 1;end; rollback;'),
-    STATE_SQL.replace('begin transaction read only;', 'begin;')]) {
-    stops(early({ plan: withState, stateSql: sql, state: ['S columns 0', 'S blockers 0'] }), /live state could not be read \(one-state\.sql\): the file is missing or is not one read-only transaction/);
-  }
+test('a live state that differs is a stop by itself, and so is an expected line that is no state line', () => {
+  stops(early({ plan: withState, stateSql: STATE_SQL, state: ['S columns 0', 'S blockers 3', 'W 2026'] }), /has no line "S blockers 0"\n {8}it reads: S blockers 3\n {8}it reads: W 2026/);
+  stops(early({ plan: { state: { sql: 'one-state.sql', expect: ['sql run finished'] } }, stateSql: STATE_SQL }), /expected state line starts with S/);
+});
+
+test('only a file that reads and rolls back may run', () => {
+  const file = (body, first = 'begin transaction read only;', last = 'rollback;') => `-- a note; commit;\n${first}\n\\pset pager off\n${body}\n${last}\n`;
+  assert.ok(readsOnly(file("set local timezone to 'UTC';\nselect 'a;b' || case when true then 'x'\nend;\nwith a as (select 1) select * from a;")));
+  for (const f of [file('select 1;', 'begin;'), file('select 1;', '', ''), file('select 1;', undefined, 'commit;'), file('select 1;') + 'delete from guests;', file('rollback; delete from guests;'),
+    file('commit; delete from guests;'), file('end; delete from guests;'), file('end and no chain;'), file("select '--'; commit; delete from guests;"), file('set transaction read/**/write;'),
+    file('\\c'), file("select 'com' || 'mit' \\gexec"), file('\\! ls'), file('\\echo `env`'), file('\\getenv p PGPASSWORD'), file('\\o /tmp/x'), file('copy guests to program $$x$$;')]) assert.equal(readsOnly(f), false, f);
+  stops(early({ plan: withState, stateSql: 'delete from guests;', state: ['S columns 0', 'S blockers 0'] }), /live state could not be read \(one-state\.sql\): the file is missing or is not one read-only transaction/);
   stops(early({ plan: withState }), /live state could not be read/);
 });
 
 test('a live list that breaks off, and a host that does not answer, are stops', () => {
   stops(early({ ledger: ['V 20270204000000 advisor_evidence'] }), /could not be read whole/);
   stops(early({ ssh: 'exit 255' }), /the live database was not read/);
+  stops(early({ url: '' }), /url: Not set[\s\S]*the live database was not read/);
 });
 
 test('a comparison of functions that breaks off is asked again one by one', () => {
@@ -173,14 +181,14 @@ test('the live list against the files: what stops and what is only said', () => 
   const list = (...v) => [...v.map((x) => `V ${x}`), `END ${v.length}`].join('\r\n');
   const files = ['20270204000000_a.sql', '20270206000600_door.sql', '20270209000000_night.sql'];
   const ready = compareLedger(list('20260101000000 old_one', '20270204000000 a', '20270209000000 night'), files, ['20270206000600_door.sql']);
-  assert.ok(!ready.some((l) => l.startsWith('NOT OK')), ready.join('\n'));
-  assert.match(ready.join('\n'), /older number and no file here \(not a stop\): 20260101000000 old_one/);
-  assert.match(ready.join('\n'), /later number than this release: 20270209000000/);
+  assert.match(ready.join('\n'), /^ok {6}every recent database change/);
+  // stamped with the real time by a tool: a lower number than the newest files, still a change without a file
+  assert.match(compareLedger(list('20261226013600 by_a_tool', '20270204000000 a', '20270209000000 night'), files, ['20270206000600_door.sql']).join('\n'), /NOT OK {2}20261226013600 by_a_tool: live, but its file is not here/);
   const wrong = compareLedger(list('20270204000000 b', '20270206000600 door'), files, ['20270206000600_door.sql']).join('\n');
   assert.match(wrong, /20270206000600 door: part of this release, but already live/);
   assert.match(wrong, /20270204000000: live as b, here as a/);
   assert.match(wrong, /20270209000000 night: the file is here, but it is neither live nor part of this release/);
-  assert.deepEqual(compareState('S one 1\r\nW x', ['S one 1']), ['ok      the live state reads as expected (1 lines)']);
+  assert.deepEqual(compareState('S one 1\r\nW x', ['S one 1']), ['ok      the live state reads as expected (1 lines)', '        it reads: W x']);
 });
 
 test('live function code that differs stops it, and so does a missing functions worktree', () => {
