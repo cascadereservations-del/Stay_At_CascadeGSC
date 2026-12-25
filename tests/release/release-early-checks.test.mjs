@@ -174,13 +174,13 @@ test('a live state that differs is a stop by itself, and so is an expected line 
 
 test('only a file that reads and rolls back may run', () => {
   const file = (body, first = 'begin transaction read only;', last = 'rollback;') => `-- a note; commit;\n${first}\n\\pset pager off\n${body}\n${last}\n`;
-  assert.ok(readsOnly(file("set local timezone to 'UTC';\nselect 'a;b "T" $' || case when true then 'x'\nend;\nwith a as (select 1) select * from a;")));
+  assert.ok(readsOnly(file("set local timezone to 'UTC';\nselect 'a;b \"T\" $' || case when true then 'x'\nend;\nwith a as (select 1) select * from a;")));
   assert.ok(readsOnly(file('select 1;', 'begin transaction isolation level repeatable read read only;')));
   for (const f of [file('select 1;', 'begin;'), file('select 1;', '', ''), file('select 1;', undefined, 'commit;'), file('select 1;') + 'delete from guests;', file('rollback; delete from guests;'),
     file('commit; delete from guests;'), file('end; delete from guests;'), file('end and no chain;'), file("select '--'; commit; delete from guests;"), file('set transaction read/**/write;'),
     file('\\c'), file("select 'com' || 'mit' \\gexec"), file('\\! ls'), file('\\echo `env`'), file('\\getenv p PGPASSWORD'), file('\\o /tmp/x'), file('copy guests to program $$x$$;'),
     file('select 1 as a \\gset\ncommit;\nselect 2 as b \\gset\ninsert into t values (1);'), file("select $$'$$; commit; select $$'$$;"), file('select 1 as "a\'b"; commit; select 1 as "c\'d";'),
-    file("select E'\\\\''; commit; select ''''';"), file("set local transaction_read_only = off; select nextval('s');")]) assert.equal(readsOnly(f), false, f);
+    file(String.raw`select E'\''; commit; select ''''';`), file("set local transaction_read_only = off; select nextval('s');")]) assert.equal(readsOnly(f), false, f);
   stops(early({ plan: withState, stateSql: 'delete from guests;', state: ['S columns 0', 'S blockers 0'] }), /live state could not be read \(one-state\.sql\): the file is missing or is not one read-only transaction/);
   stops(early({ plan: withState }), /live state could not be read/);
 });
