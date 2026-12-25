@@ -1,4 +1,4 @@
--- receipt_stock_memory (migration 20270207000000). The badly read year no longer stops a receipt, a kept line is remembered, undo forgets it, and the check for a second entry asks
+-- receipt_stock_memory (migration 20270206000550). The badly read year no longer stops a receipt, a kept line is remembered, undo forgets it, and the check for a second entry asks
 -- only when it should: same photo, same order or parcel, or same item + price + day with no number to tell them apart. Fixtures use d7200000-... on their own property; everything rolls back.
 begin;
 select plan(49);
