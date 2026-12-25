@@ -24,6 +24,8 @@ export type Fields = {
   security_deposit_required?: number | string | null;
   /** The guest's private booking page (stay.html#t=...), message 1 only. index.ts mints it when the message is really being sent. */
   stay_link?: string | null;
+  /** Who still needs to send a name or an ID photo (stay.ts readMissing). null or absent: not read, so the message asks as for a new booking. */
+  missing?: { me: boolean; co: number; named: boolean } | null;
   /** House details (app_settings wifi_ssid, wifi_password). Only the template placeholders read them. */
   wifi_name?: string; wifi_password?: string;
   review_facebook_url?: string; review_google_url?: string; review_airbnb_url?: string;
@@ -59,15 +61,37 @@ export function atCheckinLine(f: Fields): string {
 /** Our two ways to pay, as the booking site says. Only the GCash number is written here; the bank details go out on request. */
 const PAY_BY = 'by GCash to 0956 011 5744 (account name Cascades, Marifel Suzanne Boncales) or by UnionBank transfer (details on request)';
 /** Message 2's "Before You Arrive" paragraph (D-257, s138). */
+/** What is still missing, or, when it was not read, what a new booking needs: the main guest's ID and one name and ID per companion. */
+export function missingOf(f: Fields) {
+  return f.missing ?? { me: true, co: Math.max(0, (Number(f.pax) || 1) - 1), named: false };
+}
+/** Lloyd, Dec 25 18:40: "since you are coming with companions, may we have..." their details, to register them for a smooth check-in.
+ *  Only what is missing is asked; '' when nothing is. */
+export function idAsk(f: Fields): string {
+  const m = missingOf(f), one = m.co === 1;
+  if (!m.me && !m.co) return '';
+  const theirs = m.named ? (one ? 'their ID' : 'their IDs') : (one ? 'their name and ID' : 'their names and IDs');
+  const ask = !m.co ? 'a photo of your ID' : m.me ? (m.named ? 'your ID and theirs' : `your ID and ${theirs}`) : theirs;
+  const since = !m.co ? 'For a smooth check-in' : one ? 'Since you\'re coming with a companion' : 'Since you\'re coming with companions';
+  const who = !m.co ? 'you' : m.me ? (one ? 'you both' : 'everyone') : 'them';
+  return `${since}, may we have ${ask}? We'll register ${who} with the village security, so you can enter the community and check in without delays.`;
+}
+
+/** Message 2's arrival note (Lloyd, Dec 25 18:05 "Message words are okay"): one warm block in place of the long "Before You Arrive" part.
+ *  A line shows only while it is still needed; the door code line names what it waits on. */
 export function beforeYouArrive(f: Fields, c: Channel): string {
-  const due = day(f.checkin_date, -1), where = replyChannel(c), bal = legacyOf(f);
-  if (f.security_deposit_paid === true) return bal === null ? `💳 Before You Arrive
-Thank you, your ${DEP(f)} refundable security deposit is already with us, so there is nothing more to pay. Your door code follows once your IDs are in, normally one day before check-in.` : `💳 Before You Arrive
-Thank you, your ${DEP(f)} refundable security deposit is already with us. The ${peso(bal)} balance of your stay is due by the day before check-in, ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your door code follows once the balance and your IDs are in.`;
-  if (bal !== null) return `💳 Before You Arrive
-The ${peso(bal)} balance of your stay and the ${DEP(f)} refundable security deposit, ${peso(bal + depositOf(f))} in all, are due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your door code follows once the balance, the deposit and your IDs are in.`;
-  return `💳 Before You Arrive
-The ${DEP(f)} refundable security deposit is due at least a day before check-in, by ${due}. You may send it ${PAY_BY} and share the receipt ${where}. Your door code follows once the deposit and your IDs are in.`;
+  const due = day(f.checkin_date, -1), bal = legacyOf(f), m = missingOf(f), depIn = f.security_deposit_paid === true;
+  const here = f.stay_link ? 'here' : c === 'email' ? 'by replying to this e-mail' : 'here in the chat';
+  const link = f.stay_link ? `:\n${f.stay_link}` : '.';
+  const lines = ['🌿 Your home is almost ready'];
+  if (m.co) lines.push(`Who is coming with you? Share ${m.me ? 'your ID and ' : ''}${m.named ? (m.co === 1 ? 'their ID' : 'their IDs') : m.co === 1 ? 'their name and ID' : 'their names and IDs'} ${here}, and we'll let the gate know${link}`);
+  else if (m.me) lines.push(`Share your ID ${here}, and we'll let the gate know${link}`);
+  if (bal !== null) lines.push(`The ${peso(bal)} balance of your stay is due by ${due}.${depIn ? ` You may send it ${PAY_BY}, and share the receipt ${c === 'email' ? 'by replying to this e-mail' : 'in this chat'}.` : ''}`);
+  if (!depIn) lines.push(`Your ${DEP(f)} deposit comes back to you after check-out. You can send it by ${due}, ${PAY_BY}, and share the receipt ${c === 'email' ? 'by replying to this e-mail' : 'in this chat'}.`);
+  const wait = [m.me || m.co ? 'ids' : '', bal !== null ? 'balance' : '', depIn ? '' : 'deposit'].filter(Boolean);
+  const once = !wait.length ? '' : wait.length > 1 ? ', once these are in' : wait[0] === 'ids' ? `, once ${m.me && !m.co ? 'your ID is' : 'the IDs are'} in` : `, once your ${wait[0]} is in`;
+  lines.push(`Your door code arrives the day before check-in${once}.`);
+  return lines.join('\n');
 }
 
 export const SUBJECT: Record<BuiltinKey, string> = {
@@ -82,8 +106,9 @@ export const SUBJECT: Record<BuiltinKey, string> = {
 
 /** When the door code comes (owner, Dec 2026: normally one day before, never "at least 24 hours"). */
 function pinWhen(f: Fields): string {
-  const wait = [legacyOf(f) !== null ? 'your balance' : '', 'your IDs', f.security_deposit_paid === true ? '' : 'the deposit'].filter(Boolean);
-  return `We send your door code once ${wait.length > 1 ? `${wait.slice(0, -1).join(', ')} and ${wait.at(-1)}` : wait[0]} are in, normally one day before your arrival.`;
+  const m = missingOf(f), wait = [legacyOf(f) !== null ? 'your balance' : '', m.me || m.co ? 'the IDs' : '', f.security_deposit_paid === true ? '' : 'the deposit'].filter(Boolean);
+  if (!wait.length) return 'We send your door code normally one day before your arrival.';
+  return `We send your door code once ${wait.length > 1 ? `${wait.slice(0, -1).join(', ')} and ${wait.at(-1)} are` : `${wait[0]} ${wait[0] === 'the IDs' ? 'are' : 'is'}`} in, normally one day before your arrival.`;
 }
 function confirmation(f: Fields, c: Channel): string {
   return `Welcome home to Cascade Hideaway, ${firstName(f.guest_name)} 🌿
@@ -99,17 +124,12 @@ We're happy to confirm your stay with us. Your booking is all set, and we're alr
 • Google Maps: https://maps.app.goo.gl/9vn8KyDwNrXPmJqT9
 • Parking: Free for one car, on the shared roadside in front of the unit, first come, first served
 
-🌿 To help us prepare a smooth and hassle-free arrival for you, may we request the following details for all staying guests:
-• Full name of each guest
-• Contact number of the main guest
-• A photo of a valid ID for all staying guests
+${idAsk(f) ? `🌿 ${idAsk(f)}
 
-These details allow us to pre-register your stay with the village security and coordinate gate access, so you can enter the community and check in smoothly without delays.
-
-${f.stay_link ? `You can add each guest's name and ID on your private booking page:
+${f.stay_link ? `You can share these details on your private booking page:
 ${f.stay_link}
 
-Or you may send them ${replyChannel(c)}, whichever is easier for you.` : `You may send these details ${replyChannel(c)} whenever convenient.`} ${pinWhen(f)}
+Or you may send them ${replyChannel(c)}, whichever is easier for you.` : `You may send these details ${replyChannel(c)} whenever convenient.`} ` : ''}${pinWhen(f)}
 
 Our goal is to make your arrival seamless, secure, and completely stress-free, so you can simply settle in and enjoy your time at Cascade Hideaway.
 
