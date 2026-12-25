@@ -1,7 +1,7 @@
 // notify-staff-inbox kind door_code (door_codes_20270206): parsing, the claim key, the lock-screen words and who gets it. Frozen clock, fake phones.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { claimKey, type InboxDeps, parseEvent, runInbox, type Sub } from './inbox.ts';
-import { DOOR_CODE_REASONS, doorCodeBody, doorCodeTag } from './door-code.ts';
+import { codeUpdateBody, DOOR_CODE_REASONS, doorCodeBody, type DoorCodeStay, doorCodeTag, stayDates } from './door-code.ts';
 
 const NOW = Date.UTC(2027, 0, 5, 3, 0, 0);
 const subs: Sub[] = [{ id: 's1', endpoint: 'https://fcm.googleapis.com/fcm/send/a', p256dh: 'p', auth: 'a' }];
@@ -86,7 +86,7 @@ Deno.test('safeguards: a critical door alert has its own push tag per reason (ne
   assertEquals(doorCodeTag('no_code_today'), 'door-urgent-no-code-today');
   assertEquals(doorCodeTag('battery_low'), 'door-code');
   assertEquals(doorCodeTag('no_code_48h'), 'door-code');
-  assertEquals(new Set(DOOR_CODE_REASONS.map(doorCodeTag)).size, 13, 'twelve critical tags plus the shared one (door_lock_codes: still open, missing and ends early are critical)');
+  assertEquals(new Set(DOOR_CODE_REASONS.map((r) => doorCodeTag(r))).size, 13, 'twelve critical tags plus the shared one (door_lock_codes: still open, missing and ends early are critical)');
   const f = fake();
   const p = parseEvent({ kind: 'door_code', reason: 'booking_missing', n: 1, key: 'booking_missing:0011223344556677' });
   assert(p.ok);
@@ -159,4 +159,61 @@ Deno.test('door lock codes review fix: a code no longer on the lock, or ending o
   }
   assertEquals(doorCodeBody('lock_code_missing', 1), "A guest's door code is no longer on the lock. Tap to check.");
   assertEquals(doorCodeBody('lock_code_ends_early', 1), "A guest's door code ends on the lock before check-out. Fix it in TTLock.");
+});
+
+// door_code_notices_20270206: the code update (one push per stay). Made-up guests and dates; 4821 and 6390 are invented codes.
+const cs = (what: DoorCodeStay['what'], first: string | null = 'Ana', from: string | null = '2027-12-26', to: string | null = '2027-12-27', tag: string | null = '0a1b2c3d4e5f'): DoorCodeStay =>
+  ({ what, first, from, to, tag });
+
+Deno.test('code_update: the exact words, by where the code stands now', () => {
+  assertEquals(codeUpdateBody(cs('on_lock')), 'Door code for Ana (26–27 Dec) is on the lock.');
+  assertEquals(codeUpdateBody(cs('changed')), 'Door code for Ana (26–27 Dec) changed on the lock.');
+  assertEquals(codeUpdateBody(cs('saved')), 'Door code for Ana (26–27 Dec) was saved. Tap to check it on the lock.');
+  assertEquals(codeUpdateBody(cs('removed')), 'Door code for Ana (26–27 Dec) was removed.');
+  assertEquals(codeUpdateBody(cs('on_lock', null)), 'Door code for a guest (26–27 Dec) is on the lock.');
+  assertEquals(codeUpdateBody(cs('on_lock', 'Ana', null, null)), 'Door code for Ana is on the lock.');
+  assertEquals(codeUpdateBody(cs('on_lock', 'Ana', '2027-12-29', '2028-01-08')), 'Door code for Ana (29 Dec–8 Jan) is on the lock.');
+  assertEquals(codeUpdateBody(undefined), 'A door code was updated. Tap to see.');
+  assertEquals(codeUpdateBody(undefined, 3), '3 door codes were updated. Tap to see.');
+  assertEquals(doorCodeBody('code_update', 1, false, cs('removed')), 'Door code for Ana (26–27 Dec) was removed.');
+  assertEquals(stayDates('2027-12-26', null), '26 Dec');
+  assertEquals(stayDates('not a day', '2027-12-27'), '');
+});
+
+Deno.test('code_update: parsed with its stay; a code, a digit in a name, a bad date or tag never gets through; other reasons never carry a stay', () => {
+  const p = parseEvent({ kind: 'door_code', reason: 'code_update', n: 1, key: 'code_update:0011223344556677', code: '4821',
+    stay: { what: 'changed', first: 'Ana', from: '2027-12-26', to: '2027-12-27', tag: '0a1b2c3d4e5f', code: '4821', phone: '09000004821' } });
+  assertEquals(p, { ok: true, value: { kind: 'door_code', reason: 'code_update', n: 1, key: 'code_update:0011223344556677', stay: cs('changed') } });
+  const q = parseEvent({ kind: 'door_code', reason: 'code_update', n: 1, key: 'code_update:0011223344556677',
+    stay: { what: 'on_lock', first: 'An4', from: '4821', to: '2027-13-40', tag: 'zz-a@test.invalid' } });
+  assert(q.ok);
+  assertEquals((q.value as { stay?: unknown }).stay, { what: 'on_lock', first: null, from: null, to: null, tag: null });
+  const r = parseEvent({ kind: 'door_code', reason: 'code_update', n: 1, key: 'code_update:0011223344556677', stay: { what: '6390', first: 'Ana' } });
+  assert(r.ok); assertEquals((r.value as { stay?: unknown }).stay, undefined, 'an unknown what: no stay words (the generic words)');
+  const s = parseEvent({ kind: 'door_code', reason: 'lock_failed', n: 1, key: KEY, stay: { what: 'on_lock', first: 'Ana' } });
+  assert(s.ok); assertEquals((s.value as { stay?: unknown }).stay, undefined);
+});
+
+Deno.test('code_update: never a code, a year or any long number in the words', () => {
+  for (const w of ['on_lock', 'changed', 'saved', 'removed'] as const) for (const f of ['Ana', null]) for (const [a, b] of [['2027-12-26', '2027-12-27'], ['2027-12-29', '2028-01-08'], [null, null]]) {
+    const body = codeUpdateBody(cs(w, f, a, b));
+    assert(!/\d{3,}/.test(body), body);
+    assert(!body.includes('4821') && !body.includes('2027') && !body.includes('2028'), body);
+    assert(body.length < 100, body);
+  }
+});
+
+Deno.test("code_update: one push to the owner/admin inbox phones, under the stay's own tag (a newer one replaces it); once per key", async () => {
+  const f = fake();
+  const p = parseEvent({ kind: 'door_code', reason: 'code_update', n: 1, key: 'code_update:0011223344556677',
+    stay: { what: 'on_lock', first: 'Ana', from: '2027-12-26', to: '2027-12-27', tag: '0a1b2c3d4e5f' } });
+  assert(p.ok);
+  const out = await runInbox(p.value, f.deps);
+  assertEquals(out.push.sent, 1);
+  assertEquals(f.calls, ['recipients', 'claim:door_code:code_update:0011223344556677']); // never noticeRecipients (every staff)
+  assertEquals(f.sent[0], { title: 'Cascade Staff', body: 'Door code for Ana (26–27 Dec) is on the lock.', url: './#home', tag: 'door-code-stay-0a1b2c3d4e5f' });
+  assertEquals((await runInbox(p.value, { ...f.deps, claim: async () => false })).skipped, 'already_sent');
+  assertEquals(doorCodeTag('code_update', cs('on_lock', 'Ana', null, null, null)), 'door-code', 'no tag: the shared door-code tag');
+  assertEquals(doorCodeTag('code_update', cs('saved', 'Ana', null, null, 'ffffffffffff')).length <= 40, true, 'the phone keeps 40 characters of a tag');
+  assertEquals(doorCodeTag('lock_failed', cs('on_lock')), 'door-urgent-lock-failed', 'other reasons keep their tags');
 });

@@ -137,6 +137,12 @@ Deno.test('deps: the report and the alert go where and how they should', async (
   assertEquals(JSON.parse(hits[0].body), { kind: 'door_code', reason: 'lock_failed', n: 1, key: 'lock_failed:00ff', lock_writes: false });
   assertEquals(await d.notify('checkout_recent_use', 1, 'checkout_recent_use:00ff', true), true);
   assertEquals(JSON.parse(hits[1].body).lock_writes, true, 'the lock-writes state goes with the push (its words for a held check-out)');
+  // door_code_notices_20270206: a code update carries its stay's words; any other reason never does (made-up guest)
+  const stay = { what: 'on_lock', first: 'Ana', from: '2027-01-05', to: '2027-01-08', tag: '0a1b2c3d4e5f' };
+  assertEquals(await d.notify('code_update', 1, 'code_update:00ff', false, stay), true);
+  assertEquals(JSON.parse(hits[2].body), { kind: 'door_code', reason: 'code_update', n: 1, key: 'code_update:00ff', lock_writes: false, stay });
+  assertEquals(await d.notify('lock_failed', 1, 'lock_failed:00fe', false, stay), true);
+  assertEquals(JSON.parse(hits[3].body).stay, undefined);
 });
 
 Deno.test('deps: report v4, v3 or v2 missing (not applied yet): the report goes to the next one down (list, history, entries left out); any other error stops', async () => {
