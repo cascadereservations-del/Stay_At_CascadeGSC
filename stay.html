@@ -61,7 +61,7 @@
   /* one-card booking page (Lloyd, Dec 25: elegant, the booking and a thank-you, one gentle nudge) */
   .st-hero { text-align: center; padding-top: 1.6rem; }
   .st-hero .st-tick { display: block; width: 52px; height: 52px; margin: 0 auto .5rem; }
-  .st-hero h1 { margin: 0 0 .5rem; color: var(--ink); font: italic 600 36px/1.05 var(--serif); letter-spacing: -.01em; text-wrap: balance; }
+  .st-hero h2 { margin: 0 0 .5rem; color: var(--ink); font: italic 600 36px/1.05 var(--serif); letter-spacing: -.01em; text-wrap: balance; }
   .st-hero p.st-lead { margin: 0 0 1.1rem; color: #43342C; }
   .st-tik { text-align: left; padding: 14px 16px; border-radius: 20px; background: linear-gradient(135deg, #FBEBCB, #F6DDC9 62%, #E9DDCB); box-shadow: inset 0 0 0 1px rgba(255,252,244,.8), 0 10px 26px rgba(140,92,34,.12); }
   .st-tik .row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); text-align: center; }
@@ -69,7 +69,7 @@
   .st-tik .n { display: block; font-size: 14px; color: #5F4326; }
   .st-tik .d { display: block; margin: 2px 0; font: 600 26px/1.1 var(--serif); color: #3A2413; font-feature-settings: "lnum"; }
   .st-tik .rf { margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed rgba(122,82,38,.4); font-size: 15px; color: #5F4326; text-align: center; }
-  .st-step { text-align: left; margin-top: .4rem; } .st-step .st-btn { width: 100%; } .st-step h2 { margin: 0 0 .4rem; color: var(--ink); font: 600 26px/1.1 var(--serif); }
+  .st-step { text-align: left; margin-top: .4rem; } .st-step .st-btn { width: 100%; } .st-step > .st-note:last-child, .st-step .st-later { display: block; margin: .9rem auto 0; text-align: center; } .st-later { background: none; border: 0; min-height: 44px; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; } .st-step h2 { margin: 0 0 .4rem; color: var(--ink); font: 600 26px/1.1 var(--serif); }
   .st-next { margin-top: 1.1rem; } .st-next p { margin: 0 0 .9rem; } .st-next .st-btn { margin: 0 auto; }
   .st-more details { border-top: 1px solid var(--line); } .st-more details:first-child { border-top: 0; }
   .st-more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--ink); font-weight: 500; list-style: none; }
@@ -255,16 +255,15 @@
   }
   function personRow(n, name, known, isSelf, of) {
     var box = el('fieldset', 'ai-person');
-    box.appendChild(el('legend', '', (isSelf ? 'Guest ' + n + ' (you)' : 'Guest ' + n) + (of > 1 ? ' of ' + of : '')));
+    box.appendChild(el('legend', '', isSelf ? 'You' : (name || 'Your companion')));
     var nameIn = el('input'); nameIn.type = 'text'; nameIn.value = name || ''; nameIn.maxLength = 80; nameIn.autocomplete = isSelf ? 'name' : 'off';
     if (known) nameIn.readOnly = true;
     box.appendChild(field('Full name', nameIn));
-    var contactIn = el('input'); contactIn.type = 'tel'; contactIn.autocomplete = isSelf ? 'tel' : 'off'; contactIn.maxLength = 20; contactIn.placeholder = 'Optional';
-    if (!of) box.appendChild(field('Mobile number', contactIn));
+    var contactIn = el('input'); contactIn.type = 'tel'; contactIn.autocomplete = isSelf ? 'tel' : 'off'; contactIn.maxLength = 20;
+    if (isSelf && !direct) box.appendChild(field('Mobile number', contactIn)); /* a companion gives a name and an ID only; a direct booker gave a number when booking */
     var typeIn = el('select');
     ID_TYPES.forEach(function (t) { var o = el('option', '', t[1]); o.value = t[0]; typeIn.appendChild(o); });
     typeIn.value = (known && known.id_type) || '';
-    if (!of) box.appendChild(field('ID type', typeIn));
     var got = el('p', 'ai-got', 'ID received'); got.hidden = !(known && known.has_id);
     box.appendChild(got);
     var fileIn = el('input'); fileIn.type = 'file'; fileIn.accept = 'image/*';
@@ -338,10 +337,10 @@
     var a = el('a', '', 'Privacy'); a.href = 'privacy.html';
     priv.appendChild(a);
 
-    var btn = el('button', 'st-btn', all ? 'Send to Cascade' : (wait.length > 1 ? 'Continue' : 'Done')); btn.type = 'button';
+    var btn = el('button', 'st-btn', all ? 'Save' : (wait.length > 1 ? 'Continue' : 'Done')); btn.type = 'button';
     function say(cls, text) { out.className = cls; out.textContent = text; }
     btn.addEventListener('click', function () {
-      if (!all && !(rows[0].file.files && rows[0].file.files[0])) { say('st-err', 'Please add a photo of the ID first.'); return; }
+      if (!all && !(rows[0].file.files && rows[0].file.files[0])) { say('st-err', 'Add a photo of the ID to continue. You can come back to this any time.'); return; }
       var send = [];
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i], name = r.name.value.trim(), file = r.file.files && r.file.files[0], contact = r.contact.value.trim();
@@ -478,7 +477,7 @@
   function stayCard(s) {
     var ok = s.state === 'confirmed', holder = el('div'), hero = el('section', 'st-card st-hero');
     hero.appendChild(mark(ok));
-    heroHead = el('h1', '', ok ? 'Your stay is confirmed.' : 'We have your payment.');
+    heroHead = el('h2', '', ok ? 'Your stay is confirmed.' : 'We have your receipt.');
     hero.appendChild(heroHead);
     hero.appendChild(el('p', 'st-lead', ok ? 'Thank you. We look forward to welcoming you.' : 'Thank you. We\u2019re checking it now, and this page updates on its own.'));
     var tik = el('div', 'st-tik'), r = el('div', 'row');
@@ -500,11 +499,11 @@
       var rest = (typeof m.total === 'number' && typeof m.reservation_payment === 'number') ? Math.max(0, m.total - m.reservation_payment) : null;
       var today = new Date(isFinite(Date.parse(s.server_now)) ? Date.parse(s.server_now) : Date.now()).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
       var settled = ok && typeof m.balance_due_date === 'string' && m.balance_due_date < today;
-      if (!settled && rest !== 0) row(g, ok ? 'Balance due' : 'Remaining balance', rest === null ? 'to be confirmed' : peso(rest) + ' by ' + day(m.balance_due_date));
+      if (!settled && rest !== 0) row(g, ok ? 'Balance due' : 'Remaining balance', rest === null ? 'to follow' : peso(rest) + ' by ' + day(m.balance_due_date));
       row(g, 'Security deposit', peso(m.security_deposit) + ' refundable' + (deposit.paid ? ', received' : m.balance_due_date ? ', by ' + day(m.balance_due_date) : ''));
       fold(heroMore, 'Payment', g);
     }
-    if (ok) fold(heroMore, 'Address and directions', el('p', '', 'Your exact address and directions arrive in your personal confirmation message.'));
+    if (ok) fold(heroMore, 'Address and directions', el('p', '', 'We\u2019ll send your exact address and directions in your confirmation message.'));
     if (s.money) { fold(heroMore, 'Stay terms', policy); policy.hidden = false; if (s.money.security_deposit > 0) policy.querySelector('[data-deposit]').textContent = peso(s.money.security_deposit); }
     holder.appendChild(heroMore);
     setView(holder);
@@ -522,7 +521,7 @@
     if (first) heroHead.textContent = 'Your stay is confirmed, ' + first + '.';
     heroSlot.textContent = '';
     if (all) {
-      heroSlot.appendChild(el('p', '', 'Almost home. Your door code comes a day before you arrive' + (deposit.paid === false ? ', once your deposit is in.' : '.')));
+      heroSlot.appendChild(el('p', '', 'Almost home. Your door code comes a day before you arrive' + (deposit.paid !== true ? ', once your ' + deposit.amount + ' refundable deposit is in. You can send it in our chat.' : '.')));
       var guide = el('a', 'st-btn', 'Open your welcome guide'); guide.href = 'https://tinyurl.com/WelcomeToCascade'; guide.target = '_blank'; guide.rel = 'noopener noreferrer'; heroSlot.appendChild(guide);
       var old = heroMore.querySelector('.st-fix'); if (old) old.remove();
       fold(heroMore, 'Change a photo', intakeForm(ctx, t, sent, true)).className = 'st-fix';
@@ -530,7 +529,7 @@
     }
     heroSlot.appendChild(el('p', '', nudge(list, pl.bookerAt)));
     var go = el('button', 'st-btn', 'Prepare my arrival'); go.type = 'button';
-    var open = function () { heroSlot.textContent = ''; var f = intakeForm(ctx, t, sent); f.className = 'st-step'; heroSlot.appendChild(f); return f; };
+    var open = function () { heroSlot.textContent = ''; var f = intakeForm(ctx, t, sent); f.className = 'st-step'; var later = el('button', 'st-later', 'Finish later'); later.type = 'button'; later.addEventListener('click', function () { fillHero(ctx, t, ''); }); f.insertBefore(later, f.lastChild); heroSlot.appendChild(f); return f; };
     go.addEventListener('click', function () { var f = open(); f.scrollIntoView({ behavior: 'smooth', block: 'start' }); var i = f.querySelector('input[type="text"]'); if (i) i.focus({ preventScroll: true }); });
     heroSlot.appendChild(go);
     if (sent) open();

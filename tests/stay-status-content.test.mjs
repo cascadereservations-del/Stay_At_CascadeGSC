@@ -49,7 +49,7 @@ test('the Before you arrive form asks for a name, a mobile, an ID type and a pho
   const form = stay.slice(stay.indexOf('SPEC-42 s4b'), stay.indexOf('function render(s)'));
   assert.ok(form.length > 1000, 'the intake form code is present');
   assert.doesNotMatch(form, /birth|address/i);
-  assert.deepEqual([...form.matchAll(/field\('([^']+)'/g)].map((m) => m[1]), ['Full name', 'Mobile number', 'ID type'], 'the only typed fields');
+  assert.deepEqual([...form.matchAll(/field\('([^']+)'/g)].map((m) => m[1]), ['Full name', 'Mobile number'], 'the only typed fields: a companion gives a name and an ID photo; the mobile is for an Airbnb booker only');
   assert.match(form, /setAttribute\('capture', 'environment'\)/, 'Take a photo opens the camera'); assert.match(form, /removeAttribute\('capture'\)/, 'Choose a photo opens the gallery');
   assert.match(form, /we never record the ID number/);
   assert.match(form, /guest-intake/);

@@ -42,12 +42,12 @@ test.describe('guest intake form', () => {
   test('confirmed: the section shows one card per guest, the booker first with their name, and the context call keeps the token out of the URL', async ({ page }) => {
     const seen = await mock(page);
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('#stView h1')).toHaveText('Your stay is confirmed, Ben.');
+    await expect(page.locator('#stView .st-hero h2')).toHaveText('Your stay is confirmed, Ben.');
     await expect(page.locator('.st-next')).toHaveText(/Share your ID and your companion’s name and ID when it suits you/);
     await prep(page);
     await expect(page.getByRole('heading', { name: 'Prepare your arrival' })).toBeVisible();
     await expect(page.locator('.ai-person')).toHaveCount(1); // one guest at a time
-    await expect(page.locator('.ai-person').first().locator('legend')).toHaveText('Guest 1 (you) of 2');
+    await expect(page.locator('.ai-person').first().locator('legend')).toHaveText('You');
     await expect(page.locator('.ai-person').first().locator('input[type="text"]')).toHaveValue('Ben Cruz');
     await expect(page.locator('.ai-person input[type="tel"], .ai-person select')).toHaveCount(0); // name and ID photo only
     await expect(page.locator('.st-step')).toContainText('we never record the ID number');
@@ -64,7 +64,7 @@ test.describe('guest intake form', () => {
     await expect(page.locator('.st-next')).toHaveText(/^Share your companion’s name and ID when it suits you/);
     await prep(page);
     await expect(page.locator('.ai-person')).toHaveCount(1);
-    await expect(page.locator('.ai-person legend')).toHaveText('Guest 2 of 2');
+    await expect(page.locator('.ai-person legend')).toHaveText('Your companion');
     await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
   });
 
@@ -91,7 +91,7 @@ test.describe('guest intake form', () => {
     const seen = await mock(page);
     await page.goto(`/stay.html#t=${TOKEN}`); await prep(page);
     await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(page.locator('.st-step [role="status"]')).toContainText('Please add a photo of the ID first.');
+    await expect(page.locator('.st-step [role="status"]')).toContainText('Add a photo of the ID to continue.');
     await page.locator('.ai-person input[type="text"]').fill('');
     await page.locator('.ai-person input[type="file"]').setInputFiles({ name: 'id.png', mimeType: 'image/png', buffer: PNG });
     await page.getByRole('button', { name: 'Continue' }).click();
@@ -119,7 +119,7 @@ test.describe('guest intake form', () => {
   test('no section when the context says the guest cannot be saved', async ({ page }) => {
     const a = await mock(page, { intake: context({ can_save: false }) });
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('#stView h1')).toHaveText(/^Your stay is confirmed/);
+    await expect(page.locator('#stView .st-hero h2')).toHaveText(/^Your stay is confirmed/);
     await expect(page.locator('#stArrive')).toBeEmpty();
     expect(a.context).toHaveLength(1);
   });
@@ -127,7 +127,7 @@ test.describe('guest intake form', () => {
   test('a neutral 404 from guest-intake leaves the status page alone', async ({ page }) => {
     await mock(page, { intakeStatus: 404, intake: { error: 'invalid_guest_access' } });
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('#stView h1')).toHaveText(/^Your stay is confirmed/);
+    await expect(page.locator('#stView .st-hero h2')).toHaveText(/^Your stay is confirmed/);
     await expect(page.locator('#stArrive')).toBeEmpty();
   });
 
@@ -135,7 +135,7 @@ test.describe('guest intake form', () => {
     const held = { ...confirmed, status: { ...confirmed.status, state: 'under_review', timeline: confirmed.status.timeline } };
     const seen = await mock(page, { status: held });
     await page.goto(`/stay.html#t=${TOKEN}`);
-    await expect(page.locator('#stView h1')).toHaveText('We have your payment.');
+    await expect(page.locator('#stView .st-hero h2')).toHaveText('We have your receipt.');
     expect(seen.context).toHaveLength(0);
   });
 
