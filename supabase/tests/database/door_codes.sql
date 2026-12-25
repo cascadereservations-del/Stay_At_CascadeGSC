@@ -1,7 +1,7 @@
 -- door_codes_20270206: guest door codes. MADE-UP property, people, stays and codes only (4821 and the like are invented). Inside begin/rollback.
 -- Dates count from today in Manila. The server pass takes its own clock (p_now), so the alerts are tested at fixed Manila hours.
 begin;
-select plan(197);
+select plan(198);
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (
@@ -68,12 +68,17 @@ select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_from')::
 select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') -> 'start' @> jsonb_build_object('at', pg_temp.mnl(0, '14:00'), 'why', 'checkin', 'ready_at', null, 'allowed_at', null),
           'the card''s start: check-in time, no unit ready yet');
 select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_to')::timestamptz, pg_temp.mnl(3, '12:00'), 'ends at the stay''s own check-out (the house time, 12:00), not a day after');
-select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', null) @> '{"ok": true, "code": "4821", "kind": "generated", "generated_from": "phone", "lock_status": "pending", "lock_error": "Waiting for the lock test"}',
-          'Use: the proposed code is saved, waiting for the lock test');
+select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', null) @> '{"ok": true, "code": "4821", "kind": "generated", "generated_from": "phone", "lock_status": "pending", "lock_error": null}',
+          'Use: the proposed code is saved, pending (door_lock_codes_20270206: no "Waiting for the lock test")');
 select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '4821') ->> 'reason', 'in_use', 'the same digits on another stay are refused');
 select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '1234') ->> 'reason', 'weak', 'a weak code is refused');
 select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '12a4') ->> 'reason', 'invalid', 'only 4 to 9 digits');
-select is(public.staff_door_code_sent_v1('zz-dc-a@test.invalid', true) ->> 'sent_by_role', 'owner', 'Sent on, by the owner');
+select is(public.staff_door_code_sent_v1('zz-dc-a@test.invalid', true) ->> 'reason', 'not_on_lock', 'door_lock_codes_20270206: Sent is refused for a code not in the lock''s list');
+-- (as if Sent had gone through, so the rest of this file runs as before)
+reset role;
+update public.door_codes set sent_at = now(), sent_by = 'dc600000-0000-4000-8000-0000000000a1' where stay_uid = 'zz-dc-a@test.invalid' and removed_at is null;
+select public.door_code_event_v1(id, 'sent', 'dc600000-0000-4000-8000-0000000000a1') from public.door_codes where stay_uid = 'zz-dc-a@test.invalid' and removed_at is null;
+select set_config('role', 'authenticated', true);
 select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', '5937') @> '{"ok": true, "code": "5937", "kind": "custom", "sent_at": null, "proposed": "4821"}',
           'a typed code replaces it and turns Sent off');
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');
@@ -176,6 +181,12 @@ set local role authenticated;
 select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') -> 'start' @> '{"why": "ready", "ready_how": "ready", "ready_by_role": "cleaner", "started": true}', 'owner: started at unit ready');
 reset role;
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a3');
+select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"test": "ready"}' and public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'code' is null,
+          'door_lock_codes_20270206 review fix 10: the cleaner sees no digits while the lock list does not list the code');
+-- door_lock_codes_20270206 review fix 10: the cleaner's digits follow the lock list (a read lists A's entry)
+insert into public.door_lock_codes(property_id, pwd_id, name, pwd_type, start_at, end_at, kind, stay_uid, digits)
+select d.property_id, d.ttlock_pwd_id, 'Zz test', 3, d.valid_from, d.valid_to + interval '1 day', 'guest', d.stay_uid, d.code from public.door_codes d where d.id = current_setting('dc.a')::uuid
+on conflict (property_id, pwd_id) do nothing;
 select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') @> '{"code": "5937", "test": "ready"}', 'cleaner: the digits on the check-in day, ready to test');
 select ok(public.staff_door_code_test_v1('zz-dc-a@test.invalid') @> '{"ok": true, "test": "waiting"}', 'Test the code: waiting for the lock');
 reset role;
@@ -500,6 +511,10 @@ select ok(public.door_code_test_day_v1('dc500000-0000-4000-8000-0000000000a1', '
           and public.door_code_test_day_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-h@test.invalid', public.manila_today() + 70)
           and not public.door_code_test_day_v1('dc500000-0000-4000-8000-0000000000a1', 'zz-dc-g@test.invalid', public.manila_today() + 59),
           'the cleaner may test from the ready press to the check-in day; not before ready');
+-- door_lock_codes_20270206 review fix 10: the cleaner's digits follow the lock list (a read lists H's entry)
+insert into public.door_lock_codes(property_id, pwd_id, name, pwd_type, start_at, end_at, kind, stay_uid, digits)
+select d.property_id, d.ttlock_pwd_id, 'Zz test', 3, d.valid_from, d.valid_to + interval '1 day', 'guest', d.stay_uid, d.code from public.door_codes d where d.id = current_setting('dc.h1')::uuid
+on conflict (property_id, pwd_id) do nothing;
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a3');
 set local role authenticated;
 select ok(public.staff_door_code_v1('zz-dc-h@test.invalid') @> '{"test": "ready", "test_day": true}' and public.staff_door_code_v1('zz-dc-h@test.invalid') ->> 'code' ~ '^[0-9]{4}$',
