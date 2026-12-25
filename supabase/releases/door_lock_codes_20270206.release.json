@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/door-lock-codes",
-    "commit": "48a9ad38e2c8fe0f411ed087e1d6c9738fade4f1"
+    "commit": "84898bcc9d297c93de10bd69032f25ab65a66c36"
   },
   "migrations": [
     "20270206000500_door_lock_codes.sql"
   ],
   "migration_sha256": {
-    "20270206000500_door_lock_codes.sql": "60acbff15ab99ce1e3b0a211b70dbb29c0a93b5e502fc6b701da354c399eed98"
+    "20270206000500_door_lock_codes.sql": "4491102cf8483e856afa640da349f90918dd46a086defc91c49ba1110d9db7ac"
   },
   "backup": {
     "required": true,
