@@ -2,6 +2,8 @@
 // Contract: docs/receipt-upload-ocr-20261216/contracts.md ("ocr-receipt mode scan"). Order: decode -> sha256 -> duplicate -> daily limit -> upload -> read -> alias + score
 // -> one LLM suggestion call for the lines still unmatched -> insert the draft (scan_review) -> auto-save only when every rule holds.
 import { matchLine, type Candidate } from './match.ts';
+import { type Alias, aliasNorm, loadAliases, recentDate, refNo } from './facts.ts';
+export { type Alias, aliasNorm, loadAliases } from './facts.ts';
 import { clamp01, decodeFile, receiptPath, recordUploadHash, RECEIPTS_BUCKET, scrubMoney, sha256Hex, validDate } from './logic.ts';
 
 export type Out = { status: number; body: Record<string, unknown> };
@@ -12,9 +14,6 @@ export const AUTO_SAVE_SCORE = 0.9;
 export const MAX_SCAN_LINES = 60;
 export const PAY_METHODS = ['gcash', 'bank', 'cash', 'card', 'other'] as const; // the s143 transactions.payment_method check values
 export type PayMethod = typeof PAY_METHODS[number];
-
-/** Same text as the SQL alias_norm: lower-case, every run of non [a-z0-9] to one space, trimmed. */
-export const aliasNorm = (s: unknown): string => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 /** Card last 4 only: digits are kept, anything longer is cut to its final four, fewer than four is null. */
 export function cardLast4(v: unknown): string | null {
@@ -56,11 +55,13 @@ export const SCAN_PROMPT = `You read ONE shop receipt or order for a small guest
   "total": number | null,          // the receipt TOTAL in pesos, plain number
   "paid": true | false | null,     // true when the receipt shows it was paid (cash, change, card or e-wallet approved), false when it is an unpaid order or pending, null when unclear
   "payment_method": "cash" | "gcash" | "card" | "bank" | "other" | null,
-  "card_last4": string | null      // ONLY the last 4 digits of a card, never more digits
+  "card_last4": string | null,     // ONLY the last 4 digits of a card, never more digits
+  "order_no": string | null,       // the order, invoice or receipt number as printed; never a card, account or phone number
+  "tracking_no": string | null     // the parcel or waybill number as printed
 }
 STRICT: never output more than 4 digits of a card number. Use null for anything you cannot read.`;
 
-export type Shaped = { store: string | null; date: string | null; total: number | null; paid: boolean | null; method: PayMethod | null; card_last4: string | null;
+export type Shaped = { store: string | null; date: string | null; total: number | null; paid: boolean | null; method: PayMethod | null; card_last4: string | null; order_no: string | null; tracking_no: string | null;
   lines: Array<{ description: string; qty: number | null; pack_size: number | null; line_total: number | null }> };
 
 // deno-lint-ignore no-explicit-any
@@ -73,11 +74,12 @@ export function shapeScan(p: any, now = Date.now()): Shaped {
   })).filter((l: { raw: string }) => l.raw).map(({ raw: _r, ...l }: { raw: string }) => l);
   return {
     store: p?.store ? String(p.store).slice(0, 200) : null,
-    date: validDate(p?.date, now),
+    date: recentDate(validDate(p?.date, now), now).date,
     total: money(p?.total),
     paid: paidRaw === true || paidRaw === 'paid' || paidRaw === 'true' ? true : paidRaw === false || paidRaw === 'pending' || paidRaw === 'unpaid' || paidRaw === 'false' ? false : null,
     method: payMethod(p?.payment_method),
     card_last4: cardLast4(p?.card_last4),
+    order_no: refNo(p?.order_no), tracking_no: refNo(p?.tracking_no),
     lines,
   };
 }
@@ -85,7 +87,6 @@ export function shapeScan(p: any, now = Date.now()): Shaped {
 // ---- catalog, aliases, matching ----
 
 export type Catalog = { cands: Candidate[]; upp: Map<string, number | null> }; // upp = units_per_purchase of each active item
-export type Alias = { item_id: string; pack_factor: number | null };
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
@@ -101,15 +102,6 @@ export async function loadCatalog(db: Db, propertyId: string): Promise<Catalog |
   for (const i of (items.data ?? []) as Array<{ id: string; name: string; units_per_purchase: unknown }>) { names.set(i.id, [String(i.name ?? '')]); upp.set(i.id, posNum(i.units_per_purchase)); }
   for (const o of (opts.error ? [] : opts.data ?? []) as Array<{ item_id: string; title: string }>) names.get(o.item_id)?.push(String(o.title ?? ''));
   return { cands: [...names].map(([item_id, n]) => ({ item_id, names: n.filter(Boolean) })), upp };
-}
-
-/** Learned names (receipt_item_aliases, service role). A read error only costs the aliases: auto-save gets stricter, never looser. */
-export async function loadAliases(db: Db, propertyId: string, active: Set<string>): Promise<Map<string, Alias>> {
-  const r = await db.from('receipt_item_aliases').select('alias_norm,item_id,pack_factor').eq('property_id', propertyId);
-  if (r.error) { console.warn('ocr_scan_aliases_failed', String(r.error.message).slice(0, 120)); return new Map(); }
-  const m = new Map<string, Alias>();
-  for (const a of (r.data ?? []) as Array<{ alias_norm: string; item_id: string; pack_factor: unknown }>) if (active.has(a.item_id)) m.set(a.alias_norm, { item_id: a.item_id, pack_factor: posNum(a.pack_factor) });
-  return m;
 }
 
 export type ScanLine = { line_no: number; description: string; qty: number | null; pack_size: number | null; line_total: number | null;
@@ -276,7 +268,7 @@ export async function scanHandler(body: any, who: { userId: string }, d: ScanDep
 
   const { data: row, error } = await d.db.from('inventory_receipt_drafts').insert({
     property_id: d.propertyId, created_by: who.userId, receipt_path: path, receipt_sha256: sha, vendor: x.store, purchased_on: x.date, total: x.total, lines,
-    status: 'scan_review', paid: x.paid, payment_method: x.method, card_last4: x.card_last4,
+    status: 'scan_review', paid: x.paid, payment_method: x.method, card_last4: x.card_last4, order_no: x.order_no, tracking_no: x.tracking_no,
   }).select('id').single();
   if (error || !row) { console.warn('ocr_scan_insert_failed', String(error?.message).slice(0, 200)); await drop(); return out(500, { ok: false, error: 'insert_failed' }); }
 
@@ -297,6 +289,11 @@ export async function scanHandler(body: any, who: { userId: string }, d: ScanDep
 
   const auto = autoSaveCheck(lines, x, cat, aliases);
   if (!auto.ok) return out(200, { ok: true, draft_id: row.id, auto_saved: false });
+  // An earlier entry like this one (same order or parcel, or same item, price and day): a person decides. No clear answer counts as one.
+  const like = await d.callerRpc('receipt_lookalike_v1', { p_draft_id: row.id });
+  // deno-lint-ignore no-explicit-any
+  const la = like.data as any;
+  if (like.error || la?.ok !== true || la.earlier) return out(200, { ok: true, draft_id: row.id, auto_saved: false });
   const r = await d.callerRpc('receipt_scan_post_v1', {
     p_draft_id: row.id, p_lines: auto.lines, p_payment: { method: x.method, card_last4: x.card_last4, auto: true }, p_idempotency_key: `scan:auto:${row.id}`,
   });
