@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "release_id": "guest_ask_on_stay_20270207",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/staff-alerts-db",
+    "commit": "4c9d145b225aa540f1717ea2142c74efe4b88660"
+  },
+  "migrations": [
+    "20270207000050_guest_ask_on_stay.sql"
+  ],
+  "migration_sha256": {
+    "20270207000050_guest_ask_on_stay.sql": "cfdcf7b73707fc624870001898e44635722ee35c279195c9a74cac152ebc36fe"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "PLACEHOLDER: fill with scripts/migrations/fill-restore-point.mjs after a fresh backup",
+    "verified_at": "2026-12-24T00:00:00.000Z",
+    "production_rule": "Owner, 25 Dec 2026: \"all interactions, notices should be in the cascade app, not in telegram\". DRAFT: applying it needs the owner's own yes. Three internal functions, one trigger on calendar_events (direct stays that become confirmed or cancelled; any error is a warning, never a stopped booking), channel 'site' allowed on item_requests, one unique index. It writes one item_requests row for each stay that is confirmed already and whose guest filled in \"Anything we should prepare?\", with no push.",
+    "notes": "RELEASE ORDER: any time in the first half (database before app). The app that is live today shows these requests already, as \"Added by\" the account that confirmed; the new app says \"From the booking site\". Needs the site's request field (Stay PR 172) to have anything to show; without it nothing happens."
+  },
+  "forward_verification": [
+    {
+      "name": "guest_ask_trigger_on",
+      "query": "select count(*) = 1 from pg_trigger t where t.tgrelid = 'public.calendar_events'::regclass and t.tgname = 'calendar_guest_ask' and t.tgenabled = 'O'",
+      "expect": true
+    },
+    {
+      "name": "guest_ask_functions_closed",
+      "query": "select count(*) = 3 and bool_and(p.proconfig @> array['search_path=\"\"'] and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('guest_site_ask_v1', 'guest_ask_to_stay_v1', 'fn_calendar_guest_ask')",
+      "expect": true
+    },
+    {
+      "name": "guest_ask_reads_the_words",
+      "query": "select public.guest_site_ask_v1('Please prepare: extra bed. With: Zia Test. Paying by GCash') = 'extra bed'",
+      "expect": true
+    },
+    {
+      "name": "guest_ask_confirmed_stays_have_theirs",
+      "query": "select not exists (select 1 from public.calendar_events c join public.booking_inquiries b on b.id = right(c.uid, 36)::uuid and b.source = 'direct' where c.source = 'direct' and c.status = 'confirmed' and c.uid ~ '^cascade-direct-[0-9a-fA-F-]{36}$' and c.checkout_date >= public.manila_today() and exists (select 1 from public.guest_request_items_v1('Request: ' || translate(public.guest_site_ask_v1(b.notes), '|[]', '   '))) and not exists (select 1 from public.item_requests q where q.stay_key = public.s137_stay_key_v1(c.uid) and q.channel = 'site'))",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time: supabase/rollbacks/20270207_guest_ask_on_stay.sql takes the trigger and the functions away. Requests already on a stay stay there as ordinary guest requests.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270207_guest_ask_on_stay.sql with run-sql-on-host.sh (the file has its own begin/commit)"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "booking site request field (Stay PR 172)",
+      "required_state": "any. Without the field no booking's notes hold a request and the trigger does nothing."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PLACEHOLDER until the rehearsal: CI database job on this branch (full chain plus pgTAP). Rehearse on a fresh backup before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the CI database job (full chain plus pgTAP) has not passed on this commit, or the rehearsal's 4 forward checks do not pass"
+  ],
+  "risks": [
+    "A guest's words are shown to the staff who prepare the stay, with phone numbers and e-mails masked (staff_redact_v1). An owner or admin can edit or remove the request."
+  ]
+}
