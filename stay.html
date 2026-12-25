@@ -89,7 +89,8 @@
   .ai-file { margin: 0; } .ai-file > input[type="file"] { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; margin: 0; opacity: 0; pointer-events: none; }
   .st-step .ai-field input:focus-visible { outline: 0; border-color: #6B4F3C; box-shadow: 0 0 0 1px #6B4F3C; }
   .st-card .ai-field .ai-shot { margin: 10px 0 0; } /* space above the chosen photo, like the other gaps */
-  .st-step .ai-person { padding: 0; border: 0; background: none; } /* one guest at a time needs no frame (Fable review, Dec 25) */
+  .st-step .ai-person { padding: 0; border: 0; background: none; }
+  .st-step .ai-person legend { padding: 0 0 .55rem; } /* one guest at a time needs no frame (Fable review, Dec 25) */
   .ai-idbox { margin-top: .2rem; } .ai-idbox .ai-pick { margin: 0; } /* no outer box: each choice keeps its own box, edge to edge with the name box */
   .ai-pick { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin: .7rem 0 0; }
   .ai-pick button { min-height: 52px; border: 1px solid rgba(122,82,38,.42); border-radius: 16px; background: rgba(255,253,248,.8); color: var(--ink); font: 500 16px/1.2 "Hanken Grotesk", system-ui, sans-serif; cursor: pointer; } .ai-pick button:active { transform: scale(.97); }
@@ -527,18 +528,18 @@
     if (ok) loadIntake(token(), '');
   }
   /* Lloyd, Dec 25 18:38 and 18:40: "since you are coming with companions, may we have..." their details, so we can register and prepare
-     for a smooth check-in and everyone's comfort on arrival. A main booker coming alone is asked for their ID in the same voice. */
+     for a smooth check\u2011in and everyone's comfort on arrival. A main booker coming alone is asked for their ID in the same voice. */
   function nudge(list, bookerAt) {
     var me = list[bookerAt] && !(list[bookerAt].known && list[bookerAt].known.has_id);
     var co = list.filter(function (p, i) { return i !== bookerAt && !(p.known && p.known.has_id); });
-    if (!co.length) return 'For a smooth check-in, may we have your ID? We\u2019ll register you and prepare for your comfort on arrival.';
+    if (!co.length) return 'For a smooth check\u2011in, may we have your ID? We\u2019ll register you and prepare for your comfort on arrival.';
     var one = co.length === 1, first = String(co[0].name || '').trim().split(/\s+/)[0];
     var named = co.every(function (p) { return String(p.name || '').trim(); });
     var since = named && one ? 'Since ' + first + ' is coming with you' : one ? 'Since you\u2019re coming with a companion' : 'Since you\u2019re coming with companions';
     var theirs = named ? (one ? 'their ID' : 'their IDs') : (one ? 'their name and ID' : 'their names and IDs');
     var ask = me ? (named ? 'your ID and theirs' : 'your ID and ' + theirs) : theirs;
     var who = me ? (one ? 'you both' : 'everyone') : 'them';
-    return since + ', may we have ' + ask + '? We\u2019ll register ' + who + ' for a smooth check-in and prepare for ' + (one ? 'your' : 'everyone\u2019s') + ' comfort on arrival.';
+    return since + ', may we have ' + ask + '? We\u2019ll register ' + who + ' for a smooth check\u2011in and prepare for ' + (one ? 'your' : 'everyone\u2019s') + ' comfort on arrival.';
   }
   function fillHero(ctx, t, sent) {
     var pl = people(ctx), list = pl.list, all = list.length > 0 && list.every(function (p) { return p.known && p.known.has_id; });
