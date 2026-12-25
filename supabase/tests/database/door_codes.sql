@@ -68,12 +68,17 @@ select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_from')::
 select ok(public.staff_door_code_v1('zz-dc-a@test.invalid') -> 'start' @> jsonb_build_object('at', pg_temp.mnl(0, '14:00'), 'why', 'checkin', 'ready_at', null, 'allowed_at', null),
           'the card''s start: check-in time, no unit ready yet');
 select is((public.staff_door_code_v1('zz-dc-a@test.invalid') ->> 'valid_to')::timestamptz, pg_temp.mnl(3, '12:00'), 'ends at the stay''s own check-out (the house time, 12:00), not a day after');
-select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', null) @> '{"ok": true, "code": "4821", "kind": "generated", "generated_from": "phone", "lock_status": "pending", "lock_error": "Waiting for the lock test"}',
-          'Use: the proposed code is saved, waiting for the lock test');
+select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', null) @> '{"ok": true, "code": "4821", "kind": "generated", "generated_from": "phone", "lock_status": "pending", "lock_error": null}',
+          'Use: the proposed code is saved, pending (door_lock_codes_20270206: no "Waiting for the lock test")');
 select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '4821') ->> 'reason', 'in_use', 'the same digits on another stay are refused');
 select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '1234') ->> 'reason', 'weak', 'a weak code is refused');
 select is(public.staff_door_code_set_v1('zz-dc-b@test.invalid', '12a4') ->> 'reason', 'invalid', 'only 4 to 9 digits');
-select is(public.staff_door_code_sent_v1('zz-dc-a@test.invalid', true) ->> 'sent_by_role', 'owner', 'Sent on, by the owner');
+select is(public.staff_door_code_sent_v1('zz-dc-a@test.invalid', true) ->> 'reason', 'not_on_lock', 'door_lock_codes_20270206: Sent is refused for a code not in the lock''s list');
+-- (as if Sent had gone through, so the rest of this file runs as before)
+reset role;
+update public.door_codes set sent_at = now(), sent_by = 'dc600000-0000-4000-8000-0000000000a1' where stay_uid = 'zz-dc-a@test.invalid' and removed_at is null;
+select public.door_code_event_v1(id, 'sent', 'dc600000-0000-4000-8000-0000000000a1') from public.door_codes where stay_uid = 'zz-dc-a@test.invalid' and removed_at is null;
+select set_config('role', 'authenticated', true);
 select ok(public.staff_door_code_set_v1('zz-dc-a@test.invalid', '5937') @> '{"ok": true, "code": "5937", "kind": "custom", "sent_at": null, "proposed": "4821"}',
           'a typed code replaces it and turns Sent off');
 select pg_temp.who('dc600000-0000-4000-8000-0000000000a2');

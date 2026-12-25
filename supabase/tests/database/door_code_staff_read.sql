@@ -59,16 +59,16 @@ select ok(public.staff_door_code_v1('zz-dp-now@test.invalid') @> '{"ok": true, "
           'owner: the full card as before (code, lock state, history count)');
 select pg_temp.who('dd600000-0000-4000-8000-0000000000a2');
 select is(public.staff_door_code_peek_v1('direct:dd700000-0000-4000-8000-0000000000d1') ->> 'reason', 'not_authorized', 'admin: the peek is the cleaner''s only');
-select ok(public.staff_door_code_v1('direct:dd700000-0000-4000-8000-0000000000d1') @> '{"ok": true, "code": "6150", "lock_status": "pending", "lock_error": "Waiting for the lock test"}',
-          'admin: the full card as before (waiting for the lock test)');
+select ok(public.staff_door_code_v1('direct:dd700000-0000-4000-8000-0000000000d1') @> '{"ok": true, "code": "6150", "lock_status": "pending", "lock_error": null}',
+          'admin: the full card (door_lock_codes_20270206: no "Waiting for the lock test")');
 
 -- 6. Cleaner: the stay in the house and the next arrival, digits and state only
 select pg_temp.who('dd600000-0000-4000-8000-0000000000a3');
-select ok(public.staff_door_code_peek_v1('zz-dp-now@test.invalid') @> '{"ok": true, "slot": "now", "code": "5307", "lock_status": "on_lock", "tested": true, "sent": true, "required": false}',
-          'cleaner, now: the digits, on the lock, tested, sent');
-select ok(public.staff_door_code_peek_v1('direct:dd700000-0000-4000-8000-0000000000d1') @> '{"ok": true, "slot": "next", "code": "6150", "lock_status": "pending", "lock_writes": false, "tested": false, "sent": false, "sends_itself": false, "required": false}',
-          'cleaner, next: the digits while lock writes are off (waiting for the lock test)');
-select is(pg_temp.keys(public.staff_door_code_peek_v1('direct:dd700000-0000-4000-8000-0000000000d1')), 'code,lock_status,lock_writes,ok,required,sends_itself,sent,slot,tested',
+select ok(public.staff_door_code_peek_v1('zz-dp-now@test.invalid') @> '{"ok": true, "slot": "now", "code": null, "lock": "not_found", "lock_status": "on_lock", "tested": true, "sent": true, "required": false}',
+          'cleaner, now: no lock list read yet: no digits, "Not in the lock''s list" (door_lock_codes_20270206: the lock list decides)');
+select ok(public.staff_door_code_peek_v1('direct:dd700000-0000-4000-8000-0000000000d1') @> '{"ok": true, "slot": "next", "code": null, "lock": "not_found", "lock_status": "pending", "lock_writes": false, "tested": false, "sent": false, "sends_itself": false, "required": false}',
+          'cleaner, next: not in the lock''s list: no digits (door_lock_codes_20270206)');
+select is(pg_temp.keys(public.staff_door_code_peek_v1('direct:dd700000-0000-4000-8000-0000000000d1')), 'code,lock,lock_status,lock_writes,ok,required,sends_itself,sent,slot,tested',
           'cleaner: nothing else (no history, no message, no lock name, no window, no proposal)');
 select ok(public.staff_door_code_peek_v1('zz-dp-later@test.invalid') = '{"ok": false, "reason": "not_now_or_next"}', 'cleaner, a later stay: refused, no digits');
 select ok(public.staff_door_code_peek_v1('zz-dp-past@test.invalid') = '{"ok": false, "reason": "not_now_or_next"}', 'cleaner, a past stay: refused');
@@ -174,8 +174,8 @@ select set_config('role', 'authenticated', true);
 select ok(public.staff_door_code_v1('zz-dp-now@test.invalid') @> '{"ok": true, "code": "5307"}', 'hand-set: the stay in the house has the app''s 5307');
 select is(public.staff_door_code_set_v1('zz-dp-now@test.invalid', '7426') ->> 'code', '7426', 'hand-set: admin records the digits put on the lock by hand for the stay already in');
 select pg_temp.who('dd600000-0000-4000-8000-0000000000a3');
-select ok(public.staff_door_code_peek_v1('zz-dp-now@test.invalid') @> '{"ok": true, "slot": "now", "code": "7426", "lock_status": "pending"}',
-          'hand-set: the cleaner sees the recorded digits (not confirmed on the lock while lock writes are off)');
+select ok(public.staff_door_code_peek_v1('zz-dp-now@test.invalid') @> '{"ok": true, "slot": "now", "code": null, "lock": "not_found", "lock_status": "pending"}',
+          'hand-set: not in the lock''s list yet: the cleaner sees no digits (door_lock_codes_20270206)');
 select pg_temp.who('dd600000-0000-4000-8000-0000000000a1');
 select ok(public.staff_door_code_v1('zz-dp-now@test.invalid') @> '{"ok": true, "code": "7426", "required": false}', 'hand-set: owner sees it, no Needed (already in)');
 reset role;
@@ -229,9 +229,8 @@ select set_config('role', 'service_role', true);
 select set_config('dp.t1', public.door_codes_tick_v1(now())::text, true);
 reset role;
 select is(current_setting('dp.t1')::jsonb -> 'jobs', '[]'::jsonb, 'adopt only: no lock job (no add, change or delete) while lock_writes is off');
-select ok((current_setting('dp.t1')::jsonb -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.l'), 'code', '3946')))
-          and (select bool_and(a ->> 'name' like 'Zl %') from jsonb_array_elements(current_setting('dp.t1')::jsonb -> 'adopt') a where a ->> 'id' = current_setting('dp.l')),
-          'adopt only: the waiting code is listed with its digits and its lock name (first name first)');
+select ok(current_setting('dp.t1')::jsonb -> 'adopt' = '[]'::jsonb and (current_setting('dp.t1')::jsonb -> 'reads' ->> 'list')::boolean,
+          'door_lock_codes_20270206: no adopt list (and no first-name rule); the passcode list is read instead (reads.list)');
 select ok(not (current_setting('dp.t1')::jsonb -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.e'))))
           and not (current_setting('dp.t1')::jsonb -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.g')))),
           'adopt only: a code already on the lock, or failed, is not listed');
@@ -325,7 +324,7 @@ select ok(not (public.door_codes_tick_v1(now()) -> 'adopt' @> jsonb_build_array(
 reset role;
 update public.door_lock_status set entry_read_at = now() - interval '1 hour';
 select set_config('role', 'service_role', true);
-select ok(public.door_codes_tick_v1(now()) -> 'adopt' @> jsonb_build_array(jsonb_build_object('id', current_setting('dp.n'))), 'adopt list: listed again with the hourly read');
+select ok(public.door_codes_tick_v1(now()) -> 'adopt' = '[]'::jsonb, 'door_lock_codes_20270206: the adopt list stays empty (the list read links by digits)');
 reset role;
 select ok(not has_function_privilege('authenticated', 'public.door_code_stay_key_v1(uuid,text)', 'execute') and not has_function_privilege('anon', 'public.door_code_stay_key_v1(uuid,text)', 'execute')
           and has_function_privilege('service_role', 'public.door_codes_tick_v1(timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.door_codes_tick_v1(timestamptz)', 'execute')
