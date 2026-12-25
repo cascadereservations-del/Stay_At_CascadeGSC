@@ -30,7 +30,7 @@ export const hideStayLink = (text: string): string => text.replace(/https:\/\/\S
 /** Who still needs to send a name or an ID photo, read the same way as the guest's booking page (stay.html people()).
  *  me: the main guest's own ID; co: companions still missing; named: every missing companion already has a name.
  *  null when it could not be read: the messages then ask as they would for a new booking. The token is never logged. */
-export type Missing = { me: boolean; co: number; named: boolean };
+export type Missing = { me: boolean; co: number; named: boolean; names?: string[] };
 type Person = { name?: string | null; has_id?: boolean; saved?: boolean };
 const words = (s: unknown) => String(s ?? '').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
 const exactName = (a: unknown, b: unknown) => { const x = words(a).join(' '); return !!x && x === words(b).join(' '); };
@@ -48,7 +48,8 @@ export function missingFrom(ctx: { guest_name?: string; pax?: number | null; peo
   if (at < 0) { list.unshift({ name: String(ctx.guest_name ?? ''), has: false }); at = 0; }
   while (list.length < Math.max(1, Number(ctx.pax) || 1)) list.push({ name: '', has: false });
   const co = list.slice(0, 12).filter((p, i) => i !== at && !p.has);
-  return { me: !list[at].has, co: co.length, named: co.length > 0 && co.every((p) => !!p.name) };
+  const named = co.length > 0 && co.every((p) => !!p.name);
+  return { me: !list[at].has, co: co.length, named, names: named ? co.map((p) => p.name.split(/\s+/)[0]) : [] };
 }
 // deno-lint-ignore no-explicit-any
 export async function readMissing(db: { rpc: (fn: string, args: Record<string, unknown>) => any }, link: string | null): Promise<Missing | null> {

@@ -25,7 +25,7 @@ export type Fields = {
   /** The guest's private booking page (stay.html#t=...), message 1 only. index.ts mints it when the message is really being sent. */
   stay_link?: string | null;
   /** Who still needs to send a name or an ID photo (stay.ts readMissing). null or absent: not read, so the message asks as for a new booking. */
-  missing?: { me: boolean; co: number; named: boolean } | null;
+  missing?: { me: boolean; co: number; named: boolean; names?: string[] } | null;
   /** House details (app_settings wifi_ssid, wifi_password). Only the template placeholders read them. */
   wifi_name?: string; wifi_password?: string;
   review_facebook_url?: string; review_google_url?: string; review_airbnb_url?: string;
@@ -63,18 +63,35 @@ const PAY_BY = 'by GCash to 0956 011 5744 (account name Cascades, Marifel Suzann
 /** Message 2's "Before You Arrive" paragraph (D-257, s138). */
 /** What is still missing, or, when it was not read, what a new booking needs: the main guest's ID and one name and ID per companion. */
 export function missingOf(f: Fields) {
-  return f.missing ?? { me: true, co: Math.max(0, (Number(f.pax) || 1) - 1), named: false };
+  return f.missing ?? { me: true, co: Math.max(0, (Number(f.pax) || 1) - 1), named: false, names: [] as string[] };
 }
-/** Lloyd, Dec 25 18:40: "since you are coming with companions, may we have..." their details, to register them for a smooth check-in.
- *  Only what is missing is asked; '' when nothing is. */
+/** The companions' IDs by first name when the guest gave one or two names ("Ben's", "Ben's and Carla's"), else ''. */
+function idsOf(m: ReturnType<typeof missingOf>): string {
+  const n = m.named && m.names && m.names.length === m.co && m.co <= 2 ? m.names : [];
+  return n.length ? n.map((x) => `${x}'s`).join(' and ') : '';
+}
+/** One thing to send (only the main guest's ID, or one companion's ID): "it", not "these details". */
+export function oneThing(f: Fields): boolean {
+  const m = missingOf(f);
+  return (m.me && !m.co) || (!m.me && m.co === 1 && m.named);
+}
+/** Lloyd, Dec 25 18:38 and 18:40: "since you are coming with companions, may we have..." their details, so we can register them
+ *  "for a smooth check-in and prepare for everyone's comfort on arrival". Only what is missing is asked; '' when nothing is. */
 export function idAsk(f: Fields): string {
-  const m = missingOf(f), one = m.co === 1;
+  const m = missingOf(f), one = m.co === 1, by = idsOf(m);
   if (!m.me && !m.co) return '';
   const theirs = m.named ? (one ? 'their ID' : 'their IDs') : (one ? 'their name and ID' : 'their names and IDs');
-  const ask = !m.co ? 'a photo of your ID' : m.me ? (m.named ? 'your ID and theirs' : `your ID and ${theirs}`) : theirs;
-  const since = !m.co ? 'For a smooth check-in' : one ? 'Since you\'re coming with a companion' : 'Since you\'re coming with companions';
+  /* one companion named: the name leads ("Since Ben is coming with you"), so the ask says "their"; two named: "Ben's and Carla's IDs" */
+  const ask = !m.co ? 'a photo of your ID' : m.me ? (by && !one ? `your ID and ${by}` : m.named ? 'your ID and theirs' : `your ID and ${theirs}`) : by && !one ? `${by} IDs` : theirs;
+  const since = !m.co ? 'For a smooth check-in' : by && one ? `Since ${m.names![0]} is coming with you` : one ? 'Since you\'re coming with a companion' : 'Since you\'re coming with companions';
   const who = !m.co ? 'you' : m.me ? (one ? 'you both' : 'everyone') : 'them';
-  return `${since}, may we have ${ask}? We'll register ${who} with the village security, so you can enter the community and check in without delays.`;
+  return `${since}, may we have ${ask}? We'll register ${who} at the gate${m.co ? ' for a smooth check-in' : ''} and prepare for ${m.co > 1 ? 'everyone\'s' : 'your'} comfort on arrival.`;
+}
+/** When the door code comes, in the same words as message 2 (owner, Dec 2026: normally one day before), naming what it waits on. */
+function doorWhen(f: Fields): string {
+  const m = missingOf(f), bal = legacyOf(f), wait = [m.me || m.co ? 'ids' : '', bal !== null ? 'balance' : '', f.security_deposit_paid === true ? '' : 'deposit'].filter(Boolean);
+  const once = !wait.length ? '' : wait.length > 1 ? ', once these are in' : wait[0] === 'ids' ? `, once ${oneThing(f) && m.me ? 'your ID is' : 'the IDs are'} in` : `, once your ${wait[0]} is in`;
+  return `Your door code arrives the day before check-in${once}.`;
 }
 
 /** Message 2's arrival note (Lloyd, Dec 25 18:05 "Message words are okay"): one warm block in place of the long "Before You Arrive" part.
@@ -84,13 +101,13 @@ export function beforeYouArrive(f: Fields, c: Channel): string {
   const here = f.stay_link ? 'here' : c === 'email' ? 'by replying to this e-mail' : 'here in the chat';
   const link = f.stay_link ? `:\n${f.stay_link}` : '.';
   const lines = ['🌿 Your home is almost ready'];
-  if (m.co) lines.push(`Who is coming with you? Share ${m.me ? 'your ID and ' : ''}${m.named ? (m.co === 1 ? 'their ID' : 'their IDs') : m.co === 1 ? 'their name and ID' : 'their names and IDs'} ${here}, and we'll let the gate know${link}`);
+  const by = idsOf(m);
+  if (m.co && by) lines.push(`May we have ${m.me ? `your ID and ${by}` : `${by} ${m.co === 1 ? 'ID' : 'IDs'}`}? Share ${oneThing(f) ? 'it' : 'them'} ${here}, and we'll let the gate know${link}`);
+  else if (m.co) lines.push(`Who is coming with you? Share ${m.me ? 'your ID and ' : ''}${m.named ? (m.co === 1 ? 'their ID' : 'their IDs') : m.co === 1 ? 'their name and ID' : 'their names and IDs'} ${here}, and we'll let the gate know${link}`);
   else if (m.me) lines.push(`Share your ID ${here}, and we'll let the gate know${link}`);
   if (bal !== null) lines.push(`The ${peso(bal)} balance of your stay is due by ${due}.${depIn ? ` You may send it ${PAY_BY}, and share the receipt ${c === 'email' ? 'by replying to this e-mail' : 'in this chat'}.` : ''}`);
   if (!depIn) lines.push(`Your ${DEP(f)} deposit comes back to you after check-out. You can send it by ${due}, ${PAY_BY}, and share the receipt ${c === 'email' ? 'by replying to this e-mail' : 'in this chat'}.`);
-  const wait = [m.me || m.co ? 'ids' : '', bal !== null ? 'balance' : '', depIn ? '' : 'deposit'].filter(Boolean);
-  const once = !wait.length ? '' : wait.length > 1 ? ', once these are in' : wait[0] === 'ids' ? `, once ${m.me && !m.co ? 'your ID is' : 'the IDs are'} in` : `, once your ${wait[0]} is in`;
-  lines.push(`Your door code arrives the day before check-in${once}.`);
+  lines.push(doorWhen(f));
   return lines.join('\n');
 }
 
@@ -104,12 +121,6 @@ export const SUBJECT: Record<BuiltinKey, string> = {
   declined: 'About your request at Cascade Hideaway',
 };
 
-/** When the door code comes (owner, Dec 2026: normally one day before, never "at least 24 hours"). */
-function pinWhen(f: Fields): string {
-  const m = missingOf(f), wait = [legacyOf(f) !== null ? 'your balance' : '', m.me || m.co ? 'the IDs' : '', f.security_deposit_paid === true ? '' : 'the deposit'].filter(Boolean);
-  if (!wait.length) return 'We send your door code normally one day before your arrival.';
-  return `We send your door code once ${wait.length > 1 ? `${wait.slice(0, -1).join(', ')} and ${wait.at(-1)} are` : `${wait[0]} ${wait[0] === 'the IDs' ? 'are' : 'is'}`} in, normally one day before your arrival.`;
-}
 function confirmation(f: Fields, c: Channel): string {
   return `Welcome home to Cascade Hideaway, ${firstName(f.guest_name)} 🌿
 
@@ -126,10 +137,10 @@ We're happy to confirm your stay with us. Your booking is all set, and we're alr
 
 ${idAsk(f) ? `🌿 ${idAsk(f)}
 
-${f.stay_link ? `You can share these details on your private booking page:
+${f.stay_link ? `You can share ${oneThing(f) ? 'it' : 'these details'} on your private booking page:
 ${f.stay_link}
 
-Or you may send them ${replyChannel(c)}, whichever is easier for you.` : `You may send these details ${replyChannel(c)} whenever convenient.`} ` : ''}${pinWhen(f)}
+Or you may send ${oneThing(f) ? 'it' : 'them'} ${replyChannel(c)}, whichever is easier for you.` : `You may send ${oneThing(f) ? 'it' : 'these details'} ${replyChannel(c)} whenever convenient.`} ` : ''}${doorWhen(f)}
 
 Our goal is to make your arrival seamless, secure, and completely stress-free, so you can simply settle in and enjoy your time at Cascade Hideaway.
 

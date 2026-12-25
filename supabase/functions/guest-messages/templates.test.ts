@@ -301,7 +301,7 @@ Deno.test('a deposit already received is thanked for, never asked for again', ()
   for (const c of CH) {
     const m1 = render('confirmation', paid, c), m2 = render('pre_arrival', paid, c);
     assert(m1.includes('• Due a day before check-in: nothing more. Your ₱800 refundable security deposit is already with us, thank you\n'), m1);
-    assert(m1.includes('once the IDs are in, normally one day before your arrival.'), m1);
+    assert(m1.includes('Your door code arrives the day before check-in, once the IDs are in.'), m1);
     assert(m2.includes('Your door code arrives the day before check-in, once the IDs are in.') && !/GCash|deposit comes back/.test(m2), m2);
     const o1 = render('confirmation', oldPaid, c), o2 = render('pre_arrival', oldPaid, c);
     assert(o1.includes('only the ₱1,780 balance of your stay. Your ₱800'), o1);
@@ -328,7 +328,7 @@ Deno.test('message 1 carries the private booking page when it is given one, and 
 Deno.test('facts in the messages: both ways to pay, one shared car space, the PIN one day before, five check-out steps, no typed staff name or PIN tip', () => {
   const m1 = render('confirmation', full, 'email'), m2 = render('pre_arrival', full, 'email'), m3 = render('door_code', full, 'card_only'), m5 = render('checkout_reminder', full, 'email');
   assert(m2.includes('or by UnionBank transfer (details on request)') && !/\b1134\b/.test(m2), m2);
-  assert(m1.includes('Free for one car, on the shared roadside in front of the unit') && m1.includes('normally one day before your arrival'), m1);
+  assert(m1.includes('Free for one car, on the shared roadside in front of the unit') && m1.includes('Your door code arrives the day before check-in'), m1);
   assert(!/last 4 digits/.test(m3), m3);
   for (const step of ['trash in the bins', 'lights and AC', 'key card', 'close the door']) assert(m5.includes(step), step);
   for (const k of KEYS) { const t = render(k, long, 'email'); assert(!/at least 24 hours/.test(t), k); assert(!/Honey|Lloyd/.test(t.replace('account name Cascades, Marifel Suzanne Boncales', '')), k); }
@@ -368,17 +368,17 @@ import { missingFrom, readMissing } from './stay.ts';
 const at = (x: Partial<Fields>): Fields => ({ ...full, stay_link: `${STAY_PAGE}tok`, ...x });
 Deno.test('missingFrom reads the booking page context the way the page does', () => {
   assertEquals(missingFrom(null), null);
-  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 1, people: [] }), { me: true, co: 0, named: false });
-  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 3, people: [{ name: 'Ana Reyes', has_id: true, saved: true }] }), { me: false, co: 2, named: false });
-  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 2, people: [{ name: 'Ana Reyes', has_id: true, saved: true }, { name: 'Ben Cruz', has_id: false, saved: false }] }), { me: false, co: 1, named: true });
-  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 2, people: [{ name: 'Ana  Reyes', has_id: true, saved: true }, { name: 'Ben Cruz', has_id: true, saved: true }] }), { me: false, co: 0, named: false });
+  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 1, people: [] }), { me: true, co: 0, named: false, names: [] });
+  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 3, people: [{ name: 'Ana Reyes', has_id: true, saved: true }] }), { me: false, co: 2, named: false, names: [] });
+  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 2, people: [{ name: 'Ana Reyes', has_id: true, saved: true }, { name: 'Ben Cruz', has_id: false, saved: false }] }), { me: false, co: 1, named: true, names: ['Ben'] });
+  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 2, people: [{ name: 'Ana  Reyes', has_id: true, saved: true }, { name: 'Ben Cruz', has_id: true, saved: true }] }), { me: false, co: 0, named: false, names: [] });
   // a name typed at booking (saved false) never counts as an ID received
-  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 1, people: [{ name: 'Ana Reyes', has_id: true, saved: false }] }), { me: true, co: 0, named: false });
+  assertEquals(missingFrom({ guest_name: 'Ana Reyes', pax: 1, people: [{ name: 'Ana Reyes', has_id: true, saved: false }] }), { me: true, co: 0, named: false, names: [] });
 });
 Deno.test('readMissing hashes the token from the link, never sends the token itself, and fails soft', async () => {
   const seen: Record<string, unknown>[] = [];
   const got = await readMissing({ rpc: (fn: string, a: Record<string, unknown>) => { seen.push({ fn, ...a }); return Promise.resolve({ data: { guest_name: 'Ana', pax: 1, people: [] }, error: null }); } }, `${STAY_PAGE}secret-token`);
-  assertEquals(got, { me: true, co: 0, named: false });
+  assertEquals(got, { me: true, co: 0, named: false, names: [] });
   assertEquals(seen[0].fn, 'intake_guest_context_v1'); assert(!JSON.stringify(seen).includes('secret-token') && String(seen[0].p_token_hash).length === 64);
   assertEquals(await readMissing({ rpc: () => Promise.resolve({ data: null, error: { message: 'x' } }) }, `${STAY_PAGE}t`), null);
   assertEquals(await readMissing({ rpc: () => { throw new Error('down'); } }, `${STAY_PAGE}t`), null);
@@ -386,12 +386,14 @@ Deno.test('readMissing hashes the token from the link, never sends the token its
 });
 Deno.test('message 1 asks only for what is missing, in the "since you are coming with companions" voice', () => {
   const m = (x: Partial<Fields>) => render('confirmation', at(x), 'messenger');
-  assert(m({ pax: 1, missing: { me: true, co: 0, named: false } }).includes('🌿 For a smooth check-in, may we have a photo of your ID? We\'ll register you with the village security'));
-  assert(m({ pax: 2, missing: { me: true, co: 1, named: false } }).includes('Since you\'re coming with a companion, may we have your ID and their name and ID? We\'ll register you both'));
-  assert(m({ pax: 3, missing: { me: true, co: 2, named: false } }).includes('Since you\'re coming with companions, may we have your ID and their names and IDs? We\'ll register everyone'));
-  assert(m({ pax: 3, missing: { me: false, co: 2, named: true } }).includes('Since you\'re coming with companions, may we have their IDs? We\'ll register them'));
+  assert(m({ pax: 1, missing: { me: true, co: 0, named: false } }).includes('🌿 For a smooth check-in, may we have a photo of your ID? We\'ll register you at the gate and prepare for your comfort on arrival.\n\nYou can share it on your private booking page:'));
+  assert(m({ pax: 2, missing: { me: true, co: 1, named: false } }).includes('Since you\'re coming with a companion, may we have your ID and their name and ID? We\'ll register you both at the gate for a smooth check-in and prepare for your comfort on arrival.'));
+  assert(m({ pax: 3, missing: { me: true, co: 2, named: false } }).includes('Since you\'re coming with companions, may we have your ID and their names and IDs? We\'ll register everyone at the gate for a smooth check-in and prepare for everyone\'s comfort on arrival.'));
+  assert(m({ pax: 3, missing: { me: false, co: 2, named: true, names: ['Ben', 'Carla'] } }).includes('Since you\'re coming with companions, may we have Ben\'s and Carla\'s IDs? We\'ll register them'));
+  assert(m({ pax: 2, missing: { me: false, co: 1, named: true, names: ['Ben'] } }).includes('Since Ben is coming with you, may we have their ID?'));
+  assert(m({ pax: 3, missing: { me: false, co: 3, named: true, names: ['Ben', 'Carla', 'Dan'] } }).includes('may we have their IDs?'));
   const none = m({ missing: { me: false, co: 0, named: false }, security_deposit_paid: true });
-  assert(!/may we have|private booking page|Full name of each guest|Contact number/.test(none) && none.includes('We send your door code normally one day before your arrival.'), none);
+  assert(!/may we have|private booking page|Full name of each guest|Contact number/.test(none) && none.includes('Your door code arrives the day before check-in.'), none);
   // not read (a dry run or a failed read): asks as for a new booking, never says nothing is needed
   assert(render('confirmation', { ...full, pax: 2 }, 'messenger').includes('may we have your ID and their name and ID?'));
   for (const x of [{ missing: { me: true, co: 2, named: false } }, { missing: { me: false, co: 0, named: false } }]) assertEquals(words(m(x)), []);
@@ -405,7 +407,11 @@ Deno.test('message 2: one warm note, each line only while it is needed, the door
   const two = m2({ missing: { me: false, co: 2, named: false } });
   assert(two.includes("Who is coming with you? Share their names and IDs here, and we'll let the gate know:"), two);
   const one = m2({ pax: 2, missing: { me: false, co: 1, named: true } });
-  assert(one.includes('Share their ID here'), one);
+  assert(one.includes("Share their ID here"), one);
+  const ben = m2({ pax: 2, missing: { me: false, co: 1, named: true, names: ['Ben'] } });
+  assert(ben.includes("May we have Ben's ID? Share it here, and we'll let the gate know:"), ben);
+  const two2 = m2({ missing: { me: true, co: 1, named: true, names: ['Ben'] } });
+  assert(two2.includes("May we have your ID and Ben's? Share them here"), two2);
   const done = m2({ missing: { me: false, co: 0, named: false }, security_deposit_paid: true });
   assert(done.includes('🌿 Your home is almost ready\nYour door code arrives the day before check-in.\n') && !/Share|deposit comes back|GCash/.test(done.split('📖')[0]), done);
   const depOnly = m2({ missing: { me: false, co: 0, named: false } });
