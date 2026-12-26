@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/unit-status",
-    "commit": "f27b2e5d38d072a576fecdcaf00a65a272ee6c4d"
+    "commit": "26fbc9b8d057603240f3e1d1a6b088ed7bfe6ec2"
   },
   "migrations": [
     "20270210000000_unit_status.sql"
   ],
   "migration_sha256": {
-    "20270210000000_unit_status.sql": "50728d35c99e390ac22b189523d9c2b31833cd0386bb49e23b3217d8eb18dfb1"
+    "20270210000000_unit_status.sql": "a877ef883bd842218cb186c5b1143c3a4449d6d065a9de45401ee6ad151ff7b4"
   },
   "backup": {
     "required": true,
@@ -72,7 +72,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": false,
-    "evidence": "Not rehearsed on a restored copy yet. Local database engine (PGlite) with the pgTAP suite unit_status: 58/58, rollback leaves nothing. Restamp this line, the restore point and \"verified\" after the rehearsal, before the apply."
+    "evidence": "Not rehearsed on a restored copy yet. Local database engine (PGlite) with the pgTAP suite unit_status: 59/59, rollback leaves nothing. Restamp this line, the restore point and \"verified\" after the rehearsal, before the apply."
   },
   "approvals": {
     "production_required": true,
