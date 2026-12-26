@@ -157,14 +157,13 @@ begin
     v_out := v_out || jsonb_build_object('since', j->'since', 'doors', j->'doors', 'zones', j->'zones', 'zone_since', j->'zone_since');
   end if;
   if not v_mgr then return v_out; end if;
-  v_out := v_out || jsonb_build_object('name', case when v_early then nullif(s.next_name, '') when v_stay then nullif(s.first_name, '') end, 'early', v_early, 'room', j->'room', 'pm', j->'pm', 'kwh', j->'kwh', 'plugs_n', j->'plugs_n',
+  v_out := v_out || jsonb_build_object('name', case when v_early then nullif(s.next_name, '') when v_stay then nullif(s.first_name, '') end, 'early', v_early, 'room', j->'room', 'pm', j->'pm', 'kwh', j->'kwh', 'plugs_n', j->'plugs_n', 'plugs', j->'plugs', 'w', j->'w',
     'batt', j->'batt', 'online', j->'online', 'cuts', j->'cuts', 'backup', j->'backup',
     'taps', jsonb_build_object('way', v_mode = 'ready' and v_fresh, 'not_guest', coalesce(v_mode = 'guest' and v_fresh and (j->>'in_at')::numeric > extract(epoch from p_now) - 1800, false)));
-  if v_stay then -- in a stay: no live power and no door times. Doors say open or closed only.
-    return v_out || jsonb_build_object('doors', (select jsonb_object_agg(d.key, jsonb_build_object('s', d.value->'s')) from jsonb_each(case when jsonb_typeof(j->'doors') = 'object' then j->'doors' else '{}' end) d),
-      'plugs', (select jsonb_agg(p - 'w') from jsonb_array_elements(case when jsonb_typeof(j->'plugs') = 'array' then j->'plugs' else '[]' end) p));
+  if v_stay then -- in a stay: no door times and no room light. Doors say open or closed only. Live power stays on for owner and admin (owner, 27 Dec).
+    return v_out || jsonb_build_object('doors', (select jsonb_object_agg(d.key, jsonb_build_object('s', d.value->'s')) from jsonb_each(case when jsonb_typeof(j->'doors') = 'object' then j->'doors' else '{}' end) d));
   end if;
-  return v_out || jsonb_build_object('plugs', j->'plugs', 'w', j->'w', 'lux', j->'lux');
+  return v_out || jsonb_build_object('lux', j->'lux');
 end $$;
 
 create or replace function public.unit_status_v1()

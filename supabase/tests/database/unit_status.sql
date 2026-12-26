@@ -49,18 +49,18 @@ select is(pg_temp.st('admin', '2028-03-09 10:01+08')#>>'{next,name}', 'Zed', 'ne
 -- 5. A guest stay: the server removes the data
 select pg_temp.put((select b || '{"mode": "guest", "in_at": 1, "seen": "true"}' from j), '2028-03-11 10:00+08');
 select ok(pg_temp.st('cleaner', '2028-03-11 10:01+08') @> '{"state": "occupied", "stay": true}' and not pg_temp.st('cleaner', '2028-03-11 10:01+08') ?| array['zones', 'doors', 'since', 'zone_since', 'name', 'seen'], 'cleaner in a stay: occupied and nothing else');
-select ok(not pg_temp.st('owner', '2028-03-11 10:01+08') ?| array['zones', 'zone_since', 'since', 'w', 'seen'], 'owner in a stay: no zones, no total watts');
+select ok(not pg_temp.st('owner', '2028-03-11 10:01+08') ?| array['zones', 'zone_since', 'since', 'seen'], 'owner in a stay: no zones and no times');
 select ok(pg_temp.st('owner', '2028-03-11 10:01+08') @> '{"pm": 9}' and not pg_temp.st('owner', '2028-03-11 10:01+08') ? 'lux', 'owner in a stay: fine dust yes, room light no');
 select ok(not pg_temp.st('cleaner', '2028-03-11 10:01+08') ?| array['pm', 'lux', 'room'], 'cleaner in a stay: no air data');
 select is(pg_temp.st('owner', '2028-03-11 10:01+08')->'doors', '{"main": {"s": "off"}, "gate": {"s": "off"}}'::jsonb, 'owner in a stay: doors without times');
-select is(pg_temp.st('owner', '2028-03-11 10:01+08')->'plugs', '[{"k": "tv", "on": true}, {"k": "fridge", "on": true}]'::jsonb, 'owner in a stay: plugs without watts');
+select ok(pg_temp.st('admin', '2028-03-11 10:01+08') @> '{"w": 95, "plugs": [{"k": "tv", "w": 40}]}' and not pg_temp.st('cleaner', '2028-03-11 10:01+08') ?| array['w', 'plugs', 'kwh'], 'live power in a stay: owner and admin yes, cleaner no');
 select is((pg_temp.st('owner', '2028-03-11 10:01+08')->>'co')::bigint, extract(epoch from '2028-03-13 12:00+08'::timestamptz)::bigint, 'the check-out time of the joined stay');
 select ok(pg_temp.st('owner', '2028-03-11 10:01+08') @> '{"taps": {"way": false, "not_guest": false}}', 'Undo check-in: only in the first 30 minutes');
 select pg_temp.put((select b || '{"mode": "checkout_check"}' from j), '2028-03-13 12:30+08');
 select ok(pg_temp.st('cleaner', '2028-03-13 12:31+08') @> '{"stay": true, "check": true}' and not pg_temp.st('cleaner', '2028-03-13 12:31+08') ? 'zones', 'after the check-out time, guest not seen to leave: still private');
 
 select pg_temp.put((select b || '{"mode": "unsure", "guest": true, "early": false, "in_at": 1}' from j) - 'zones' - 'seen', '2028-03-15 12:30+08');
-select ok(pg_temp.st('owner', '2028-03-15 12:31+08') @> '{"state": "occupied", "stay": true}' and not pg_temp.st('owner', '2028-03-15 12:31+08') ?| array['w', 'lux', 'zones'], 'a late guest and a lost sensor: still private');
+select ok(pg_temp.st('owner', '2028-03-15 12:31+08') @> '{"state": "occupied", "stay": true}' and not pg_temp.st('owner', '2028-03-15 12:31+08') ?| array['lux', 'zones', 'since'], 'a late guest and a lost sensor: still private');
 select pg_temp.put((select b || '{"mode": "unsure", "guest": true, "net": {"s": "power_out", "at": 5000}}' from j), '2028-03-15 12:30+08');
 select ok(pg_temp.st('cleaner', '2028-03-15 12:31+08') @> '{"state": "power_out", "stay": true}', 'a late guest and no power: the cleaner sees that it is a stay');
 -- the next guest is in at 1 pm, before the check-in time of 2 pm
