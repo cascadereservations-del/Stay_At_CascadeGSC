@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_status_20270210",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/unit-status",
+    "commit": "845319fe0109619ea0e9d28f137b9e3eae7ec922"
+  },
+  "migrations": [
+    "20270210000000_unit_status.sql"
+  ],
+  "migration_sha256": {
+    "20270210000000_unit_status.sql": "d7eb805ab4477fd924b5b406efcd601e161f90a3d315e8f86eabc47f65877b15"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261225T083610Z",
+    "verified_at": "2026-12-25T08:36:10Z",
+    "production_rule": "Adds three empty tables (unit_link, unit_status, unit_taps) and seven functions. No table, function, grant, job or row that exists changes.",
+    "notes": "Take a new backup just before the apply and restamp restore_point and verified_at. The link row (SHA-256 of the Home Assistant key) is a separate step after the apply."
+  },
+  "forward_verification": [
+    {
+      "name": "three_tables_with_row_security",
+      "query": "select count(*) = 3 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname in ('unit_link','unit_status','unit_taps') and c.relrowsecurity",
+      "expect": true
+    },
+    {
+      "name": "seven_functions_definer_and_empty_path",
+      "query": "select count(*) = 7 and bool_and(p.prosecdef and 'search_path=\"\"' = any(p.proconfig)) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('unit_stay_times_v1','unit_planned_cut_v1','unit_sync_v1','unit_caller_v1','unit_status_at_v1','unit_status_v1','unit_tap_v1')",
+      "expect": true
+    },
+    {
+      "name": "sync_only_for_the_public_key",
+      "query": "select has_function_privilege('anon','public.unit_sync_v1(jsonb)','execute') and not has_function_privilege('authenticated','public.unit_sync_v1(jsonb)','execute')",
+      "expect": true
+    },
+    {
+      "name": "status_and_taps_only_for_signed_in",
+      "query": "select has_function_privilege('authenticated','public.unit_status_v1()','execute') and has_function_privilege('authenticated','public.unit_tap_v1(text,bigint)','execute') and not has_function_privilege('anon','public.unit_status_v1()','execute') and not has_function_privilege('anon','public.unit_tap_v1(text,bigint)','execute')",
+      "expect": true
+    },
+    {
+      "name": "no_client_reads_the_tables",
+      "query": "select bool_and(not has_table_privilege(r, t, 'select')) from unnest(array['anon','authenticated']) r, unnest(array['public.unit_link','public.unit_status','public.unit_taps']) t",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; the tables hold one live row and tap notes only, nothing else reads them",
+    "steps": [
+      {
+        "name": "stop_the_link",
+        "action": "set link to false in the Home Assistant package and reload it"
+      },
+      {
+        "name": "remove_the_objects",
+        "action": "apply supabase/rollbacks/20270210_unit_status.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "unit_link row",
+      "required_state": "None at the apply. Without it the app shows nothing new."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Not rehearsed on a restored copy yet. Local database engine (PGlite) with the pgTAP suite unit_status: 58/58, rollback leaves nothing. Restamp this line, the restore point and \"verified\" after the rehearsal, before the apply."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000 (a needed function is missing)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite unit_status has not passed on this commit",
+    "the Opus review of this lane has not passed"
+  ]
+}
