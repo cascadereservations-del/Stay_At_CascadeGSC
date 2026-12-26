@@ -1,6 +1,6 @@
 -- unit_status_20270210: the unit page and its data link. MADE-UP property, people and stays only. Inside begin/rollback.
 begin;
-select plan(57);
+select plan(58);
 
 -- 1. Rights
 select ok(has_function_privilege('anon', 'public.unit_sync_v1(jsonb)', 'execute') and not has_function_privilege('authenticated', 'public.unit_sync_v1(jsonb)', 'execute'), 'sync: only the public API key, with the HA key inside');
@@ -123,6 +123,10 @@ set local role authenticated;
 select is(public.unit_tap_v1('left')->>'reason', 'not_now', 'an old report does not count');
 reset role;
 select pg_temp.put('{"mode": "checkout_check"}', now());
+set local role authenticated;
+select is(public.unit_tap_v1('left')->>'reason', 'not_now', 'the next stay has started: a report about the stay before does not end it');
+reset role;
+update public.calendar_events set checkout_date = (now() at time zone 'Asia/Manila')::date - 1 where uid = 'zz-un-now@test.invalid';
 set local role authenticated;
 select ok((public.unit_tap_v1('left')->>'ok')::boolean, 'cleaner may mark the guest as left');
 select is(public.unit_tap_v1('open_door')->>'reason', 'invalid_input', 'no other tap');

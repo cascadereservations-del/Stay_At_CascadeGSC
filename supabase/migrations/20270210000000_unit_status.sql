@@ -191,8 +191,10 @@ begin
   end if;
   if p_kind is null or p_kind not in ('way', 'not_guest', 'left') then return jsonb_build_object('ok', false, 'reason', 'invalid_input'); end if;
   if p_kind <> 'left' and c.role = 'cleaner' then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
-  -- "left" ends the stay for the rules, so it counts only while the unit says that the guest looks checked out
-  if p_kind = 'left' and not exists (select 1 from public.unit_status x where x.property_id = c.property_id and x.at > now() - interval '5 minutes' and x.status->>'mode' = 'checkout_check') then
+  -- "left" ends the stay for the rules, so it counts only while the unit says that the guest looks checked out,
+  -- and not in the first minute of the next stay, when that report is still about the stay before
+  if p_kind = 'left' and not exists (select 1 from public.unit_status x where x.property_id = c.property_id and x.at > now() - interval '5 minutes' and x.status->>'mode' = 'checkout_check')
+     or p_kind = 'left' and coalesce((select s.co > now() from public.unit_stay_times_v1(c.property_id, now()) s), false) then
     return jsonb_build_object('ok', false, 'reason', 'not_now');
   end if;
   insert into public.unit_taps (property_id, kind, by_user) values (c.property_id, p_kind, auth.uid()) returning id into v_id;
