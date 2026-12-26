@@ -1,6 +1,6 @@
 -- unit_status_20270210: the unit page and its data link. MADE-UP property, people and stays only. Inside begin/rollback.
 begin;
-select plan(58);
+select plan(59);
 
 -- 1. Rights
 select ok(has_function_privilege('anon', 'public.unit_sync_v1(jsonb)', 'execute') and not has_function_privilege('authenticated', 'public.unit_sync_v1(jsonb)', 'execute'), 'sync: only the public API key, with the HA key inside');
@@ -67,6 +67,8 @@ select ok(pg_temp.st('cleaner', '2028-03-15 12:31+08') @> '{"state": "power_out"
 select pg_temp.put((select b || jsonb_build_object('mode', 'guest', 'guest', true, 'early', true, 'in_at', extract(epoch from '2028-03-13 13:00+08'::timestamptz)) from j), '2028-03-13 13:10+08');
 select ok(pg_temp.st('owner', '2028-03-13 13:11+08') @> '{"stay": true, "early": true, "name": "Yan", "co": null, "taps": {"not_guest": true}}', 'early guest: the name of the next stay, no old check-out time');
 select ok(pg_temp.st('cleaner', '2028-03-13 13:11+08') @> '{"state": "occupied", "co": null}' and not pg_temp.st('cleaner', '2028-03-13 13:11+08') ?| array['name', 'zones'], 'early guest: the cleaner sees occupied, no old time');
+select pg_temp.put((select b || jsonb_build_object('mode', 'guest', 'guest', true, 'early', true, 'in_at', extract(epoch from '2028-03-13 13:00+08'::timestamptz)) from j), '2028-03-13 13:50+08');
+select ok(pg_temp.st('owner', '2028-03-13 13:51+08') @> '{"early": true, "taps": {"not_guest": true}}', 'Undo check-in stays for as long as the check-in is before the check-in time');
 select pg_temp.put((select b || jsonb_build_object('mode', 'guest', 'guest', true, 'early', true, 'in_at', extract(epoch from '2028-03-13 13:00+08'::timestamptz)) from j), '2028-03-13 14:00+08');
 select ok(pg_temp.st('owner', '2028-03-13 14:00:30+08') @> '{"early": false, "name": "Yan"}' and pg_temp.st('owner', '2028-03-13 14:00:30+08')->>'co' is not null, 'from the check-in time on: the stay itself');
 
