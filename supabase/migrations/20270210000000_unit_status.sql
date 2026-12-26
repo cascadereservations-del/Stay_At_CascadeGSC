@@ -120,7 +120,7 @@ end $$;
 -- The work of unit_status_v1, with the clock and the role as input so that the test can set them. Internal.
 create or replace function public.unit_status_at_v1(p_property_id uuid, p_role text, p_now timestamptz)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
-declare u record; s record; k record; j jsonb; v_mode text; v_net text; v_stay boolean; v_fresh boolean; v_live boolean; v_state text; v_mgr boolean := p_role in ('owner', 'admin');
+declare u record; s record; k record; j jsonb; v_mode text; v_net text; v_stay boolean; v_fresh boolean; v_live boolean; v_early boolean; v_state text; v_mgr boolean := p_role in ('owner', 'admin');
         v_main text; v_since jsonb; v_ready boolean; v_out jsonb;
 begin
   select x.at, x.status into u from public.unit_status x where x.property_id = p_property_id;
@@ -129,24 +129,27 @@ begin
   select * into s from public.unit_stay_times_v1(p_property_id, p_now);
   select * into k from public.unit_planned_cut_v1(p_property_id, p_now);
   v_fresh := u.at > p_now - interval '5 minutes';
-  -- A stay is certain when HA says so. When HA is not sure, or its report is old, the calendar decides. Doubt = stay: less is shown.
+  -- A stay is certain when HA says so ("guest": also when a sensor or the power is out, before the check-in time and after the check-out time).
+  -- When HA cannot say it, or its report is old, the calendar decides. Doubt = stay: less is shown.
   v_live := v_fresh and v_net = 'ok' and v_mode in ('empty', 'team', 'ready', 'block') and coalesce(j->>'arriving', 'false') <> 'true';
-  v_stay := v_mode in ('guest', 'checkout_check') and v_fresh
+  v_stay := v_fresh and (coalesce(v_mode, '') in ('guest', 'checkout_check') or coalesce(j->>'guest', 'false') = 'true')
             or not v_live and s.ci is not null and p_now >= s.ci and p_now < s.co and not (v_fresh and v_mode in ('empty', 'team', 'ready', 'block') and coalesce(j->>'arriving', 'false') <> 'true');
+  -- The guest came before the check-in time: the calendar still names the stay before, so its name and check-out time do not count.
+  v_early := v_stay and coalesce(j->>'early', 'false') = 'true' and (s.ci is null or s.ci < to_timestamp((j->>'in_at')::numeric));
   v_ready := coalesce((j->>'marked_ready')::boolean, false);
   v_state := case
     when not v_fresh then 'no_signal'
     when v_net <> 'ok' then case when v_net in ('power_out', 'offline', 'cloud') then v_net else 'no_signal' end
     when v_stay then 'occupied'
     when coalesce(j->>'arriving', 'false') = 'true' then 'arriving'
-    when v_main = 'on' and (j#>>'{doors,main,at}')::numeric < extract(epoch from p_now) - 600 and coalesce(j->>'seen', '') <> 'true' then 'door_open'
+    when v_main = 'on' and (j#>>'{doors,main,at}')::numeric < extract(epoch from p_now) - 600 and j->>'seen' = 'false' then 'door_open'
     when v_mode in ('team', 'ready') and v_ready and j->>'seen' = 'true' then 'somebody'
     when v_mode in ('empty', 'team', 'ready', 'block') then v_mode
     else 'unsure' end;
   v_out := jsonb_build_object('ok', true, 'role', p_role, 'state', v_state, 'stay', v_stay, 'at', extract(epoch from u.at)::bigint, 'now', extract(epoch from p_now)::bigint,
     'check', v_fresh and v_mode = 'checkout_check',
     'test', coalesce(j->>'live', 'false') <> 'true',
-    'co', case when v_stay then extract(epoch from s.co)::bigint end,
+    'co', case when v_stay and not v_early then extract(epoch from s.co)::bigint end,
     'next', case when s.nx is not null then jsonb_build_object('at', extract(epoch from s.nx)::bigint, 'name', nullif(s.next_name, '')) end,
     'net', case when v_net <> 'ok' and v_fresh then jsonb_build_object('since', j#>'{net,at}',
               'until', case when k.cut_from <= p_now + interval '15 minutes' then extract(epoch from k.cut_to)::bigint end) end);
@@ -154,7 +157,7 @@ begin
     v_out := v_out || jsonb_build_object('since', j->'since', 'doors', j->'doors', 'zones', j->'zones', 'zone_since', j->'zone_since');
   end if;
   if not v_mgr then return v_out; end if;
-  v_out := v_out || jsonb_build_object('name', case when v_stay then nullif(s.first_name, '') end, 'room', j->'room', 'pm', j->'pm', 'kwh', j->'kwh', 'plugs_n', j->'plugs_n',
+  v_out := v_out || jsonb_build_object('name', case when v_early then nullif(s.next_name, '') when v_stay then nullif(s.first_name, '') end, 'early', v_early, 'room', j->'room', 'pm', j->'pm', 'kwh', j->'kwh', 'plugs_n', j->'plugs_n',
     'batt', j->'batt', 'online', j->'online', 'cuts', j->'cuts', 'backup', j->'backup',
     'taps', jsonb_build_object('way', v_mode = 'ready' and v_fresh, 'not_guest', coalesce(v_mode = 'guest' and v_fresh and (j->>'in_at')::numeric > extract(epoch from p_now) - 1800, false)));
   if v_stay then -- in a stay: no live power and no door times. Doors say open or closed only.
@@ -188,6 +191,10 @@ begin
   end if;
   if p_kind is null or p_kind not in ('way', 'not_guest', 'left') then return jsonb_build_object('ok', false, 'reason', 'invalid_input'); end if;
   if p_kind <> 'left' and c.role = 'cleaner' then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
+  -- "left" ends the stay for the rules, so it counts only while the unit says that the guest looks checked out
+  if p_kind = 'left' and not exists (select 1 from public.unit_status x where x.property_id = c.property_id and x.at > now() - interval '5 minutes' and x.status->>'mode' = 'checkout_check') then
+    return jsonb_build_object('ok', false, 'reason', 'not_now');
+  end if;
   insert into public.unit_taps (property_id, kind, by_user) values (c.property_id, p_kind, auth.uid()) returning id into v_id;
   return jsonb_build_object('ok', true, 'id', v_id);
 end $$;

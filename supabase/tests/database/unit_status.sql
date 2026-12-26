@@ -1,6 +1,6 @@
 -- unit_status_20270210: the unit page and its data link. MADE-UP property, people and stays only. Inside begin/rollback.
 begin;
-select plan(49);
+select plan(57);
 
 -- 1. Rights
 select ok(has_function_privilege('anon', 'public.unit_sync_v1(jsonb)', 'execute') and not has_function_privilege('authenticated', 'public.unit_sync_v1(jsonb)', 'execute'), 'sync: only the public API key, with the HA key inside');
@@ -59,6 +59,17 @@ select ok(pg_temp.st('owner', '2028-03-11 10:01+08') @> '{"taps": {"way": false,
 select pg_temp.put((select b || '{"mode": "checkout_check"}' from j), '2028-03-13 12:30+08');
 select ok(pg_temp.st('cleaner', '2028-03-13 12:31+08') @> '{"stay": true, "check": true}' and not pg_temp.st('cleaner', '2028-03-13 12:31+08') ? 'zones', 'after the check-out time, guest not seen to leave: still private');
 
+select pg_temp.put((select b || '{"mode": "unsure", "guest": true, "early": false, "in_at": 1}' from j) - 'zones' - 'seen', '2028-03-15 12:30+08');
+select ok(pg_temp.st('owner', '2028-03-15 12:31+08') @> '{"state": "occupied", "stay": true}' and not pg_temp.st('owner', '2028-03-15 12:31+08') ?| array['w', 'lux', 'zones'], 'a late guest and a lost sensor: still private');
+select pg_temp.put((select b || '{"mode": "unsure", "guest": true, "net": {"s": "power_out", "at": 5000}}' from j), '2028-03-15 12:30+08');
+select ok(pg_temp.st('cleaner', '2028-03-15 12:31+08') @> '{"state": "power_out", "stay": true}', 'a late guest and no power: the cleaner sees that it is a stay');
+-- the next guest is in at 1 pm, before the check-in time of 2 pm
+select pg_temp.put((select b || jsonb_build_object('mode', 'guest', 'guest', true, 'early', true, 'in_at', extract(epoch from '2028-03-13 13:00+08'::timestamptz)) from j), '2028-03-13 13:10+08');
+select ok(pg_temp.st('owner', '2028-03-13 13:11+08') @> '{"stay": true, "early": true, "name": "Yan", "co": null, "taps": {"not_guest": true}}', 'early guest: the name of the next stay, no old check-out time');
+select ok(pg_temp.st('cleaner', '2028-03-13 13:11+08') @> '{"state": "occupied", "co": null}' and not pg_temp.st('cleaner', '2028-03-13 13:11+08') ?| array['name', 'zones'], 'early guest: the cleaner sees occupied, no old time');
+select pg_temp.put((select b || jsonb_build_object('mode', 'guest', 'guest', true, 'early', true, 'in_at', extract(epoch from '2028-03-13 13:00+08'::timestamptz)) from j), '2028-03-13 14:00+08');
+select ok(pg_temp.st('owner', '2028-03-13 14:00:30+08') @> '{"early": false, "name": "Yan"}' and pg_temp.st('owner', '2028-03-13 14:00:30+08')->>'co' is not null, 'from the check-in time on: the stay itself');
+
 -- 6. Doubt = a stay
 select pg_temp.put((select b || '{"mode": "unsure"}' from j), '2028-03-11 10:00+08');
 select ok(pg_temp.st('cleaner', '2028-03-11 10:01+08') @> '{"state": "occupied", "stay": true}' and not pg_temp.st('owner', '2028-03-11 10:01+08') ? 'zones', 'not sure, calendar says stay: occupied');
@@ -73,8 +84,10 @@ select ok(pg_temp.st('owner', '2028-03-10 11:01+08')->>'state' = 'arriving' and 
 -- 7. Special states
 select pg_temp.put((select b || '{"mode": "ready", "marked_ready": true, "seen": "true"}' from j), '2028-03-10 10:00+08');
 select is(pg_temp.st('cleaner', '2028-03-10 10:01+08')->>'state', 'somebody', 'ready and somebody inside');
-select pg_temp.put((select b || jsonb_build_object('mode', 'team', 'doors', jsonb_build_object('main', jsonb_build_object('s', 'on', 'at', extract(epoch from '2028-03-09 09:45+08'::timestamptz)))) from j), '2028-03-09 10:00+08');
+select pg_temp.put((select b || jsonb_build_object('mode', 'team', 'seen', false, 'doors', jsonb_build_object('main', jsonb_build_object('s', 'on', 'at', extract(epoch from '2028-03-09 09:45+08'::timestamptz)))) from j), '2028-03-09 10:00+08');
 select is(pg_temp.st('cleaner', '2028-03-09 10:01+08')->>'state', 'door_open', 'main door open for 10 minutes and nobody there');
+select pg_temp.put((select b || jsonb_build_object('mode', 'team', 'seen', null, 'doors', jsonb_build_object('main', jsonb_build_object('s', 'on', 'at', extract(epoch from '2028-03-09 09:45+08'::timestamptz)))) from j), '2028-03-09 10:00+08');
+select ok(pg_temp.st('cleaner', '2028-03-09 10:01+08')->>'state' <> 'door_open', 'a lost presence sensor never reads as "nobody is seen"');
 
 -- 8. Power and internet
 insert into public.ops_notices(property_id, notice_type, title, effective_date, effective_time, duration_hours, is_active) values ('ee500000-0000-4000-8000-0000000000a1', 'brownout', 'Synthetic', '2028-03-11', '09:00', 4, true);
@@ -103,6 +116,14 @@ select is((select (v->>'block')::bigint from a), 0::bigint, 'a block inside a co
 select pg_temp.who('ee600000-0000-4000-8000-0000000000a3');
 set local role authenticated;
 select is(public.unit_tap_v1('way')->>'reason', 'not_authorized', 'cleaner may not say that the guest is on the way');
+select is(public.unit_tap_v1('left')->>'reason', 'not_now', 'guest has left: refused while the unit does not look checked out');
+reset role;
+select pg_temp.put('{"mode": "checkout_check"}', now() - interval '6 minutes');
+set local role authenticated;
+select is(public.unit_tap_v1('left')->>'reason', 'not_now', 'an old report does not count');
+reset role;
+select pg_temp.put('{"mode": "checkout_check"}', now());
+set local role authenticated;
 select ok((public.unit_tap_v1('left')->>'ok')::boolean, 'cleaner may mark the guest as left');
 select is(public.unit_tap_v1('open_door')->>'reason', 'invalid_input', 'no other tap');
 select ok((public.unit_tap_v1(null, (public.unit_tap_v1('left')->>'id')::bigint)->>'ok')::boolean, 'undo works');
