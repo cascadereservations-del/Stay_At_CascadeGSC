@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/unit-status",
-    "commit": "845319fe0109619ea0e9d28f137b9e3eae7ec922"
+    "commit": "f27b2e5d38d072a576fecdcaf00a65a272ee6c4d"
   },
   "migrations": [
     "20270210000000_unit_status.sql"
   ],
   "migration_sha256": {
-    "20270210000000_unit_status.sql": "d7eb805ab4477fd924b5b406efcd601e161f90a3d315e8f86eabc47f65877b15"
+    "20270210000000_unit_status.sql": "50728d35c99e390ac22b189523d9c2b31833cd0386bb49e23b3217d8eb18dfb1"
   },
   "backup": {
     "required": true,
