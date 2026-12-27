@@ -26,6 +26,22 @@ export type LockInfo = { battery: number | null; hasGateway: boolean | null };
 export type LockEntry = { at: number; type: string; uses?: { code: string; at: number }[] };
 /** TTLock record types that mean the door was opened, by what (TTLock's recordType list). Anything else (auto lock, door sensor...) is not an entry. */
 export const ENTRY_TYPES: Readonly<Record<number, string>> = { 1: 'app', 4: 'passcode', 7: 'ic card', 8: 'fingerprint', 10: 'key', 12: 'gateway', 49: 'ic card', 55: 'remote' };
+/** door_app_r2: one line for Door activity. code only for a successful keypad entry, so the database can name it; a wrong code's digits are never taken.
+ *  The record list has no id field, so id is time + type + success. */
+export type DoorRec = { id: string; at_ms: number; action: 'open' | 'close' | 'failed'; method: string; code?: string; name?: string };
+const OPEN_BY: Readonly<Record<number, string>> = { 1: 'app', 3: 'gateway', 4: 'passcode', 7: 'card', 8: 'fingerprint', 9: 'other', 10: 'key', 12: 'gateway', 32: 'inside', 46: 'key', 49: 'card', 55: 'remote' };
+const CLOSE_BY: Readonly<Record<number, string>> = { 11: 'app', 33: 'fingerprint', 34: 'passcode', 35: 'card', 36: 'key', 37: 'remote', 45: 'auto', 47: 'key' };
+export function doorRec(x: Record<string, unknown>): DoorRec | null {
+  const type = typeof x.recordType === 'number' ? x.recordType : -1, at = typeof x.lockDate === 'number' ? x.lockDate : 0, ok = x.success === 1;
+  if (at <= 0) return null;
+  const base = { id: `${at}-${type}-${ok ? 1 : 0}`, at_ms: at };
+  if (type === 48 || (type === 4 && !ok)) return { ...base, action: 'failed', method: 'passcode' };
+  if (!ok) return null;
+  if (CLOSE_BY[type]) return { ...base, action: 'close', method: CLOSE_BY[type] };
+  if (!OPEN_BY[type]) return null; // door sensor, tamper and the like
+  const code = String(x.keyboardPwd ?? '');
+  return { ...base, action: 'open', method: OPEN_BY[type], ...(type === 4 && /^[0-9]{4,9}$/.test(code) ? { code } : {}) };
+}
 export interface TTLock {
   add(code: string, name: string, startMs: number, endMs: number): Promise<LockAnswer>;
   change(pwdId: number, name: string, startMs: number, endMs: number): Promise<LockAnswer>;
@@ -38,8 +54,8 @@ export interface TTLock {
   info: LockInfo;
   /** true / false from the gateway list (any gateway online); false when the lock has no gateway; null when it cannot be told. */
   gatewayOnline(): Promise<boolean | null>;
-  /** The newest successful entry of the last 24 hours, or null (none, or the read failed). */
-  lastEntry(): Promise<LockEntry | null>;
+  /** The newest successful entry of the last 24 hours, or null (none, or the read failed). seen: filled with the Door activity lines of the same read. */
+  lastEntry(seen?: DoorRec[]): Promise<LockEntry | null>;
 }
 /** cached: this run reused the saved sign-in (no /oauth2/token call). */
 export type Connected = { ok: true; lock: TTLock; cached?: boolean } | { ok: false; step: 'secrets' | 'sign_in' | 'lock'; errcode: number | null; errmsg: string | null };
@@ -176,7 +192,7 @@ export async function connectTTLock(env: Env, fetchFn: Fetch, nowMs: () => numbe
           return list && list.length ? list.some((g) => g.isOnline === 1) : null;
         } catch { return null; }
       },
-      lastEntry: async () => {
+      lastEntry: async (seen) => {
         try {
           const r = await post('/v3/lockRecord/list', { ...b, startDate: String(nowMs() - 86_400_000), endDate: String(nowMs() + 60_000), pageNo: '1', pageSize: '100', date: String(nowMs()) });
           if (!Array.isArray(r?.list)) return null;
@@ -186,6 +202,8 @@ export async function connectTTLock(env: Env, fetchFn: Fetch, nowMs: () => numbe
             const type = typeof x.recordType === 'number' ? ENTRY_TYPES[x.recordType] : undefined;
             const at = typeof x.lockDate === 'number' ? x.lockDate : 0;
             if (type && x.success === 1 && at > 0 && (!best || at > best.at)) best = { at, type };
+            const line = seen ? doorRec(x) : null;
+            if (line) seen!.push(line);
             if (x.recordType === 4 && x.success === 1 && at > 0 && /^[0-9]{4,9}$/.test(String(x.keyboardPwd ?? ''))) uses.push({ code: String(x.keyboardPwd), at });
           }
           if (best && uses.length) best.uses = uses.sort((a, b) => b.at - a.at);

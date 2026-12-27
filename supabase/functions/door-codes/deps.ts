@@ -28,6 +28,11 @@ export function makeDeps(db: DbLike, env: Env, fetchFn: Fetch, nowMs: () => numb
       if (error) { console.error('door_codes_report failed:', error.code); return null; }
       return { nudges: (data?.nudges ?? []) as Nudge[] };
     },
+    // door_app_r2 (20270216): Door activity. Safe to run again (unique record id). Without the release the function is missing and nothing is kept.
+    records: async (r) => {
+      const { error } = await db.rpc('door_lock_records_put_v1', { p_records: r });
+      if (error && error.code !== 'PGRST202' && error.code !== '42883') console.warn('door_lock_records_put_v1 failed:', error.code);
+    },
     // door_lock_codes_20270206: the sign-in cache (absent before that release: every run signs in, as before). The token is never logged.
     connect: () => connectTTLock(env, fetchFn, nowMs, {
       get: async () => {

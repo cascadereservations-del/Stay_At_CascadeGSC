@@ -3,6 +3,9 @@
 //   unlock    { entry_key, request_id } -> { ok, opened, code[, open_url] } the button; one tap, no PIN or password (owner ask 2026-12-21).
 //             With the link adapter the answer is code link_page + open_url (that key's eKey page), handed only to this signed-in key holder,
 //             and in_app (the page's host lets the Staff app show it in a frame, judged from the host's root page headers only).
+//   lock      { entry_key, request_id } -> { ok, locked, opened: false, code[, open_url, backup] } only for a role in entry_settings.api_roles; same gate,
+//             pause and log as unlock. A role in api_roles uses the TTLock API for both; when it does not confirm, the answer is link_page with backup: true.
+//             mine also answers api (this person's presses go by the API, so the app shows Lock).
 //   overview  -> { ok, paused, adapter, grants, log, keys }               the settings owner only; keys = Set / Not set + host, never a link
 //   pause / resume                                                        the settings owner only
 //   staff     { on } -> { ok, staff_on }                            owner or admin (entry_set_staff_v1): staff door access on or off
@@ -15,7 +18,7 @@
 // The signed-in session is the only check of the person: anyone holding a signed-in phone can press. A pin sent by an older app is ignored.
 // Logs carry codes only, never a link, a token or a name.
 import { staffAuthResponse } from '../_shared/staff-auth.ts';
-import { type Adapter, type AdapterKind, type ApiCheck, KEY_RE, type KeyName, type PageShape } from './adapters.ts';
+import { type Adapter, type AdapterKind, type ApiCheck, KEY_RE, type KeyName, type PageShape, type PressAction, type UnlockResult } from './adapters.ts';
 
 export const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -55,7 +58,7 @@ export function manilaTime(d: Date): string {
   return d.toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
-type Gate = { ok: boolean; reason?: string; key_name?: KeyName; adapter?: AdapterKind; owner_user_id?: string | null; name?: string };
+type Gate = { ok: boolean; reason?: string; key_name?: KeyName; adapter?: AdapterKind; owner_user_id?: string | null; name?: string; api?: boolean };
 
 async function rpcObj<T>(deps: Deps, fn: string, args: Record<string, unknown>): Promise<T | null> {
   const { data, error } = await deps.rpc(fn, args);
@@ -78,9 +81,9 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 
   switch (body.action) {
     case 'mine': {
-      const d = await rpcObj<{ buttons: unknown[]; owner: boolean; paused: boolean; owner_name?: string | null; staff_on?: boolean; can_switch?: boolean }>(deps, 'entry_my_buttons_v1', { p_user_id: userId });
+      const d = await rpcObj<{ buttons: unknown[]; owner: boolean; paused: boolean; owner_name?: string | null; staff_on?: boolean; can_switch?: boolean; api?: boolean }>(deps, 'entry_my_buttons_v1', { p_user_id: userId });
       return d ? json({ ok: true, buttons: d.buttons ?? [], owner: !!d.owner, paused: !!d.paused, owner_name: typeof d.owner_name === 'string' ? d.owner_name : null,
-                        staff_on: d.staff_on !== false, can_switch: !!d.can_switch }) : no('unavailable');
+                        staff_on: d.staff_on !== false, can_switch: !!d.can_switch, api: d.api === true }) : no('unavailable');
     }
     case 'overview': {
       const d = await rpcObj<Record<string, unknown>>(deps, 'entry_owner_overview_v1', { p_actor: userId });
@@ -120,7 +123,8 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     case 'grant':
       return grant(body, userId, deps);
     case 'unlock':
-      return unlock(body, userId, deps);
+    case 'lock':
+      return press(body.action, body, userId, deps);
     default:
       return json({ ok: false, error: 'bad_action' }, 400);
   }
@@ -141,38 +145,48 @@ async function grant(body: Record<string, unknown>, userId: string, deps: Deps):
   return d.ok ? json({ ok: true, user_id: target.toLowerCase(), key: d.key_name ?? null }) : no(d.reason ?? 'refused');
 }
 
-async function unlock(body: Record<string, unknown>, userId: string, deps: Deps): Promise<Response> {
+async function press(action: PressAction, body: Record<string, unknown>, userId: string, deps: Deps): Promise<Response> {
+  const lock = action === 'lock';
   const entryKey = body.entry_key, requestId = body.request_id;
   if (typeof entryKey !== 'string' || !ENTRY.test(entryKey) || typeof requestId !== 'string' || !UUID.test(requestId)) return json({ ok: false, error: 'bad_request' }, 400);
   const rid = requestId.toLowerCase();
-  const g = await rpcObj<Gate>(deps, 'entry_unlock_gate_v1', { p_user_id: userId, p_entry_key: entryKey, p_request_id: rid });
+  // p_action only for lock, so an unlock also works on a database without the 20270216 release
+  const g = await rpcObj<Gate>(deps, 'entry_unlock_gate_v1', { p_user_id: userId, p_entry_key: entryKey, p_request_id: rid, ...(lock ? { p_action: 'lock' } : {}) });
   if (!g) return no('unavailable');
   if (!g.ok || !g.key_name) return no(g.reason ?? 'refused');
+  if (lock && g.api !== true) return no('no_api');
+  const failed = lock ? 'not_locked' : 'not_opened';
+  const notDone = lock ? 'Front door not locked' : 'Front door not opened';
   const who = g.name || 'Someone';
   const finish = (result: string, reason?: string) => rpcObj<{ ok: boolean }>(deps, 'entry_unlock_finish_v1', { p_request_id: rid, p_result: result, p_reason: reason ?? null });
 
-  const adapter = deps.adapter(g.adapter === 'ttlock_api' ? 'ttlock_api' : 'link');
+  const adapter = deps.adapter(g.api === true || g.adapter === 'ttlock_api' ? 'ttlock_api' : 'link');
   if (!adapter.ready(g.key_name)) {
     await finish('no_key', 'key_not_set');
-    await deps.alert(g.owner_user_id ?? null, { title: 'Front door not opened', body: `${who} pressed the door button, but the door key is not set up. ${manilaTime(deps.now())}.` });
+    await deps.alert(g.owner_user_id ?? null, { title: notDone, body: `${who} pressed the door button, but the door key is not set up. ${manilaTime(deps.now())}.` });
     return no('no_key');
   }
-  let r: { opened: boolean; code: string; url?: string };
-  try { r = await adapter.unlock(g.key_name); } catch { r = { opened: false, code: 'adapter_failed' }; }
+  let r: UnlockResult;
+  try { r = await adapter[action](g.key_name); } catch { r = { opened: false, code: 'adapter_failed' }; }
   if (r.code === 'link_page') {
     // The eKey page link goes to this phone only, in this answer. The log and the alert carry the code, never the link.
     if (typeof r.url !== 'string' || !/^https:\/\//.test(r.url)) r = { opened: false, code: 'key_not_a_link' };
     else {
-      await finish('opened', 'link_page');
-      await deps.alert(g.owner_user_id ?? null, { title: 'Front door page opened', body: `${who} opened the door page from the Staff app, ${manilaTime(deps.now())}.` });
+      // backup: the lock did not confirm, so the line says not done, with the API's short code
+      if (r.backup) await finish(failed, /^[a-z_0-9]{2,40}$/.test(r.why ?? '') ? r.why : 'adapter_failed');
+      else await finish('opened', 'link_page');
+      await deps.alert(g.owner_user_id ?? null, r.backup
+        ? { title: notDone, body: `The lock did not answer. ${who} got the door page as the backup, ${manilaTime(deps.now())}.` }
+        : { title: 'Front door page opened', body: `${who} opened the door page from the Staff app, ${manilaTime(deps.now())}.` });
       const inApp = await deps.frameable(r.url).catch(() => false);
-      return json({ ok: true, opened: false, code: 'link_page', open_url: r.url, in_app: inApp === true });
+      return json({ ok: true, opened: false, code: 'link_page', open_url: r.url, in_app: inApp === true, ...(r.backup ? { backup: true } : {}) });
     }
   }
   const code = /^[a-z_0-9]{2,40}$/.test(r.code) ? r.code : 'adapter_failed';
-  await finish(r.opened ? 'opened' : 'not_opened', code);
-  await deps.alert(g.owner_user_id ?? null, r.opened
-    ? { title: 'Front door opened', body: `Opened by ${who} from the Staff app, ${manilaTime(deps.now())}.` }
-    : { title: 'Front door not opened', body: `${who} pressed the door button, but the door did not open. ${manilaTime(deps.now())}.` });
-  return json({ ok: true, opened: r.opened, code });
+  const done = lock ? r.locked === true : r.opened;
+  await finish(done ? (lock ? 'locked' : 'opened') : failed, code);
+  await deps.alert(g.owner_user_id ?? null, done
+    ? { title: lock ? 'Front door locked' : 'Front door opened', body: `${lock ? 'Locked' : 'Opened'} by ${who} from the Staff app, ${manilaTime(deps.now())}.` }
+    : { title: notDone, body: `${who} pressed the door button, but the door did not ${lock ? 'lock' : 'open'}. ${manilaTime(deps.now())}.` });
+  return json({ ok: true, opened: r.opened, ...(lock ? { locked: done } : {}), code });
 }

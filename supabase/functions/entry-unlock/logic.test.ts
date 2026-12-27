@@ -13,6 +13,7 @@ function fake(o: Opts = {}) {
     { rpc: [], alerts: [], unlocks: [], adapterKinds: [], inspected: [], logs: [], framed: [], apiChecks: 0 };
   const adapter: Adapter = {
     ready: () => o.ready ?? true,
+    lock: () => Promise.resolve({ opened: false, code: 'api_lock_failed' }),
     unlock: (k) => { calls.unlocks.push(k); if (o.adapterThrows) throw new Error('x'); if (o.linkPage !== undefined) return Promise.resolve({ opened: false, code: 'link_page', url: o.linkPage }); return Promise.resolve({ opened: o.opened ?? true, code: (o.opened ?? true) ? 'opened' : 'not_opened' }); },
   };
   const deps: Deps = {
@@ -115,7 +116,7 @@ Deno.test('bad requests are refused before the gate', async () => {
 Deno.test('mine: buttons and who gets the heads-up, no key names', async () => {
   const { deps } = fake();
   const j = await (await handle(post({ action: 'mine' }), deps)).json();
-  assertEquals(j, { ok: true, buttons: [{ entry_key: 'front_door', label: 'Cascade front door' }], owner: false, paused: false, owner_name: 'Zz Owner', staff_on: true, can_switch: false });
+  assertEquals(j, { ok: true, buttons: [{ entry_key: 'front_door', label: 'Cascade front door' }], owner: false, paused: false, owner_name: 'Zz Owner', staff_on: true, can_switch: false, api: false });
   assert(!JSON.stringify(j).includes('key_'));
 });
 

@@ -12,7 +12,9 @@ import { encodeHex } from 'jsr:@std/encoding@1/hex';
 
 export type KeyName = string;
 export type AdapterKind = 'link' | 'ttlock_api';
-export type UnlockResult = { opened: boolean; code: string; url?: string };
+/** done: true when the lock confirmed (opened, or locked). backup: the API was asked and did not confirm; url is the eKey page instead, why = the API's short code. */
+export type UnlockResult = { opened: boolean; code: string; url?: string; locked?: boolean; backup?: boolean; why?: string };
+export type PressAction = 'unlock' | 'lock';
 export type Env = (k: string) => string | undefined;
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -44,7 +46,7 @@ export function secretsStatus(env: Env, keys: KeyName[]) {
   };
 }
 
-export interface Adapter { unlock(key: KeyName): Promise<UnlockResult>; ready(key: KeyName): boolean }
+export interface Adapter { unlock(key: KeyName): Promise<UnlockResult>; lock(key: KeyName): Promise<UnlockResult>; ready(key: KeyName): boolean }
 
 /** The key's link only when it is a plain https link on a normal host, else null. Never logged. */
 export function linkUrlOf(value: string | undefined): string | null {
@@ -57,12 +59,14 @@ export function linkUrlOf(value: string | undefined): string | null {
 
 /** The link adapter: the key must be set; a press hands the eKey page link to the phone (code link_page). It never calls the link itself. */
 export function linkAdapter(env: Env): Adapter {
+  const page = (key: KeyName): Promise<UnlockResult> => {
+    const url = KEY_RE.test(key) ? linkUrlOf(env(keySecret(key))) : null;
+    return Promise.resolve(url ? { opened: false, code: 'link_page', url } : { opened: false, code: 'key_not_a_link' });
+  };
   return {
     ready: (key) => KEY_RE.test(key) && keyStatus(env(keySecret(key))).set,
-    unlock: (key) => {
-      const url = KEY_RE.test(key) ? linkUrlOf(env(keySecret(key))) : null;
-      return Promise.resolve(url ? { opened: false, code: 'link_page', url } : { opened: false, code: 'key_not_a_link' });
-    },
+    unlock: page,
+    lock: page, // reached only by an API role whose API is not set up: the same eKey page is the backup
   };
 }
 
@@ -74,7 +78,7 @@ export async function md5Hex(s: string): Promise<string> {
 // For automations and the owner's read-only check (owner 2026-12-24). It needs four secrets: TTLOCK_CLIENT_ID, TTLOCK_CLIENT_SECRET (the developer app),
 // TTLOCK_USERNAME, TTLOCK_PASSWORD (the TTLock app account that owns the lock; the password is sent as its MD5, as TTLock's docs require).
 // TTLOCK_LOCK_ID is optional: without it the account must hold exactly one lock. TTLOCK_API_BASE defaults to https://euapi.ttlock.com.
-// A staff press uses it only if entry_settings.adapter is 'ttlock_api' (today it is 'link'), with the link page as the backup. One token per call (no cache across isolates); 10 s timeout per call; errcode 0 is the only success.
+// A staff press uses it only if the person's role is in entry_settings.api_roles (empty by default) or entry_settings.adapter is 'ttlock_api' (today it is 'link'), with the link page as the backup. One token per call (no cache across isolates); 10 s timeout per call; errcode 0 is the only success.
 export const API_REQUIRED = ['TTLOCK_CLIENT_ID', 'TTLOCK_CLIENT_SECRET', 'TTLOCK_USERNAME', 'TTLOCK_PASSWORD'] as const;
 export const apiReady = (env: Env): boolean => API_REQUIRED.every((k) => !!env(k)?.trim()) && /^https:\/\//.test(apiBase(env));
 const apiBase = (env: Env) => (env('TTLOCK_API_BASE') || 'https://euapi.ttlock.com').trim().replace(/\/+$/, '');
@@ -112,25 +116,27 @@ function apiClient(env: Env, fetchFn: Fetch, nowMs: () => number) {
       const u = await post('/v3/lock/unlock', { clientId: v('TTLOCK_CLIENT_ID'), accessToken: token, lockId, date: String(nowMs()) });
       return u.ok && u.j?.errcode === 0 ? { opened: true, code: 'opened' } : { opened: false, code: errCode(u.j, 'api_unlock_failed') };
     },
+    async lock(token: string, lockId: string): Promise<UnlockResult> {
+      const u = await post('/v3/lock/lock', { clientId: v('TTLOCK_CLIENT_ID'), accessToken: token, lockId, date: String(nowMs()) });
+      return u.ok && u.j?.errcode === 0 ? { opened: false, locked: true, code: 'locked' } : { opened: false, code: errCode(u.j, 'api_lock_failed') };
+    },
   };
 }
 
 /** TTLock Open API alone (used by the API-first adapter below). */
 export function ttlockApiAdapter(env: Env, fetchFn: Fetch, nowMs: () => number): Adapter {
   const api = apiClient(env, fetchFn, nowMs);
-  return {
-    ready: () => apiReady(env),
-    async unlock() {
-      if (!apiReady(env)) return { opened: false, code: 'api_not_set' };
-      try {
-        const token = await api.token();
-        if (!token) return { opened: false, code: 'api_token_failed' };
-        const id = await api.lockId(token);
-        if (!/^[0-9]+$/.test(id)) return { opened: false, code: id };
-        return await api.unlock(token, id);
-      } catch { return { opened: false, code: 'api_unreachable' }; }
-    },
+  const press = async (action: PressAction): Promise<UnlockResult> => {
+    if (!apiReady(env)) return { opened: false, code: 'api_not_set' };
+    try {
+      const token = await api.token();
+      if (!token) return { opened: false, code: 'api_token_failed' };
+      const id = await api.lockId(token);
+      if (!/^[0-9]+$/.test(id)) return { opened: false, code: id };
+      return await api[action](token, id);
+    } catch { return { opened: false, code: 'api_unreachable' }; }
   };
+  return { ready: () => apiReady(env), unlock: () => press('unlock'), lock: () => press('lock') };
 }
 
 /** The door press keeps the adapter in entry_settings (today: link). The four API secrets alone never change a press (owner 2026-12-24:
@@ -140,13 +146,16 @@ export function pickAdapter(kind: AdapterKind, env: Env, fetchFn: Fetch, nowMs: 
   const link = linkAdapter(env);
   if (kind !== 'ttlock_api' || !apiReady(env)) return link;
   const api = ttlockApiAdapter(env, fetchFn, nowMs);
+  const press = async (action: PressAction, key: KeyName): Promise<UnlockResult> => {
+    const r = await api[action](key);
+    if (r.opened || r.locked || !link.ready(key)) return r;
+    const page = await link[action](key); // the API did not confirm: hand over the link page instead
+    return page.url ? { ...page, backup: true, why: r.code } : r;
+  };
   return {
     ready: (key) => KEY_RE.test(key), // the API needs no link; a key without one just has no backup
-    async unlock(key) {
-      const r = await api.unlock(key);
-      if (r.opened || !link.ready(key)) return r;
-      return link.unlock(key); // the API did not confirm: hand over the link page instead
-    },
+    unlock: (key) => press('unlock', key),
+    lock: (key) => press('lock', key),
   };
 }
 

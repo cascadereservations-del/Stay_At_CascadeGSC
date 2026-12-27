@@ -108,7 +108,7 @@ Deno.test('the door press stays on the link page with the API secrets set; only 
   a = pickAdapter('ttlock_api', env({ ...API, ...LINKS }), cloud().f, () => 5);
   assertEquals(await a.unlock('key_a'), { opened: true, code: 'opened' });
   a = pickAdapter('ttlock_api', env({ ...API, ...LINKS }), cloud({ unlock: { errcode: -3003 } }).f, () => 5);
-  assertEquals(await a.unlock('key_a'), { opened: false, code: 'link_page', url: FAKE_LINK }, 'TTLock did not confirm: the link page');
+  assertEquals(await a.unlock('key_a'), { opened: false, code: 'link_page', url: FAKE_LINK, backup: true, why: 'api_err_m3003' }, 'TTLock did not confirm: the link page');
   a = pickAdapter('ttlock_api', env(LINKS), count, () => 5);
   assertEquals(await a.unlock('key_a'), { opened: false, code: 'link_page', url: FAKE_LINK });
   assertEquals(called, 0, 'no API secrets: no call to TTLock');
