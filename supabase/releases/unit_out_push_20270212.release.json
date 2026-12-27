@@ -15,10 +15,10 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T004409Z",
-    "verified_at": "2026-12-27T00:53:05Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T051550Z",
+    "verified_at": "2026-12-27T05:23:58.950Z",
     "production_rule": "Adds one internal trigger function and one AFTER UPDATE trigger on public.unit_status. No table, grant, job or row that exists changes.",
-    "notes": "RELEASE ORDER: deploy notify-staff-inbox with kinds unit_out, unit_check and unit_away (branch claude/unit-out-push-fn, base codex/cascade-waves-0-1-sol) first. restore_point and verified_at are placeholders: stamp them with a fresh backup at apply time."
+    "notes": "RELEASE ORDER: deploy notify-staff-inbox with kinds unit_out, unit_check and unit_away (branch claude/unit-out-push-fn, base codex/cascade-waves-0-1-sol) first. Stamp a fresh backup if the restore point is older than one hour at apply time."
   },
   "forward_verification": [
     {
@@ -52,8 +52,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "PGlite on this PC only: unit_out_push 30/30 and unit_status 59/59 with the trigger in place, rollback leaves nothing. Not yet rehearsed on a restored copy."
+    "verified": true,
+    "evidence": "PGlite on this PC only: unit_out_push 30/30 and unit_status 59/59 with the trigger in place, rollback leaves nothing. Rehearsed 2026-12-27 on the restored copy of the restore point: forward 2/2, unit_out_push 30/30, unit_status 59/59 (grants of 20270210000000 set first, because the backup holds no grants)."
   },
   "approvals": {
     "production_required": true,
