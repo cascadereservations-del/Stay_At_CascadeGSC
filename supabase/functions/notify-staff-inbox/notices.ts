@@ -108,6 +108,10 @@ export const UNIT_OUT_TAG = 'unit-out';
 /** Only an event of the last `hours` (5 minutes of clock drift ahead). A departure gets 12: the unit may report it much later than the door time. */
 export const unitFresh = (atSec: number, nowMs: number, hours: number): boolean => atSec * 1000 >= nowMs - hours * 3_600_000 && atSec * 1000 <= nowMs + 5 * 60_000;
 export const UNIT_CHECK_BODY = 'Check-out time has passed. Please check, then tap Guest has left.';
+// unit_ready: one hour before check-in and again at check-in (public.unit_ready_push_v1). It opens Today, where the button is.
+export const UNIT_READY_BODY = 'Check-in is near. The room is not marked ready. When it is ready, tap Mark room ready.';
+export const UNIT_READY_URL = './#home';
+export const UNIT_READY_TAG = 'unit-ready';
 const manilaTime = (atSec: number): string => { const c = clock((Math.floor(atSec / 60) + 8 * 60) % 1440); return `${c.h}:${c.m} ${c.ap}`; };
 export const unitAwayBody = (atSec: number): string => `Guest out since ${manilaTime(atSec)}. This is still a stay. Do not go in.`;
 export function unitOutBody(atSec: number, early: boolean): string {
