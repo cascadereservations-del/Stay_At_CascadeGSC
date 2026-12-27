@@ -51,7 +51,7 @@ begin
   v_out := v_out || jsonb_build_object('in_at', case
     when not v_fresh or s.ci is null or p_now < s.ci or (s.ci at time zone 'Asia/Manila')::date <> (p_now at time zone 'Asia/Manila')::date then null
     when v_mode = 'ready' then 0
-    when v_mode in ('guest', 'checkout_check') and (j->>'in_at')::numeric >= extract(epoch from s.ci) - 43200 then (j->>'in_at')::bigint end);
+    when v_mode in ('guest', 'checkout_check') and substring(j->>'in_at' from '^[0-9]{1,12}')::bigint >= extract(epoch from s.ci) - 43200 then substring(j->>'in_at' from '^[0-9]{1,12}')::bigint end); -- a text value or decimals never break the answer
   v_out := v_out || jsonb_build_object('name', case when v_early then nullif(s.next_name, '') when v_stay then nullif(s.first_name, '') end, 'early', v_early, 'room', j->'room', 'pm', j->'pm', 'kwh', j->'kwh', 'plugs_n', j->'plugs_n', 'plugs', j->'plugs', 'w', j->'w',
     'batt', j->'batt', 'online', j->'online', 'cuts', j->'cuts', 'backup', j->'backup',
     'taps', jsonb_build_object('way', v_mode = 'ready' and v_fresh, 'not_guest', coalesce(v_mode = 'guest' and v_fresh and (v_early or (j->>'in_at')::numeric > extract(epoch from p_now) - 1800), false)));

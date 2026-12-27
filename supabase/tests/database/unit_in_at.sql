@@ -1,6 +1,6 @@
 -- unit_in_at_20270213: the check-in of the first day, for owner and admin only. MADE-UP property and stays only. Inside begin/rollback.
 begin;
-select plan(11);
+select plan(13);
 insert into public.properties(id, name, is_active) values ('ee500000-0000-4000-8000-0000000000c1', 'Synthetic In', true);
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name) values
   ('ee500000-0000-4000-8000-0000000000c1', 'zz-ia-1@test.invalid', 'airbnb', 'confirmed', '2028-03-08', '2028-03-10', 'Zed One'),
@@ -20,5 +20,9 @@ select is(pg_temp.ia('owner', 'ready', null, '2028-03-10 13:00+08')->>'in_at', n
 select ok(not pg_temp.ia('cleaner', 'guest', '2028-03-10 15:42+08', '2028-03-10 16:00+08') ? 'in_at' and not pg_temp.ia('cleaner', 'ready', null, '2028-03-10 16:00+08') ? 'in_at', 'the cleaner never gets it');
 select ok(pg_temp.ia('owner', 'ready', null, '2028-03-10 14:30+08') @> '{"state": "ready", "stay": false}', 'the state is as before');
 select ok(not has_function_privilege('anon', 'public.unit_status_at_v1(uuid,text,timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.unit_status_at_v1(uuid,text,timestamptz)', 'execute'), 'no client can run it');
+update public.unit_status set at = '2028-03-10 16:00+08', status = jsonb_build_object('mode', 'guest', 'net', '{"s":"ok"}'::jsonb, 'in_at', 1836286920.500000) where property_id = 'ee500000-0000-4000-8000-0000000000c1';
+select is(public.unit_status_at_v1('ee500000-0000-4000-8000-0000000000c1', 'owner', '2028-03-10 16:00+08')->>'in_at', '1836286920', 'a time with decimals');
+update public.unit_status set status = status || '{"in_at": "unknown"}' where property_id = 'ee500000-0000-4000-8000-0000000000c1';
+select is(public.unit_status_at_v1('ee500000-0000-4000-8000-0000000000c1', 'owner', '2028-03-10 16:00+08')->>'in_at', null, 'a word in place of a time: not known, and the answer still comes');
 select * from finish();
 rollback;
