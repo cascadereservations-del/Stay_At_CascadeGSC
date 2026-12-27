@@ -1,6 +1,6 @@
 -- staff_day_sync_20270218: the check-in from the door code or the mark, and staff's own tasks. MADE-UP property, people and stays only. Inside begin/rollback.
 begin;
-select plan(56);
+select plan(57);
 insert into public.properties(id, name, is_active) values ('ee700000-0000-4000-8000-0000000000c1', 'Synthetic Sync', true);
 insert into auth.users(id) select ('ee700000-0000-4000-8000-0000000000a' || n)::uuid from generate_series(1, 4) n;
 insert into public.staff_access_profiles(user_id, role) values ('ee700000-0000-4000-8000-0000000000a1', 'owner'), ('ee700000-0000-4000-8000-0000000000a2', 'cleaner'),
@@ -59,6 +59,7 @@ select is(pg_temp.st('cleaner', 'guest', '2028-03-10 14:10+08') #>> '{taps,not_g
 select is(pg_temp.st('owner', 'guest', '2028-03-10 14:10+08') #>> '{taps,not_guest}', 'true', 'and the owner then');
 select ok(not pg_temp.st('cleaner', 'guest', '2028-03-10 14:10+08', '30 seconds', '2028-03-10 14:05+08') ? 'taps', 'not the cleaner when the sensors saw the check-in');
 select is(pg_temp.st('cleaner', 'guest', '2028-03-10 14:10+08', '30 seconds', '2028-03-10 14:05+08')->>'guest_in', 'true', 'then the guest is in');
+select ok(not pg_temp.st('cleaner', 'unsure', '2028-03-10 14:20+08', '30 seconds', '2028-03-10 14:05+08') ? 'taps', 'or saw it before they got unsure');
 insert into public.unit_taps(property_id, kind, at) values ('ee700000-0000-4000-8000-0000000000c1', 'not_guest', '2028-03-10 13:31+08');
 select is(pg_temp.st('cleaner', 'ready', '2028-03-10 14:10+08')->>'guest_in', 'false', 'after the tap: not in');
 select ok(not pg_temp.st('cleaner', 'ready', '2028-03-10 14:10+08') ? 'taps', 'and the button is gone');

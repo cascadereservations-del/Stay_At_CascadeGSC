@@ -41,8 +41,8 @@ $a$, $b$  -- staff_day_sync: the stay that starts today, and when its guest came
     if v_in is null then
       v_in := extract(epoch from public.unit_guest_in_v1(p_property_id, v_uid, v_ci, p_now))::bigint;
       -- only the door code says it: staff can have used the guest's code, so "Undo check-in" is offered, also to the cleaner. The Check-in mark has its own Undo.
-      -- Mode "guest" does not block it: after the check-in time Home Assistant also says "guest" from the calendar alone. A check-in that the sensors saw is v_in above.
-      v_undo := v_in is not null and not (v_fresh and coalesce(j->>'arriving', 'false') = 'true')
+      -- Mode "guest" does not block it: after the check-in time Home Assistant also says "guest" from the calendar alone. Only a check-in time from the sensors blocks it, in any mode.
+      v_undo := v_in is not null and not (v_fresh and coalesce(j->>'arriving', 'false') = 'true') and coalesce((j->>'in_at')::bigint, 0) < extract(epoch from v_ci) - 43200
         and not exists (select 1 from public.staff_stay_marks m where m.property_id = p_property_id and m.kind = 'checked_in' and m.stay_key = public.s137_stay_key_v1(v_uid));
     end if;
     -- yes or no for the cleaner, never the time. "No" only from the check-in time, and never while Home Assistant says that a guest (it can be the one before) is inside.
