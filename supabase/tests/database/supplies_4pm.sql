@@ -9,6 +9,7 @@ select has_function('public', 'supply_deferred_v1', array[]::text[], 'the mornin
 select ok(not has_function_privilege('anon', 'public.supply_deferred_v1()', 'execute') and not has_function_privilege('authenticated', 'public.supply_deferred_v1()', 'execute')
   and not has_function_privilege('service_role', 'public.supply_deferred_v1()', 'execute'), 'no client can run it');
 
+insert into public.properties(id, name, is_active) values ('6ae230f4-c189-4547-84b1-cb6e0b2cc9bd', 'Cascade Hideaway', true) on conflict (id) do nothing;
 update public.supply_reminders set push_status = 'test' where pushed_at is null and push_status is null;
 create temp table r on commit drop as
   with p as (select id from public.properties where is_active order by id limit 1),
