@@ -339,3 +339,74 @@ Deno.test('discount: parses with a booking id only, one claim a booking, and the
     deleteSub: () => Promise.resolve(), touchSub: () => Promise.resolve(), push: (_s, m) => { sent.push(m); return Promise.resolve({ ok: true } as never); }, log: () => {} });
   assertEquals([out.push.sent, sent[0].body, sent[0].url], [1, 'A guest discount needs you. Tap to open.', './#pricing/confirm']);
 });
+
+// unit_out, unit_check and unit_away: NOW is 11:07 am Manila.
+const HOUSE = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+const AT = NOW / 1000 - 120; // 11:05 am
+const out = (at: number = AT, early = false) => ({ kind: 'unit_out' as const, propertyId: HOUSE, at, early });
+const chk = (at: number = AT) => ({ kind: 'unit_check' as const, propertyId: HOUSE, at });
+const away = (at: number = AT) => ({ kind: 'unit_away' as const, propertyId: HOUSE, at });
+
+Deno.test('unit kinds: parse the house, an integer at and a boolean early; nothing else is carried', () => {
+  assertEquals(parseEvent({ kind: 'unit_out', property_id: HOUSE, at: AT, name: 'Juan' }), { ok: true, value: out() });
+  assertEquals(parseEvent({ kind: 'unit_out', property_id: HOUSE, at: AT, early: true }), { ok: true, value: out(AT, true) });
+  assertEquals(parseEvent({ kind: 'unit_check', property_id: HOUSE, at: AT, early: true, name: 'Juan' }), { ok: true, value: chk() });
+  assertEquals(parseEvent({ kind: 'unit_away', property_id: HOUSE, at: AT, early: true, name: 'Juan' }), { ok: true, value: away() });
+  for (const early of [null, 'true', 1]) assertEquals(parseEvent({ kind: 'unit_out', property_id: HOUSE, at: AT, early }), { ok: false, reason: 'bad_early' });
+  for (const kind of ['unit_out', 'unit_check', 'unit_away']) {
+    for (const property_id of [undefined, 'x', '11111111-1111-4111-8111-111111111111']) {
+      assertEquals(parseEvent({ kind, property_id, at: AT }), { ok: false, reason: 'bad_property_id' });
+    }
+    for (const at of [undefined, null, '1791961500', 1.5, NaN]) assertEquals(parseEvent({ kind, property_id: HOUSE, at }), { ok: false, reason: 'bad_at' });
+  }
+});
+
+Deno.test('unit kinds: the staff notice phones get one push with fixed words and no guest detail', async () => {
+  for (const [e, key, body] of [
+    [out(), `unit_out:${HOUSE}:${AT}`, 'Guest left 11:05 am. Knock first, then start.'],
+    [out(AT, true), `unit_out:${HOUSE}:${AT}`, 'Guest may have left 11:05 am. Knock first.'],
+    [chk(), `unit_check:${HOUSE}:${AT}`, 'Check-out time has passed. Please check, then tap Guest has left.'],
+    [away(), `unit_away:${HOUSE}:${AT}`, 'Guest out since 11:05 am. This is still a stay. Do not go in.'],
+  ] as const) {
+    const asked: string[] = [];
+    const f = fake({ noticeRecipients: async (p) => { asked.push(p); return subs; }, recipients: async () => { throw new Error('not the inbox phones'); } });
+    assertEquals((await runInbox(e, f.deps)).push.sent, 2);
+    assertEquals(asked, [HOUSE]);
+    assertEquals(f.calls[0], `claim:${key}`);
+    assertEquals(f.sent[0].m, { title: 'Cascade Staff', body, url: './#unit', tag: 'unit-out' });
+  }
+});
+
+Deno.test('unit kinds: a second ask sends nothing, also when the same departure is sure later', async () => {
+  const seen = new Set<string>();
+  const f = fake({ claim: async (k) => !seen.has(k) && !!seen.add(k) });
+  for (const e of [out(AT, true), out(AT, true), out(), out(), chk(), chk(), away(), away()]) await runInbox(e, f.deps);
+  assertEquals(f.sent.length, 6); // three messages (left, reminder, out), two phones
+});
+
+Deno.test('unit kinds: quiet hours (before 06:00, from 20:00 Manila) send and claim nothing', async () => {
+  for (const [h, quiet] of [[21, true], [22, false], [11, false], [12, true]] as const) { // 05:00, 06:00, 19:00, 20:00 Manila
+    const now = Date.UTC(2026, 9, 14, h, 0, 0);
+    for (const e of [out(now / 1000 - 60), chk(now / 1000 - 60), away(now / 1000 - 60)]) {
+      const f = fake({ nowMs: () => now });
+      const r = await runInbox(e, f.deps);
+      assertEquals(r.skipped, quiet ? 'quiet_hours' : undefined);
+      assertEquals(f.sent.length, quiet ? 0 : 2);
+      if (quiet) assertEquals(f.calls, []);
+    }
+  }
+});
+
+Deno.test('unit kinds: a departure up to 12 hours back, a reminder up to 1 hour, an absence up to 24 hours, 5 minutes ahead for all', async () => {
+  const s = NOW / 1000;
+  for (const [e, sends] of [
+    [out(s - 43200), true], [out(s - 43201), false], [out(s + 300), true], [out(s + 301), false],
+    [chk(s - 3600), true], [chk(s - 3601), false], [chk(s + 300), true], [chk(s + 301), false],
+    [away(s - 86400), true], [away(s - 86401), false], [away(s + 301), false],
+  ] as const) {
+    const f = fake();
+    const r = await runInbox(e, f.deps);
+    assertEquals(f.sent.length, sends ? 2 : 0);
+    if (!sends) assertEquals([r.skipped, f.calls.length], ['not_important', 0]);
+  }
+});
