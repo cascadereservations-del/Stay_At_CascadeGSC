@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/unit-out-push",
-    "commit": "fbc57fe690e7970640c9f589d4b0c0c28da381a3"
+    "commit": "49dc28981ea9cb52f3adaae3fa24a669ac34dc82"
   },
   "migrations": [
     "20270212000000_unit_out_push.sql"
   ],
   "migration_sha256": {
-    "20270212000000_unit_out_push.sql": "ae374c7e1b17d40364ca8b4117dba5c7559c399d99da6002fb43494ada36d208"
+    "20270212000000_unit_out_push.sql": "25541d056a3f9a458e702c23398adc1f858796a2229761bd3f45d63ffb907184"
   },
   "backup": {
     "required": true,
