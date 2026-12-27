@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "release_id": "supplies_4pm_20270211",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/supplies-4pm",
+    "commit": "358875c7101151a244b1d5dbf1c0358ab4ac39de"
+  },
+  "migrations": [
+    "20270211000000_supplies_4pm.sql"
+  ],
+  "migration_sha256": {
+    "20270211000000_supplies_4pm.sql": "7acafca3d42348b0bd7dff9b57acc9f2fc451de826cfd80034737d6eb0143099"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T015812Z",
+    "verified_at": "2026-12-27T02:10:38Z",
+    "production_rule": "Adds one internal function and one pg_cron job, changes the command of supply-daily-0700 and switches supply-sunday-1700 off. No table, row or grant that exists changes.",
+    "notes": "Rehearse with CASCADE_REHEARSAL_PRE_SQL=supabase/releases/support/supplies_4pm_pre.sql and the suite supplies_4pm."
+  },
+  "forward_verification": [
+    {
+      "name": "morning_function_is_internal",
+      "query": "select p.prosecdef and 'search_path=\"\"' = any(p.proconfig) and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute') from pg_proc p where p.oid = 'public.supply_deferred_v1()'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "four_supply_jobs_as_agreed",
+      "query": "select (select count(*) from cron.job where jobname = 'supply-arrival-1600' and schedule = '0 8 * * *' and command = 'select public.supply_arrival_v1()' and active = true) = 1 and (select count(*) from cron.job where jobname = 'supply-daily-0700' and schedule = '0 23 * * *' and command = 'select public.supply_deferred_v1()' and active = true) = 1 and (select count(*) from cron.job where jobname = 'supply-daily-1600' and schedule = '0 8 * * *' and command = 'select public.supply_daily_v1()' and active = true) = 1 and (select count(*) from cron.job where jobname = 'supply-sunday-1700' and schedule = '0 9 * * 0' and command = 'select public.supply_sunday_v1()' and active = false) = 1",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "old_times_back",
+        "action": "apply supabase/rollbacks/20270211_supplies_4pm.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. The rollback script is the switch."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-27 on a copy restored from this backup with supabase/releases/support/supplies_4pm_pre.sql: 1 migration applied, 2 of 2 forward checks, pgTAP suite supplies_4pm 8/8, 202 to 202 public tables. Opus audit: pass with minors."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000 (a supply job is not the reviewed one)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite supplies_4pm has not passed on this commit",
+    "the Opus review has not passed"
+  ]
+}
