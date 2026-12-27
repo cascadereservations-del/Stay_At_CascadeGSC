@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "release_id": "staff_day_sync_20270218",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/staff-day-sync",
+    "commit": "9da7a2b7365d62ff0492fbf7b8050dd8052536dc"
+  },
+  "migrations": [
+    "20270218000000_staff_day_sync.sql"
+  ],
+  "migration_sha256": {
+    "20270218000000_staff_day_sync.sql": "abba0e4a252d839d94810691c8e342cf915f0465abe53d6fe0948660acfc0938"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T131917Z",
+    "verified_at": "2026-12-27T13:27:28.946Z",
+    "production_rule": "Three new functions and five function bodies. No table, column, row or grant of an existing object changes. Nothing is switched and no lock code is written.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "bodies_changed",
+      "query": "select position('guest_in' in pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure)) > 0 and position('unit_guest_in_v1' in pg_get_functiondef('public.unit_ready_due_v1(uuid,timestamptz)'::regprocedure)) > 0 and position('unit_guest_in_v1' in pg_get_functiondef('public.door_codes_tick_v1(timestamptz)'::regprocedure)) > 0 and position('''own''' in pg_get_functiondef('public.tasks_list_v1(uuid,boolean)'::regprocedure)) > 0",
+      "expect": true
+    },
+    {
+      "name": "grants",
+      "query": "select has_function_privilege('authenticated','public.task_own_save_v1(uuid,uuid,text,timestamptz,text,text)','execute') and has_function_privilege('authenticated','public.task_own_delete_v1(uuid,uuid,boolean)','execute') and not has_function_privilege('anon','public.task_own_save_v1(uuid,uuid,text,timestamptz,text,text)','execute') and not has_function_privilege('anon','public.task_own_delete_v1(uuid,uuid,boolean)','execute') and not has_function_privilege('authenticated','public.unit_guest_in_v1(uuid,text,timestamptz,timestamptz)','execute')",
+      "expect": true
+    },
+    {
+      "name": "old_grants_kept",
+      "query": "select has_function_privilege('service_role','public.door_codes_tick_v1(timestamptz)','execute') and not has_function_privilege('authenticated','public.door_codes_tick_v1(timestamptz)','execute') and has_function_privilege('authenticated','public.tasks_list_v1(uuid,boolean)','execute') and not has_function_privilege('authenticated','public.unit_status_at_v1(uuid,text,timestamptz)','execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270218_staff_day_sync.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Staff 3.11.22 ignores the new keys guest_in and own. in_at keeps its meaning for owner and admin."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the suites have not passed on a restored copy"
+  ]
+}
