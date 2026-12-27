@@ -550,3 +550,18 @@ Deno.test('night: every reason that can leave a guest at a closed door is sent a
     assertEquals(f.pushes.map((p) => p.reason), [reason]);
   }
 });
+
+Deno.test('R2: the door activity is stored after the alerts', async () => {
+  const order: string[] = [];
+  const f = fake({ lock_writes: false, nudges: [{ reason: 'code_missing', ref: 'r1' }] as never });
+  const { notify, connect } = f.deps;
+  f.deps.connect = async (...a) => {
+    const c = await connect(...a);
+    if (c.ok) c.lock.lastEntry = (seen) => { seen?.push({ id: '1-4-1', at_ms: 1, action: 'open', method: 'passcode' } as never); return Promise.resolve({ at: T0, type: 'passcode' }); };
+    return c;
+  };
+  f.deps.notify = async (...a) => { order.push('alert'); return await notify(...a); };
+  f.deps.records = () => { order.push('records'); return Promise.resolve(); };
+  await runDoorCodes(f.deps);
+  assertEquals(order, ['alert', 'records']);
+});

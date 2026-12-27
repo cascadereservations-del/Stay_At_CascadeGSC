@@ -34,7 +34,7 @@
 //   {backfill: [{id, at_ms}]}). The adopt-only step is not used by that database (its adopt list is empty). GUARD: a change or delete for an entry the
 //   database protects (tick.protect: house, unsorted, no end date) is never sent to TTLock, whatever the job list says.
 // Never opens the door. No code, name or phone is logged or returned: counts only.
-import type { Connected, LockPasscode, LockRecord } from './ttlock.ts';
+import { cleanMsg, type Connected, type DoorRec, type LockPasscode, type LockRecord } from './ttlock.ts';
 
 /** start_ms / end_ms: the window the database worked out (door_code_window_v1, owner 24 Dec: from the earlier of unit ready and the check-in time, never
  *  before the earlier guest's check-out, ready on an earlier day waiting for check-in day 00:00, or at once after Allow check-in now or a cleaner's test;
@@ -75,6 +75,8 @@ export type Report = { lock?: LockResult[]; tests?: { id: string; seen: boolean;
 export type Deps = {
   tick: () => Promise<Tick | null>;                                // null = the read failed
   report: (r: Report) => Promise<{ nudges: Nudge[] } | null>;      // null = the write failed
+  /** door_app_r2: the Door activity lines of this run's record read. Its failure never changes the job's answer. */
+  records?: (r: DoorRec[]) => Promise<void>;
   connect: () => Promise<Connected>;
   /** lockWrites: whether this run's lock writes are on (the push words for a held check-out say whether the lock keeps it) */
   notify: (reason: string, n: number, key: string, lockWrites: boolean) => Promise<boolean>;
@@ -162,6 +164,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   out.jobs = jobs.length; out.tests = tests.length;
 
   const report: Report = { lock: [], tests: [] };
+  const seen: DoorRec[] = []; // Door activity: the lines of the last-entry read, no extra lock call
   // every run: the lock's state, read-only (battery, gateway, last entry); these reads never change the lock
   const c = await d.connect();
   if (!c.ok) {
@@ -174,7 +177,7 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
     const st: LockStatus = { ok: true, battery: c.lock.info.battery };
     if (t.reads?.gateway !== false) st.gateway_online = await c.lock.gatewayOnline();
     if (t.reads?.entry !== false) {
-      const entry = await c.lock.lastEntry();
+      const entry = await c.lock.lastEntry(seen);
       Object.assign(st, { entry_read: true, last_entry_at_ms: entry?.at ?? null, last_entry_type: entry?.type ?? null });
       // door_code_safeguards: the uses of the codes the database named, from this same read (no extra call); ids and times only
       if (entry?.uses?.length && uses.length) {
@@ -305,26 +308,35 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   if (!report.lock!.length) delete report.lock;
   if (!report.tests!.length) delete report.tests;
   const r = await d.report(report); // always: it carries the lock's state
-  if (!r) return { ...out, ok: false, reason: 'report_failed' };
-  nudges = nudges.concat(r.nudges ?? []);
-  out.alerts = nudges.length;
-  if (!nudges.length) return out;
+  // the door activity is stored after the alerts, so a slow store never holds one back
+  const save = async () => {
+    if (!seen.length || !d.records) return;
+    // a house code is named from the lock's own list when this run read it; the digits of a named line still go only for the database's guest match
+    const names = new Map((shared ?? []).map((p) => [p.code, cleanMsg(p.name)]));
+    await d.records(seen.map((x) => (x.code && names.get(x.code) ? { ...x, name: names.get(x.code)! } : x))).catch(() => d.log('guest codes job: door activity not saved'));
+  };
+  try {
+    if (!r) return { ...out, ok: false, reason: 'report_failed' };
+    nudges = nudges.concat(r.nudges ?? []);
+    out.alerts = nudges.length;
+    if (!nudges.length) return out;
 
-  // one push per reason; a checkout_recent_use for a tight turnover (ref ...:tight: no hold, the code ended on the clock) has its own words. A held
-  // check-out's checkout_recent_use (kept up to six hours, ending by itself: owner 25 Dec 08:17) comes once; the database makes no hourly repeat of it
-  const byReason = new Map<string, Nudge[]>();
-  for (const n of nudges) { const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]); }
-  const sent: { reason: string; ref: string }[] = [];
-  // Lloyd 2026-12-27: from 20:00 to 06:00 an alert waits, unless a guest arrives that day or a guest can be locked out. A waiting alert stays unsent, so the
-  // database gives it again each hour and it goes out after 06:00. A failed read counts as an arrival: the alert goes.
-  const waits = isNight(d.nowMs()) && [...byReason.keys()].some((k) => !LOCKOUT.includes(k)) && !(await d.arrivalToday().catch(() => true));
-  for (const [reason, list] of byReason) {
-    if (waits && !LOCKOUT.includes(reason)) continue;
-    const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref)), out.lock_writes === true).catch(() => false);
-    if (pushed) for (const n of list) sent.push({ reason: n.reason, ref: n.ref });
-    else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);
-  }
-  out.alerts_sent = sent.length;
-  if (sent.length && !(await d.report({ nudges_sent: sent }))) return { ...out, ok: false, reason: 'report_failed' };
-  return out;
+    // one push per reason; a checkout_recent_use for a tight turnover (ref ...:tight: no hold, the code ended on the clock) has its own words. A held
+    // check-out's checkout_recent_use (kept up to six hours, ending by itself: owner 25 Dec 08:17) comes once; the database makes no hourly repeat of it
+    const byReason = new Map<string, Nudge[]>();
+    for (const n of nudges) { const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]); }
+    const sent: { reason: string; ref: string }[] = [];
+    // Lloyd 2026-12-27: from 20:00 to 06:00 an alert waits, unless a guest arrives that day or a guest can be locked out. A waiting alert stays unsent, so the
+    // database gives it again each hour and it goes out after 06:00. A failed read counts as an arrival: the alert goes.
+    const waits = isNight(d.nowMs()) && [...byReason.keys()].some((k) => !LOCKOUT.includes(k)) && !(await d.arrivalToday().catch(() => true));
+    for (const [reason, list] of byReason) {
+      if (waits && !LOCKOUT.includes(reason)) continue;
+      const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref)), out.lock_writes === true).catch(() => false);
+      if (pushed) for (const n of list) sent.push({ reason: n.reason, ref: n.ref });
+      else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);
+    }
+    out.alerts_sent = sent.length;
+    if (sent.length && !(await d.report({ nudges_sent: sent }))) return { ...out, ok: false, reason: 'report_failed' };
+    return out;
+  } finally { await save(); }
 }
