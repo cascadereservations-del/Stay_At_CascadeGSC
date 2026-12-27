@@ -3,7 +3,8 @@ import { connectTTLock, type Env, type Fetch } from './ttlock.ts';
 import type { Deps, Nudge, Report, Tick } from './run.ts';
 
 // deno-lint-ignore no-explicit-any
-export type DbLike = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: any; error: { code?: string; message?: string } | null }> };
+export type DbLike = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: any; error: { code?: string; message?: string } | null }>;
+  from: (t: string) => any };
 
 export function makeDeps(db: DbLike, env: Env, fetchFn: Fetch, nowMs: () => number): Deps {
   return {
@@ -48,6 +49,13 @@ export function makeDeps(db: DbLike, env: Env, fetchFn: Fetch, nowMs: () => numb
       });
       await r.body?.cancel().catch(() => {});
       return r.ok;
+    },
+    nowMs,
+    arrivalToday: async () => {
+      const today = new Date(nowMs() + 8 * 3_600_000).toISOString().slice(0, 10);
+      const { data, error } = await db.from('calendar_events').select('uid').eq('status', 'confirmed').eq('checkin_date', today).limit(1);
+      if (error) { console.error('calendar_events read failed:', error.code); return true; }
+      return (data ?? []).length > 0;
     },
     log: (m) => console.warn(m),
   };

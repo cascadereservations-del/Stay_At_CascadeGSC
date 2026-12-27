@@ -128,7 +128,7 @@ Deno.test('door lock codes: a saved sign-in is reused (no /oauth2/token); one TT
 Deno.test('deps: the report and the alert go where and how they should', async () => {
   hits.length = 0;
   const calls: [string, unknown][] = [];
-  const d = makeDeps({ rpc: (fn, args) => { calls.push([fn, args]); return Promise.resolve({ data: { ok: true, nudges: [] }, error: null }); } },
+  const d = makeDeps({ from: () => ({}), rpc: (fn, args) => { calls.push([fn, args]); return Promise.resolve({ data: { ok: true, nudges: [] }, error: null }); } },
     (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
   await d.report({ nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] });
   assertEquals(calls, [['door_codes_report_v4', { p_report: { nudges_sent: [{ reason: 'lock_failed', ref: 'x' }] } }]]);
@@ -141,14 +141,14 @@ Deno.test('deps: the report and the alert go where and how they should', async (
 
 Deno.test('deps: report v4, v3 or v2 missing (not applied yet): the report goes to the next one down (list, history, entries left out); any other error stops', async () => {
   const calls: [string, unknown][] = [];
-  const d = makeDeps({ rpc: (fn, a) => { calls.push([fn, a]); return Promise.resolve(fn === 'door_codes_report_v4' || fn === 'door_codes_report_v3' || fn === 'door_codes_report_v2' ? { data: null, error: { code: fn.endsWith('3') ? '42883' : 'PGRST202' } } : { data: { ok: true, nudges: [{ reason: 'lock_failed', ref: 'y', stay_uid: null }] }, error: null }); } },
+  const d = makeDeps({ from: () => ({}), rpc: (fn, a) => { calls.push([fn, a]); return Promise.resolve(fn === 'door_codes_report_v4' || fn === 'door_codes_report_v3' || fn === 'door_codes_report_v2' ? { data: null, error: { code: fn.endsWith('3') ? '42883' : 'PGRST202' } } : { data: { ok: true, nudges: [{ reason: 'lock_failed', ref: 'y', stay_uid: null }] }, error: null }); } },
     (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
   const lock = [{ id: 'x', op: 'add' as const, ok: true, pwd_id: 1, adopted: true as const }];
   const list = { ok: false as const }, backfill = [{ id: 'x', at_ms: [1] }];
   assertEquals(await d.report({ lock, entries: [{ id: 'x', at_ms: 1 }], list, backfill }), { nudges: [{ reason: 'lock_failed', ref: 'y', stay_uid: null }] });
   assertEquals(calls, [['door_codes_report_v4', { p_report: { lock, entries: [{ id: 'x', at_ms: 1 }], list, backfill } }],
     ['door_codes_report_v3', { p_report: { lock, entries: [{ id: 'x', at_ms: 1 }] } }], ['door_codes_report_v2', { p_report: { lock } }], ['door_codes_report_v1', { p_report: { lock } }]]);
-  const e = makeDeps({ rpc: (fn) => { calls.push([fn, null]); return Promise.resolve({ data: null, error: { code: '42501' } }); } }, (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
+  const e = makeDeps({ from: () => ({}), rpc: (fn) => { calls.push([fn, null]); return Promise.resolve({ data: null, error: { code: '42501' } }); } }, (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => 0);
   calls.length = 0;
   assertEquals(await e.report({}), null);
   assertEquals(calls.map((c) => c[0]), ['door_codes_report_v4']);
@@ -173,3 +173,14 @@ Deno.test('config.toml: door-codes runs without a JWT check, like the other cron
 });
 
 addEventListener('unload', () => { globalThis.fetch = realFetch; });
+
+Deno.test('deps: an arrival today is one confirmed stay on the Manila date; a failed read counts as an arrival', async () => {
+  const seen: unknown[][] = [];
+  // deno-lint-ignore no-explicit-any
+  const db = (res: unknown) => ({ rpc: () => Promise.resolve({ data: null, error: null }), from: (t: string) => { seen.push(['from', t]); const q: any = {}; for (const m of ['select', 'eq']) q[m] = (...a: unknown[]) => { seen.push([m, ...a]); return q; }; q.limit = () => Promise.resolve(res); return q; } });
+  const at = Date.UTC(2026, 11, 26, 16, 5); // 00:05 on 27 Dec in Manila
+  const ask = (res: unknown) => makeDeps(db(res), (k) => ENV[k], (i, o) => globalThis.fetch(i, o), () => at).arrivalToday();
+  assertEquals(await ask({ data: [{ uid: 'x' }], error: null }), true);
+  assertEquals(seen, [['from', 'calendar_events'], ['select', 'uid'], ['eq', 'status', 'confirmed'], ['eq', 'checkin_date', '2026-12-27']]);
+  assertEquals([await ask({ data: [], error: null }), await ask({ data: null, error: { code: '42501' } })], [false, true]);
+});

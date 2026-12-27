@@ -78,6 +78,9 @@ export type Deps = {
   connect: () => Promise<Connected>;
   /** lockWrites: whether this run's lock writes are on (the push words for a held check-out say whether the lock keeps it) */
   notify: (reason: string, n: number, key: string, lockWrites: boolean) => Promise<boolean>;
+  nowMs: () => number;
+  /** A confirmed stay checks in today (Manila); a failed read is true, so no alert is lost. */
+  arrivalToday: () => Promise<boolean>;
   log: (m: string) => void;
 };
 export type Summary = {
@@ -101,6 +104,11 @@ export async function idsKey(list: LockPasscode[]): Promise<string> {
 
 const CODE = /^[0-9]{4,9}$/;
 const empty = (): Summary => ({ ok: true, jobs: 0, done: 0, failed: 0, tests: 0, tested: 0, alerts: 0, alerts_sent: 0 });
+
+/** 20:00 to 06:00 in Manila (UTC+8, no daylight saving). */
+export const isNight = (ms: number): boolean => { const h = new Date(ms + 8 * 3_600_000).getUTCHours(); return h >= 20 || h < 6; };
+/** A guest in the house, or arriving within a day, can stand at a closed door: these never wait. */
+export const LOCKOUT: readonly string[] = ['lock_code_missing', 'lock_code_ends_early', 'late_not_on_lock'];
 
 /** The push claim key: the reason and a short hash of the alerts it carries, so the same batch is never pushed twice. */
 export async function nudgeKey(reason: string, refs: string[]): Promise<string> {
@@ -307,7 +315,11 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   const byReason = new Map<string, Nudge[]>();
   for (const n of nudges) { const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]); }
   const sent: { reason: string; ref: string }[] = [];
+  // Lloyd 2026-12-27: from 20:00 to 06:00 an alert waits, unless a guest arrives that day or a guest can be locked out. A waiting alert stays unsent, so the
+  // database gives it again each hour and it goes out after 06:00. A failed read counts as an arrival: the alert goes.
+  const waits = isNight(d.nowMs()) && [...byReason.keys()].some((k) => !LOCKOUT.includes(k)) && !(await d.arrivalToday().catch(() => true));
   for (const [reason, list] of byReason) {
+    if (waits && !LOCKOUT.includes(reason)) continue;
     const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref)), out.lock_writes === true).catch(() => false);
     if (pushed) for (const n of list) sent.push({ reason: n.reason, ref: n.ref });
     else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);

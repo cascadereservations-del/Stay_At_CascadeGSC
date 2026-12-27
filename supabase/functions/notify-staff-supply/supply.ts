@@ -101,7 +101,8 @@ export function bodyFor(kind: SupplyKind, names: string[], n: number): string {
 }
 
 export const messageFor = (kind: SupplyKind, names: string[], n: number): Message =>
-  ({ title: SUPPLY_TITLE, body: bodyFor(kind, names, n), url: SUPPLY_URL, tag: SUPPLY_TAG });
+  ({ title: SUPPLY_TITLE, body: bodyFor(kind, names, n), url: SUPPLY_URL,
+    tag: kind === 'daily_low' || kind === 'proposed_stale' ? `${SUPPLY_TAG}-${kind.replace('_', '-')}` : SUPPLY_TAG }); // all three come at 16:00: one must not replace another
 
 const STAY_KEY = /^[0-9A-Za-z_-]{1,80}$/;
 /** s137: the words the database composed (cleaned again here), a plain fallback when a field is empty. prep_ask opens the Ask sheet (?ask=<stay key>). */
