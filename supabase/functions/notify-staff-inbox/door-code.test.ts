@@ -7,12 +7,13 @@ const NOW = Date.UTC(2027, 0, 5, 3, 0, 0);
 const subs: Sub[] = [{ id: 's1', endpoint: 'https://fcm.googleapis.com/fcm/send/a', p256dh: 'p', auth: 'a' }];
 const KEY = 'lock_failed:00112233445566ff';
 
-function fake() {
+const staff: Sub[] = [subs[0], { ...subs[0], id: 's2' }];
+function fake(now = NOW, staffRead: Sub[] | null = staff) {
   const calls: string[] = [], sent: unknown[] = [];
   const deps: InboxDeps = {
-    nowMs: () => NOW,
+    nowMs: () => now,
     recipients: async () => { calls.push('recipients'); return subs; },
-    noticeRecipients: async () => { calls.push('noticeRecipients'); return subs; },
+    noticeRecipients: async () => { calls.push('noticeRecipients'); return staffRead; },
     notice: async () => undefined,
     claim: async (k) => { calls.push(`claim:${k}`); return true; },
     deleteSub: async () => {}, touchSub: async () => {},
@@ -31,14 +32,14 @@ Deno.test('door_code: parsed with its reason, count and key; anything else is re
   assertEquals(parseEvent({ kind: 'door_code', reason: 'lock_failed', n: 1, key: 'lock_failed:4821' }), { ok: false, reason: 'bad_key' });
 });
 
-Deno.test('door_code: one push per batch key, to the owner/admin inbox phones, with no guest detail', async () => {
+Deno.test('door_code: one push per batch key, to the admin and staff phones (each once), with no guest detail', async () => {
   const f = fake();
   const p = parseEvent({ kind: 'door_code', reason: 'airbnb_no_code', n: 2, key: 'airbnb_no_code:0011223344556677' });
   assert(p.ok);
   assertEquals(claimKey(p.value, NOW), 'door_code:airbnb_no_code:0011223344556677');
   const out = await runInbox(p.value, f.deps);
-  assertEquals(out.push.sent, 1);
-  assertEquals(f.calls, ['recipients', 'claim:door_code:airbnb_no_code:0011223344556677']);
+  assertEquals(out.push.sent, 2);
+  assertEquals(f.calls, ['recipients', 'noticeRecipients', 'claim:door_code:airbnb_no_code:0011223344556677']);
   assertEquals(f.sent[0], { title: 'Cascade Staff', body: '2 Airbnb stays need a door code.', url: './#home', tag: 'door-code' });
 });
 
@@ -159,4 +160,12 @@ Deno.test('door lock codes review fix: a code no longer on the lock, or ending o
   }
   assertEquals(doorCodeBody('lock_code_missing', 1), "A guest's door code is no longer on the lock. Tap to check.");
   assertEquals(doorCodeBody('lock_code_ends_early', 1), "A guest's door code ends on the lock before check-out. Fix it in TTLock.");
+});
+
+Deno.test('door_code: at night only the admin phones; a failed staff read still tells the admins', async () => {
+  const p = parseEvent({ kind: 'door_code', reason: 'lock_failed', n: 1, key: KEY });
+  assert(p.ok);
+  const night = fake(Date.UTC(2027, 0, 5, 12, 0, 0)); // 20:00 Manila
+  assertEquals([(await runInbox(p.value, night.deps)).push.sent, night.calls.includes('noticeRecipients')], [1, false]);
+  assertEquals((await runInbox(p.value, fake(NOW, null).deps)).push.sent, 1);
 });

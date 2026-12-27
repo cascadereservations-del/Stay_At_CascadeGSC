@@ -9,7 +9,7 @@
 //   1. the log row goes in FIRST as 'failed' (the primary key is the once-only lock; a crash leaves evidence),
 //   2. the channel rule (templates.ts channelFor): Messenger inside the window, else e-mail through the relay
 //      (action guestMessage), else card only; a failed Messenger send falls back to e-mail,
-//   3. the row becomes 'sent' (or 'skipped' when there was no channel), and ALWAYS a card to OPS with the text on a
+//   3. the row becomes 'sent' (or 'skipped' when there was no channel). Not sent = a card to OPS with the text on a
 //      📨 ⤵ block so the host can send it by hand (telegram-expense reads that block to the end on Show as text).
 // Auth: x-cascade-cron-secret (the cron job reads it from Vault, telegram-expense from the Edge secret). ?dry=1 lists.
 // ponytail: no retry queue - a failed send is a 'failed' row plus the ✋ card, the host sends by hand.
@@ -175,18 +175,21 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
         }
         if (channel === 'email') err = await relay(b, ref, subject, textFor('email'));
         const status = channel === 'card_only' ? 'skipped' : err ? 'failed' : 'sent';
-        // The guest's private link stays on the card only when the host still has to send the message by hand.
-        const full = textFor(channel) || `(no text: ${tx?.problem ?? 'empty'})`, text = status === 'sent' ? hideStayLink(full) : full;
-        await db.from('guest_message_log').update({ channel, status, detail: remind ? 'reminder' : hostHolds ? 'host handling' : hold ? 'open complaint' : problem ? problem.slice(0, 120) : err ?? (plan.humanAgent && channel === 'messenger' ? 'human_agent' : null) })
+        const text = textFor(channel) || `(no text: ${tx?.problem ?? 'empty'})`;
+        const writeLog = () => db.from('guest_message_log').update({ channel, status, detail: remind ? 'reminder' : hostHolds ? 'host handling' : hold ? 'open complaint' : problem ? problem.slice(0, 120) : err ?? (plan.humanAgent && channel === 'messenger' ? 'human_agent' : null) })
           .eq('booking_id', d.booking_id).eq('message_key', key);
+        // no card tells the host any more: a sent message must not stay 'failed' in the log, or somebody sends it again
+        if ((await writeLog()).error) { const { error } = await writeLog(); if (error) console.error('guest_message_log_update_failed', key, error.code); }
         // The booking is confirmed whatever the channel: the Messenger flow leaves the payment steps (was notifyMessengerBookingConfirmed's job).
         if (key === 'confirmation' && t) await setFlowStep(db, t, d.booking_id, 'confirmed');
         // A declined request ends the flow whatever the channel, like a confirmation: a later "paid na po?" must not get the await_receipt line.
         // 'cancelled' is the terminal step the Telegram decline already writes (inquiry-send patchFlow) and booking.ts treats as closed.
         if (key === 'declined' && t) await setFlowStep(db, t, d.booking_id, 'cancelled');
 
+        // Lloyd 2026-12-27: a message that was sent makes no Telegram card (the app shows it). A card means a person must act.
+        if (status === 'sent') { results.push({ ref, key, channel, status, mode: d.mode }); continue; }
+
         const outcome = remind ? remindOutcome(tx, remindComplaint)
-          : status === 'sent' ? (channel === 'messenger' ? '✅ sent on Messenger' : `✅ e-mailed to ${b.guest_email}`)
           : hostHolds ? '✋ not sent: you are handling this chat. Send it yourself if it still helps'
           : hold ? '✋ not sent: an open complaint, please write personally'
           : problem ? `✋ not sent: ${problem}, please send it`

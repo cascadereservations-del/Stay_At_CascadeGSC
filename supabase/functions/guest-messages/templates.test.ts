@@ -354,13 +354,16 @@ Deno.test('mintStayLink: a direct-booking token whose hash alone is stored; a fa
   assertEquals(await mintStayLink({ from: () => ({ insert: () => Promise.resolve({ error: { message: 'x' } }) }) }, 'b1', '2026-10-22'), null);
 });
 
-Deno.test('index.ts: the link is made after the dry-run stop and the once-only lock, for a confirmation that is being sent, and stays off the staff card once sent', () => {
+Deno.test('index.ts: the link is made after the dry-run stop and the once-only lock, for a confirmation that is being sent, and a sent message makes no card', () => {
   const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url));
   const mint = src.indexOf('await mintStayLink('), dry = src.lastIndexOf('if (dry) {'), lock = src.lastIndexOf("insert({ booking_id: d.booking_id, message_key: key, channel: plan.channel, status: 'failed'");
   assert(dry > 0 && dry < lock && lock < mint && mint < src.indexOf("chunks(textFor('messenger'))"));
   assert(src.includes("if ((key === 'confirmation' || key === 'pre_arrival') && plan.channel !== 'card_only') {"));
   assert(src.indexOf('fields.missing = await readMissing(db, fields.stay_link)') > mint);
-  assert(src.includes("status === 'sent' ? hideStayLink(full) : full"));
+  // Lloyd 2026-12-27: a sent message makes no card at all, so the link cannot reach one; the skip comes after the log row and before the first card
+  const skip = src.indexOf("if (status === 'sent') {"), log = src.lastIndexOf(".update({ channel, status, detail:"), card = src.indexOf('messageCards({');
+  assert(log > 0 && log < skip && skip < card && card < src.indexOf('await tgSend(cards.'));
+  assert(src.slice(skip, card).includes('continue; }'));
 });
 
 // ---- Dec 25 2026 (Lloyd): ask only for what is missing; one warm arrival note in message 2 ----

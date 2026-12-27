@@ -64,6 +64,7 @@ function harness(w: World, o: { notifyOk?: () => boolean } = {}) {
     },
     connect: async (): Promise<Connected> => w.signIn ? { ok: true, lock: lock() } : { ok: false, step: 'sign_in', errcode: 10003, errmsg: 'invalid account' },
     notify: async (reason, n) => { const ok = o.notifyOk ? o.notifyOk() : true; if (ok) pushes.push({ reason, n, at: w.now }); return ok; },
+    nowMs: () => w.now, arrivalToday: async () => true,
     log: () => {},
   };
   /** One run every 5 minutes from now. */

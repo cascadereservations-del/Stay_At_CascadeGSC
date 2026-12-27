@@ -5,7 +5,7 @@ import type { Connected, LockAnswer, LockEntry, LockInfo, LockPasscode, TTLock }
 import { idsKey, onLockMatch } from './run.ts';
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-const T0 = Date.UTC(2027, 0, 5, 6, 0, 0);
+const T0 = Date.UTC(2027, 0, 5, 6, 0, 0), DAY = T0; // 14:00 Manila
 // Manila is UTC+8. A stay 5-8 Jan: its code works 4 Jan 00:00 to 8 Jan 12:00 noon (its own check-out, not a day after).
 const MNL = (d: number, h: number) => Date.UTC(2027, 0, d, h - 8, 0, 0);
 const add: Job = { id: A, op: 'add', code: '4821', name: 'Za 5-8 Jan 3F2A', start_ms: MNL(4, 0), end_ms: MNL(8, 12), pwd_id: null };
@@ -14,7 +14,7 @@ const del: Job = { id: C, op: 'delete', code: null, name: 'Zc', start_ms: T0, en
 
 type FakeOpts = {
   connect?: Connected; answers?: Partial<Record<'add' | 'change' | 'remove', LockAnswer>>; records?: unknown; reportNudges?: Tick['nudges']; notifyOk?: boolean;
-  info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null; recordsFail?: boolean; passcodes?: LockPasscode[] | null;
+  info?: LockInfo; gateway?: boolean | null; entry?: LockEntry | null; recordsFail?: boolean; passcodes?: LockPasscode[] | null; now?: number; arrival?: boolean | 'fails';
 };
 function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
   const lockCalls: string[] = [], reads: string[] = [], reports: Report[] = [], pushes: { reason: string; n: number; key: string }[] = [], pushLocks: boolean[] = [], windows: string[] = [];
@@ -34,6 +34,7 @@ function fake(tick: Partial<Tick> | null, o: FakeOpts = {}) {
     report: async (r) => { reports.push(r); return { nudges: r.nudges_sent ? [] : (o.reportNudges ?? []) }; },
     connect: async () => { connects++; return o.connect ?? { ok: true, lock }; },
     notify: async (reason, n, key, lockWrites) => { pushes.push({ reason, n, key }); pushLocks.push(lockWrites); return o.notifyOk ?? true; },
+    nowMs: () => o.now ?? DAY, arrivalToday: async () => { if (o.arrival === 'fails') throw new Error('x'); return o.arrival ?? false; },
     log: () => {},
   };
   return { deps, lockCalls, reads, reports, pushes, pushLocks, windows, connects: () => connects, lists: () => lists };
@@ -529,4 +530,23 @@ Deno.test('door lock codes: TTLock calls a month (estimate): the saved sign-in s
   const worst = typical + wakes + 3 * hours + 3 * hours;              // 40 wakes a day (each a lock list and a passcode list), the 15-minute list and gateway reads all month
   assertEquals(typical, 11_162);
   assert(worst < 20_000, `worst case ${worst}`);
+});
+
+Deno.test('night: an alert waits unsent until 06:00 Manila; a lockout, an arrival that day or a failed read sends it', async () => {
+  const at = (h: number, m = 0) => Date.UTC(2026, 11, 27, h - 8, m), n = (reason: string) => ({ reason, ref: reason, stay_uid: null });
+  const nudges = [n('no_code_48h'), n('lock_code_missing')];
+  const run = async (o: Record<string, unknown>) => { const f = fake({ nudges }, o); const out = await runDoorCodes(f.deps); return { r: f.pushes.map((p) => p.reason), said: f.reports.at(-1)?.nudges_sent?.map((x) => x.reason), ok: out.ok }; };
+  const both = ['no_code_48h', 'lock_code_missing'], one = ['lock_code_missing'];
+  for (const [now, arrival, want] of [[at(0, 5), false, one], [at(5, 59), false, one], [at(20), false, one], [at(6), false, both], [at(19, 59), false, both],
+    [at(0, 5), true, both], [at(0, 5), 'fails', both]] as const) {
+    assertEquals(await run({ now, arrival }), { r: want, said: want, ok: true }, `${new Date(now).toISOString()} ${arrival}`);
+  }
+});
+
+Deno.test('night: every reason that can leave a guest at a closed door is sent at once', async () => {
+  for (const reason of ['lock_code_missing', 'lock_code_ends_early', 'lock_code_unclear', 'late_not_on_lock', 'lock_failed', 'checkout_recent_use']) {
+    const f = fake({ nudges: [{ reason, ref: 'x', stay_uid: null }] }, { now: Date.UTC(2026, 11, 27, 14, 0), arrival: false }); // 22:00 Manila
+    await runDoorCodes(f.deps);
+    assertEquals(f.pushes.map((p) => p.reason), [reason]);
+  }
 });

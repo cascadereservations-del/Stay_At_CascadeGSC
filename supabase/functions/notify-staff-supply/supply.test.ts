@@ -2,7 +2,7 @@
 // s136: the lock-screen words, the grouping, the audience per kind, the order of events, the stamps, the caller check and the exact table/RPC names.
 // Frozen clock: no Date.now() anywhere.
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { bodyFor, claimKey, CORS_H, eventAudience, eventMessage, groupRows, handle, namesText, parseBody, type ReminderRow, runSupply, type Stamp, type Sub, type SupplyDeps } from './supply.ts';
+import { bodyFor, claimKey, CORS_H, eventAudience, eventMessage, groupRows, handle, messageFor, namesText, parseBody, type ReminderRow, runSupply, type Stamp, type Sub, type SupplyDeps } from './supply.ts';
 import { BASE_COLS, type DbLike, makeDeps, S137_COLS } from './deps.ts';
 import type { PushResult } from '../_shared/C_webpush.ts';
 
@@ -380,4 +380,8 @@ Deno.test('s137 hand-off: quiet hours defer a hand-off row for the 07:00 job', a
   assertEquals(out.skipped, 'not_due');
   assertEquals(f.stamps, [{ ids: [id(1)], s: { pushed_at: null, push_status: null } }]);
   assertEquals(f.sent.length, 0);
+});
+
+Deno.test('tags: the three 16:00 pushes do not replace one another on the phone', () => {
+  assertEquals((['arrival', 'daily_low', 'proposed_stale'] as const).map((k) => messageFor(k, ['Soap'], 1).tag), ['supply', 'supply-daily-low', 'supply-proposed-stale']);
 });
