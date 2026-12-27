@@ -105,8 +105,8 @@ export function hoursLabel(time: string | null, hours: number | string | null): 
 // unit_out: the guest has left (public.unit_out_push_trg). No name, ever.
 export const UNIT_OUT_URL = './#unit';
 export const UNIT_OUT_TAG = 'unit-out';
-/** Only a check-out of the last 90 minutes (5 minutes of clock drift ahead). */
-export const unitOutFresh = (atSec: number, nowMs: number): boolean => atSec * 1000 >= nowMs - 90 * 60_000 && atSec * 1000 <= nowMs + 5 * 60_000;
+/** Only a check-out of the last 12 hours (5 minutes of clock drift ahead): since is the door time, and the unit may call it empty much later. */
+export const unitOutFresh = (atSec: number, nowMs: number): boolean => atSec * 1000 >= nowMs - 12 * 3_600_000 && atSec * 1000 <= nowMs + 5 * 60_000;
 export function unitOutBody(atSec: number): string {
   const c = clock(Math.floor(atSec / 60) + 8 * 60); // Manila
   return `Guest left ${c.h}:${c.m} ${c.ap}. Knock first, then start.`;

@@ -382,9 +382,9 @@ Deno.test('unit_out: quiet hours (before 06:00, from 20:00 Manila) send and clai
   }
 });
 
-Deno.test('unit_out: only from 90 minutes before now to 5 minutes after', async () => {
+Deno.test('unit_out: only from 12 hours before now to 5 minutes after', async () => {
   const s = NOW / 1000;
-  for (const [at, sends] of [[s - 5400, true], [s - 5401, false], [s + 300, true], [s + 301, false]] as const) {
+  for (const [at, sends] of [[s - 43140, true], [s - 43200, true], [s - 43260, false], [s + 300, true], [s + 301, false]] as const) {
     const f = fake();
     const r = await runInbox(out(at), f.deps);
     assertEquals(f.sent.length, sends ? 2 : 0);
