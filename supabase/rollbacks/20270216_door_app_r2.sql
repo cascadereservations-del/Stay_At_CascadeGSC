@@ -98,4 +98,34 @@ grant execute on function public.entry_unlock_gate_v1(uuid, text, uuid) to servi
 drop function if exists public.entry_api_ok(uuid);
 alter table public.entry_settings drop column if exists api_roles;
 delete from supabase_migrations.schema_migrations where version = '20270216000000';
+-- entry_owner_overview_v1: the body of 20270121000000
+create or replace function public.entry_owner_overview_v1(p_actor uuid) returns jsonb language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from public.entry_settings s join public.staff_access_profiles p on p.user_id = s.owner_user_id
+                  where s.id and s.owner_user_id = p_actor and p.role = 'owner' and p.disabled_at is null) then
+    return jsonb_build_object('ok', false, 'reason', 'not_owner');
+  end if;
+  return jsonb_build_object('ok', true,
+    'paused', (select s.paused from public.entry_settings s where s.id),
+    'paused_at', (select s.paused_at from public.entry_settings s where s.id),
+    'staff_on', (select s.staff_on from public.entry_settings s where s.id),
+    'adapter', (select s.adapter from public.entry_settings s where s.id),
+    'grants', coalesce((select jsonb_agg(jsonb_build_object('name', public.entry_person_name(g.user_id), 'key_name', g.key_name, 'door', e.label,
+                                                            'active', public.entry_role_ok(g.user_id)) order by public.entry_person_name(g.user_id))
+                          from public.entry_grants g join public.entry_points e on e.entry_key = g.entry_key where g.revoked_at is null), '[]'::jsonb),
+    'door', (select jsonb_build_object('entry_key', e.entry_key, 'label', e.label) from public.entry_points e where e.active order by e.entry_key limit 1),
+    -- The registered staff (active, not laundry), each with the key their button uses on the first active door (their grant or their role's default).
+    'staff', coalesce((select jsonb_agg(jsonb_build_object('user_id', p.user_id, 'name', public.entry_person_name(p.user_id), 'role', p.role,
+                                                           'owner', p.user_id = (select s.owner_user_id from public.entry_settings s where s.id),
+                                                           'key_name', (select public.entry_effective_key(p.user_id, e.entry_key) from public.entry_points e
+                                                                         where e.active order by e.entry_key limit 1))
+                                        order by public.entry_person_name(p.user_id))
+                         from public.staff_access_profiles p where p.disabled_at is null and p.role <> 'laundry'), '[]'::jsonb),
+    'log', coalesce((select jsonb_agg(x.j order by x.started_at desc) from (
+                       select l.started_at, jsonb_build_object('name', public.entry_person_name(l.user_id), 'at', l.started_at, 'result', l.result,
+                                                               'reason', l.reason, 'key_name', l.key_name) as j
+                         from public.entry_unlock_log l order by l.started_at desc limit 30) x), '[]'::jsonb));
+end $$;
+
+
 commit;

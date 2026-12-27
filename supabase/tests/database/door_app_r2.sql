@@ -1,6 +1,6 @@
 -- door_app_r2_20270216: api_roles, the lock press, Door activity and the tested answer. MADE-UP people, property and codes only. Inside begin/rollback.
 begin;
-select plan(34);
+select plan(35);
 insert into auth.users (id) select ('ee600000-0000-4000-8000-0000000000a' || n)::uuid from generate_series(1, 3) n;
 insert into public.staff_access_profiles (user_id, role) values ('ee600000-0000-4000-8000-0000000000a1', 'owner'), ('ee600000-0000-4000-8000-0000000000a2', 'cleaner'), ('ee600000-0000-4000-8000-0000000000a3', 'supplies');
 insert into public.properties (id, name, is_active) values ('ee500000-0000-4000-8000-0000000000a1', 'Synthetic Door R2', true);
@@ -106,5 +106,9 @@ select is((select string_agg(concat_ws(' ', x ->> 'door', x ->> 'action', x ->> 
 
 alter table public.door_sensor_lines add constraint zz_break check (false) not valid;
 select ok(pg_temp.sync(jsonb_build_object('main', jsonb_build_object('s', 'on', 'o', pg_temp.t(10)))) ? 'as_of', 'a failing door line never breaks the report');
+update public.entry_settings set owner_user_id = 'ee600000-0000-4000-8000-0000000000a1' where id;
+insert into public.entry_unlock_log (request_id, user_id, entry_key, key_name, action, result, started_at)
+values (gen_random_uuid(), 'ee600000-0000-4000-8000-0000000000a1', 'front_door', 'main', 'lock', 'locked', now());
+select is(public.entry_owner_overview_v1('ee600000-0000-4000-8000-0000000000a1') -> 'log' -> 0 ->> 'action', 'lock', 'the owner log says which press it was');
 select * from finish();
 rollback;
