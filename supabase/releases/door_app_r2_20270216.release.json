@@ -71,8 +71,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "The live functions call the gate with three arguments; the fourth has a default. The report of the old Home Assistant rules gives the same answer. Set verified after the rehearsal."
+    "verified": true,
+    "evidence": "Rehearsed on 2026-12-27 on a copy of backup cascade-supabase-20261227T124634Z with the live access rights: migration applied, 5 of 5 forward checks, 11 of 11 pgTAP suites, rollback then re-apply 4 of 4. The live functions call the gate with three arguments; the fourth has a default. The report of the old Home Assistant rules gives the same answer."
   },
   "approvals": {
     "production_required": true,
