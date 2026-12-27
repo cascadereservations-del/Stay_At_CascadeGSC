@@ -42,7 +42,12 @@
       }
     ]
   },
-  "feature_flags": [],
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. The rollback script is the switch."
+    }
+  ],
   "compatibility": {
     "mode": "additive",
     "old_reader": true,
