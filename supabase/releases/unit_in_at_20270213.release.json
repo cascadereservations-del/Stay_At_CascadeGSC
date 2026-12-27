@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/unit-in-at",
-    "commit": "a1f52729f8ffda4ab0eba8b780f69a05c28cbc47"
+    "commit": "ef582082ccb99940fdb4269d39380bb354f322d2"
   },
   "migrations": [
     "20270213000000_unit_in_at.sql"
