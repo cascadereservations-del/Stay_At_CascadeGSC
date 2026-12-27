@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/unit-in-at",
-    "commit": "ef582082ccb99940fdb4269d39380bb354f322d2"
+    "commit": "9c0edadacf1225b4a0609ae63b9ad37cd7b497eb"
   },
   "migrations": [
     "20270213000000_unit_in_at.sql"
   ],
   "migration_sha256": {
-    "20270213000000_unit_in_at.sql": "f1bfc03f8f9dbd7e6185adbcd3d489c9c5f6b8230d2a0ef9f4fbd1196dd3e718"
+    "20270213000000_unit_in_at.sql": "da6d2060c7f15b0c4b6e092ecd9d8a2609a9806b5ec2e75a7cdc9fb116821a71"
   },
   "backup": {
     "required": true,
