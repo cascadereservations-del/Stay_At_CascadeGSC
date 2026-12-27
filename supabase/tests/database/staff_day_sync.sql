@@ -1,6 +1,6 @@
 -- staff_day_sync_20270218: the check-in from the door code or the mark, and staff's own tasks. MADE-UP property, people and stays only. Inside begin/rollback.
 begin;
-select plan(52);
+select plan(56);
 insert into public.properties(id, name, is_active) values ('ee700000-0000-4000-8000-0000000000c1', 'Synthetic Sync', true);
 insert into auth.users(id) select ('ee700000-0000-4000-8000-0000000000a' || n)::uuid from generate_series(1, 4) n;
 insert into public.staff_access_profiles(user_id, role) values ('ee700000-0000-4000-8000-0000000000a1', 'owner'), ('ee700000-0000-4000-8000-0000000000a2', 'cleaner'),
@@ -11,9 +11,9 @@ insert into public.calendar_events(property_id, uid, source, status, checkin_dat
   ('ee700000-0000-4000-8000-0000000000c1', 'zz-ds-2@test.invalid', 'airbnb', 'confirmed', '2028-03-10', '2028-03-12', 'Yan Two');
 insert into public.door_codes(id, property_id, stay_uid, code, kind, generated_from, valid_from, valid_to, lock_status) values
   ('ee700000-0000-4000-8000-0000000000d2', 'ee700000-0000-4000-8000-0000000000c1', 'zz-ds-2@test.invalid', '0000', 'generated', 'random', '2028-03-10 14:00+08', '2028-03-12 12:00+08', 'on_lock');
-create function pg_temp.st(p_role text, p_mode text, p_now timestamptz, p_age interval default '30 seconds') returns jsonb language plpgsql as $f$ begin
+create function pg_temp.st(p_role text, p_mode text, p_now timestamptz, p_age interval default '30 seconds', p_in timestamptz default null) returns jsonb language plpgsql as $f$ begin
   insert into public.unit_status(property_id, at, status) values ('ee700000-0000-4000-8000-0000000000c1', p_now - p_age, jsonb_build_object('mode', p_mode, 'guest', p_mode = 'guest', 'net', '{"s":"ok"}'::jsonb,
-    'in_at', 0, 'doors', '{}'::jsonb, 'zones', '{"1": true}'::jsonb)) on conflict (property_id) do update set at = excluded.at, status = excluded.status;
+    'in_at', coalesce(extract(epoch from p_in)::bigint, 0), 'doors', '{}'::jsonb, 'zones', '{"1": true}'::jsonb)) on conflict (property_id) do update set at = excluded.at, status = excluded.status;
   return public.unit_status_at_v1('ee700000-0000-4000-8000-0000000000c1', p_role, p_now); end $f$;
 create function pg_temp.ev(p_kind text, p_at timestamptz) returns void language sql as $$
   insert into public.door_code_events(door_code_id, at, kind, detail) values ('ee700000-0000-4000-8000-0000000000d2', p_at, p_kind, '{}'::jsonb) $$;
@@ -49,11 +49,16 @@ select is(pg_temp.st('cleaner', 'ready', '2028-03-10 15:00+08')->>'guest_in', 'f
 select ok(not pg_temp.st('cleaner', 'guest', '2028-03-10 10:00+08') ? 'guest_in', 'turnover morning: "not in yet" is not sent while the guest before is inside');
 select ok(not pg_temp.st('cleaner', 'empty', '2028-03-10 13:00+08') ? 'guest_in', 'or before the check-in time');
 select ok(not pg_temp.st('cleaner', 'guest', '2028-03-10 15:00+08') ? 'guest_in', 'or when the guest before is late and the sensors still see a stay');
+update public.unit_status set status = status || '{"mode": "unsure", "guest": true}'::jsonb where property_id = 'ee700000-0000-4000-8000-0000000000c1';
+select ok(not public.unit_status_at_v1('ee700000-0000-4000-8000-0000000000c1', 'cleaner', '2028-03-10 15:00+08') ? 'guest_in', 'or when Home Assistant is not sure and still counts a guest');
 -- staff used the guest's code with no Test tap: Undo check-in
 select pg_temp.ev('entry', '2028-03-10 13:20+08');
 select is(pg_temp.st('cleaner', 'ready', '2028-03-10 13:30+08') #>> '{taps,not_guest}', 'true', 'in by the door code only: the cleaner can undo it');
 select is(pg_temp.st('owner', 'ready', '2028-03-10 13:30+08') -> 'taps', '{"way": false, "not_guest": true}'::jsonb, 'and the owner');
-select ok(not pg_temp.st('cleaner', 'guest', '2028-03-10 13:30+08') ? 'taps', 'not the cleaner when the sensors say guest');
+select is(pg_temp.st('cleaner', 'guest', '2028-03-10 14:10+08') #>> '{taps,not_guest}', 'true', 'also after the check-in time, when Home Assistant says guest from the calendar alone');
+select is(pg_temp.st('owner', 'guest', '2028-03-10 14:10+08') #>> '{taps,not_guest}', 'true', 'and the owner then');
+select ok(not pg_temp.st('cleaner', 'guest', '2028-03-10 14:10+08', '30 seconds', '2028-03-10 14:05+08') ? 'taps', 'not the cleaner when the sensors saw the check-in');
+select is(pg_temp.st('cleaner', 'guest', '2028-03-10 14:10+08', '30 seconds', '2028-03-10 14:05+08')->>'guest_in', 'true', 'then the guest is in');
 insert into public.unit_taps(property_id, kind, at) values ('ee700000-0000-4000-8000-0000000000c1', 'not_guest', '2028-03-10 13:31+08');
 select is(pg_temp.st('cleaner', 'ready', '2028-03-10 14:10+08')->>'guest_in', 'false', 'after the tap: not in');
 select ok(not pg_temp.st('cleaner', 'ready', '2028-03-10 14:10+08') ? 'taps', 'and the button is gone');
@@ -116,7 +121,7 @@ insert into public.calendar_events(property_id, uid, source, status, checkin_dat
 insert into public.door_codes(id, property_id, stay_uid, code, kind, generated_from, valid_from, valid_to, lock_status) values
   ('ee700000-0000-4000-8000-0000000000d3', 'ee700000-0000-4000-8000-0000000000c1', 'zz-ds-3@test.invalid', '0000', 'generated', 'random', now() - interval '1 hour', now() + interval '2 days', 'on_lock');
 insert into public.door_code_events(door_code_id, at, kind, detail) values ('ee700000-0000-4000-8000-0000000000d3', now(), 'entry', '{}'::jsonb);
-select is(pg_temp.st('cleaner', 'guest', now())->>'state', 'occupied', 'the sensors say guest');
+select is(pg_temp.st('cleaner', 'guest', now(), '30 seconds', now())->>'state', 'occupied', 'the sensors saw the check-in');
 select pg_temp.who(2);
 select is(public.unit_tap_v1('not_guest')->>'reason', 'not_authorized', 'then the cleaner cannot undo the check-in');
 reset role;
