@@ -13,8 +13,8 @@ export function makeDeps(db: DbLike, push: InboxDeps['push'], nowMs: () => numbe
       if (error) { console.error('staff_push_inbox_recipients_v1 failed:', error.code); return null; }
       return (data ?? []) as Sub[];
     },
-    noticeRecipients: async (propertyId) => {
-      const { data, error } = await db.rpc('staff_push_notice_recipients_v1', { p_property_id: propertyId });
+    noticeRecipients: async (propertyId, zones) => {
+      const { data, error } = await db.rpc(zones ? 'staff_push_zones_recipients_v1' : 'staff_push_notice_recipients_v1', { p_property_id: propertyId });
       if (error) { console.error('staff_push_notice_recipients_v1 failed:', error.code); return null; }
       return (data ?? []) as Sub[];
     },

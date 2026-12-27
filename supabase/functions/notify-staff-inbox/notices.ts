@@ -112,6 +112,9 @@ export const UNIT_CHECK_BODY = 'Check-out time has passed. Please check, then ta
 export const UNIT_READY_BODY = 'The room is not marked ready for the next guest. If it is ready, please mark it in the app.';
 export const UNIT_READY_URL = './#home';
 export const UNIT_READY_TAG = 'unit-ready';
+// unit_zones: 6 am on the check-out day, when the zone plan shows on Today (public.unit_ready_push_v1). The guest is still inside.
+export const UNIT_ZONES_BODY = 'Check-out is today. You can now see the zones in the app. Do not go in until the guest has left.';
+export const UNIT_ZONES_TAG = 'unit-zones';
 const manilaTime = (atSec: number): string => { const c = clock((Math.floor(atSec / 60) + 8 * 60) % 1440); return `${c.h}:${c.m} ${c.ap}`; };
 export const unitAwayBody = (atSec: number): string => `Guest out since ${manilaTime(atSec)}. This is still a stay. Do not go in.`;
 export function unitOutBody(atSec: number, early: boolean): string {
