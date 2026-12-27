@@ -5,7 +5,6 @@ do $p$
 declare v_def text; r record;
 begin
   for r in select * from (values
-    ('public.unit_status_at_v1(uuid,text,timestamptz)', 'v_main text; v_since jsonb;', 'v_main text; v_in bigint; v_ci timestamptz; v_uid text; v_since jsonb;'),
     ('public.unit_status_at_v1(uuid,text,timestamptz)', $a$  if not v_mgr then return v_out; end if;
 $a$, $b$  -- staff_day_sync: the stay that starts today, and when its guest came in: Home Assistant, else the door code or the Check-in mark.
   if (s.ci at time zone 'Asia/Manila')::date = (p_now at time zone 'Asia/Manila')::date and p_now >= s.ci then v_ci := s.ci; v_uid := s.uid;
@@ -42,7 +41,8 @@ $b$),
     -- DOOR LOCK CODES: the adopt-only step$b$),
     ('public.tasks_list_v1(uuid,boolean)', $a$'title', t.title, 'detail', t.detail,$a$, $b$'title', coalesce(o.title, t.title), 'detail', case when o.id is not null then o.detail else t.detail end, 'own', o.id is not null,$b$),
     ('public.tasks_list_v1(uuid,boolean)', $a$coalesce(p_include_done, false)) limit 200) t;$a$, $b$coalesce(p_include_done, false)) limit 200) t
-    left join public.follow_up_tasks o on t.source = 'follow_up_tasks' and o.id::text = t.id and o.created_by = v_uid and o.source_kind = 'manual' and o.guest_id is null;$b$)
+    left join public.follow_up_tasks o on t.source = 'follow_up_tasks' and o.id::text = t.id and o.created_by = v_uid and o.source_kind = 'manual' and o.guest_id is null;$b$),
+    ('public.unit_status_at_v1(uuid,text,timestamptz)', 'v_main text; v_since jsonb;', 'v_main text; v_in bigint; v_ci timestamptz; v_uid text; v_since jsonb;') -- last: the lines that use these names are gone first
   ) v(sig, new, old) loop
     v_def := replace(pg_get_functiondef(to_regprocedure(r.sig)), chr(13), '');
     if v_def is null then raise exception '% is missing', r.sig using errcode = '55000'; end if;
