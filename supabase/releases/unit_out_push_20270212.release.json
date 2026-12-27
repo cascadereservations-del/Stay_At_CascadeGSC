@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_out_push_20270212",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/unit-out-push",
+    "commit": "49dc28981ea9cb52f3adaae3fa24a669ac34dc82"
+  },
+  "migrations": [
+    "20270212000000_unit_out_push.sql"
+  ],
+  "migration_sha256": {
+    "20270212000000_unit_out_push.sql": "25541d056a3f9a458e702c23398adc1f858796a2229761bd3f45d63ffb907184"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T051550Z",
+    "verified_at": "2026-12-27T05:23:58.950Z",
+    "production_rule": "Adds one internal trigger function and one AFTER UPDATE trigger on public.unit_status. No table, grant, job or row that exists changes.",
+    "notes": "RELEASE ORDER: deploy notify-staff-inbox with kinds unit_out, unit_check and unit_away (branch claude/unit-out-push-fn, base codex/cascade-waves-0-1-sol) first. Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "function_is_internal_definer",
+      "query": "select p.prosecdef and 'search_path=\"\"' = any(p.proconfig) and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') from pg_proc p where p.oid = 'public.unit_out_push_trg()'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "one_enabled_trigger",
+      "query": "select count(*) = 1 from pg_trigger where tgname = 'unit_out_push' and tgrelid = 'public.unit_status'::regclass and tgenabled = 'O'",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "drop_the_trigger",
+        "action": "apply supabase/rollbacks/20270212_unit_out_push.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. The rollback script is the switch."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "PGlite on this PC only: unit_out_push 30/30 and unit_status 59/59 with the trigger in place, rollback leaves nothing. Rehearsed 2026-12-27 on the restored copy of the restore point: forward 2/2, unit_out_push 30/30, unit_status 59/59 (grants of 20270210000000 set first, because the backup holds no grants)."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000 (unit_status is missing)",
+    "notify-staff-inbox with kinds unit_out, unit_check and unit_away is not live",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite unit_out_push has not passed on a restored copy",
+    "the Opus review of this lane has not passed"
+  ]
+}
