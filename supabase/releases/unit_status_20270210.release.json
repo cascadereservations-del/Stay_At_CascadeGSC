@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261225T083610Z",
-    "verified_at": "2026-12-25T08:36:10Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T004409Z",
+    "verified_at": "2026-12-27T00:53:05Z",
     "production_rule": "Adds three empty tables (unit_link, unit_status, unit_taps) and seven functions. No table, function, grant, job or row that exists changes.",
     "notes": "Take a new backup just before the apply and restamp restore_point and verified_at. The link row (SHA-256 of the Home Assistant key) is a separate step after the apply."
   },
@@ -71,8 +71,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "Not rehearsed on a restored copy yet. Local database engine (PGlite) with the pgTAP suite unit_status: 59/59, rollback leaves nothing. Restamp this line, the restore point and \"verified\" after the rehearsal, before the apply."
+    "verified": true,
+    "evidence": "Rehearsed 2026-12-27 on a copy restored from this backup: 1 migration applied, 5 of 5 forward checks, pgTAP suite unit_status 59/59, 199 to 202 public tables. Local engine (PGlite) also 59/59, rollback leaves nothing."
   },
   "approvals": {
     "production_required": true,
