@@ -102,14 +102,16 @@ export function hoursLabel(time: string | null, hours: number | string | null): 
   return a.ap === b.ap ? `${a.h}:${a.m} to ${b.h}:${b.m} ${b.ap}` : `${a.h}:${a.m} ${a.ap} to ${b.h}:${b.m} ${b.ap}`;
 }
 
-// unit_out: the guest has left (public.unit_out_push_trg). No name, ever.
+// unit_out and unit_check: departure and check-out reminder (public.unit_out_push_trg). No name, ever.
 export const UNIT_OUT_URL = './#unit';
 export const UNIT_OUT_TAG = 'unit-out';
-/** Only a check-out of the last 12 hours (5 minutes of clock drift ahead): since is the door time, and the unit may call it empty much later. */
-export const unitOutFresh = (atSec: number, nowMs: number): boolean => atSec * 1000 >= nowMs - 12 * 3_600_000 && atSec * 1000 <= nowMs + 5 * 60_000;
-export function unitOutBody(atSec: number): string {
+/** Only an event of the last `hours` (5 minutes of clock drift ahead). A departure gets 12: the unit may report it much later than the door time. */
+export const unitFresh = (atSec: number, nowMs: number, hours: number): boolean => atSec * 1000 >= nowMs - hours * 3_600_000 && atSec * 1000 <= nowMs + 5 * 60_000;
+export const UNIT_CHECK_BODY = 'Check-out time has passed. Please check, then tap Guest has left.';
+export function unitOutBody(atSec: number, early: boolean): string {
   const c = clock(Math.floor(atSec / 60) + 8 * 60); // Manila
-  return `Guest left ${c.h}:${c.m} ${c.ap}. Knock first, then start.`;
+  const at = `${c.h}:${c.m} ${c.ap}`;
+  return early ? `Guest may have left ${at}. Knock first.` : `Guest left ${at}. Knock first, then start.`;
 }
 
 /** "2026-10-14T15:00" -> "3 pm". */
