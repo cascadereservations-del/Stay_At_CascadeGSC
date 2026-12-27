@@ -18,7 +18,7 @@
     "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T004409Z",
     "verified_at": "2026-12-27T00:53:05Z",
     "production_rule": "Adds one internal trigger function and one AFTER UPDATE trigger on public.unit_status. No table, grant, job or row that exists changes.",
-    "notes": "RELEASE ORDER: deploy notify-staff-inbox with kinds unit_out and unit_check (branch claude/unit-out-push-fn, base codex/cascade-waves-0-1-sol) first. restore_point and verified_at are placeholders: stamp them with a fresh backup at apply time."
+    "notes": "RELEASE ORDER: deploy notify-staff-inbox with kinds unit_out, unit_check and unit_away (branch claude/unit-out-push-fn, base codex/cascade-waves-0-1-sol) first. restore_point and verified_at are placeholders: stamp them with a fresh backup at apply time."
   },
   "forward_verification": [
     {
@@ -53,7 +53,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": false,
-    "evidence": "PGlite on this PC only: unit_out_push 24/24 and unit_status 59/59 with the trigger in place, rollback leaves nothing. Not yet rehearsed on a restored copy."
+    "evidence": "PGlite on this PC only: unit_out_push 30/30 and unit_status 59/59 with the trigger in place, rollback leaves nothing. Not yet rehearsed on a restored copy."
   },
   "approvals": {
     "production_required": true,
@@ -62,7 +62,7 @@
   },
   "stop_conditions": [
     "the migration raises 55000 (unit_status is missing)",
-    "notify-staff-inbox with kinds unit_out and unit_check is not live",
+    "notify-staff-inbox with kinds unit_out, unit_check and unit_away is not live",
     "any forward verification query returns anything other than its expected value",
     "the restore point is older than one hour",
     "the pgTAP suite unit_out_push has not passed on a restored copy",

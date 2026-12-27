@@ -1,7 +1,7 @@
 -- unit_out_push_20270212: one post for a new departure or a new reminder, none otherwise, and unit_sync_v1 never fails. MADE-UP property only. Inside begin/rollback.
 -- net.http_post and the vault are stubbed where the database has neither (rehearsal copy). Where the real pg_net exists (CI) the send checks are skipped.
 begin;
-select plan(24);
+select plan(30);
 create temp table calls(url text, headers jsonb, body jsonb);
 create temp table stub(ok boolean);
 do $$ begin
@@ -46,7 +46,7 @@ create function pg_temp.tap(i interval) returns void language sql as $$
 create function pg_temp.sends() returns setof text language plpgsql as $t$
 declare p constant text := 'ee500000-0000-4000-8000-0000000000b1'; bad jsonb; n integer := 0; k text;
 begin
-  if not (select ok from pg_temp.stub) then return query select * from skip('real pg_net or vault: the send checks run in the rehearsal', 22); return; end if;
+  if not (select ok from pg_temp.stub) then return query select * from skip('real pg_net or vault: the send checks run in the rehearsal', 28); return; end if;
   delete from public.unit_status where property_id = p::uuid;
   delete from pg_temp.calls;
   perform pg_temp.sync(pg_temp.v('left', pg_temp.ago('1 minute')));
@@ -71,8 +71,19 @@ begin
   return query select is(pg_temp.posts(pg_temp.v('check', pg_temp.ago('11 minutes')), '{}'), 0, 'no check key before, value older than 10 minutes: no post');
   return query select is(pg_temp.posts(pg_temp.v('left', pg_temp.ago('1 minute')) || pg_temp.v('check', pg_temp.ago('1 minute'))), 2, 'both new at once: two posts');
 
-  -- bad values, under both keys: absent, null, zero, negative, text, digits as text, float, huge, object
-  foreach k in array array['left', 'check'] loop
+  -- a long absence in the stay
+  return query select ok(pg_temp.posts(pg_temp.v('away', pg_temp.ago('3 hours')), '{"away": 0}') = 1
+      and pg_temp.body() = jsonb_build_object('kind', 'unit_away', 'property_id', p, 'at', pg_temp.ago('3 hours')), 'a new away value: one post, exact body');
+  return query select is(pg_temp.posts(pg_temp.v('away', pg_temp.ago('24 hours 1 minute')), '{"away": 0}') + pg_temp.posts(pg_temp.v('away', pg_temp.ago('3 hours')), pg_temp.v('away', pg_temp.ago('3 hours'))), 0, 'away over 24 hours back, or the same again: no post');
+
+  -- order and partial reports
+  return query select is(pg_temp.posts(pg_temp.v('left', pg_temp.ago('20 minutes')), pg_temp.v('left', pg_temp.ago('5 minutes'))), 0, 'an older departure after a newer one: no post');
+  return query select is(pg_temp.posts(pg_temp.v('left', pg_temp.ago('5 minutes')), pg_temp.v('left', pg_temp.ago('20 minutes'))), 1, 'a newer departure: one post');
+  return query select is(pg_temp.posts(pg_temp.v('left', pg_temp.ago('5 minutes')) || '{"left_early": false}', pg_temp.v('left', pg_temp.ago('5 minutes')) || '{"left_early": true}'), 0, 'only left_early changes: no post');
+  return query select is(pg_temp.posts('{"mode": "unsure"}', pg_temp.v('left', pg_temp.ago('5 minutes')) || pg_temp.v('check', pg_temp.ago('5 minutes'))), 0, 'the fields are missing in the next report: no post');
+
+  -- bad values, under each key: absent, null, zero, negative, text, digits as text, float, huge, object
+  foreach k in array array['left', 'check', 'away'] loop
     foreach bad in array array['null', '0', '-5', '"soon"', '"1800000000"', '1800000000.5', '99999999999999999999', '{}', 'true']::jsonb[] loop
       n := n + pg_temp.posts(pg_temp.v(k, bad)) + pg_temp.posts('{}');
     end loop;
