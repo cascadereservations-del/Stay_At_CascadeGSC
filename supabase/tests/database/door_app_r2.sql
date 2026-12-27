@@ -3,6 +3,7 @@ begin;
 select plan(35);
 insert into auth.users (id) select ('ee600000-0000-4000-8000-0000000000a' || n)::uuid from generate_series(1, 3) n;
 insert into public.staff_access_profiles (user_id, role) values ('ee600000-0000-4000-8000-0000000000a1', 'owner'), ('ee600000-0000-4000-8000-0000000000a2', 'cleaner'), ('ee600000-0000-4000-8000-0000000000a3', 'supplies');
+update public.properties set is_active = false; -- on a copy of real data the lock's property would be the real one
 insert into public.properties (id, name, is_active) values ('ee500000-0000-4000-8000-0000000000a1', 'Synthetic Door R2', true);
 insert into public.staff_property_access (user_id, property_id) select ('ee600000-0000-4000-8000-0000000000a' || n)::uuid, 'ee500000-0000-4000-8000-0000000000a1' from generate_series(1, 3) n;
 update public.entry_points set active = false;
