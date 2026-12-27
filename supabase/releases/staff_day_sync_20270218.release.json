@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/staff-day-sync",
-    "commit": "e08ae888fe97b936f65ba5e8966befc7691bc309"
+    "commit": "d6da9e34a88eefbcf9828e13f81623226fd26a1b"
   },
   "migrations": [
     "20270218000000_staff_day_sync.sql"
   ],
   "migration_sha256": {
-    "20270218000000_staff_day_sync.sql": "39b897948ddd1989e68968cdcc557751b296a6d2c814a26b07925cc62e5e900a"
+    "20270218000000_staff_day_sync.sql": "4ca4c065e8db46d15419d5444d34822c4818fe15ed04541dfa9d7f01ce781e20"
   },
   "backup": {
     "required": true,
