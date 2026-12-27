@@ -120,7 +120,7 @@ begin
                                                            'key_name', (select public.entry_effective_key(p.user_id, e.entry_key) from public.entry_points e
                                                                          where e.active order by e.entry_key limit 1))
                                         order by public.entry_person_name(p.user_id))
-                         from public.staff_access_profiles p where p.disabled_at is null and p.role <> 'laundry'), '[]'::jsonb),
+                         from public.staff_access_profiles p where p.disabled_at is null and p.role not in ('supplies', 'laundry')), '[]'::jsonb),
     'log', coalesce((select jsonb_agg(x.j order by x.started_at desc) from (
                        select l.started_at, jsonb_build_object('name', public.entry_person_name(l.user_id), 'at', l.started_at, 'result', l.result,
                                                                'reason', l.reason, 'key_name', l.key_name) as j
