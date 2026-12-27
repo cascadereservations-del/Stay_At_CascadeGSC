@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "release_id": "staff_names_20270122",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/staff-names-v1",
+    "commit": "f1f216dc8e0f00beab3cf872d999bac90272c62a"
+  },
+  "migrations": [
+    "20270122000000_staff_names.sql"
+  ],
+  "migration_sha256": {
+    "20270122000000_staff_names.sql": "c9fb815777eac3b1bdab5f9d02e5b875da1b03d1e39c2b2ada03f78b2c0d8a90"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261218T155542Z",
+    "verified_at": "2026-12-18T16:05:24.934Z",
+    "production_rule": "Staff 3.8.1 registered names for the cleaner and laundry screens (Lloyd 2026-12-19 01:38 Manila: \"use a variable that shows registered name, at this point laundry = mama saning\"; Dec 18 19:21: \"use function staff (will show the registered staff), laundry (will show the registered laundry staff)\"). Adds one function, staff_names_v1(uuid), for authenticated: any active staff member of the house with read_operations gets {ok, staff:[{role, label}]} for the house's owner, admin, cleaner and laundry accounts, label = display_name only (no id, email or phone; an account with no display_name is left out). Nothing replaced, no row written.",
+    "notes": "restore_point and verified_at are placeholders (the s140 set): restamp them with a fresh backup at apply time (scripts/migrations/fill-restore-point.mjs). The migration carries no begin/commit (the runner wraps it with the ledger row); the rollback carries its own. Apply after s140_admin_marks_age_20270120 (applied Dec 18) and after the door release that ships before Staff 3.8.1, if that release has a migration; none touches staff_names_v1. Applied by the laptop session only. Rehearse with migration-rehearsal-on-host.sh and pgTAP staff_names (18) before the apply. No edge function deploy. Staff 3.8.1 (Cascade-Staff) can ship before or after this apply: it falls back to task_assignees_v1."
+  },
+  "prechecks": [
+    {
+      "name": "s140_applied",
+      "query": "select exists (select 1 from supabase_migrations.schema_migrations where version = '20270120000000')",
+      "expect": true,
+      "why": "the Staff 3.8.0 release (s140) went first"
+    },
+    {
+      "name": "staff_names_not_applied",
+      "query": "select not exists (select 1 from supabase_migrations.schema_migrations where version = '20270122000000') and to_regprocedure('public.staff_names_v1(uuid)') is null",
+      "expect": true,
+      "why": "20270122000000 and the function name are free"
+    },
+    {
+      "name": "admin_require_present",
+      "query": "select to_regprocedure('public.admin_require(text,uuid)') is not null",
+      "expect": true,
+      "why": "the function checks the caller with admin_require('read_operations', ...)"
+    }
+  ],
+  "forward_verification": [
+    {
+      "name": "staff_names_grants",
+      "query": "select has_function_privilege('authenticated', 'public.staff_names_v1(uuid)', 'execute') and not has_function_privilege('anon', 'public.staff_names_v1(uuid)', 'execute') and not has_function_privilege('service_role', 'public.staff_names_v1(uuid)', 'execute')",
+      "expect": true
+    },
+    {
+      "name": "staff_names_definer_search_path",
+      "query": "select p.prosecdef and coalesce(p.proconfig @> array['search_path=\"\"'], false) from pg_proc p where p.oid = 'public.staff_names_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "staff_names_body",
+      "query": "select md5(replace(p.prosrc, chr(13), '')) = '4eedd4409f2df0012f41eb9d782f67b5' from pg_proc p where p.oid = 'public.staff_names_v1(uuid)'::regprocedure",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time, without data loss: supabase/rollbacks/20270122_staff_names.sql drops staff_names_v1 (it only reads). It refuses (55000) when the release is not applied or the body changed.",
+    "steps": [
+      {
+        "name": "revert_release",
+        "action": "apply supabase/rollbacks/20270122_staff_names.sql with run-sql-on-host.sh (the file has its own begin/commit); delete the ledger row version 20270122000000 only if the migration is to be re-applied later"
+      },
+      {
+        "name": "staff_app",
+        "action": "no app revert needed: Staff 3.8.1 falls back to task_assignees_v1, so the cleaner and laundry see the role words again"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_edge_function_change",
+      "required_state": "No edge function reads staff_names_v1."
+    },
+    {
+      "name": "app_either_order",
+      "required_state": "Staff 3.8.1 calls staff_names_v1 first and falls back to task_assignees_v1 on any error, so it works before and after this apply. Staff 3.8.0 never calls it."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Not rehearsed on a backup yet. Checked in a scratch Postgres 16 with the real staff_access_allowed, current_staff_authorized and admin_require bodies: migration applies, guard refuses a second apply, pgTAP staff_names 18/18 (shim), rollback drops the function and refuses a second run."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the ledger does not hold 20270120000000 (s140)",
+    "staff_names_v1 exists already",
+    "any precheck or forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour, or restore_point / verified_at are still the placeholders",
+    "the migration guard raises 55000",
+    "the rehearsal pgTAP suite staff_names has not passed 18/18 on this commit"
+  ],
+  "risks": [
+    "Every staff role of the house (finance, inspector and maintenance too) can read the first names already shown on the owner and admin screens; no contact detail.",
+    "An account with no display_name is left out, so that role shows its role word until the admin sets the name on the account (Mama Saning's laundry account must carry display_name \"Mama Saning\")."
+  ]
+}
