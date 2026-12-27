@@ -187,7 +187,7 @@ test.describe('booking', () => {
     expect(await page.locator('.qr').evaluate((i) => i.complete && i.naturalWidth)).toBe(600);
   });
 
-  for (const [w, h] of [[390, 844], [375, 667], [1280, 720]]) test(`at ${w}x${h} the main button sits fully inside the card on the pay step (with the Airbnb line) and the QR step (held dates)`, async ({ browser }, info) => {
+  for (const [w, h] of [[390, 844], [375, 667], [375, 812], [360, 740], [412, 915], [1280, 720]]) test(`at ${w}x${h} the main button sits fully inside the card on the pay step (with the Airbnb line) and the QR step (held dates)`, async ({ browser }, info) => {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, baseURL: info.project.use.baseURL, reducedMotion: 'reduce' }), page = await ctx.newPage();
     const inside = () => page.evaluate(() => { const c = document.querySelector('.card'), b = [...c.querySelectorAll('.cta')].filter((e) => e.offsetWidth).pop(); return Math.round(b.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom); });
     await open(page); await toPay(page, 11, 14); await expect(page.locator('.amt p')).toContainText('on Airbnb');
