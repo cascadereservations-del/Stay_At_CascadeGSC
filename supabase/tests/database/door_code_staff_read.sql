@@ -225,6 +225,7 @@ select set_config('dp.cnt', (select pg_temp.n('public.automation_outbox') || '/'
 select set_config('dp.ls', ((extract(epoch from ((public.manila_today() + 7) + time '12:00') at time zone 'Asia/Manila') * 1000)::bigint)::text, true);
 select set_config('dp.le', ((extract(epoch from ((public.manila_today() + 10) + time '13:00') at time zone 'Asia/Manila') * 1000)::bigint)::text, true);
 select is((select value -> 'lock_writes' from public.app_settings where key = 'door_codes'), 'false'::jsonb, 'adopt only: lock_writes is off');
+update public.door_lock_status set list_tried_at = null; -- on a copy of real data the hourly list read can be less than 55 minutes old: then it is not due
 select set_config('role', 'service_role', true);
 select set_config('dp.t1', public.door_codes_tick_v1(now())::text, true);
 reset role;

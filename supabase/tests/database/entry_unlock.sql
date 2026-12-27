@@ -31,9 +31,9 @@ do $d$ begin if to_regclass('public.entry_default_keys') is not null then execut
 -- privileges: the phone's roles reach nothing; service_role reads but cannot write the log directly
 select pg_temp.ck('anon cannot read the log', not has_table_privilege('anon', 'public.entry_unlock_log', 'select'));
 select pg_temp.ck('authenticated cannot read grants', not has_table_privilege('authenticated', 'public.entry_grants', 'select'));
-select pg_temp.ck('authenticated cannot call the gate', not has_function_privilege('authenticated', 'public.entry_unlock_gate_v1(uuid,text,uuid)', 'execute'));
+select pg_temp.ck('authenticated cannot call the gate', not has_function_privilege('authenticated', 'public.entry_unlock_gate_v1(uuid,text,uuid,text)', 'execute'));
 select pg_temp.ck('anon cannot call my buttons', not has_function_privilege('anon', 'public.entry_my_buttons_v1(uuid)', 'execute'));
-select pg_temp.ck('service_role can call the gate', has_function_privilege('service_role', 'public.entry_unlock_gate_v1(uuid,text,uuid)', 'execute'));
+select pg_temp.ck('service_role can call the gate', has_function_privilege('service_role', 'public.entry_unlock_gate_v1(uuid,text,uuid,text)', 'execute'));
 select pg_temp.ck('service_role cannot insert log lines directly', not has_table_privilege('service_role', 'public.entry_unlock_log', 'insert'));
 select pg_temp.ck('service_role cannot update log lines directly', not has_table_privilege('service_role', 'public.entry_unlock_log', 'update'));
 select pg_temp.ck('service_role cannot delete log lines', not has_table_privilege('service_role', 'public.entry_unlock_log', 'delete'));

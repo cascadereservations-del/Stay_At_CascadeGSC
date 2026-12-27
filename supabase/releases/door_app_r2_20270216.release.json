@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "release_id": "door_app_r2_20270216",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/door-r2-sql",
+    "commit": "a707e6f0f1c9184f155edd27e13049e601830ca1"
+  },
+  "migrations": [
+    "20270216000000_door_app_r2.sql"
+  ],
+  "migration_sha256": {
+    "20270216000000_door_app_r2.sql": "c55039e485712d49939d73d6cc5db8e1d4e28cf39ab6a0d0145bed8fd42ec555"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T131917Z",
+    "verified_at": "2026-12-27T13:27:28.946Z",
+    "production_rule": "Two new tables (door_lock_records, door_sensor_lines), two new columns (entry_settings.api_roles, default empty; entry_unlock_log.action, default 'unlock'), five new functions, new bodies for entry_unlock_finish_v1, entry_my_buttons_v1, entry_unlock_gate_v1 (one more argument with a default), entry_unlock_log_guard, unit_sync_v1 and entry_owner_overview_v1. No existing row is changed by hand. api_roles stays empty: the app buttons for the API stay off until a separate yes.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "api_buttons_are_off",
+      "query": "select bool_and(api_roles = '{}') from public.entry_settings",
+      "expect": true
+    },
+    {
+      "name": "new_tables_closed",
+      "query": "select bool_and(c.relrowsecurity and not has_table_privilege('anon', c.oid, 'select') and not has_table_privilege('authenticated', c.oid, 'select')) and count(*) = 2 from pg_class c where c.oid in ('public.door_lock_records'::regclass, 'public.door_sensor_lines'::regclass)",
+      "expect": true
+    },
+    {
+      "name": "gate_is_service_only",
+      "query": "select count(*) = 1 and bool_and(p.pronargs = 4 and p.prosecdef and has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'entry_unlock_gate_v1'",
+      "expect": true
+    },
+    {
+      "name": "staff_reads_signed_in_only",
+      "query": "select count(*) = 2 and bool_and(p.prosecdef and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('staff_door_activity_v1', 'staff_door_code_tested_said_v1')",
+      "expect": true
+    },
+    {
+      "name": "unit_report_still_open_to_home_assistant",
+      "query": "select has_function_privilege('anon', 'public.unit_sync_v1(jsonb)', 'execute') and not has_function_privilege('authenticated', 'public.unit_sync_v1(jsonb)', 'execute') and pg_get_functiondef('public.unit_sync_v1(jsonb)'::regprocedure) like '%door_sensor_lines%'",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "old_functions_first",
+        "action": "redeploy entry-unlock and door-codes from the commit that was live before this release"
+      },
+      {
+        "name": "old_database_bodies",
+        "action": "apply supabase/rollbacks/20270216_door_app_r2.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "entry_settings.api_roles",
+      "required_state": "empty ('{}'). Turned on with its own yes from the owner."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Rehearsed on 2026-12-27 on a copy of backup cascade-supabase-20261227T124634Z with the live access rights: migration applied, 5 of 5 forward checks, 11 of 11 pgTAP suites, rollback then re-apply 4 of 4. The live functions call the gate with three arguments; the fourth has a default. The report of the old Home Assistant rules gives the same answer."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000 (entry_default_keys, door codes or unit_status is missing)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suites have not passed on a restored copy",
+    "the Opus review has not passed"
+  ]
+}
