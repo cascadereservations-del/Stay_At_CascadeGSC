@@ -1,7 +1,7 @@
 -- unit_out_push_20270212: one post when the unit turns empty, none otherwise, and unit_sync_v1 never fails. MADE-UP property only. Inside begin/rollback.
 -- net.http_post and the vault are stubbed where the database has neither (rehearsal copy). Where the real pg_net exists (CI) the send checks are skipped.
 begin;
-select plan(13);
+select plan(15);
 create temp table calls(url text, headers jsonb, body jsonb);
 create temp table stub(ok boolean);
 do $$ begin
@@ -39,14 +39,15 @@ create function pg_temp.posts(p_from text, p_to text, p_since jsonb) returns int
 end $$;
 
 create function pg_temp.sends() returns setof text language plpgsql as $t$ begin
-  if not (select ok from pg_temp.stub) then return query select * from skip('real pg_net or vault: the send checks run in the rehearsal', 11); return; end if;
+  if not (select ok from pg_temp.stub) then return query select * from skip('real pg_net or vault: the send checks run in the rehearsal', 13); return; end if;
   perform pg_temp.sync('empty', pg_temp.ago('1 minute'));
   return query select is((select count(*)::int from pg_temp.calls), 0, 'first report (insert): no post');
   return query select is(pg_temp.posts('guest', 'empty', pg_temp.ago('2 minutes')), 1, 'guest to empty: one post');
   return query select ok((select url like '%/functions/v1/notify-staff-inbox' and headers->>'x-cascade-cron-secret' = 'UO-SYNTHETIC-ONLY'
       and body = jsonb_build_object('kind', 'unit_out', 'property_id', 'ee500000-0000-4000-8000-0000000000b1', 'at', pg_temp.ago('2 minutes')) from pg_temp.calls), 'the post: url, secret header, exact body');
   return query select is(pg_temp.posts('empty', 'empty', pg_temp.ago('2 minutes')), 0, 'empty to empty: no post');
-  return query select is(pg_temp.posts('unsure', 'empty', pg_temp.ago('91 minutes')), 0, 'unsure to empty with an old since: no post');
+  return query select is(pg_temp.posts('unsure', 'empty', pg_temp.ago('12 hours 1 minute')), 0, 'unsure to empty, since 12 h 1 min old: no post');
+  return query select is(pg_temp.posts('unsure', 'empty', pg_temp.ago('11 hours 59 minutes')), 1, 'since 11 h 59 min old: one post');
   return query select is(pg_temp.posts('guest', 'empty', pg_temp.ago('-6 minutes')), 0, 'since in the future: no post');
   return query select is(pg_temp.posts('guest', 'empty', '"soon"') + pg_temp.posts('guest', 'empty', '1.5') + pg_temp.posts('guest', 'empty', 'null') + pg_temp.posts('guest', 'empty', '99999999999999999999'), 0, 'bad since: no post, no error');
   perform set_config('uo.fail', 'on', true);
@@ -54,6 +55,8 @@ create function pg_temp.sends() returns setof text language plpgsql as $t$ begin
   perform set_config('uo.fail', 'off', true);
   insert into public.unit_taps(property_id, kind) values ('ee500000-0000-4000-8000-0000000000b1', 'left');
   return query select is(pg_temp.posts('guest', 'empty', pg_temp.ago('1 minute')), 0, 'staff tapped left: no post');
+  update public.unit_taps set at = now() - interval '2 hours' where property_id = 'ee500000-0000-4000-8000-0000000000b1';
+  return query select is(pg_temp.posts('guest', 'empty', pg_temp.ago('1 minute')), 0, 'a tap 2 hours ago: still no post');
   update public.unit_taps set undone_at = now() where property_id = 'ee500000-0000-4000-8000-0000000000b1';
   alter table vault.decrypted_secrets rename to gone;
   return query select ok(pg_temp.posts('guest', 'empty', pg_temp.ago('1 minute')) = 0 and pg_temp.sync('empty', pg_temp.ago('1 minute')), 'no vault: no post, the sync still answers');

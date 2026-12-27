@@ -17,9 +17,9 @@ begin
   begin
     if coalesce(new.status->>'since', '') !~ '^[0-9]{1,12}$' then return null; end if;
     v_since := (new.status->>'since')::bigint; -- the check-out time, epoch seconds
-    if to_timestamp(v_since) not between now() - interval '90 minutes' and now() + interval '5 minutes' then return null; end if;
+    if to_timestamp(v_since) not between now() - interval '12 hours' and now() + interval '5 minutes' then return null; end if;
     -- staff tapped "left": they know, no message
-    if exists (select 1 from public.unit_taps t where t.property_id = new.property_id and t.kind = 'left' and t.undone_at is null and t.at > now() - interval '90 minutes') then return null; end if;
+    if exists (select 1 from public.unit_taps t where t.property_id = new.property_id and t.kind = 'left' and t.undone_at is null and t.at > now() - interval '12 hours') then return null; end if;
     execute $q$select decrypted_secret from vault.decrypted_secrets where name = 'cascade_cron_shared_secret' limit 1$q$ into v_secret;
     if coalesce(v_secret, '') = '' then return null; end if;
     perform net.http_post(
