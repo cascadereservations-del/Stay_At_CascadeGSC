@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_ready_push_20270215",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/unit-stay-zones",
+    "commit": "d7935dfd6aee5de45c0ecd56b7cffd3bbba7681b"
+  },
+  "migrations": [
+    "20270215000000_unit_ready_push.sql"
+  ],
+  "migration_sha256": {
+    "20270215000000_unit_ready_push.sql": "4f955de66414cf66e7e81758a47f0b08d504438a448fac3d71c741ebecc64f6c"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T094559Z",
+    "verified_at": "2026-12-27T09:56:40.335Z",
+    "production_rule": "Two new internal functions, public.unit_ready_due_v1 and public.unit_ready_push_v1, and one pg_cron job, unit-ready-5m. No table, row or grant changes. The function notify-staff-inbox with the kind unit_ready is live first.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "functions_are_internal",
+      "query": "select count(*) = 2 and bool_and(p.prosecdef and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('unit_ready_due_v1', 'unit_ready_push_v1')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "drop_reminder",
+        "action": "apply supabase/rollbacks/20270215_unit_ready_push.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. The rollback script is the switch."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "New objects only. No reader or writer uses them."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000 (unit_status, door_codes or s137 is missing)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suites unit_ready_push and unit_out_push have not passed on a restored copy",
+    "the Opus review has not passed",
+    "notify-staff-inbox with the kind unit_ready is not live"
+  ]
+}
