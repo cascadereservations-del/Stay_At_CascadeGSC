@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/door-r2-sql",
-    "commit": "3e877ddc400b662dca8cb2e2a0090c157c1f074c"
+    "commit": "a707e6f0f1c9184f155edd27e13049e601830ca1"
   },
   "migrations": [
     "20270216000000_door_app_r2.sql"
