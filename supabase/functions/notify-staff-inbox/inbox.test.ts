@@ -339,3 +339,55 @@ Deno.test('discount: parses with a booking id only, one claim a booking, and the
     deleteSub: () => Promise.resolve(), touchSub: () => Promise.resolve(), push: (_s, m) => { sent.push(m); return Promise.resolve({ ok: true } as never); }, log: () => {} });
   assertEquals([out.push.sent, sent[0].body, sent[0].url], [1, 'A guest discount needs you. Tap to open.', './#pricing/confirm']);
 });
+
+// unit_out: NOW is 11:07 am Manila.
+const HOUSE = '6ae230f4-c189-4547-84b1-cb6e0b2cc9bd';
+const AT = NOW / 1000 - 120; // 11:05 am
+const out = (at: number = AT) => ({ kind: 'unit_out' as const, propertyId: HOUSE, at });
+
+Deno.test('unit_out: parses the house and an integer at; wrong property and non-integer at are refused; nothing else is carried', () => {
+  assertEquals(parseEvent({ kind: 'unit_out', property_id: HOUSE, at: AT, name: 'Juan' }), { ok: true, value: out() });
+  for (const property_id of [undefined, 'x', '11111111-1111-4111-8111-111111111111']) {
+    assertEquals(parseEvent({ kind: 'unit_out', property_id, at: AT }), { ok: false, reason: 'bad_property_id' });
+  }
+  for (const at of [undefined, null, '1791961500', 1.5, NaN]) assertEquals(parseEvent({ kind: 'unit_out', property_id: HOUSE, at }), { ok: false, reason: 'bad_at' });
+});
+
+Deno.test('unit_out: the staff notice phones get one push with no guest detail; claimed per check-out', async () => {
+  const asked: string[] = [];
+  const f = fake({ noticeRecipients: async (p) => { asked.push(p); return subs; }, recipients: async () => { throw new Error('not the inbox phones'); } });
+  const r = await runInbox(out(), f.deps);
+  assertEquals(r.push.sent, 2);
+  assertEquals(asked, [HOUSE]);
+  assertEquals(f.calls[0], `claim:unit_out:${HOUSE}:${AT}`);
+  assertEquals(f.sent[0].m, { title: 'Cascade Staff', body: 'Guest left 11:05 am. Knock first, then start.', url: './#unit', tag: 'unit-out' });
+});
+
+Deno.test('unit_out: a second ask of the same check-out sends nothing', async () => {
+  const seen = new Set<string>();
+  const f = fake({ claim: async (k) => !seen.has(k) && !!seen.add(k) });
+  await runInbox(out(), f.deps);
+  assertEquals((await runInbox(out(), f.deps)).skipped, 'already_sent');
+  assertEquals(f.sent.length, 2);
+});
+
+Deno.test('unit_out: quiet hours (before 06:00, from 20:00 Manila) send and claim nothing', async () => {
+  for (const [h, quiet] of [[21, true], [22, false], [11, false], [12, true]] as const) { // 05:00, 06:00, 19:00, 20:00 Manila
+    const now = Date.UTC(2026, 9, 14, h, 0, 0);
+    const f = fake({ nowMs: () => now });
+    const r = await runInbox(out(now / 1000 - 60), f.deps);
+    assertEquals(r.skipped, quiet ? 'quiet_hours' : undefined);
+    assertEquals(f.sent.length, quiet ? 0 : 2);
+    if (quiet) assertEquals(f.calls, []);
+  }
+});
+
+Deno.test('unit_out: only from 90 minutes before now to 5 minutes after', async () => {
+  const s = NOW / 1000;
+  for (const [at, sends] of [[s - 5400, true], [s - 5401, false], [s + 300, true], [s + 301, false]] as const) {
+    const f = fake();
+    const r = await runInbox(out(at), f.deps);
+    assertEquals(f.sent.length, sends ? 2 : 0);
+    if (!sends) assertEquals([r.skipped, f.calls.length], ['not_important', 0]);
+  }
+});

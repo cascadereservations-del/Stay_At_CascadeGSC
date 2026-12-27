@@ -8,7 +8,7 @@
 import type { PushResult } from '../_shared/C_webpush.ts';
 import { ALERT_PUSH, alertClaimKey, validGuestAt, type AlertKind } from '../_shared/cascade-core/reply-alert.ts';
 import { DOOR_CODE_URL, doorCodeBody, type DoorCodeEvent, doorCodeTag, parseDoorCodeEvent } from './door-code.ts';
-import { dayLabel, hazardBody, hazardKey, HOUSE_PROPERTY_ID, type HazardNoticeRow, isHazardNotice, isImportant, isQuietHour, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
+import { UNIT_OUT_TAG, UNIT_OUT_URL, unitOutBody, unitOutFresh, dayLabel, hazardBody, hazardKey, HOUSE_PROPERTY_ID, type HazardNoticeRow, isHazardNotice, isImportant, isQuietHour, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
 // XS2 (s84): the same function also tells every active staff phone (topic `notices`) about a scheduled brownout or water interruption (kind `notice`)
 // and about rain during a brownout (kind `rain`); see notices.ts. The inbox kinds above are unchanged.
 
@@ -42,7 +42,9 @@ export type DiscountEvent = { kind: 'discount'; bookingId: string };
 export const DISCOUNT_BODY = 'A guest discount needs you. Tap to open.';
 export const DISCOUNT_URL = './#pricing/confirm';
 export const DISCOUNT_TAG = 'discount';
-export type InboxEvent = DiscountEvent | GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent | AnswerEvent | DoorCodeEvent;
+/** unit_out_push: the unit reports that the guest has left. at = the check-out time in epoch seconds; it keys the claim. */
+export type UnitOutEvent = { kind: 'unit_out'; propertyId: string; at: number };
+export type InboxEvent = DiscountEvent | GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent | AnswerEvent | DoorCodeEvent | UnitOutEvent;
 export const RESEND_TAG = 'meter-resend';
 /** The lock-screen sentence: plain, no amount, no guest name, no admin note. The stay date is the checkout day ("Thu 22 Oct"). */
 export const resendBody = (stay: string | null): string => stay ? `New meter photo needed for the ${dayLabel(stay)} stay.` : 'New meter photo needed.';
@@ -53,6 +55,11 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
   const b = raw as Record<string, unknown>;
   if (b.kind === 'notice' || b.kind === 'rain' || b.kind === 'hazard') return parseNoticeEvent(b);
   if (b.kind === 'door_code') return parseDoorCodeEvent(b); // door_codes_20270206: reason, count and batch key only
+  if (b.kind === 'unit_out') {
+    if (typeof b.property_id !== 'string' || b.property_id.toLowerCase() !== HOUSE_PROPERTY_ID) return { ok: false, reason: 'bad_property_id' };
+    if (!Number.isSafeInteger(b.at)) return { ok: false, reason: 'bad_at' };
+    return { ok: true, value: { kind: 'unit_out', propertyId: HOUSE_PROPERTY_ID, at: b.at as number } };
+  }
   if (b.kind === 'guide_name') return { ok: true, value: { kind: 'guide_name' } }; // extra fields are ignored, never carried (like the other kinds)
   if (b.kind === 'discount') return typeof b.booking_id === 'string' && UUID.test(b.booking_id) ? { ok: true, value: { kind: 'discount', bookingId: b.booking_id.toLowerCase() } } : { ok: false, reason: 'bad_booking_id' };
   if (b.kind === 'meter_resend') {
@@ -78,6 +85,7 @@ export function claimKey(e: InboxEvent, nowMs: number): string {
   if (e.kind === 'notice') return `notice:${e.noticeId}`;
   if (e.kind === 'rain') return rainKey(e.from);
   if (e.kind === 'hazard') return hazardKey(e.noticeId);
+  if (e.kind === 'unit_out') return `unit_out:${e.propertyId}:${e.at}`; // one push per check-out
   if (e.kind === 'door_code') return `door_code:${e.key}`; // the door-codes function's batch key: one push per batch, ever
   if (e.kind === 'guide_name') return `guide_name:${Math.floor(nowMs / BUCKET_MS)}`; // one push per 15 minutes, any hour
   if (e.kind === 'discount') return `discount:${e.bookingId}`; // once a booking, however many lines it has
@@ -142,6 +150,12 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
     if (!e.urgent && isQuietHour(d.nowMs())) return { ok: true, skipped: 'quiet_hours', push: none };
     subs = await d.noticeRecipients(n.property_id);
     message = { title: INBOX_TITLE, body: hazardBody(e.template, e.signal), url: NOTICE_URL, tag: NOTICE_TAG };
+  } else if (e.kind === 'unit_out') {
+    // not claimed when stale or quiet: nothing was sent
+    if (!unitOutFresh(e.at, d.nowMs())) return { ok: true, skipped: 'not_important', push: none };
+    if (isQuietHour(d.nowMs())) return { ok: true, skipped: 'quiet_hours', push: none };
+    subs = await d.noticeRecipients(e.propertyId);
+    message = { title: INBOX_TITLE, body: unitOutBody(e.at), url: UNIT_OUT_URL, tag: UNIT_OUT_TAG };
   } else if (e.kind === 'door_code') {
     subs = await d.recipients(); // the inbox topic phones: active owner/admin
     // Lloyd 2026-12-27: staff phones too, 06:00 to 20:00 only. A failed staff read still tells the admins.
