@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/staff-day-sync",
-    "commit": "9da7a2b7365d62ff0492fbf7b8050dd8052536dc"
+    "commit": "e08ae888fe97b936f65ba5e8966befc7691bc309"
   },
   "migrations": [
     "20270218000000_staff_day_sync.sql"
   ],
   "migration_sha256": {
-    "20270218000000_staff_day_sync.sql": "abba0e4a252d839d94810691c8e342cf915f0465abe53d6fe0948660acfc0938"
+    "20270218000000_staff_day_sync.sql": "39b897948ddd1989e68968cdcc557751b296a6d2c814a26b07925cc62e5e900a"
   },
   "backup": {
     "required": true,
@@ -23,7 +23,7 @@
   "forward_verification": [
     {
       "name": "bodies_changed",
-      "query": "select position('guest_in' in pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure)) > 0 and position('unit_guest_in_v1' in pg_get_functiondef('public.unit_ready_due_v1(uuid,timestamptz)'::regprocedure)) > 0 and position('unit_guest_in_v1' in pg_get_functiondef('public.door_codes_tick_v1(timestamptz)'::regprocedure)) > 0 and position('''own''' in pg_get_functiondef('public.tasks_list_v1(uuid,boolean)'::regprocedure)) > 0",
+      "query": "select position('guest_in' in pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure)) > 0 and position('v_undo' in pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure)) > 0 and position('taps,not_guest' in pg_get_functiondef('public.unit_tap_v1(text,bigint)'::regprocedure)) > 0 and position('unit_guest_in_v1' in pg_get_functiondef('public.unit_ready_due_v1(uuid,timestamptz)'::regprocedure)) > 0 and position('unit_guest_in_v1' in pg_get_functiondef('public.door_codes_tick_v1(timestamptz)'::regprocedure)) > 0 and position('''own''' in pg_get_functiondef('public.tasks_list_v1(uuid,boolean)'::regprocedure)) > 0",
       "expect": true
     },
     {
