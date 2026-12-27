@@ -98,6 +98,7 @@ revoke all on function public.entry_api_ok(uuid), public.entry_unlock_gate_v1(uu
 grant execute on function public.entry_unlock_gate_v1(uuid, text, uuid, text) to service_role;
 
 -- 3. Door activity: one line per lock record, kept 90 days. No digits column.
+-- shortcut: the reads show 90 days, but older lines stay in both tables. Add the clean-up as its own contract release before 27 Mar 2027.
 create table public.door_lock_records (
   id          bigint generated always as identity primary key,
   property_id uuid not null references public.properties(id) on delete cascade,
@@ -123,7 +124,6 @@ declare v_prop uuid := public.door_lock_property_v1(p_property_id); x jsonb; v_a
   v_who text; v_stay text; v_user uuid; v_n integer := 0;
 begin
   if v_prop is null or jsonb_typeof(p_records) is distinct from 'array' then return 0; end if;
-  delete from public.door_lock_records r where r.property_id = v_prop and r.at < now() - interval '90 days';
   for x in select * from jsonb_array_elements(p_records) limit 300 loop
     continue when coalesce(x ->> 'id', '') !~ '^[0-9]{10,15}-[0-9]{1,3}-[01]$' or coalesce(x ->> 'at_ms', '') !~ '^[0-9]{10,15}$'
       or coalesce(x ->> 'action', '') not in ('open', 'close', 'failed')
@@ -187,7 +187,6 @@ begin
   insert into public.unit_status as u (property_id, at, status) values (v_pid, v_now, v_store)
     on conflict (property_id) do update set at = excluded.at, status = excluded.status;
   begin -- D-499: a line when a time is new. 0, the future and older than 24 hours are ignored. Whatever fails here, the report goes through.
-    delete from public.door_sensor_lines x where x.property_id = v_pid and x.at < v_now - interval '90 days';
     insert into public.door_sensor_lines (property_id, door, action, at)
     select v_pid, d.door, a.action, to_timestamp(n.t)
       from (values ('main'), ('gate')) d(door) cross join (values ('open', 'o'), ('close', 'c')) a(action, k)

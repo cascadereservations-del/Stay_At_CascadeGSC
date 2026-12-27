@@ -10,13 +10,13 @@
     "20270216000000_door_app_r2.sql"
   ],
   "migration_sha256": {
-    "20270216000000_door_app_r2.sql": "d103733894130d2f26de3914482977800b9ca42341ddb19eba225e48003db46f"
+    "20270216000000_door_app_r2.sql": "c55039e485712d49939d73d6cc5db8e1d4e28cf39ab6a0d0145bed8fd42ec555"
   },
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T094559Z",
-    "verified_at": "2026-12-27T09:56:40.335Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T131917Z",
+    "verified_at": "2026-12-27T13:27:28.946Z",
     "production_rule": "Two new tables (door_lock_records, door_sensor_lines), two new columns (entry_settings.api_roles, default empty; entry_unlock_log.action, default 'unlock'), five new functions, new bodies for entry_unlock_finish_v1, entry_my_buttons_v1, entry_unlock_gate_v1 (one more argument with a default), entry_unlock_log_guard, unit_sync_v1 and entry_owner_overview_v1. No existing row is changed by hand. api_roles stays empty: the app buttons for the API stay off until a separate yes.",
     "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
   },
