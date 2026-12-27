@@ -4,13 +4,13 @@
   "phase": "expand",
   "source": {
     "branch": "claude/unit-out-push",
-    "commit": "efc0824bfa37ce5b351666a6773c66c8b76716e4"
+    "commit": "c50dff2d8f0a7daf765a6dd640e94c9f210ca2dd"
   },
   "migrations": [
     "20270212000000_unit_out_push.sql"
   ],
   "migration_sha256": {
-    "20270212000000_unit_out_push.sql": "59e4d35fa743cdeccdee22f1f22d812323e275c6536904ddf4437a2350a306bc"
+    "20270212000000_unit_out_push.sql": "46865ffd039e44f62e53f0d7b08794c49252008e419aec749ad42526ea9482ae"
   },
   "backup": {
     "required": true,
@@ -53,7 +53,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": false,
-    "evidence": "PGlite on this PC only: unit_out_push 13/13 and unit_status 59/59 with the trigger in place, rollback leaves nothing. Not yet rehearsed on a restored copy."
+    "evidence": "PGlite on this PC only: unit_out_push 15/15 and unit_status 59/59 with the trigger in place, rollback leaves nothing. Not yet rehearsed on a restored copy."
   },
   "approvals": {
     "production_required": true,
