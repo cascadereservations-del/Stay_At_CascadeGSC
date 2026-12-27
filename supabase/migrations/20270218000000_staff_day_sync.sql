@@ -16,6 +16,8 @@ returns timestamptz language sql stable security definer set search_path = '' as
     union all
     select e.at from public.door_code_events e join public.door_codes d on d.id = e.door_code_id
      where d.property_id = p_property_id and d.stay_uid = p_uid and e.kind = 'entry' and e.at >= p_ci - interval '1 hour' and e.at <= p_now
+       -- "Undo check-in": what the lock recorded up to that tap was staff
+       and e.at > coalesce((select max(u.at) from public.unit_taps u where u.property_id = p_property_id and u.kind = 'not_guest' and u.undone_at is null and u.at <= p_now), '-infinity')
        -- a staff keypad test is not the guest: from its start to its result (at most 20 minutes), and the 20 minutes before a "tested" tap
        and not exists (select 1 from public.door_code_events t where t.door_code_id = d.id and (
              t.kind = 'tested' and e.at between t.at - interval '20 minutes' and t.at
@@ -29,17 +31,24 @@ do $p$
 declare v_def text; r record;
 begin
   for r in select * from (values
-    ('public.unit_status_at_v1(uuid,text,timestamptz)', 'v_main text; v_since jsonb;', 'v_main text; v_in bigint; v_ci timestamptz; v_uid text; v_since jsonb;'),
+    ('public.unit_status_at_v1(uuid,text,timestamptz)', 'v_main text; v_since jsonb;', 'v_main text; v_in bigint; v_ci timestamptz; v_uid text; v_undo boolean := false; v_since jsonb;'),
     ('public.unit_status_at_v1(uuid,text,timestamptz)', $a$  if not v_mgr then return v_out; end if;
 $a$, $b$  -- staff_day_sync: the stay that starts today, and when its guest came in: Home Assistant, else the door code or the Check-in mark.
   if (s.ci at time zone 'Asia/Manila')::date = (p_now at time zone 'Asia/Manila')::date and p_now >= s.ci then v_ci := s.ci; v_uid := s.uid;
   elsif (s.nx at time zone 'Asia/Manila')::date = (p_now at time zone 'Asia/Manila')::date then v_ci := s.nx; v_uid := s.next_uid; end if;
   if v_ci is not null then
     if v_fresh and v_mode in ('guest', 'checkout_check') and (p_now >= v_ci or v_early) and (j->>'in_at')::bigint >= extract(epoch from v_ci) - 43200 then v_in := (j->>'in_at')::bigint; end if;
-    v_in := coalesce(v_in, extract(epoch from public.unit_guest_in_v1(p_property_id, v_uid, v_ci, p_now))::bigint);
-    v_out := v_out || jsonb_build_object('guest_in', v_in is not null); -- yes or no for the cleaner, never the time
+    if v_in is null then
+      v_in := extract(epoch from public.unit_guest_in_v1(p_property_id, v_uid, v_ci, p_now))::bigint;
+      -- only the door code says it: staff can have used the guest's code, so "Undo check-in" is offered, also to the cleaner. The Check-in mark has its own Undo.
+      v_undo := v_in is not null and not (v_fresh and (coalesce(v_mode, '') in ('guest', 'checkout_check') or coalesce(j->>'arriving', 'false') = 'true'))
+        and not exists (select 1 from public.staff_stay_marks m where m.property_id = p_property_id and m.kind = 'checked_in' and m.stay_key = public.s137_stay_key_v1(v_uid));
+    end if;
+    -- yes or no for the cleaner, never the time. "No" only from the check-in time, and never while the sensors say that a guest (the one before) is inside.
+    if v_in is not null or p_now >= v_ci and not (v_fresh and coalesce(v_mode, '') in ('guest', 'checkout_check')) then v_out := v_out || jsonb_build_object('guest_in', v_in is not null); end if;
   end if;
   if not v_mgr then
+    if v_undo then v_out := v_out || '{"taps": {"not_guest": true}}'::jsonb; end if;
     if v_in is not null and not v_stay then v_out := v_out - array['since', 'doors', 'zones', 'zone_since']; end if; -- the guest is in: no zones for the cleaner, also when the sensors are late
     return v_out;
   end if;
@@ -52,6 +61,8 @@ $b$),
     when v_ci is null or p_now < v_ci then null
     when v_in is not null then v_in
     when v_fresh and v_mode = 'ready' and coalesce(j->>'arriving', 'false') <> 'true' then 0 end);$b$),
+    ('public.unit_status_at_v1(uuid,text,timestamptz)', $a$'way', v_mode = 'ready' and v_fresh, 'not_guest', coalesce($a$, $b$'way', v_mode = 'ready' and v_fresh and v_in is null, 'not_guest', v_undo or coalesce($b$),
+    ('public.unit_tap_v1(text,bigint)', $a$if p_kind <> 'left' and c.role = 'cleaner' then$a$, $b$if p_kind <> 'left' and c.role = 'cleaner' and not (p_kind = 'not_guest' and coalesce(public.unit_status_at_v1(c.property_id, 'cleaner', now()) #>> '{taps,not_guest}', 'false') = 'true') then$b$),
     ('public.unit_ready_due_v1(uuid,timestamptz)', $a$  if exists (select 1 from public.staff_stay_marks m where m.property_id = p_property_id and m.kind = 'checked_in' and m.stay_key = public.s137_stay_key_v1(v_uid)) then return null; end if;$a$,
      $b$  if public.unit_guest_in_v1(p_property_id, v_uid, case when v_uid = s.next_uid then s.nx else s.ci end, p_now) is not null then return null; end if;$b$),
     ('public.door_codes_tick_v1(timestamptz)', $a$  if not cfg.lock_writes then
@@ -117,8 +128,10 @@ begin
   update public.follow_up_tasks f set status = case when not coalesce(p_undo, false) then 'cancelled' when f.completed_at is not null then 'done' else 'open' end, updated_at = now(), version = f.version + 1
    where f.id = p_id and f.property_id = p_property_id and f.created_by = v_uid and f.source_kind = 'manual' and f.guest_id is null
      and (f.status = 'cancelled') = coalesce(p_undo, false)
+     and (not coalesce(p_undo, false) or f.updated_at > now() - interval '5 minutes') -- Undo is for the tap just made, not for a task that an admin cancelled long ago
    returning f.id into v_id;
-  if v_id is null and not exists (select 1 from public.follow_up_tasks f where f.id = p_id and f.property_id = p_property_id and f.created_by = v_uid and f.source_kind = 'manual' and f.guest_id is null) then
+  if v_id is null and not exists (select 1 from public.follow_up_tasks f where f.id = p_id and f.property_id = p_property_id and f.created_by = v_uid and f.source_kind = 'manual' and f.guest_id is null
+      and (not coalesce(p_undo, false) or f.status <> 'cancelled')) then
     raise exception using errcode = 'P0002', message = 'task not found';
   end if;
   return jsonb_build_object('ok', true, 'id', p_id, 'changed', v_id is not null); -- a double tap is a quiet success

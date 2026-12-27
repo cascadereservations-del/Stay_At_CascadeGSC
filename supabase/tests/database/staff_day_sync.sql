@@ -1,6 +1,6 @@
 -- staff_day_sync_20270218: the check-in from the door code or the mark, and staff's own tasks. MADE-UP property, people and stays only. Inside begin/rollback.
 begin;
-select plan(34);
+select plan(52);
 insert into public.properties(id, name, is_active) values ('ee700000-0000-4000-8000-0000000000c1', 'Synthetic Sync', true);
 insert into auth.users(id) select ('ee700000-0000-4000-8000-0000000000a' || n)::uuid from generate_series(1, 4) n;
 insert into public.staff_access_profiles(user_id, role) values ('ee700000-0000-4000-8000-0000000000a1', 'owner'), ('ee700000-0000-4000-8000-0000000000a2', 'cleaner'),
@@ -45,6 +45,25 @@ insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value
 select is(pg_temp.st('cleaner', 'ready', '2028-03-10 15:00+08')->>'guest_in', 'true', 'the Check-in mark alone also counts');
 delete from public.staff_stay_marks where property_id = 'ee700000-0000-4000-8000-0000000000c1';
 select is(pg_temp.st('cleaner', 'ready', '2028-03-10 15:00+08')->>'guest_in', 'false', 'and Undo takes it back');
+-- the morning of a turnover: the guest before is still inside, so nothing about the next one
+select ok(not pg_temp.st('cleaner', 'guest', '2028-03-10 10:00+08') ? 'guest_in', 'turnover morning: "not in yet" is not sent while the guest before is inside');
+select ok(not pg_temp.st('cleaner', 'empty', '2028-03-10 13:00+08') ? 'guest_in', 'or before the check-in time');
+select ok(not pg_temp.st('cleaner', 'guest', '2028-03-10 15:00+08') ? 'guest_in', 'or when the guest before is late and the sensors still see a stay');
+-- staff used the guest's code with no Test tap: Undo check-in
+select pg_temp.ev('entry', '2028-03-10 13:20+08');
+select is(pg_temp.st('cleaner', 'ready', '2028-03-10 13:30+08') #>> '{taps,not_guest}', 'true', 'in by the door code only: the cleaner can undo it');
+select is(pg_temp.st('owner', 'ready', '2028-03-10 13:30+08') -> 'taps', '{"way": false, "not_guest": true}'::jsonb, 'and the owner');
+select ok(not pg_temp.st('cleaner', 'guest', '2028-03-10 13:30+08') ? 'taps', 'not the cleaner when the sensors say guest');
+insert into public.unit_taps(property_id, kind, at) values ('ee700000-0000-4000-8000-0000000000c1', 'not_guest', '2028-03-10 13:31+08');
+select is(pg_temp.st('cleaner', 'ready', '2028-03-10 14:10+08')->>'guest_in', 'false', 'after the tap: not in');
+select ok(not pg_temp.st('cleaner', 'ready', '2028-03-10 14:10+08') ? 'taps', 'and the button is gone');
+select pg_temp.ev('entry', '2028-03-10 14:20+08');
+select is(pg_temp.st('owner', 'ready', '2028-03-10 14:30+08')->>'in_at', pg_temp.ep('2028-03-10 14:20+08'), 'the next use of the code is the guest');
+update public.unit_taps set undone_at = '2028-03-10 14:25+08' where property_id = 'ee700000-0000-4000-8000-0000000000c1';
+select is(pg_temp.st('owner', 'ready', '2028-03-10 14:30+08')->>'in_at', pg_temp.ep('2028-03-10 13:20+08'), 'a tap taken back does not count');
+delete from public.door_code_events where door_code_id = 'ee700000-0000-4000-8000-0000000000d2' and kind = 'entry';
+select ok(position('taps,not_guest' in pg_get_functiondef('public.unit_tap_v1(text,bigint)'::regprocedure)) > 0, 'the tap of a cleaner is allowed only when the card offers it');
+
 select ok(position('unit_guest_in_v1' in pg_get_functiondef('public.door_codes_tick_v1(timestamptz)'::regprocedure)) > 0, 'the server pass reads the lock records until the guest is seen');
 
 -- 2. own tasks
@@ -84,6 +103,28 @@ select public.task_own_delete_v1('ee700000-0000-4000-8000-0000000000c1', current
 select is(pg_temp.task('Buy soap and bags')->>'status', 'open', 'Undo puts it back');
 select pg_temp.who(1);
 select ok(pg_temp.task('Buy soap and bags') @> '{"own": false}', 'the owner sees the task of the staff, not as their own');
+reset role;
+update public.follow_up_tasks set status = 'cancelled', updated_at = now() - interval '10 minutes' where id = current_setting('ds.id')::uuid;
+select pg_temp.who(2);
+select throws_ok($$select public.task_own_delete_v1('ee700000-0000-4000-8000-0000000000c1', current_setting('ds.id')::uuid, true)$$, 'P0002', null, 'a task that somebody cancelled before does not come back with Undo');
+reset role;
+
+-- 3. the tap itself: a stay that starts at this minute, and the guest's code used by staff
+insert into public.unit_link(property_id, key_sha256) values ('ee700000-0000-4000-8000-0000000000c1', repeat('d', 64)) on conflict do nothing;
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, checkin_time, guest_name) values
+  ('ee700000-0000-4000-8000-0000000000c1', 'zz-ds-3@test.invalid', 'airbnb', 'confirmed', public.manila_today(), public.manila_today() + 2, date_trunc('minute', now() at time zone 'Asia/Manila')::time, 'Wen Three');
+insert into public.door_codes(id, property_id, stay_uid, code, kind, generated_from, valid_from, valid_to, lock_status) values
+  ('ee700000-0000-4000-8000-0000000000d3', 'ee700000-0000-4000-8000-0000000000c1', 'zz-ds-3@test.invalid', '0000', 'generated', 'random', now() - interval '1 hour', now() + interval '2 days', 'on_lock');
+insert into public.door_code_events(door_code_id, at, kind, detail) values ('ee700000-0000-4000-8000-0000000000d3', now(), 'entry', '{}'::jsonb);
+select is(pg_temp.st('cleaner', 'guest', now())->>'state', 'occupied', 'the sensors say guest');
+select pg_temp.who(2);
+select is(public.unit_tap_v1('not_guest')->>'reason', 'not_authorized', 'then the cleaner cannot undo the check-in');
+reset role;
+select is(pg_temp.st('cleaner', 'ready', now())->>'guest_in', 'true', 'only the door code says it');
+select pg_temp.who(2);
+select ok((public.unit_tap_v1('not_guest')->>'ok')::boolean, 'then the cleaner can');
+select is(public.unit_status_v1()->>'guest_in', 'false', 'and the cards wait for the guest again');
+select is(public.unit_tap_v1('not_guest')->>'reason', 'not_authorized', 'a second tap has nothing to undo');
 reset role;
 select * from finish();
 rollback;
