@@ -211,7 +211,7 @@ begin
     end if;
   end if;
   return jsonb_build_object('ok', true, 'has_code', true, 'from', v_from, 'started', v_from <= now(), 'proof_at', v_proof, 'said', v_said, 'said_at', v_said_at,
-    'said_by_role', case when v_said is not null then (select public.door_code_role_v1(ev.by_user) from public.door_code_events ev
+    'by', case when v_said is not null then (select public.entry_person_name(ev.by_user) from public.door_code_events ev
       where ev.door_code_id = d.id and ev.kind = 'tested' and ev.detail ->> 'how' = 'said' order by ev.id desc limit 1) end);
 end $$;
 
