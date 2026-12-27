@@ -55,5 +55,5 @@ begin
 end $$;
 
 revoke all on function public.unit_status_at_v1(uuid, text, timestamptz) from public, anon, authenticated;
-delete from supabase_migrations.schema_migrations where version = '20270213000000';
+delete from supabase_migrations.schema_migrations where version = '20270214000000';
 commit;
