@@ -1,5 +1,5 @@
 -- unit_in_at_20270213: unit_status_v1 tells owner and admin on the first day of a stay if the check-in was seen (in_at). The Staff app then says "Checked in 3:42 pm"
--- or "Arrives today" and not only "Today's guest". The cleaner gets nothing new. Only unit_status_at_v1 changes; the rest of its text is that of 20270210000000.
+-- or "Arrives today" and not only "Today's guest". The cleaner gets nothing new. Only unit_status_at_v1 changes: the new key, and in_at of the report is read once and safely. The rest of its text is that of 20270210000000.
 -- Rollback: supabase/rollbacks/20270213_unit_in_at.sql. Test: supabase/tests/database/unit_in_at.sql. No begin/commit: the apply runner wraps the file.
 
 do $g$ begin
@@ -15,7 +15,8 @@ declare u record; s record; k record; j jsonb; v_mode text; v_net text; v_stay b
 begin
   select x.at, x.status into u from public.unit_status x where x.property_id = p_property_id;
   if not found then return jsonb_build_object('ok', true, 'state', 'not_set_up', 'role', p_role); end if;
-  j := u.status; v_mode := j->>'mode'; v_net := coalesce(j#>>'{net,s}', 'ok'); v_main := j#>>'{doors,main,s}';
+  j := u.status || jsonb_build_object('in_at', substring(u.status->>'in_at' from '^[0-9]{1,12}')::bigint); -- decimals or a word in place of the time never break the answer
+  v_mode := j->>'mode'; v_net := coalesce(j#>>'{net,s}', 'ok'); v_main := j#>>'{doors,main,s}';
   select * into s from public.unit_stay_times_v1(p_property_id, p_now);
   select * into k from public.unit_planned_cut_v1(p_property_id, p_now);
   v_fresh := u.at > p_now - interval '5 minutes';
@@ -50,8 +51,8 @@ begin
   -- The check-in on the first day of the stay: its time when Home Assistant saw it, 0 when the room is ready and still waits for the guest, else null (not known).
   v_out := v_out || jsonb_build_object('in_at', case
     when not v_fresh or s.ci is null or p_now < s.ci or (s.ci at time zone 'Asia/Manila')::date <> (p_now at time zone 'Asia/Manila')::date then null
-    when v_mode = 'ready' then 0
-    when v_mode in ('guest', 'checkout_check') and substring(j->>'in_at' from '^[0-9]{1,12}')::bigint >= extract(epoch from s.ci) - 43200 then substring(j->>'in_at' from '^[0-9]{1,12}')::bigint end); -- a text value or decimals never break the answer
+    when v_mode = 'ready' and coalesce(j->>'arriving', 'false') <> 'true' then 0
+    when v_mode in ('guest', 'checkout_check') and (j->>'in_at')::bigint >= extract(epoch from s.ci) - 43200 then (j->>'in_at')::bigint end);
   v_out := v_out || jsonb_build_object('name', case when v_early then nullif(s.next_name, '') when v_stay then nullif(s.first_name, '') end, 'early', v_early, 'room', j->'room', 'pm', j->'pm', 'kwh', j->'kwh', 'plugs_n', j->'plugs_n', 'plugs', j->'plugs', 'w', j->'w',
     'batt', j->'batt', 'online', j->'online', 'cuts', j->'cuts', 'backup', j->'backup',
     'taps', jsonb_build_object('way', v_mode = 'ready' and v_fresh, 'not_guest', coalesce(v_mode = 'guest' and v_fresh and (v_early or (j->>'in_at')::numeric > extract(epoch from p_now) - 1800), false)));

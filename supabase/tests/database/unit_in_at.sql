@@ -1,6 +1,6 @@
 -- unit_in_at_20270213: the check-in of the first day, for owner and admin only. MADE-UP property and stays only. Inside begin/rollback.
 begin;
-select plan(13);
+select plan(14);
 insert into public.properties(id, name, is_active) values ('ee500000-0000-4000-8000-0000000000c1', 'Synthetic In', true);
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name) values
   ('ee500000-0000-4000-8000-0000000000c1', 'zz-ia-1@test.invalid', 'airbnb', 'confirmed', '2028-03-08', '2028-03-10', 'Zed One'),
@@ -24,5 +24,7 @@ update public.unit_status set at = '2028-03-10 16:00+08', status = jsonb_build_o
 select is(public.unit_status_at_v1('ee500000-0000-4000-8000-0000000000c1', 'owner', '2028-03-10 16:00+08')->>'in_at', '1836286920', 'a time with decimals');
 update public.unit_status set status = status || '{"in_at": "unknown"}' where property_id = 'ee500000-0000-4000-8000-0000000000c1';
 select is(public.unit_status_at_v1('ee500000-0000-4000-8000-0000000000c1', 'owner', '2028-03-10 16:00+08')->>'in_at', null, 'a word in place of a time: not known, and the answer still comes');
+update public.unit_status set status = status || '{"mode": "ready", "arriving": true}' where property_id = 'ee500000-0000-4000-8000-0000000000c1';
+select is(public.unit_status_at_v1('ee500000-0000-4000-8000-0000000000c1', 'owner', '2028-03-10 16:00+08')->>'in_at', null, 'somebody can be inside (arriving): not known, never 0');
 select * from finish();
 rollback;
