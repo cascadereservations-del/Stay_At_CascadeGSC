@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/unit-stay-zones",
-    "commit": "0000000000000000000000000000000000000000"
+    "commit": "385eb7f8e17fd87c0cc7cb23db65325a9fdad983"
   },
   "migrations": [
     "20270214000000_unit_stay_zones.sql"
