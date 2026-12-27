@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "release_id": "door_list_supplies_20270217",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/door-r2-sql",
+    "commit": "38a137a27e7d80b87e40c95502e120b21269b1c4"
+  },
+  "migrations": [
+    "20270217000000_door_list_supplies.sql"
+  ],
+  "migration_sha256": {
+    "20270217000000_door_list_supplies.sql": "ce4b2c715f32b16dcd242188ad2a6b1ce683458dec24d41b31c5f376b647c9a5"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T131917Z",
+    "verified_at": "2026-12-27T13:27:28.946Z",
+    "production_rule": "One line in the body of public.entry_owner_overview_v1: the owner door list leaves out supplies again. No table, row or grant changes.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "list_leaves_out_supplies",
+      "query": "select pg_get_functiondef('public.entry_owner_overview_v1(uuid)'::regprocedure) like '%p.role not in (''supplies'', ''laundry'')%'",
+      "expect": true
+    },
+    {
+      "name": "body_is_the_r5_body_plus_action",
+      "query": "select md5(replace(replace(p.prosrc, chr(13), ''), ', ''action'', l.action', '')) = '76f64fb26b1cfb627386c2b1cf1dd2a9' from pg_proc p where p.oid = 'public.entry_owner_overview_v1(uuid)'::regprocedure",
+      "expect": true
+    },
+    {
+      "name": "server_only",
+      "query": "select has_function_privilege('service_role', 'public.entry_owner_overview_v1(uuid)', 'execute') and not has_function_privilege('authenticated', 'public.entry_owner_overview_v1(uuid)', 'execute') and not has_function_privilege('anon', 'public.entry_owner_overview_v1(uuid)', 'execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "none_needed",
+        "action": "the change restores the earlier rule; 20270216_door_app_r2.sql restores the full earlier body"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Same answer shape. The body equals the body before 20270216 plus the action key."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the suites have not passed on a restored copy"
+  ]
+}
