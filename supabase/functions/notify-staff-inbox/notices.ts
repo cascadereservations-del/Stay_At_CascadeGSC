@@ -109,7 +109,7 @@ export const UNIT_OUT_TAG = 'unit-out';
 export const unitFresh = (atSec: number, nowMs: number, hours: number): boolean => atSec * 1000 >= nowMs - hours * 3_600_000 && atSec * 1000 <= nowMs + 5 * 60_000;
 export const UNIT_CHECK_BODY = 'Check-out time has passed. Please check, then tap Guest has left.';
 // unit_ready: one hour before check-in and again at check-in (public.unit_ready_push_v1). It opens Today, where the button is.
-export const UNIT_READY_BODY = 'Check-in is near. The room is not marked ready. When it is ready, tap Mark room ready.';
+export const UNIT_READY_BODY = 'The room is not marked ready for the next guest. If it is ready, please mark it in the app.';
 export const UNIT_READY_URL = './#home';
 export const UNIT_READY_TAG = 'unit-ready';
 const manilaTime = (atSec: number): string => { const c = clock((Math.floor(atSec / 60) + 8 * 60) % 1440); return `${c.h}:${c.m} ${c.ap}`; };

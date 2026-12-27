@@ -369,7 +369,7 @@ Deno.test('unit kinds: the staff notice phones get one push with fixed words and
     [out(AT, true), `unit_out:${HOUSE}:${AT}`, 'Guest may have left 11:05 am. Knock first.'],
     [chk(), `unit_check:${HOUSE}:${AT}`, 'Check-out time has passed. Please check, then tap Guest has left.'],
     [away(), `unit_away:${HOUSE}:${AT}`, 'Guest out since 11:05 am. This is still a stay. Do not go in.'],
-    [rdy(), `unit_ready:${HOUSE}:${AT}`, 'Check-in is near. The room is not marked ready. When it is ready, tap Mark room ready.', './#home', 'unit-ready'],
+    [rdy(), `unit_ready:${HOUSE}:${AT}`, 'The room is not marked ready for the next guest. If it is ready, please mark it in the app.', './#home', 'unit-ready'],
   ] as const) {
     const asked: string[] = [];
     const f = fake({ noticeRecipients: async (p) => { asked.push(p); return subs; }, recipients: async () => { throw new Error('not the inbox phones'); } });
