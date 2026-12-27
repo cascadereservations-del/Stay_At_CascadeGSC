@@ -1,11 +1,11 @@
 -- door_app_r2_20270216: API Unlock and Lock for the roles in entry_settings.api_roles, Door activity, and the cleaner's "Did the door code open the door?"
--- answer (Lloyd, 26 Dec 2026). api_roles is EMPTY on release, so no press changes until it is set. No digits are stored in door_lock_records.
+-- answer (Lloyd, 26 Dec 2026). D-499: Door activity is built on the door sensor lines (door_sensor_lines, written by unit_sync_v1). api_roles is EMPTY on release, so no press changes until it is set. No digits are stored in door_lock_records.
 -- Release order: this file first, then the functions entry-unlock and door-codes, then the Staff app. The old functions keep working on this database.
 -- Rollback: supabase/rollbacks/20270216_door_app_r2.sql. Test: supabase/tests/database/door_app_r2.sql. No begin/commit: the apply runner wraps the file.
 do $g$ begin
   if to_regprocedure('public.entry_unlock_gate_v1(uuid,text,uuid)') is null or to_regprocedure('public.entry_is_manager(uuid)') is null
-     or to_regclass('public.door_lock_codes') is null or to_regclass('public.door_lock_status') is null or to_regprocedure('public.door_code_caller_v1(text,boolean)') is null then
-    raise exception 'door_app_r2 needs entry_default_keys (20270121000000) and the door codes releases (20270206)' using errcode = '55000';
+     or to_regclass('public.door_lock_codes') is null or to_regclass('public.door_lock_status') is null or to_regprocedure('public.door_code_caller_v1(text,boolean)') is null or to_regprocedure('public.unit_sync_v1(jsonb)') is null then
+    raise exception 'door_app_r2 needs entry_default_keys (20270121000000) , the door codes releases (20270206) and unit_status (20270210000000)' using errcode = '55000';
   end if;
 end $g$;
 
@@ -159,7 +159,67 @@ begin
   return v_n;
 end $$;
 
--- Owner and admin only: the newest lines, whether the gateway is online, and when the records were last read.
+-- 4. Door sensor lines (D-499): the base of Door activity, kept 90 days.
+create table public.door_sensor_lines (
+  id          bigint generated always as identity primary key,
+  property_id uuid not null references public.properties(id) on delete cascade,
+  door        text not null check (door in ('main', 'gate')),
+  action      text not null check (action in ('open', 'close')),
+  at          timestamptz not null,
+  unique (property_id, door, action, at)
+);
+alter table public.door_sensor_lines enable row level security;
+revoke all on public.door_sensor_lines from public, anon, authenticated, service_role;
+comment on table public.door_sensor_lines is 'door_app_r2_20270216: open and close times of the main door and gate sensors, from the unit report.';
+
+create or replace function public.unit_sync_v1(p_status jsonb)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_pid uuid; v_now timestamptz := now(); s record; k record; v_rdy timestamptz; v_block timestamptz; v_store jsonb;
+        v_key text := nullif(current_setting('request.headers', true), '')::jsonb->>'x-unit-key';
+begin
+  if v_key is null or char_length(v_key) not between 40 and 200 then raise exception 'not_authorized' using errcode = '42501'; end if;
+  select l.property_id into v_pid from public.unit_link l where l.key_sha256 = encode(sha256(convert_to(v_key, 'UTF8')), 'hex');
+  if v_pid is null then raise exception 'not_authorized' using errcode = '42501'; end if;
+  if p_status is null or jsonb_typeof(p_status) <> 'object' or octet_length(p_status::text) > 8000 then raise exception 'bad_status' using errcode = '22023'; end if;
+  -- o and c (last open and close of each door) become lines for Door activity only. They are not stored in the report, so no screen gets them.
+  v_store := case when jsonb_typeof(p_status->'doors') = 'object' then p_status || jsonb_build_object('doors', (select coalesce(jsonb_object_agg(d.key,
+    case when jsonb_typeof(d.value) = 'object' then d.value - 'o' - 'c' else d.value end), '{}') from jsonb_each(p_status->'doors') d)) else p_status end;
+  insert into public.unit_status as u (property_id, at, status) values (v_pid, v_now, v_store)
+    on conflict (property_id) do update set at = excluded.at, status = excluded.status;
+  begin -- D-499: a line when a time is new. 0, the future and older than 24 hours are ignored. Whatever fails here, the report goes through.
+    delete from public.door_sensor_lines x where x.property_id = v_pid and x.at < v_now - interval '90 days';
+    insert into public.door_sensor_lines (property_id, door, action, at)
+    select v_pid, d.door, a.action, to_timestamp(n.t)
+      from (values ('main'), ('gate')) d(door) cross join (values ('open', 'o'), ('close', 'c')) a(action, k)
+      cross join lateral (select substring(p_status #>> array['doors', d.door, a.k] from '^[0-9]{1,12}$')::bigint t) n
+     where n.t > 0 and to_timestamp(n.t) between v_now - interval '24 hours' and v_now + interval '1 minute'
+    on conflict do nothing;
+  exception when others then null;
+  end;
+  select * into s from public.unit_stay_times_v1(v_pid, v_now);
+  select * into k from public.unit_planned_cut_v1(v_pid, v_now);
+  -- ready = the same answer the door code uses: the room ready mark or the cleaning report, for the next stay, else for this one
+  v_rdy := coalesce((select x.ready_at from public.door_code_ready_v1(v_pid, s.next_uid) x), (select x.ready_at from public.door_code_ready_v1(v_pid, s.uid) x));
+  -- a block inside a confirmed stay is not a block (Airbnb also blocks the nights of a direct booking)
+  if s.ci is null or v_now >= s.co then
+  select max((c.checkout_date + public._stay_house_time_v1('out')) at time zone 'Asia/Manila') into v_block from public.calendar_events c
+   where c.property_id = v_pid and c.status = 'blocked' and (c.checkin_date + public._stay_house_time_v1('in')) at time zone 'Asia/Manila' <= v_now
+     and (c.checkout_date + public._stay_house_time_v1('out')) at time zone 'Asia/Manila' > v_now;
+  end if;
+  return jsonb_build_object('as_of', extract(epoch from v_now)::bigint,
+    'ci', coalesce(extract(epoch from s.ci)::bigint, 0), 'co', coalesce(extract(epoch from s.co)::bigint, 0), 'nx', coalesce(extract(epoch from s.nx)::bigint, 0),
+    'rdy', coalesce(extract(epoch from v_rdy)::bigint, 0), 'block', coalesce(extract(epoch from v_block)::bigint, 0),
+    'cut_from', coalesce(extract(epoch from k.cut_from)::bigint, 0), 'cut_to', coalesce(extract(epoch from k.cut_to)::bigint, 0),
+    'entry_staff', 0) -- shortcut: the lock says "passcode", not whose. Fill it when the lock read tells staff from guest.
+    || (select jsonb_build_object(
+          'way', coalesce(max(extract(epoch from t.at)::bigint) filter (where t.kind = 'way'), 0),
+          'not_guest', coalesce(max(extract(epoch from t.at)::bigint) filter (where t.kind = 'not_guest'), 0),
+          'empty', coalesce(max(extract(epoch from t.at)::bigint) filter (where t.kind = 'left'), 0))
+          from public.unit_taps t where t.property_id = v_pid and t.undone_at is null and t.at < v_now - interval '12 seconds' and t.at > v_now - interval '40 days');
+end $$;
+
+-- Owner and admin only. The base is the door sensor lines. A lock opening from 3 minutes before to 1 minute after a main door opening adds who and
+-- method to that line (one record, one line). Other lock records are their own lines (door null). Also whether the gateway is online, and the last read.
 create function public.staff_door_activity_v1(p_limit integer default 5) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare v_role text := public.r5_caller_role_v1(); v_prop uuid := public.door_lock_property_v1(null);
@@ -167,14 +227,23 @@ begin
   if auth.uid() is null or v_role is null or v_role not in ('owner', 'admin') or v_prop is null
      or not public.current_staff_authorized('read_operations', v_prop) then return jsonb_build_object('ok', false, 'reason', 'not_authorized'); end if;
   return jsonb_build_object('ok', true,
-    'rows', coalesce((select jsonb_agg(jsonb_build_object('at', t.at, 'action', t.action, 'method', t.method, 'who', t.who) order by t.at desc, t.id desc)
-                        from (select r.* from public.door_lock_records r where r.property_id = v_prop and r.at >= now() - interval '90 days'
-                               order by r.at desc, r.id desc limit least(greatest(coalesce(p_limit, 5), 1), 200)) t), '[]'::jsonb),
-    'gateway_online', (select s.gateway_online from public.door_lock_status s where s.property_id = v_prop),
-    'read_at', (select s.entry_read_at from public.door_lock_status s where s.property_id = v_prop));
+    'rows', coalesce((
+      with s as (select x.id, x.at, x.door, x.action from public.door_sensor_lines x where x.property_id = v_prop and x.at >= now() - interval '90 days'),
+      r as (select x.id, x.at, x.action, x.method, x.who from public.door_lock_records x where x.property_id = v_prop and x.at >= now() - interval '90 days'),
+      near as (select distinct on (r.id) r.id as rid, s.id as sid, abs(extract(epoch from s.at - r.at)) as gap from r join s
+                  on s.door = 'main' and s.action = 'open' and r.action = 'open' and r.at between s.at - interval '3 minutes' and s.at + interval '1 minute'
+                order by r.id, abs(extract(epoch from s.at - r.at))),
+      j as (select distinct on (sid) sid, rid from near order by sid, gap, rid),
+      t as (select s.at, s.action, r.method, r.who, s.door, s.id from s left join j on j.sid = s.id left join r on r.id = j.rid
+            union all
+            select r.at, r.action, r.method, r.who, null, r.id from r where not exists (select 1 from j where j.rid = r.id))
+      select jsonb_agg(jsonb_build_object('at', n.at, 'door', n.door, 'action', n.action, 'method', n.method, 'who', n.who) order by n.at desc, n.id desc)
+        from (select * from t order by t.at desc, t.id desc limit least(greatest(coalesce(p_limit, 5), 1), 200)) n), '[]'::jsonb),
+    'gateway_online', (select x.gateway_online from public.door_lock_status x where x.property_id = v_prop),
+    'read_at', (select x.entry_read_at from public.door_lock_status x where x.property_id = v_prop));
 end $$;
 
--- 4. "Did the door code open the door?" p_said null reads; 'yes' or 'no' writes event tested {how: said}. tested_at is never set here: that is the lock's proof,
+-- 5. "Did the door code open the door?" p_said null reads; 'yes' or 'no' writes event tested {how: said}. tested_at is never set here: that is the lock's proof,
 -- and proof_at (the lock saw this stay's code used) wins over any answer. Owner and admin any stay; a cleaner today's arrival or the next one.
 create function public.staff_door_code_tested_said_v1(p_stay_uid text, p_said text default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
@@ -197,7 +266,7 @@ begin
     (select min(ev.at) from public.door_code_events ev where ev.door_code_id = d.id and ev.kind = 'entry'),
     d.last_used_at,
     (select min(r.at) from public.door_lock_records r where r.property_id = c.property_id and r.stay_uid = p_stay_uid and r.action = 'open'
-       and r.at >= d.valid_from - interval '1 hour'));
+       and r.at >= d.valid_from - interval '1 hour' and r.at >= d.set_at)); -- not an opening with earlier digits
   -- an answer about earlier digits does not count
   select ev.detail ->> 'said', ev.at into v_said, v_said_at from public.door_code_events ev
    where ev.door_code_id = d.id and ev.kind = 'tested' and ev.detail ->> 'how' = 'said'

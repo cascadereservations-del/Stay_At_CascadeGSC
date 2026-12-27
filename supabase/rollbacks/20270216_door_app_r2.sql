@@ -5,6 +5,40 @@ drop function if exists public.staff_door_code_tested_said_v1(text, text);
 drop function if exists public.staff_door_activity_v1(integer);
 drop function if exists public.door_lock_records_put_v1(jsonb, uuid);
 drop table if exists public.door_lock_records;
+-- unit_sync_v1 as in 20270210000000, then its new table goes
+create or replace function public.unit_sync_v1(p_status jsonb)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_pid uuid; v_now timestamptz := now(); s record; k record; v_rdy timestamptz; v_block timestamptz;
+        v_key text := nullif(current_setting('request.headers', true), '')::jsonb->>'x-unit-key';
+begin
+  if v_key is null or char_length(v_key) not between 40 and 200 then raise exception 'not_authorized' using errcode = '42501'; end if;
+  select l.property_id into v_pid from public.unit_link l where l.key_sha256 = encode(sha256(convert_to(v_key, 'UTF8')), 'hex');
+  if v_pid is null then raise exception 'not_authorized' using errcode = '42501'; end if;
+  if p_status is null or jsonb_typeof(p_status) <> 'object' or octet_length(p_status::text) > 8000 then raise exception 'bad_status' using errcode = '22023'; end if;
+  insert into public.unit_status as u (property_id, at, status) values (v_pid, v_now, p_status)
+    on conflict (property_id) do update set at = excluded.at, status = excluded.status;
+  select * into s from public.unit_stay_times_v1(v_pid, v_now);
+  select * into k from public.unit_planned_cut_v1(v_pid, v_now);
+  -- ready = the same answer the door code uses: the room ready mark or the cleaning report, for the next stay, else for this one
+  v_rdy := coalesce((select x.ready_at from public.door_code_ready_v1(v_pid, s.next_uid) x), (select x.ready_at from public.door_code_ready_v1(v_pid, s.uid) x));
+  -- a block inside a confirmed stay is not a block (Airbnb also blocks the nights of a direct booking)
+  if s.ci is null or v_now >= s.co then
+  select max((c.checkout_date + public._stay_house_time_v1('out')) at time zone 'Asia/Manila') into v_block from public.calendar_events c
+   where c.property_id = v_pid and c.status = 'blocked' and (c.checkin_date + public._stay_house_time_v1('in')) at time zone 'Asia/Manila' <= v_now
+     and (c.checkout_date + public._stay_house_time_v1('out')) at time zone 'Asia/Manila' > v_now;
+  end if;
+  return jsonb_build_object('as_of', extract(epoch from v_now)::bigint,
+    'ci', coalesce(extract(epoch from s.ci)::bigint, 0), 'co', coalesce(extract(epoch from s.co)::bigint, 0), 'nx', coalesce(extract(epoch from s.nx)::bigint, 0),
+    'rdy', coalesce(extract(epoch from v_rdy)::bigint, 0), 'block', coalesce(extract(epoch from v_block)::bigint, 0),
+    'cut_from', coalesce(extract(epoch from k.cut_from)::bigint, 0), 'cut_to', coalesce(extract(epoch from k.cut_to)::bigint, 0),
+    'entry_staff', 0) -- shortcut: the lock says "passcode", not whose. Fill it when the lock read tells staff from guest.
+    || (select jsonb_build_object(
+          'way', coalesce(max(extract(epoch from t.at)::bigint) filter (where t.kind = 'way'), 0),
+          'not_guest', coalesce(max(extract(epoch from t.at)::bigint) filter (where t.kind = 'not_guest'), 0),
+          'empty', coalesce(max(extract(epoch from t.at)::bigint) filter (where t.kind = 'left'), 0))
+          from public.unit_taps t where t.property_id = v_pid and t.undone_at is null and t.at < v_now - interval '12 seconds' and t.at > v_now - interval '40 days');
+end $$;
+drop table if exists public.door_sensor_lines;
 drop function if exists public.entry_unlock_gate_v1(uuid, text, uuid, text);
 create or replace function public.entry_unlock_gate_v1(p_user_id uuid, p_entry_key text, p_request_id uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$

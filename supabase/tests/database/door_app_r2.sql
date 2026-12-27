@@ -1,6 +1,6 @@
 -- door_app_r2_20270216: api_roles, the lock press, Door activity and the tested answer. MADE-UP people, property and codes only. Inside begin/rollback.
 begin;
-select plan(23);
+select plan(34);
 insert into auth.users (id) select ('ee600000-0000-4000-8000-0000000000a' || n)::uuid from generate_series(1, 3) n;
 insert into public.staff_access_profiles (user_id, role) values ('ee600000-0000-4000-8000-0000000000a1', 'owner'), ('ee600000-0000-4000-8000-0000000000a2', 'cleaner'), ('ee600000-0000-4000-8000-0000000000a3', 'supplies');
 insert into public.properties (id, name, is_active) values ('ee500000-0000-4000-8000-0000000000a1', 'Synthetic Door R2', true);
@@ -55,5 +55,56 @@ select is(public.staff_door_activity_v1(5) ->> 'ok', 'true', 'the owner reads Do
 insert into public.door_code_events (door_code_id, kind) select id, 'entry' from public.door_codes where stay_uid = 'zz-r2-1@test.invalid';
 select ok(public.staff_door_code_tested_said_v1('zz-r2-1@test.invalid', 'yes') ->> 'proof_at' is not null, 'the lock record shows');
 select is(public.staff_door_code_tested_said_v1('zz-r2-1@test.invalid') ->> 'said', 'no', 'and it wins: the answer is not written over it');
+-- the cleaner's passcode opening keeps the first name and the stay
+create function pg_temp.rec(p_ago int, p_action text, p_method text, p_code text default null, p_type int default 4) returns integer language sql as $$
+  select public.door_lock_records_put_v1(jsonb_build_array(jsonb_build_object('id', ((extract(epoch from now())::bigint - p_ago) * 1000)::text || '-' || p_type || '-' || case when p_action = 'failed' then 0 else 1 end,
+    'at_ms', (extract(epoch from now())::bigint - p_ago) * 1000, 'action', p_action, 'method', p_method, 'code', p_code)), 'ee500000-0000-4000-8000-0000000000a1') $$;
+select pg_temp.rec(5, 'open', 'passcode', '0000');
+select is((select row(who, stay_uid)::text from public.door_lock_records where method = 'passcode' and action = 'open'), row('Zed'::text, 'zz-r2-1@test.invalid'::text)::text, 'a passcode opening: first name and stay');
+
+-- an opening with the earlier code is no proof for a new code
+delete from public.door_lock_records;
+insert into public.calendar_events (property_id, uid, source, status, checkin_date, checkout_date, guest_name) values
+  ('ee500000-0000-4000-8000-0000000000a1', 'zz-r2-3@test.invalid', 'airbnb', 'confirmed', public.manila_today(), public.manila_today() + 2, 'Xi Three');
+insert into public.door_codes (property_id, stay_uid, code, kind, valid_from, valid_to, lock_status, set_at) values
+  ('ee500000-0000-4000-8000-0000000000a1', 'zz-r2-3@test.invalid', '2222', 'custom', now() - interval '2 hours', now() + interval '2 days', 'on_lock', now() - interval '2 hours');
+select pg_temp.rec(1800, 'open', 'passcode', '2222');
+update public.door_codes set removed_at = now(), removed_reason = 'changed' where code = '2222';
+insert into public.door_codes (property_id, stay_uid, code, kind, valid_from, valid_to, lock_status) values
+  ('ee500000-0000-4000-8000-0000000000a1', 'zz-r2-3@test.invalid', '3333', 'custom', now() - interval '2 hours', now() + interval '2 days', 'on_lock');
+select ok((select r ->> 'proof_at' is null and r ->> 'said' = 'no' from public.staff_door_code_tested_said_v1('zz-r2-3@test.invalid', 'no') r), 'old code opened, code changed: no proof, the No is saved');
+
+-- D-499: door sensor lines
+select ok(not has_table_privilege('authenticated', 'public.door_sensor_lines', 'select') and not has_table_privilege('anon', 'public.door_sensor_lines', 'select') and not has_table_privilege('service_role', 'public.door_sensor_lines', 'insert'), 'sensor lines: no direct access');
+insert into public.unit_link (property_id, key_sha256) values ('ee500000-0000-4000-8000-0000000000a1', encode(sha256(convert_to(repeat('z', 48), 'UTF8')), 'hex'))
+  on conflict (property_id) do update set key_sha256 = excluded.key_sha256;
+create function pg_temp.sync(p_doors jsonb) returns jsonb language plpgsql as $$ begin
+  perform set_config('request.headers', json_build_object('x-unit-key', repeat('z', 48))::text, true);
+  return public.unit_sync_v1(jsonb_build_object('mode', 'guest', 'net', jsonb_build_object('s', 'ok'), 'doors', p_doors)); end $$;
+create function pg_temp.t(p_ago int) returns bigint language sql as $$ select extract(epoch from now())::bigint - p_ago $$;
+select ok(pg_temp.sync('{"main": {"s": "off"}, "gate": {"s": "off"}}') ? 'as_of' and (select count(*) = 0 from public.door_sensor_lines), 'no o and c yet: the report works, no line');
+create temp table d as select jsonb_build_object('main', jsonb_build_object('s', 'off', 'o', pg_temp.t(600), 'c', pg_temp.t(590)), 'gate', jsonb_build_object('s', 'off', 'o', 0, 'c', pg_temp.t(90000))) j;
+select pg_temp.sync((select j from d)); select pg_temp.sync((select j from d));
+select pg_temp.sync(jsonb_build_object('main', jsonb_build_object('s', 'off', 'o', pg_temp.t(-3600), 'c', 'soon'), 'gate', jsonb_build_object('s', 'on', 'o', pg_temp.t(500))));
+select is((select string_agg(door || ' ' || action, ', ' order by at) from public.door_sensor_lines), 'main open, main close, gate open', 'a line once; 0, old, future and words are ignored');
+select ok((select r #> '{doors,main}' = '{"s": "off"}' and r #> '{doors,gate}' = '{"s": "on"}' from public.unit_status_at_v1('ee500000-0000-4000-8000-0000000000a1', 'owner', now()) r), 'owner in a stay: no door times with the new keys');
+select ok(not public.unit_status_at_v1('ee500000-0000-4000-8000-0000000000a1', 'cleaner', now()) ? 'doors', 'cleaner in a stay: no doors');
+select pg_temp.sync((select j from d)), set_config('request.headers', '', true);
+update public.unit_status set status = status || '{"mode": "empty"}' where property_id = 'ee500000-0000-4000-8000-0000000000a1';
+select ok(not (select status::text from public.unit_status where property_id = 'ee500000-0000-4000-8000-0000000000a1') ~ '"[oc]":', 'the stored report has no o and c, so no screen gets them');
+
+-- the lock adds who to a main door line
+delete from public.door_lock_records;
+select pg_temp.rec(650, 'open', 'app', null, 1); select pg_temp.rec(620, 'open', 'passcode', '0000');
+select pg_temp.rec(400, 'failed', 'passcode', '0000'); select pg_temp.rec(300, 'close', 'auto', null, 11);
+select is((select string_agg(concat_ws(' ', x ->> 'door', x ->> 'action', x ->> 'method', x ->> 'who'), ', ' order by n)
+   from jsonb_array_elements(public.staff_door_activity_v1(20) -> 'rows') with ordinality e(x, n)),
+  'close auto, failed passcode, gate open, main close, main open passcode Zed, open app', 'sensor lines are the base; one lock record joins one line');
+delete from public.door_lock_records; select pg_temp.rec(550, 'open', 'key'); select pg_temp.rec(500, 'open', 'card', null, 7);
+select is((select string_agg(concat_ws(' ', x ->> 'door', x ->> 'action', x ->> 'method'), ', ' order by n)
+   from jsonb_array_elements(public.staff_door_activity_v1(20) -> 'rows') with ordinality e(x, n)), 'open card, gate open, main close, main open key', 'up to 1 minute after the door: joined; later: its own line');
+
+alter table public.door_sensor_lines add constraint zz_break check (false) not valid;
+select ok(pg_temp.sync(jsonb_build_object('main', jsonb_build_object('s', 'on', 'o', pg_temp.t(10)))) ? 'as_of', 'a failing door line never breaks the report');
 select * from finish();
 rollback;
