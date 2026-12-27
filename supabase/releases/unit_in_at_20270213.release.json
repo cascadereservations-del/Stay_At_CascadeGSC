@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_in_at_20270213",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/unit-in-at",
+    "commit": "9c0edadacf1225b4a0609ae63b9ad37cd7b497eb"
+  },
+  "migrations": [
+    "20270213000000_unit_in_at.sql"
+  ],
+  "migration_sha256": {
+    "20270213000000_unit_in_at.sql": "da6d2060c7f15b0c4b6e092ecd9d8a2609a9806b5ec2e75a7cdc9fb116821a71"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T071846Z",
+    "verified_at": "2026-12-27T07:28:25.000Z",
+    "production_rule": "Replaces the body of one internal function, public.unit_status_at_v1. No table, row, grant, job or trigger changes.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "function_sends_in_at",
+      "query": "select pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure) like '%''in_at'', case%'",
+      "expect": true
+    },
+    {
+      "name": "function_is_internal",
+      "query": "select p.prosecdef and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') from pg_proc p where p.oid = 'public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "old_function",
+        "action": "apply supabase/rollbacks/20270213_unit_in_at.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. The rollback script is the switch."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "One new key for owner and admin; Staff 3.11.18 ignores it, 3.11.19 reads it. Rehearsal result: see the PR."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000 (unit_status is missing)",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suites unit_in_at, unit_status and unit_out_push have not passed on a restored copy",
+    "the Opus review has not passed"
+  ]
+}
