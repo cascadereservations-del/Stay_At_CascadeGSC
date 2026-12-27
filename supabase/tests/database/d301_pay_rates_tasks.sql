@@ -220,7 +220,7 @@ select is((select string_agg(t->>'title', ' | ' order by t->>'title') from _t, j
 select is((select count(*)::int from _t, jsonb_array_elements(v->'tasks') t where k = 'f_open'), 2, 'finance (read_operations) gets the same staff rules');
 select is((select v->>'reason' from _t where k = 'x_open'), 'not_authorized', 'a staff account with no access to the property gets not_authorized');
 select ok((select bool_and((select array_agg(k order by k) from jsonb_object_keys(t) k) =
-            array['assignee_id','assignee_label','blocks_arrival','completed_at','created_at','detail','due_at','id','kind','mine','priority','source','status','title','version'])
+            array['assignee_id','assignee_label','blocks_arrival','completed_at','created_at','detail','due_at','id','kind','mine','own','priority','source','status','title','version'])
             from _t, jsonb_array_elements(v->'tasks') t where k = 'c_open'), 'a staff row has exactly the allow-listed keys: no guest id, booking id or idempotency key');
 select ok((select bool_and(t->'assignee_id' = 'null'::jsonb) from _t, jsonb_array_elements(v->'tasks') t where k = 'c_open'), 'staff never receive another account''s id');
 select ok((select (t->>'mine')::boolean from _t, jsonb_array_elements(v->'tasks') t where k = 'c_open' and t->>'title' like 'Water plants%'), 'her own task is flagged mine');
