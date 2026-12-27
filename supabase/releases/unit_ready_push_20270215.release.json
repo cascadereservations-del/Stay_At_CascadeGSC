@@ -10,7 +10,7 @@
     "20270215000000_unit_ready_push.sql"
   ],
   "migration_sha256": {
-    "20270215000000_unit_ready_push.sql": "281a5f5a0f65a7826e1c82938dc6a3c597164df8291e7f09ae647d6219df939f"
+    "20270215000000_unit_ready_push.sql": "4f955de66414cf66e7e81758a47f0b08d504438a448fac3d71c741ebecc64f6c"
   },
   "backup": {
     "required": true,
@@ -23,7 +23,7 @@
   "forward_verification": [
     {
       "name": "functions_are_internal",
-      "query": "select count(*) = 2 and bool_and(p.prosecdef and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('unit_ready_due_v1', 'unit_ready_push_v1')",
+      "query": "select count(*) = 2 and bool_and(p.prosecdef and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('unit_ready_due_v1', 'unit_ready_push_v1')",
       "expect": true
     }
   ],

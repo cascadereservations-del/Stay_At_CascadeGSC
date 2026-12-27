@@ -22,9 +22,9 @@ begin
   else return null; end if;
   if (public.door_code_ready_v1(p_property_id, v_uid)).ready_at is not null then return null; end if;
   if exists (select 1 from public.staff_stay_marks m where m.property_id = p_property_id and m.kind = 'checked_in' and m.stay_key = public.s137_stay_key_v1(v_uid)) then return null; end if;
-  -- the sensors saw this guest come in (up to 12 hours before the check-in time: the same rule as in_at of unit_status_at_v1)
-  if exists (select 1 from public.unit_status u where u.property_id = p_property_id and u.status->>'mode' = 'guest'
-               and (u.status->>'in_at') ~ '^[1-9][0-9]{0,11}$' and (u.status->>'in_at')::numeric >= extract(epoch from v_at) - 43200) then return null; end if;
+  -- the sensors saw this guest come in (a fresh report, and in at most 2 hours before the check-in time, so the guest before never counts)
+  if exists (select 1 from public.unit_status u where u.property_id = p_property_id and u.at > p_now - interval '5 minutes' and u.status->>'mode' = 'guest'
+               and (u.status->>'in_at') ~ '^[1-9][0-9]{0,11}$' and (u.status->>'in_at')::numeric >= extract(epoch from coalesce(case when v_uid = s.next_uid then s.nx end, s.ci)) - 7200) then return null; end if;
   return extract(epoch from v_at)::bigint;
 end $$;
 revoke all on function public.unit_ready_due_v1(uuid, timestamptz) from public, anon, authenticated, service_role;

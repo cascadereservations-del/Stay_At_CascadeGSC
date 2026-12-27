@@ -1,7 +1,7 @@
 -- unit_ready_push_20270215: when a reminder is due, what silences it, and the exact post. MADE-UP property only. Inside begin/rollback.
 -- net.http_post and the vault are stubbed where the database has neither (rehearsal copy). Where the real pg_net exists (CI) the send checks are skipped.
 begin;
-select plan(17);
+select plan(19);
 create temp table calls(url text, headers jsonb, body jsonb);
 create temp table stub(ok boolean);
 do $$ begin
@@ -28,9 +28,9 @@ create function pg_temp.due(p_at text) returns text language sql as
 create function pg_temp.mark(p_key text, p_kind text, p_item text) returns void language sql as $$
   delete from public.staff_stay_marks where property_id = 'ee500000-0000-4000-8000-0000000000e1';
   insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by) values ('ee500000-0000-4000-8000-0000000000e1', p_key, p_kind, p_item, 'x', gen_random_uuid()) $$;
-create function pg_temp.sensor(p_mode text, p_in text) returns void language sql as $$
+create function pg_temp.sensor(p_mode text, p_in text, p_at text default '2028-03-10 14:04+08') returns void language sql as $$
   delete from public.unit_status where property_id = 'ee500000-0000-4000-8000-0000000000e1';
-  insert into public.unit_status(property_id, at, status) values ('ee500000-0000-4000-8000-0000000000e1', now(), jsonb_build_object('mode', p_mode, 'in_at', extract(epoch from p_in::timestamptz)::bigint)) $$;
+  insert into public.unit_status(property_id, at, status) values ('ee500000-0000-4000-8000-0000000000e1', p_at::timestamptz, jsonb_build_object('mode', p_mode, 'in_at', extract(epoch from p_in::timestamptz)::bigint)) $$;
 
 select ok(not has_function_privilege('anon', 'public.unit_ready_push_v1(timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.unit_ready_push_v1(timestamptz)', 'execute')
   and not has_function_privilege('anon', 'public.unit_ready_due_v1(uuid,timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.unit_ready_due_v1(uuid,timestamptz)', 'execute'), 'no client can run them');
@@ -50,6 +50,10 @@ select is(pg_temp.due('2028-03-10 14:05+08'), null, 'Check-in recorded by hand: 
 select pg_temp.mark(public.s137_stay_key_v1('zz-ur-1@test.invalid'), 'checked_in', 'stay');
 select pg_temp.sensor('guest', '2028-03-10 13:40+08');
 select is(pg_temp.due('2028-03-10 14:05+08'), null, 'the sensors saw the guest come in: nothing');
+select pg_temp.sensor('guest', '2028-03-10 13:40+08', '2028-03-10 13:50+08');
+select is(pg_temp.due('2028-03-10 14:05+08'), '10 14:00', 'an old sensor report proves nothing');
+select pg_temp.sensor('guest', '2028-03-10 11:55+08');
+select is(pg_temp.due('2028-03-10 14:05+08'), '10 14:00', 'somebody in before 12:00 noon is the guest before');
 select pg_temp.sensor('guest', '2028-03-08 15:00+08');
 select is(pg_temp.due('2028-03-10 14:05+08'), '10 14:00', 'the check-in of the stay before does not count');
 
