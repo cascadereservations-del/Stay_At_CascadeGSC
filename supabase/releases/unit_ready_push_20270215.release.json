@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T071846Z",
-    "verified_at": "2026-12-27T07:28:25.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T094559Z",
+    "verified_at": "2026-12-27T09:56:40.335Z",
     "production_rule": "Two new internal functions, public.unit_ready_due_v1 and public.unit_ready_push_v1, and one pg_cron job, unit-ready-5m. No table, row or grant changes. The function notify-staff-inbox with the kind unit_ready is live first.",
     "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
   },

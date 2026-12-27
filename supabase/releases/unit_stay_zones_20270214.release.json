@@ -15,8 +15,8 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T071846Z",
-    "verified_at": "2026-12-27T07:28:25.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T094559Z",
+    "verified_at": "2026-12-27T09:56:40.335Z",
     "production_rule": "Replaces the body of one internal function, public.unit_status_at_v1. No table, row, grant, job or trigger changes.",
     "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
   },
