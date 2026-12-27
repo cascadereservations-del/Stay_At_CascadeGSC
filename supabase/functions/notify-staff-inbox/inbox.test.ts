@@ -375,9 +375,9 @@ Deno.test('unit kinds: the staff notice phones get one push with fixed words and
     [zon(), `unit_zones:${HOUSE}:${AT}`, 'Check-out is today. You can now see the zones in the app. Do not go in until the guest has left.', './#home', 'unit-zones'],
   ] as const) {
     const asked: string[] = [];
-    const f = fake({ noticeRecipients: async (p) => { asked.push(p); return subs; }, recipients: async () => { throw new Error('not the inbox phones'); } });
+    const f = fake({ noticeRecipients: async (p, zones) => { asked.push(zones ? p + ' zones' : p); return subs; }, recipients: async () => { throw new Error('not the inbox phones'); } });
     assertEquals((await runInbox(e, f.deps)).push.sent, 2);
-    assertEquals(asked, [HOUSE]);
+    assertEquals(asked, [e.kind === 'unit_zones' ? HOUSE + ' zones' : HOUSE]);
     assertEquals(f.calls[0], `claim:${key}`);
     assertEquals(f.sent[0].m, { title: 'Cascade Staff', body, url, tag });
   }

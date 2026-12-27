@@ -102,7 +102,7 @@ export type InboxDeps = {
   nowMs: () => number;
   recipients: () => Promise<Sub[] | null>; // null = the read failed
   /** XS2: phones holding the notices topic, for active staff of the property. null = the read failed. */
-  noticeRecipients: (propertyId: string) => Promise<Sub[] | null>;
+  noticeRecipients: (propertyId: string, zones?: boolean) => Promise<Sub[] | null>;
   /** s104: the phones of ONE staff member (the cleaner a resend request is for). null = the read failed. Optional so older callers still type-check. */
   userRecipients?: (userId: string) => Promise<Sub[] | null>;
   /** XS2: the notice row; undefined = no such notice; null = the read failed. */
@@ -158,7 +158,7 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
     // not claimed when stale or quiet: nothing was sent
     if (!unitFresh(e.at, d.nowMs(), { unit_out: 12, unit_check: 1, unit_away: 24, unit_ready: 1, unit_zones: 1 }[e.kind])) return { ok: true, skipped: 'not_important', push: none };
     if (isQuietHour(d.nowMs())) return { ok: true, skipped: 'quiet_hours', push: none };
-    subs = await d.noticeRecipients(e.propertyId);
+    subs = await d.noticeRecipients(e.propertyId, e.kind === 'unit_zones'); // zones: only the people who can see them
     message = e.kind === 'unit_ready' ? { title: INBOX_TITLE, body: UNIT_READY_BODY, url: UNIT_READY_URL, tag: UNIT_READY_TAG }
       : e.kind === 'unit_zones' ? { title: INBOX_TITLE, body: UNIT_ZONES_BODY, url: UNIT_READY_URL, tag: UNIT_ZONES_TAG }
       : { title: INBOX_TITLE, body: e.kind === 'unit_out' ? unitOutBody(e.at, e.early) : e.kind === 'unit_away' ? unitAwayBody(e.at) : UNIT_CHECK_BODY, url: UNIT_OUT_URL, tag: UNIT_OUT_TAG };
