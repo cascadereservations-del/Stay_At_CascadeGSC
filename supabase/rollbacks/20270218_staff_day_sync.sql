@@ -46,7 +46,7 @@ $b$),
   ) v(sig, new, old) loop
     v_def := replace(pg_get_functiondef(to_regprocedure(r.sig)), chr(13), '');
     if v_def is null then raise exception '% is missing', r.sig using errcode = '55000'; end if;
-    if position(replace(r.new, chr(13), '') in v_def) > 0 then continue; end if;
+    if position(replace(r.old, chr(13), '') in v_def) = 0 then continue; end if; -- already undone
     if (length(v_def) - length(replace(v_def, replace(r.old, chr(13), ''), ''))) / length(replace(r.old, chr(13), '')) <> 1 then
       raise exception '% is not the expected body', r.sig using errcode = '55000';
     end if;
