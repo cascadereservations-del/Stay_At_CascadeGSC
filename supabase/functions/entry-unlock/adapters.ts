@@ -66,7 +66,7 @@ export function linkAdapter(env: Env): Adapter {
   return {
     ready: (key) => KEY_RE.test(key) && keyStatus(env(keySecret(key))).set,
     unlock: page,
-    lock: page, // reached only by an API role whose API is not set up: the same eKey page is the backup
+    lock: () => Promise.resolve({ opened: false, code: 'api_not_set' }), // Lock never opens the unlock page
   };
 }
 
@@ -149,7 +149,7 @@ export function pickAdapter(kind: AdapterKind, env: Env, fetchFn: Fetch, nowMs: 
   const press = async (action: PressAction, key: KeyName): Promise<UnlockResult> => {
     const r = await api[action](key);
     if (r.opened || r.locked || !link.ready(key)) return r;
-    const page = await link[action](key); // the API did not confirm: hand over the link page instead
+    const page = await link.unlock(key); // the API did not confirm: hand over the key page instead (it has Lock and Unlock)
     return page.url ? { ...page, backup: true, why: r.code } : r;
   };
   return {

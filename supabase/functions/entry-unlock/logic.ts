@@ -145,6 +145,9 @@ async function grant(body: Record<string, unknown>, userId: string, deps: Deps):
   return d.ok ? json({ ok: true, user_id: target.toLowerCase(), key: d.key_name ?? null }) : no(d.reason ?? 'refused');
 }
 
+const NO_ANSWER = /^(api_unreachable|api_unlock_failed|api_lock_failed|adapter_failed)$/;
+const NO_ANSWER_TITLE = 'No answer from the lock. Check the door.';
+
 async function press(action: PressAction, body: Record<string, unknown>, userId: string, deps: Deps): Promise<Response> {
   const lock = action === 'lock';
   const entryKey = body.entry_key, requestId = body.request_id;
@@ -161,7 +164,7 @@ async function press(action: PressAction, body: Record<string, unknown>, userId:
   const finish = (result: string, reason?: string) => rpcObj<{ ok: boolean }>(deps, 'entry_unlock_finish_v1', { p_request_id: rid, p_result: result, p_reason: reason ?? null });
 
   const adapter = deps.adapter(g.api === true || g.adapter === 'ttlock_api' ? 'ttlock_api' : 'link');
-  if (!adapter.ready(g.key_name)) {
+  if (!lock && !adapter.ready(g.key_name)) { // Lock uses the API only, no key page
     await finish('no_key', 'key_not_set');
     await deps.alert(g.owner_user_id ?? null, { title: notDone, body: `${who} pressed the door button, but the door key is not set up. ${manilaTime(deps.now())}.` });
     return no('no_key');
@@ -176,7 +179,7 @@ async function press(action: PressAction, body: Record<string, unknown>, userId:
       if (r.backup) await finish(failed, /^[a-z_0-9]{2,40}$/.test(r.why ?? '') ? r.why : 'adapter_failed');
       else await finish('opened', 'link_page');
       await deps.alert(g.owner_user_id ?? null, r.backup
-        ? { title: notDone, body: `The lock did not answer. ${who} got the door page as the backup, ${manilaTime(deps.now())}.` }
+        ? { title: NO_ANSWER_TITLE, body: `${who} got the door page as the backup, ${manilaTime(deps.now())}.` }
         : { title: 'Front door page opened', body: `${who} opened the door page from the Staff app, ${manilaTime(deps.now())}.` });
       const inApp = await deps.frameable(r.url).catch(() => false);
       return json({ ok: true, opened: false, code: 'link_page', open_url: r.url, in_app: inApp === true, ...(r.backup ? { backup: true } : {}) });
@@ -187,6 +190,8 @@ async function press(action: PressAction, body: Record<string, unknown>, userId:
   await finish(done ? (lock ? 'locked' : 'opened') : failed, code);
   await deps.alert(g.owner_user_id ?? null, done
     ? { title: lock ? 'Front door locked' : 'Front door opened', body: `${lock ? 'Locked' : 'Opened'} by ${who} from the Staff app, ${manilaTime(deps.now())}.` }
-    : { title: notDone, body: `${who} pressed the door button, but the door did not ${lock ? 'lock' : 'open'}. ${manilaTime(deps.now())}.` });
+    : NO_ANSWER.test(code) // no answer: the lock may still have moved
+      ? { title: NO_ANSWER_TITLE, body: `${who} pressed ${lock ? 'Lock' : 'Unlock'}, ${manilaTime(deps.now())}.` }
+      : { title: notDone, body: `${who} pressed the door button, but the door did not ${lock ? 'lock' : 'open'}. ${manilaTime(deps.now())}.` });
   return json({ ok: true, opened: r.opened, ...(lock ? { locked: done } : {}), code });
 }

@@ -308,31 +308,35 @@ export async function runDoorCodes(d: Deps): Promise<Summary> {
   if (!report.lock!.length) delete report.lock;
   if (!report.tests!.length) delete report.tests;
   const r = await d.report(report); // always: it carries the lock's state
-  if (seen.length && d.records) {
+  // the door activity is stored after the alerts, so a slow store never holds one back
+  const save = async () => {
+    if (!seen.length || !d.records) return;
     // a house code is named from the lock's own list when this run read it; the digits of a named line still go only for the database's guest match
     const names = new Map((shared ?? []).map((p) => [p.code, cleanMsg(p.name)]));
     await d.records(seen.map((x) => (x.code && names.get(x.code) ? { ...x, name: names.get(x.code)! } : x))).catch(() => d.log('guest codes job: door activity not saved'));
-  }
-  if (!r) return { ...out, ok: false, reason: 'report_failed' };
-  nudges = nudges.concat(r.nudges ?? []);
-  out.alerts = nudges.length;
-  if (!nudges.length) return out;
+  };
+  try {
+    if (!r) return { ...out, ok: false, reason: 'report_failed' };
+    nudges = nudges.concat(r.nudges ?? []);
+    out.alerts = nudges.length;
+    if (!nudges.length) return out;
 
-  // one push per reason; a checkout_recent_use for a tight turnover (ref ...:tight: no hold, the code ended on the clock) has its own words. A held
-  // check-out's checkout_recent_use (kept up to six hours, ending by itself: owner 25 Dec 08:17) comes once; the database makes no hourly repeat of it
-  const byReason = new Map<string, Nudge[]>();
-  for (const n of nudges) { const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]); }
-  const sent: { reason: string; ref: string }[] = [];
-  // Lloyd 2026-12-27: from 20:00 to 06:00 an alert waits, unless a guest arrives that day or a guest can be locked out. A waiting alert stays unsent, so the
-  // database gives it again each hour and it goes out after 06:00. A failed read counts as an arrival: the alert goes.
-  const waits = isNight(d.nowMs()) && [...byReason.keys()].some((k) => !LOCKOUT.includes(k)) && !(await d.arrivalToday().catch(() => true));
-  for (const [reason, list] of byReason) {
-    if (waits && !LOCKOUT.includes(reason)) continue;
-    const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref)), out.lock_writes === true).catch(() => false);
-    if (pushed) for (const n of list) sent.push({ reason: n.reason, ref: n.ref });
-    else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);
-  }
-  out.alerts_sent = sent.length;
-  if (sent.length && !(await d.report({ nudges_sent: sent }))) return { ...out, ok: false, reason: 'report_failed' };
-  return out;
+    // one push per reason; a checkout_recent_use for a tight turnover (ref ...:tight: no hold, the code ended on the clock) has its own words. A held
+    // check-out's checkout_recent_use (kept up to six hours, ending by itself: owner 25 Dec 08:17) comes once; the database makes no hourly repeat of it
+    const byReason = new Map<string, Nudge[]>();
+    for (const n of nudges) { const k = pushReason(n); byReason.set(k, [...(byReason.get(k) ?? []), n]); }
+    const sent: { reason: string; ref: string }[] = [];
+    // Lloyd 2026-12-27: from 20:00 to 06:00 an alert waits, unless a guest arrives that day or a guest can be locked out. A waiting alert stays unsent, so the
+    // database gives it again each hour and it goes out after 06:00. A failed read counts as an arrival: the alert goes.
+    const waits = isNight(d.nowMs()) && [...byReason.keys()].some((k) => !LOCKOUT.includes(k)) && !(await d.arrivalToday().catch(() => true));
+    for (const [reason, list] of byReason) {
+      if (waits && !LOCKOUT.includes(reason)) continue;
+      const pushed = await d.notify(reason, list.length, await nudgeKey(reason, list.map((n) => n.ref)), out.lock_writes === true).catch(() => false);
+      if (pushed) for (const n of list) sent.push({ reason: n.reason, ref: n.ref });
+      else d.log(`guest codes job: alert ${reason} not sent; it is tried again in an hour`);
+    }
+    out.alerts_sent = sent.length;
+    if (sent.length && !(await d.report({ nudges_sent: sent }))) return { ...out, ok: false, reason: 'report_failed' };
+    return out;
+  } finally { await save(); }
 }
