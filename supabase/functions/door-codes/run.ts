@@ -108,7 +108,7 @@ const empty = (): Summary => ({ ok: true, jobs: 0, done: 0, failed: 0, tests: 0,
 /** 20:00 to 06:00 in Manila (UTC+8, no daylight saving). */
 export const isNight = (ms: number): boolean => { const h = new Date(ms + 8 * 3_600_000).getUTCHours(); return h >= 20 || h < 6; };
 /** A guest in the house, or arriving within a day, can stand at a closed door: these never wait. */
-export const LOCKOUT: readonly string[] = ['lock_code_missing', 'lock_code_ends_early', 'late_not_on_lock'];
+export const LOCKOUT: readonly string[] = ['lock_code_missing', 'lock_code_ends_early', 'lock_code_unclear', 'late_not_on_lock', 'lock_failed', 'checkout_recent_use'];
 
 /** The push claim key: the reason and a short hash of the alerts it carries, so the same batch is never pushed twice. */
 export async function nudgeKey(reason: string, refs: string[]): Promise<string> {

@@ -176,8 +176,10 @@ Deno.serve(withObservability({ functionName: 'guest-messages', route: 'ops' }, a
         if (channel === 'email') err = await relay(b, ref, subject, textFor('email'));
         const status = channel === 'card_only' ? 'skipped' : err ? 'failed' : 'sent';
         const text = textFor(channel) || `(no text: ${tx?.problem ?? 'empty'})`;
-        await db.from('guest_message_log').update({ channel, status, detail: remind ? 'reminder' : hostHolds ? 'host handling' : hold ? 'open complaint' : problem ? problem.slice(0, 120) : err ?? (plan.humanAgent && channel === 'messenger' ? 'human_agent' : null) })
+        const writeLog = () => db.from('guest_message_log').update({ channel, status, detail: remind ? 'reminder' : hostHolds ? 'host handling' : hold ? 'open complaint' : problem ? problem.slice(0, 120) : err ?? (plan.humanAgent && channel === 'messenger' ? 'human_agent' : null) })
           .eq('booking_id', d.booking_id).eq('message_key', key);
+        // no card tells the host any more: a sent message must not stay 'failed' in the log, or somebody sends it again
+        if ((await writeLog()).error) { const { error } = await writeLog(); if (error) console.error('guest_message_log_update_failed', key, error.code); }
         // The booking is confirmed whatever the channel: the Messenger flow leaves the payment steps (was notifyMessengerBookingConfirmed's job).
         if (key === 'confirmation' && t) await setFlowStep(db, t, d.booking_id, 'confirmed');
         // A declined request ends the flow whatever the channel, like a confirmation: a later "paid na po?" must not get the await_receipt line.

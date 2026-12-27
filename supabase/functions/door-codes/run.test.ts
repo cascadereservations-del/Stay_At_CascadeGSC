@@ -542,3 +542,11 @@ Deno.test('night: an alert waits unsent until 06:00 Manila; a lockout, an arriva
     assertEquals(await run({ now, arrival }), { r: want, said: want, ok: true }, `${new Date(now).toISOString()} ${arrival}`);
   }
 });
+
+Deno.test('night: every reason that can leave a guest at a closed door is sent at once', async () => {
+  for (const reason of ['lock_code_missing', 'lock_code_ends_early', 'lock_code_unclear', 'late_not_on_lock', 'lock_failed', 'checkout_recent_use']) {
+    const f = fake({ nudges: [{ reason, ref: 'x', stay_uid: null }] }, { now: Date.UTC(2026, 11, 27, 14, 0), arrival: false }); // 22:00 Manila
+    await runDoorCodes(f.deps);
+    assertEquals(f.pushes.map((p) => p.reason), [reason]);
+  }
+});
