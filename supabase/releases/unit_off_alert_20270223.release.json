@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_off_alert_20270223",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/switch-alert",
+    "commit": "64a336ccc9c9aacee444a18bd6a8dc48018027f6"
+  },
+  "migrations": [
+    "20270223000000_unit_off_alert.sql"
+  ],
+  "migration_sha256": {
+    "20270223000000_unit_off_alert.sql": "479898b6376ff05a54e1cfcd6c087fd3ecf3a26257e988afcb6fccbb092f7bf4"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261228T133917Z",
+    "verified_at": "2026-12-28T13:48:32.000Z",
+    "production_rule": "Two new functions and three function bodies. No table, column, row or grant of an existing object changes. Nothing is switched.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "bodies_changed",
+      "query": "select position('unit_off_v1' in pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure)) > 0 and position('unit_off_due_v1' in pg_get_functiondef('public.unit_ready_push_v1(timestamptz)'::regprocedure)) > 0 and position('|| r.more' in pg_get_functiondef('public.unit_ready_push_v1(timestamptz)'::regprocedure)) > 0 and position('interval ''120 minutes''' in pg_get_functiondef('public.unit_ready_due_v1(uuid,timestamptz)'::regprocedure)) > 0",
+      "expect": true
+    },
+    {
+      "name": "grants",
+      "query": "select not has_function_privilege('authenticated','public.unit_off_v1(jsonb,timestamptz)','execute') and not has_function_privilege('anon','public.unit_off_v1(jsonb,timestamptz)','execute') and not has_function_privilege('authenticated','public.unit_off_due_v1(uuid,timestamptz)','execute') and not has_function_privilege('anon','public.unit_off_due_v1(uuid,timestamptz)','execute') and not has_function_privilege('authenticated','public.unit_status_at_v1(uuid,text,timestamptz)','execute') and not has_function_privilege('anon','public.unit_ready_push_v1(timestamptz)','execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270223_unit_off_alert.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Staff 3.11.26 ignores the key off. notify-staff-inbox without the kind unit_off answers bad_kind and sends nothing."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the suites have not passed on a restored copy"
+  ]
+}
