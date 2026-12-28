@@ -2,7 +2,7 @@
 // Lane XS2: the notice and rain kinds. Frozen clock: NOW is 2026-10-14 11:07 in Manila (03:07Z); nothing reads Date.now().
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { claimKey, type InboxDeps, parseEvent, runInbox, type Sub } from './inbox.ts';
-import { dayLabel, type HazardNoticeRow, HAZARD_BODY, hazardBody, hoursLabel, isImportant, type NoticeRow, noticeBody, rainBody, rainKey } from './notices.ts';
+import { dayLabel, type HazardNoticeRow, HAZARD_BODY, hazardBody, hoursLabel, isImportant, type NoticeRow, noticeBody, rainBody, rainKey, type OffThing, unitOffBody } from './notices.ts';
 import { type DbLike, makeDeps } from './deps.ts';
 import type { PushResult } from '../_shared/C_webpush.ts';
 
@@ -236,4 +236,17 @@ Deno.test('hazard: the lock-screen sentence comes from a closed map keyed by the
   await runInbox(HAZ(false, 'storm_warning', 4), f.deps);
   assertEquals(f.sent[0].m.body, 'Wind Signal 4 for General Santos.');
   assert(!C_AMOUNT.test(f.sent[0].m.body));
+});
+
+Deno.test('unit_off: one sentence for each case, "since" when it is told in the morning', () => {
+  const at = 1791961500, now = at * 1000 + 60_000;
+  const say = (on: OffThing[], unknown: OffThing[] = [], air = false, ms = now) => unitOffBody({ at, on, unknown, air }, ms);
+  assertEquals(say(['stove']), 'The stove is still on after check-out. Please switch it off.');
+  assertEquals(say(['tv', 'lamp']), 'The TV and the floor lamp are still on after check-out. Please switch them off.');
+  assertEquals(say(['tv', 'lamp', 'stove']), '3 things are still on after check-out. Please switch them off.');
+  assertEquals(say([], [], true), 'The room is still cool after check-out. Please check the aircon.');
+  assertEquals(say(['tv'], ['lamp'], true), 'The TV is still on after check-out. Please switch it off. Please also check the aircon.');
+  assertEquals(say([], ['tv']), 'Could not check the TV after check-out. Please look when you are in the room.');
+  assertEquals(say([], ['tv', 'lamp', 'stove']), 'Could not check 3 things after check-out. Please look when you are in the room.');
+  assertEquals(say(['tv'], [], false, now + 10 * 3_600_000), 'The TV is still on since check-out. Please switch it off.');
 });
