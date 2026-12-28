@@ -34,17 +34,17 @@ create function pg_temp.sensor(p_mode text, p_in text, p_at text default '2028-0
 
 select ok(not has_function_privilege('anon', 'public.unit_ready_push_v1(timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.unit_ready_push_v1(timestamptz)', 'execute')
   and not has_function_privilege('anon', 'public.unit_ready_due_v1(uuid,timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.unit_ready_due_v1(uuid,timestamptz)', 'execute'), 'no client can run them');
-select is(pg_temp.due('2028-03-10 12:59+08'), null, 'more than one hour before: nothing');
-select is(pg_temp.due('2028-03-10 13:00+08'), '10 13:00', 'one hour before check-in: due');
-select is(pg_temp.due('2028-03-10 13:14+08'), '10 13:00', 'the same moment for 15 minutes');
-select is(pg_temp.due('2028-03-10 13:15+08'), null, 'then quiet');
+select is(pg_temp.due('2028-03-10 11:59+08'), null, 'more than two hours before: nothing');
+select is(pg_temp.due('2028-03-10 12:00+08'), '10 12:00', 'two hours before check-in: due');
+select is(pg_temp.due('2028-03-10 12:14+08'), '10 12:00', 'the same moment for 15 minutes');
+select is(pg_temp.due('2028-03-10 12:15+08'), null, 'then quiet');
 select is(pg_temp.due('2028-03-10 14:05+08'), '10 14:00', 'at the check-in time: due again');
 select is(pg_temp.due('2028-03-10 14:15+08'), null, 'then no more');
-select is(pg_temp.due('2028-03-14 13:05+08'), null, 'a blocked day is no arrival');
+select is(pg_temp.due('2028-03-14 12:05+08'), null, 'a blocked day is no arrival');
 select pg_temp.mark('2028-03-10', 'room_ready', '2028-03-10');
-select is(pg_temp.due('2028-03-10 13:05+08'), null, 'marked ready: nothing');
+select is(pg_temp.due('2028-03-10 12:05+08'), null, 'marked ready: nothing');
 select pg_temp.mark('2028-03-07', 'room_ready', '2028-03-07');
-select is(pg_temp.due('2028-03-10 13:05+08'), '10 13:00', 'the ready mark of the stay before does not count');
+select is(pg_temp.due('2028-03-10 12:05+08'), '10 12:00', 'the ready mark of the stay before does not count');
 select pg_temp.mark(public.s137_stay_key_v1('zz-ur-2@test.invalid'), 'checked_in', 'stay');
 select is(pg_temp.due('2028-03-10 14:05+08'), null, 'Check-in recorded by hand: nothing');
 select pg_temp.mark(public.s137_stay_key_v1('zz-ur-1@test.invalid'), 'checked_in', 'stay');
@@ -59,12 +59,12 @@ select is(pg_temp.due('2028-03-10 14:05+08'), '10 14:00', 'the check-in of the s
 
 create function pg_temp.sends() returns setof text language plpgsql as $t$ begin
   if not (select ok from pg_temp.stub) then return query select * from skip('real pg_net or vault: the send checks run in the rehearsal', 4); return; end if;
-  return query select is(public.unit_ready_push_v1('2028-03-10 13:05+08'), 1, 'one post');
+  return query select is(public.unit_ready_push_v1('2028-03-10 12:05+08'), 1, 'one post');
   return query select ok((select url like '%/functions/v1/notify-staff-inbox' and headers->>'x-cascade-cron-secret' = 'UR-SYNTHETIC-ONLY'
-    and body = jsonb_build_object('kind', 'unit_ready', 'property_id', 'ee500000-0000-4000-8000-0000000000e1', 'at', extract(epoch from '2028-03-10 13:00+08'::timestamptz)::bigint) from pg_temp.calls), 'url, secret header, exact body: no guest detail');
+    and body = jsonb_build_object('kind', 'unit_ready', 'property_id', 'ee500000-0000-4000-8000-0000000000e1', 'at', extract(epoch from '2028-03-10 12:00+08'::timestamptz)::bigint) from pg_temp.calls), 'url, secret header, exact body: no guest detail');
   return query select is(public.unit_ready_push_v1('2028-03-10 16:00+08'), 0, 'nothing due: no post');
   delete from vault.decrypted_secrets;
-  return query select is(public.unit_ready_push_v1('2028-03-10 13:05+08'), 0, 'no secret: no post, no error');
+  return query select is(public.unit_ready_push_v1('2028-03-10 12:05+08'), 0, 'no secret: no post, no error');
 end $t$;
 select * from pg_temp.sends();
 select * from finish();
