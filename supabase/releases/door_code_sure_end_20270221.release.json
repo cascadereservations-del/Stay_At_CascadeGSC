@@ -23,7 +23,7 @@
   "forward_verification": [
     {
       "name": "pass_uses_the_new_rule",
-      "query": "select (length(d)-length(replace(d,'public.door_lock_waits_v1(r.','')))/length('public.door_lock_waits_v1(r.') = 3 and position('v_to + interval ''5 minutes''' in d) > 0 and position('k.ttlock_pwd_id = d.ttlock_pwd_id' in d) > 0 and position('o.stay_uid <> d.stay_uid' in d) > 0 and position('public.door_lock_protected_v1(c.property_id, c.pwd_id);' in d) > 0 and position('c.stay_uid = r.stay_uid; perform' in d) > 0 from (select pg_get_functiondef('public.door_codes_tick_v1(timestamptz)'::regprocedure) d) q",
+      "query": "select array_length(string_to_array(d,'public.door_lock_waits_v1(r.'),1) = 4 and position('v_to + interval ''5 minutes''' in d) > 0 and position('k.ttlock_pwd_id = d.ttlock_pwd_id' in d) > 0 and position('o.stay_uid <> d.stay_uid' in d) > 0 and position('public.door_lock_protected_v1(c.property_id, c.pwd_id)' in d) > 0 and position('c.pwd_id = r.ttlock_pwd_id and c.stay_uid = r.stay_uid' in d) > 0 from (select pg_get_functiondef('public.door_codes_tick_v1(timestamptz)'::regprocedure) d) q",
       "expect": true
     },
     {
