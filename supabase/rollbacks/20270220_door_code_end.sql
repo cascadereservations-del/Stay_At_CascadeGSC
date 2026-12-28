@@ -14,3 +14,18 @@ AS $function$
                and x.removed_at is null and x.valid_from >= p_to and x.start_why is distinct from 'test')), 'Asia/Manila');
 $function$;
 comment on function public.door_code_checkout_cap_v1(uuid, text, timestamptz) is null;
+
+-- The pass as it was on 28 Dec 2026.
+do $p$
+declare
+  v_old text := replace($a$r.last_used_at >= r.valid_to - interval '1 hour'
+            and public.door_code_checkout_cap_v1(r.property_id, r.stay_uid, r.valid_to) is not null then$a$, chr(13), '');
+  v_new text := replace($b$r.last_used_at >= r.valid_to - interval '1 hour' then$b$, chr(13), '');
+  v_def text := replace(pg_get_functiondef('public.door_codes_tick_v1(timestamptz)'::regprocedure), chr(13), '');
+begin
+  if position('door_code_checkout_cap_v1(r.property_id, r.stay_uid, r.valid_to) is not null' in v_def) = 0 then return; end if; -- a second run
+  if (length(v_def) - length(replace(v_def, v_old, ''))) / length(v_old) <> 2 then
+    raise exception 'door_codes_tick_v1 is not the expected body' using errcode = '55000';
+  end if;
+  execute replace(v_def, v_old, v_new);
+end $p$;
