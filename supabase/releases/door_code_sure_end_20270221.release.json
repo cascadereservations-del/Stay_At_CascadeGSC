@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "release_id": "door_code_sure_end_20270221",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/door-code-end",
+    "commit": "8bc0c1f08edf362bf3bdecacad1e001d031da83e"
+  },
+  "migrations": [
+    "20270221000000_door_code_sure_end.sql"
+  ],
+  "migration_sha256": {
+    "20270221000000_door_code_sure_end.sql": "9cd505decfdc48b79e45cbd1dee31b8fdadf7f235c839da5b1b36469b4f7fccf"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T154115Z",
+    "verified_at": "2026-12-27T13:27:28.946Z",
+    "production_rule": "One helper body, one new internal helper, and seven places in door_codes_tick_v1. No table, column, row or grant changes. Needs door_code_end_20270220 first. While lock_writes is off no code ends in another way; a lock entry follows its booking to a new uid.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "pass_uses_the_new_rule",
+      "query": "select (length(d)-length(replace(d,'public.door_lock_waits_v1(r.','')))/length('public.door_lock_waits_v1(r.') = 3 and position('v_to + interval ''5 minutes''' in d) > 0 and position('k.ttlock_pwd_id = d.ttlock_pwd_id' in d) > 0 and position('o.stay_uid <> d.stay_uid' in d) > 0 and position('public.door_lock_protected_v1(c.property_id, c.pwd_id);' in d) > 0 and position('c.stay_uid = r.stay_uid; perform' in d) > 0 from (select pg_get_functiondef('public.door_codes_tick_v1(timestamptz)'::regprocedure) d) q",
+      "expect": true
+    },
+    {
+      "name": "grants",
+      "query": "select bool_and(not has_function_privilege(r,f,'execute')) from unnest(array['authenticated','anon','service_role']) r, unnest(array['public.door_lock_waits_v1(uuid,bigint,timestamptz)','public.door_lock_protected_v1(uuid,bigint)']) f",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270221_door_code_sure_end.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "28 Dec 2026, restored copy: door_code_end 12/12, door_code_safeguards 210/210, door_code_sure_end 25/25, undo 4/4. Five older assertions in door_codes.sql and door_lock_codes.sql fail there with and without this change."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the suites have not passed on a restored copy"
+  ]
+}
