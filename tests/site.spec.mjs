@@ -36,8 +36,8 @@ async function open(page, o = {}) {
 }
 const cta = (page) => page.locator('.card .cta:visible').last();
 async function pick(page, n) {
-  const d = iso(n), title = MON[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4);
-  for (let i = 0; i < 14 && (await page.locator('.card h2').innerText()) !== title; i++) await page.getByLabel('Next month').click();
+  const d = iso(n);
+  for (let i = 0; i < 14; i++) { const [m, y] = (await page.locator('.card h2').innerText()).split(' '), left = (+d.slice(0, 4) - +y) * 12 + +d.slice(5, 7) - 1 - MON.indexOf(m); if (!left) break; await page.getByLabel(left > 0 ? 'Next month' : 'Previous month').click(); } // at a month end the calendar opens on the next month
   await page.locator('.day:not([disabled])', { hasText: new RegExp('^' + +d.slice(8) + '$') }).click();
 }
 async function toPay(page, a, b) {
@@ -233,7 +233,7 @@ test.describe('the page', () => {
     const want = ['-1', ...[0, 1, 2, 3, 4, 5].map((n) => 'studio' + n), 'rest6', ...[0, 1, 2, 3, 4, 5].map((n) => 'reviews' + n), ...[0, 1, 2].flatMap(() => [0, 1, 2, 3].map((n) => 'discover' + n)), 'reserve-1'], got = [await at()];
     for (let i = 1; i < want.length; i++) { await swipe(320, 90, [150, 560, 674, 740][i % 4]); got.push(await at()); }
     expect(got).toEqual(want);
-    await expect(page.locator('.card .grid')).toBeVisible(); const back = [await at()]; for (let i = 1; i < want.length; i++) { await swipe(90, 320, 300); back.push(await at()); }
+    await expect(page.locator('.card .grid')).toBeVisible(); await page.getByLabel('Previous month').click(); /* month end: a swipe on the calendar turns the month first */ const back = [await at()]; for (let i = 1; i < want.length; i++) { await swipe(90, 320, 300); back.push(await at()); }
     expect(back).toEqual([...want].reverse());
     await swipe(200, 150, 200, 500); await swipe(5, 300, 300); expect(await at()).toBe('-1'); expect(net.errors).toEqual([]); await ctx.close();
   });
