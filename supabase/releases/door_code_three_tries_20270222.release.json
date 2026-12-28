@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "release_id": "door_code_three_tries_20270222",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/door-code-end",
+    "commit": "85a2da30dec1eb3408ac0c32053771d84b00da73"
+  },
+  "migrations": [
+    "20270222000000_door_code_three_tries.sql"
+  ],
+  "migration_sha256": {
+    "20270222000000_door_code_three_tries.sql": "76826adb7ab9ccb6a376840f1fa6acd502a58c31de5bf9b57c83a009a63e1a51"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261227T154115Z",
+    "verified_at": "2026-12-27T13:27:28.946Z",
+    "production_rule": "One new column door_codes.lock_fails (default 0), two internal helpers, and changed parts in door_codes_tick_v1, door_codes_report_v1, door_lock_list_due_v1 and door_lock_needs_v1. Needs 20270221 first. Acts only while lock_writes is on.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "three_tries",
+      "query": "select position('d.lock_fails < 3' in pg_get_functiondef('public.door_codes_tick_v1(timestamptz)'::regprocedure)) > 0 and position('c.lock_fails +' in pg_get_functiondef('public.door_codes_report_v1(jsonb)'::regprocedure)) > 0 and position('f.lock_fails' in pg_get_functiondef('public.door_lock_list_due_v1(uuid,timestamptz)'::regprocedure)) > 0 and position('door_lock_tries_v1' in pg_get_functiondef('public.door_lock_needs_v1(uuid,timestamptz)'::regprocedure)) > 0",
+      "expect": true
+    },
+    {
+      "name": "grants",
+      "query": "select bool_and(not has_function_privilege(r,f,'execute')) from unnest(array['authenticated','anon','service_role']) r, unnest(array['public.door_lock_end_now_v1(uuid)','public.door_lock_tries_v1(uuid,bigint,timestamptz,timestamptz)']) f",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270222_door_code_three_tries.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Rehearsal on a restored copy 28 Dec 2026: 219-222 applied, three tries 25/25, sure end 25/25, code end 12/12, safeguards 210/210, undo 4/4. Known old failures on that copy with and without the change: door_codes 182, door_lock_codes 10, 12, 14, 104."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the suites have not passed on a restored copy"
+  ]
+}

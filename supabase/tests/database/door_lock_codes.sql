@@ -246,8 +246,8 @@ select ok(pg_temp.card('zz-lk-a@test.invalid') -> 'lock' -> 'uses' = jsonb_build
           and (pg_temp.dc('zz-lk-a@test.invalid')).first_used_at = pg_temp.mnl(-1, '15:10'), '"Used 2 times · first ... · last ..." (one event per use)');
 select ok(not (pg_temp.pass(now()) -> 'backfill' @> jsonb_build_array(jsonb_build_object('id', (pg_temp.dc('zz-lk-a@test.invalid')).id))), 'once: not asked again');
 select ok(pg_temp.card('zz-lk-a@test.invalid') -> 'send' @> '{"using": true}', 'A: "Guest is using it"');
-select ok(current_setting('lk.t1')::jsonb -> 'adopt' = '[]'::jsonb and (current_setting('lk.t1')::jsonb -> 'protect') @> '[70001, 70004]'::jsonb,
-          'no adopt list; the job is told the entries it must never change (no end, house)');
+select ok(current_setting('lk.t1')::jsonb -> 'adopt' = '[]'::jsonb and (current_setting('lk.t1')::jsonb -> 'protect') @> '[70004]'::jsonb and not (current_setting('lk.t1')::jsonb -> 'protect') @> '[70001]'::jsonb,
+          'no adopt list; the job is told the entries it must never change (house), and not Ana''s own code without an end (door_code_sure_end)');
 
 -- 16. The clock never ends a code whose entry still opens; after check-out (and the hold) it says so; the read that shows it gone ends it
 select set_config('lk.t2', pg_temp.pass(pg_temp.mnl(3, '06:00'))::text, true);

@@ -400,6 +400,23 @@ rollback to savepoint s_rem;
 insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name)
 values ('db500000-0000-4000-8000-0000000000a1', 'zz-sg-s@test.invalid', 'airbnb', 'confirmed', public.manila_today() + 2, public.manila_today() + 3, 'Ss Sierra');
 
+-- door_code_end_20270220 (owner, 28 Dec 2026) gives a used code no more time after its check-out, so no hold ever starts live (test: door_code_end.sql).
+-- The hold's own steps stay in the pass; the tests from here on run them with the 6-hour limit put back, inside this begin/rollback only.
+CREATE OR REPLACE FUNCTION public.door_code_checkout_cap_v1(p_property_id uuid, p_uid text, p_to timestamp with time zone)
+ RETURNS timestamp with time zone
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select date_trunc('hour', least(p_to + interval '6 hours',
+           (select min((c.checkin_date + coalesce(c.checkin_time, public._stay_house_time_v1('in'))) at time zone 'Asia/Manila') from public.calendar_events c
+             where c.property_id = p_property_id and c.uid <> p_uid and c.status = 'confirmed'
+               and c.checkin_date between (p_to at time zone 'Asia/Manila')::date - 1 and (p_to at time zone 'Asia/Manila')::date + 1
+               and ((c.checkin_date + coalesce(c.checkin_time, public._stay_house_time_v1('in'))) at time zone 'Asia/Manila') >= p_to),
+           (select min(x.valid_from) from public.door_codes x where x.property_id = p_property_id and x.stay_uid <> p_uid
+               and x.removed_at is null and x.valid_from >= p_to and x.start_why is distinct from 'test')), 'Asia/Manila');
+$function$;
+
 -- 16. THE OWNER'S TWO PICKS (25 Dec 06:15 "Build with both picks"; pick 1 as changed 25 Dec 08:17: held up to 6 hours, one alert, ending by itself at the
 --     first of Remove code, checked out, room ready, the next guest in). Made-up stays far ahead (days 40 to 52); inside a savepoint.
 savepoint s_picks;
