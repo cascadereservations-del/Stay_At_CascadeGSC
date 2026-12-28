@@ -348,6 +348,7 @@ const chk = (at: number = AT) => ({ kind: 'unit_check' as const, propertyId: HOU
 const away = (at: number = AT) => ({ kind: 'unit_away' as const, propertyId: HOUSE, at });
 const rdy = (at: number = AT) => ({ kind: 'unit_ready' as const, propertyId: HOUSE, at });
 const zon = (at: number = AT) => ({ kind: 'unit_zones' as const, propertyId: HOUSE, at });
+const off = (at: number = AT, on: ('tv' | 'lamp' | 'stove')[] = ['tv'], unknown: ('tv' | 'lamp' | 'stove')[] = [], air = false) => ({ kind: 'unit_off' as const, propertyId: HOUSE, at, on, unknown, air });
 
 Deno.test('unit kinds: parse the house, an integer at and a boolean early; nothing else is carried', () => {
   assertEquals(parseEvent({ kind: 'unit_out', property_id: HOUSE, at: AT, name: 'Juan' }), { ok: true, value: out() });
@@ -373,6 +374,7 @@ Deno.test('unit kinds: the staff notice phones get one push with fixed words and
     [away(), `unit_away:${HOUSE}:${AT}`, 'Guest out since 11:05 am. This is still a stay. Do not go in.'],
     [rdy(), `unit_ready:${HOUSE}:${AT}`, 'The room is not marked ready for the next guest. If it is ready, please mark it in the app.', './#home', 'unit-ready'],
     [zon(), `unit_zones:${HOUSE}:${AT}`, 'Check-out is today. You can now see the zones in the app. Do not go in until the guest has left.', './#home', 'unit-zones'],
+    [off(), `unit_off:${HOUSE}:${AT}`, 'The TV is still on after check-out. Please switch it off.', './#unit', 'unit-off'],
   ] as const) {
     const asked: string[] = [];
     const f = fake({ noticeRecipients: async (p, zones) => { asked.push(zones ? p + ' zones' : p); return subs; }, recipients: async () => { throw new Error('not the inbox phones'); } });
@@ -386,14 +388,14 @@ Deno.test('unit kinds: the staff notice phones get one push with fixed words and
 Deno.test('unit kinds: a second ask sends nothing, also when the same departure is sure later', async () => {
   const seen = new Set<string>();
   const f = fake({ claim: async (k) => !seen.has(k) && !!seen.add(k) });
-  for (const e of [out(AT, true), out(AT, true), out(), out(), chk(), chk(), away(), away(), rdy(), rdy(), zon(), zon()]) await runInbox(e, f.deps);
-  assertEquals(f.sent.length, 10); // five messages (left, reminder, out, not ready, zones), two phones
+  for (const e of [out(AT, true), out(AT, true), out(), out(), chk(), chk(), away(), away(), rdy(), rdy(), zon(), zon(), off(), off(AT, ['tv', 'lamp'])]) await runInbox(e, f.deps);
+  assertEquals(f.sent.length, 12); // six messages (left, reminder, out, not ready, zones, still on), two phones
 });
 
 Deno.test('unit kinds: quiet hours (before 06:00, from 20:00 Manila) send and claim nothing', async () => {
   for (const [h, quiet] of [[21, true], [22, false], [11, false], [12, true]] as const) { // 05:00, 06:00, 19:00, 20:00 Manila
     const now = Date.UTC(2026, 9, 14, h, 0, 0);
-    for (const e of [out(now / 1000 - 60), chk(now / 1000 - 60), away(now / 1000 - 60), rdy(now / 1000 - 60), zon(now / 1000 - 60)]) {
+    for (const e of [out(now / 1000 - 60), chk(now / 1000 - 60), away(now / 1000 - 60), rdy(now / 1000 - 60), zon(now / 1000 - 60), off(now / 1000 - 60)]) {
       const f = fake({ nowMs: () => now });
       const r = await runInbox(e, f.deps);
       assertEquals(r.skipped, quiet ? 'quiet_hours' : undefined);
@@ -409,11 +411,20 @@ Deno.test('unit kinds: a departure up to 12 hours back, a reminder up to 1 hour,
     [out(s - 43200), true], [out(s - 43201), false], [out(s + 300), true], [out(s + 301), false],
     [chk(s - 3600), true], [chk(s - 3601), false], [chk(s + 300), true], [chk(s + 301), false],
     [zon(s - 3600), true], [zon(s - 3601), false], [rdy(s - 3600), true], [rdy(s - 3601), false], [rdy(s + 301), false],
+    [off(s - 43200), true], [off(s - 43201), false], [off(s + 301), false],
     [away(s - 86400), true], [away(s - 86401), false], [away(s + 301), false],
   ] as const) {
     const f = fake();
     const r = await runInbox(e, f.deps);
     assertEquals(f.sent.length, sends ? 2 : 0);
     if (!sends) assertEquals([r.skipped, f.calls.length], ['not_important', 0]);
+  }
+});
+
+Deno.test('unit_off: only known things pass, and at least one problem', () => {
+  const b = { kind: 'unit_off', property_id: HOUSE, at: AT, on: ['tv'], unknown: ['stove'], air: true };
+  assertEquals(parseEvent({ ...b, name: 'Juan' }), { ok: true, value: off(AT, ['tv'], ['stove'], true) });
+  for (const bad of [{ on: ['fridge'] }, { on: ['toString'] }, { on: ['tv', 'tv'] }, { on: 'tv' }, { on: undefined }, { unknown: [1] }, { unknown: null }, { air: 'true' }, { on: [], unknown: [], air: false }]) {
+    assertEquals(parseEvent({ ...b, ...bad }), { ok: false, reason: 'bad_things' });
   }
 });

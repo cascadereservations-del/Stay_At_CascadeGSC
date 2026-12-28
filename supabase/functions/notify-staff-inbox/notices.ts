@@ -108,13 +108,26 @@ export const UNIT_OUT_TAG = 'unit-out';
 /** Only an event of the last `hours` (5 minutes of clock drift ahead). A departure gets 12: the unit may report it much later than the door time. */
 export const unitFresh = (atSec: number, nowMs: number, hours: number): boolean => atSec * 1000 >= nowMs - hours * 3_600_000 && atSec * 1000 <= nowMs + 5 * 60_000;
 export const UNIT_CHECK_BODY = 'Check-out time has passed. Please check, then tap Guest has left.';
-// unit_ready: one hour before check-in and again at check-in (public.unit_ready_push_v1). It opens Today, where the button is.
+// unit_ready: two hours before check-in and again at check-in (public.unit_ready_push_v1). It opens Today, where the button is.
 export const UNIT_READY_BODY = 'The room is not marked ready for the next guest. If it is ready, please mark it in the app.';
 export const UNIT_READY_URL = './#home';
 export const UNIT_READY_TAG = 'unit-ready';
 // unit_zones: 6 am on the check-out day, when the zone plan shows on Today (public.unit_ready_push_v1). The guest is still inside.
 export const UNIT_ZONES_BODY = 'Check-out is today. You can now see the zones in the app. Do not go in until the guest has left.';
 export const UNIT_ZONES_TAG = 'unit-zones';
+// unit_off: something is still on after the check-out (public.unit_off_due_v1). It opens the Unit page, which names each device.
+export const UNIT_OFF_TAG = 'unit-off';
+export const OFF_THINGS = { tv: 'TV', lamp: 'floor lamp', stove: 'stove' } as const;
+export type OffThing = keyof typeof OFF_THINGS;
+/** on = still on, unknown = no signal, air = the room is still cool. An alert older than 2 hours (sent in the morning) says "since". */
+export function unitOffBody(e: { at: number; on: OffThing[]; unknown: OffThing[]; air: boolean }, nowMs: number): string {
+  const when = nowMs - e.at * 1000 > 2 * 3_600_000 ? 'since check-out' : 'after check-out';
+  const names = (e.on.length ? e.on : e.unknown).map((k) => `the ${OFF_THINGS[k]}`);
+  const what = names.length > 2 ? `${names.length} things` : names.join(' and ');
+  if (e.on.length) return `${what[0].toUpperCase()}${what.slice(1)} ${e.on.length > 1 ? 'are' : 'is'} still on ${when}. Please switch ${e.on.length > 1 ? 'them' : 'it'} off.${e.air ? ' Please also check the aircon.' : ''}`;
+  if (e.air) return `The room is still cool ${when}. Please check the aircon.`;
+  return `Could not check ${what} after check-out. Please look when you are in the room.`;
+}
 const manilaTime = (atSec: number): string => { const c = clock((Math.floor(atSec / 60) + 8 * 60) % 1440); return `${c.h}:${c.m} ${c.ap}`; };
 export const unitAwayBody = (atSec: number): string => `Guest out since ${manilaTime(atSec)}. This is still a stay. Do not go in.`;
 export function unitOutBody(atSec: number, early: boolean): string {
