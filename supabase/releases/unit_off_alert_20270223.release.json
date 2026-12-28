@@ -4,7 +4,7 @@
   "phase": "expand",
   "source": {
     "branch": "claude/switch-alert",
-    "commit": "64a336ccc9c9aacee444a18bd6a8dc48018027f6"
+    "commit": "711a6e65565690ba9435eb9909a5752225755b03"
   },
   "migrations": [
     "20270223000000_unit_off_alert.sql"
