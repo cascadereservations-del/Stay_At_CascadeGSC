@@ -4,7 +4,7 @@
   "phase": "backfill",
   "source": {
     "branch": "claude/unit-control",
-    "commit": "0000000000000000000000000000000000000000"
+    "commit": "fbcbee65cfab38f230a289d805741f1d8bdafc1b"
   },
   "migrations": [
     "20270224000000_unit_control.sql"
@@ -57,8 +57,8 @@
     "mode": "additive",
     "old_reader": true,
     "old_writer": true,
-    "verified": false,
-    "evidence": "Only new keys in unit_status_v1 and in the sync answer. Old Home Assistant reads only its own list of keys and its report has no cmd, so unit_cmd_v1 answers offline."
+    "verified": true,
+    "evidence": "Only new keys in unit_status_v1 and in the sync answer. Old Home Assistant reads only its own list of keys and its report has no cmd, so unit_cmd_v1 answers offline. Suites on a restored copy (with 20270223): the old keys are all still there."
   },
   "approvals": {
     "production_required": true,
