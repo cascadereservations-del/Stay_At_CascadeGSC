@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_in_push_20270225",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/guest-in-push",
+    "commit": "7e325200658f616267982287732f43bcae1121ea"
+  },
+  "migrations": [
+    "20270225000000_unit_in_push.sql"
+  ],
+  "migration_sha256": {
+    "20270225000000_unit_in_push.sql": "0f1c4bc65aa0cf33da8f0b81c03ab656415327e3ad96ded006ee9e0bfe989826"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261229T015215Z",
+    "verified_at": "2026-12-29T01:58:20.970Z",
+    "production_rule": "One trigger function body and its trigger on unit_status. No table, column, row or grant changes. Nothing is switched.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "body_and_trigger",
+      "query": "select position('unit_in' in pg_get_functiondef('public.unit_out_push_trg()'::regprocedure)) > 0 and (select count(*) = 1 and bool_and(position('in_at' in pg_get_triggerdef(oid)) > 0 and tgenabled = 'O') from pg_trigger where tgname = 'unit_out_push' and tgrelid = 'public.unit_status'::regclass)",
+      "expect": true
+    },
+    {
+      "name": "grants",
+      "query": "select not has_function_privilege('authenticated','public.unit_out_push_trg()','execute') and not has_function_privilege('anon','public.unit_out_push_trg()','execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270225_unit_in_push.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "notify-staff-inbox without the kind unit_in answers bad_kind and sends nothing. The app does not read the trigger."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the suites have not passed on a restored copy"
+  ]
+}
