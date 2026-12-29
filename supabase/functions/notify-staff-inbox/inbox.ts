@@ -8,7 +8,7 @@
 import type { PushResult } from '../_shared/C_webpush.ts';
 import { ALERT_PUSH, alertClaimKey, validGuestAt, type AlertKind } from '../_shared/cascade-core/reply-alert.ts';
 import { DOOR_CODE_URL, doorCodeBody, type DoorCodeEvent, doorCodeTag, parseDoorCodeEvent } from './door-code.ts';
-import { UNIT_IN_TAG, unitInBody, UNIT_CHECK_BODY, UNIT_ZONES_BODY, OFF_THINGS, type OffThing, UNIT_OFF_TAG, unitOffBody, UNIT_ZONES_TAG, UNIT_READY_BODY, UNIT_READY_TAG, UNIT_READY_URL, unitAwayBody, UNIT_OUT_TAG, UNIT_OUT_URL, unitFresh, unitOutBody, dayLabel, hazardBody, hazardKey, HOUSE_PROPERTY_ID, type HazardNoticeRow, isHazardNotice, isImportant, isQuietHour, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
+import { ALERT_THINGS, type AlertThing, PLAIN_CODES, THING_CODES, UNIT_ALERT_TAG, unitAlertBody, type UnitAlertCode, UNIT_IN_TAG, unitInBody, UNIT_CHECK_BODY, UNIT_ZONES_BODY, OFF_THINGS, type OffThing, UNIT_OFF_TAG, unitOffBody, UNIT_ZONES_TAG, UNIT_READY_BODY, UNIT_READY_TAG, UNIT_READY_URL, unitAwayBody, UNIT_OUT_TAG, UNIT_OUT_URL, unitFresh, unitOutBody, dayLabel, hazardBody, hazardKey, HOUSE_PROPERTY_ID, type HazardNoticeRow, isHazardNotice, isImportant, isQuietHour, manilaDate, NOTICE_TAG, NOTICE_URL, noticeBody, rainBody, rainKey, type NoticeEvent, type NoticeRow, parseNoticeEvent } from './notices.ts';
 // XS2 (s84): the same function also tells every active staff phone (topic `notices`) about a scheduled brownout or water interruption (kind `notice`)
 // and about rain during a brownout (kind `rain`); see notices.ts. The inbox kinds above are unchanged.
 
@@ -42,8 +42,8 @@ export type DiscountEvent = { kind: 'discount'; bookingId: string };
 export const DISCOUNT_BODY = 'A guest discount needs you. Tap to open.';
 export const DISCOUNT_URL = './#pricing/confirm';
 export const DISCOUNT_TAG = 'discount';
-/** unit_out_push: unit_out = the guest has left (early: not sure yet); unit_check = the check-out time has passed; unit_away = the guest is out for a long time in the stay; unit_ready = check-in is near and the room is not marked ready; unit_zones = the check-out day has started and staff can see the zones; unit_off = something is still on after the check-out; unit_in = the sensors saw the guest check in. at = epoch seconds; it keys the claim. */
-export type UnitOutEvent = { kind: 'unit_in'; propertyId: string; at: number } | { kind: 'unit_out'; propertyId: string; at: number; early: boolean } | { kind: 'unit_check'; propertyId: string; at: number } | { kind: 'unit_away'; propertyId: string; at: number } | { kind: 'unit_ready'; propertyId: string; at: number } | { kind: 'unit_zones'; propertyId: string; at: number } | { kind: 'unit_off'; propertyId: string; at: number; on: OffThing[]; unknown: OffThing[]; air: boolean };
+/** unit_out_push: unit_out = the guest has left (early: not sure yet); unit_check = the check-out time has passed; unit_away = the guest is out for a long time in the stay; unit_ready = check-in is near and the room is not marked ready; unit_zones = the check-out day has started and staff can see the zones; unit_off = something is still on after the check-out; unit_in = the sensors saw the guest check in; unit_alert = something in the unit did not do what it must. at = epoch seconds; it keys the claim. */
+export type UnitOutEvent = { kind: 'unit_alert'; propertyId: string; at: number; code: UnitAlertCode; things: AlertThing[] } | { kind: 'unit_in'; propertyId: string; at: number } | { kind: 'unit_out'; propertyId: string; at: number; early: boolean } | { kind: 'unit_check'; propertyId: string; at: number } | { kind: 'unit_away'; propertyId: string; at: number } | { kind: 'unit_ready'; propertyId: string; at: number } | { kind: 'unit_zones'; propertyId: string; at: number } | { kind: 'unit_off'; propertyId: string; at: number; on: OffThing[]; unknown: OffThing[]; air: boolean };
 export type InboxEvent = DiscountEvent | GuestEvent | NoticeEvent | ResendEvent | GuideNameEvent | AnswerEvent | DoorCodeEvent | UnitOutEvent;
 export const RESEND_TAG = 'meter-resend';
 /** The lock-screen sentence: plain, no amount, no guest name, no admin note. The stay date is the checkout day ("Thu 22 Oct"). */
@@ -55,10 +55,17 @@ export function parseEvent(raw: unknown): { ok: true; value: InboxEvent } | { ok
   const b = raw as Record<string, unknown>;
   if (b.kind === 'notice' || b.kind === 'rain' || b.kind === 'hazard') return parseNoticeEvent(b);
   if (b.kind === 'door_code') return parseDoorCodeEvent(b); // door_codes_20270206: reason, count and batch key only
-  if (b.kind === 'unit_in' || b.kind === 'unit_out' || b.kind === 'unit_check' || b.kind === 'unit_away' || b.kind === 'unit_ready' || b.kind === 'unit_zones' || b.kind === 'unit_off') {
+  if (b.kind === 'unit_in' || b.kind === 'unit_out' || b.kind === 'unit_check' || b.kind === 'unit_away' || b.kind === 'unit_ready' || b.kind === 'unit_zones' || b.kind === 'unit_off' || b.kind === 'unit_alert') {
     if (typeof b.property_id !== 'string' || b.property_id.toLowerCase() !== HOUSE_PROPERTY_ID) return { ok: false, reason: 'bad_property_id' };
     if (!Number.isSafeInteger(b.at)) return { ok: false, reason: 'bad_at' };
     const base = { propertyId: HOUSE_PROPERTY_ID, at: b.at as number };
+    if (b.kind === 'unit_alert') {
+      const named = THING_CODES.some((c) => c === b.code);
+      if (!named && !PLAIN_CODES.some((c) => c === b.code)) return { ok: false, reason: 'bad_code' };
+      const t = b.things;
+      if (!Array.isArray(t) || new Set(t).size !== t.length || !t.every((k) => typeof k === 'string' && Object.hasOwn(ALERT_THINGS, k)) || named !== t.length > 0) return { ok: false, reason: 'bad_things' };
+      return { ok: true, value: { kind: b.kind, ...base, code: b.code as UnitAlertCode, things: t as AlertThing[] } };
+    }
     if (b.kind === 'unit_off') {
       const things = (v: unknown): v is OffThing[] => Array.isArray(v) && v.length <= 3 && new Set(v).size === v.length && v.every((k) => typeof k === 'string' && Object.hasOwn(OFF_THINGS, k));
       if (!things(b.on) || !things(b.unknown) || typeof b.air !== 'boolean' || !(b.on.length || b.unknown.length || b.air)) return { ok: false, reason: 'bad_things' };
@@ -94,6 +101,7 @@ export function claimKey(e: InboxEvent, nowMs: number): string {
   if (e.kind === 'rain') return rainKey(e.from);
   if (e.kind === 'hazard') return hazardKey(e.noticeId);
   if (e.kind === 'unit_out') return `unit_out:${e.propertyId}:${e.at}`; // one push per departure, early or not
+  if (e.kind === 'unit_alert') return `unit_alert:${e.propertyId}:${e.code}:${e.at}`;
   if (e.kind === 'unit_in' || e.kind === 'unit_check' || e.kind === 'unit_away' || e.kind === 'unit_ready' || e.kind === 'unit_zones' || e.kind === 'unit_off') return `${e.kind}:${e.propertyId}:${e.at}`;
   if (e.kind === 'door_code') return `door_code:${e.key}`; // the door-codes function's batch key: one push per batch, ever
   if (e.kind === 'guide_name') return `guide_name:${Math.floor(nowMs / BUCKET_MS)}`; // one push per 15 minutes, any hour
@@ -171,6 +179,13 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
     if (!unitFresh(e.at, d.nowMs(), 12)) return { ok: true, skipped: 'not_important', push: none };
     subs = await withStaff(d, await d.recipients());
     message = { title: INBOX_TITLE, body: unitInBody(e.at), url: UNIT_READY_URL, tag: UNIT_IN_TAG };
+  } else if (e.kind === 'unit_alert') {
+    // Owner and admin act on it in the app; the stove is for the staff phones too. 06:00 to 20:00, and never older than 2 hours: after that the lead chat reads it in the check.
+    if (!unitFresh(e.at, d.nowMs(), 2)) return { ok: true, skipped: 'not_important', push: none };
+    if (isQuietHour(d.nowMs())) return { ok: true, skipped: 'quiet_hours', push: none };
+    subs = await d.recipients();
+    if (e.code === 'stove') subs = await withStaff(d, subs);
+    message = { title: INBOX_TITLE, body: unitAlertBody(e), url: UNIT_OUT_URL, tag: `${UNIT_ALERT_TAG}-${e.code}` };
   } else if (e.kind === 'unit_out' || e.kind === 'unit_check' || e.kind === 'unit_away' || e.kind === 'unit_ready' || e.kind === 'unit_zones' || e.kind === 'unit_off') {
     // not claimed when stale or quiet: nothing was sent
     if (!unitFresh(e.at, d.nowMs(), { unit_out: 12, unit_check: 1, unit_away: 24, unit_ready: 1, unit_zones: 1, unit_off: 12 }[e.kind])) return { ok: true, skipped: 'not_important', push: none };
