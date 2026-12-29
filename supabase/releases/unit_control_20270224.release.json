@@ -4,7 +4,7 @@
   "phase": "backfill",
   "source": {
     "branch": "claude/unit-control",
-    "commit": "fbcbee65cfab38f230a289d805741f1d8bdafc1b"
+    "commit": "373a0760fdc1d32d3959293f5f476c718e044836"
   },
   "migrations": [
     "20270224000000_unit_control.sql"
