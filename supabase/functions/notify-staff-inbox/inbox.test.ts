@@ -470,7 +470,7 @@ Deno.test('unit_alert: only known codes and things pass, and nothing else is car
 Deno.test('unit_alert: the exact words, one claim for each event and code, the inbox phones', async () => {
   for (const [code, things, body] of [
     ['still_on', ['tv', 'kettle'], 'The guest seems to be out since 11:05 am. Still on: TV, kettle plug. Check first, then switch off in the app.'],
-    ['came_on', ['purifier'], 'Came on at 11:05 am with the guest out: purifier. Please check.'],
+    ['came_on', ['purifier'], 'Came on with the guest out: purifier. Last at 11:05 am. Please check.'],
     ['not_on', ['tv', 'exhaust', 'aircon'], 'Did not switch on: TV, exhaust, aircon. Please check.'],
     ['not_off', ['lamp', 'stove'], 'Did not switch off: lamp, stove. Please check.'],
     ['fridge', [], 'The fridge plug is off. Please switch it on.'],

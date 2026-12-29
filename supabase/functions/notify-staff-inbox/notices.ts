@@ -145,7 +145,7 @@ export function unitAlertBody(e: { at: number; code: UnitAlertCode; things: Aler
   switch (e.code) {
     // "seems": one guest can leave and the other can sleep, so look before you switch off
     case 'still_on': return `The guest seems to be out since ${manilaTime(e.at)}. Still on: ${what}. Check first, then switch off in the app.`;
-    case 'came_on': return `Came on at ${manilaTime(e.at)} with the guest out: ${what}. Please check.`;
+    case 'came_on': return `Came on with the guest out: ${what}. Last at ${manilaTime(e.at)}. Please check.`;
     case 'not_on': return `Did not switch on: ${what}. Please check.`;
     case 'not_off': return `Did not switch off: ${what}. Please check.`;
     case 'stove': return 'The stove is on and nobody is seen in the kitchen. Please ask the guest.';
