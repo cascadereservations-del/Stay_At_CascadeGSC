@@ -132,6 +132,29 @@ const manilaTime = (atSec: number): string => { const c = clock((Math.floor(atSe
 // unit_in: the guest has checked in (public.unit_out_push_trg). It opens Today, where the cards change.
 export const UNIT_IN_TAG = 'unit-in';
 export const unitInBody = (atSec: number): string => `Guest checked in ${manilaTime(atSec)}. Knock before you go in.`;
+// unit_alert: the result check on the server found that something did not do what it must (public.unit_alert_v1). A closed map of codes and things: no free text reaches the lock screen.
+export const UNIT_ALERT_TAG = 'unit-alert';
+export const ALERT_THINGS = { tv: 'TV', stove: 'stove', kettle: 'kettle plug', exhaust: 'exhaust', lamp: 'lamp', purifier: 'purifier', aircon: 'aircon' } as const;
+export type AlertThing = keyof typeof ALERT_THINGS;
+/** The codes that name things, and the codes that do not. */
+export const THING_CODES = ['still_on', 'came_on', 'not_on', 'not_off'] as const;
+export const PLAIN_CODES = ['stove', 'fridge', 'plugs', 'air_warm', 'air_cool'] as const;
+export type UnitAlertCode = (typeof THING_CODES)[number] | (typeof PLAIN_CODES)[number];
+export function unitAlertBody(e: { at: number; code: UnitAlertCode; things: AlertThing[] }): string {
+  const what = e.things.map((k) => ALERT_THINGS[k]).join(', ');
+  switch (e.code) {
+    // "seems": one guest can leave and the other can sleep, so look before you switch off
+    case 'still_on': return `The guest seems to be out since ${manilaTime(e.at)}. Still on: ${what}. Check first, then switch off in the app.`;
+    case 'came_on': return `Came on with the guest out: ${what}. Last at ${manilaTime(e.at)}. Please check.`;
+    case 'not_on': return `Did not switch on: ${what}. Please check.`;
+    case 'not_off': return `Did not switch off: ${what}. Please check.`;
+    case 'stove': return 'The stove is on and nobody is seen in the kitchen. Please ask the guest.';
+    case 'fridge': return 'The fridge plug is off. Please switch it on.';
+    case 'plugs': return 'Three or more plugs went off in a stay. Please check the unit.';
+    case 'air_warm': return 'The aircon is on, but the room does not cool. Please check it.';
+    case 'air_cool': return 'The aircon still cools after the check-out. Please check it.';
+  }
+}
 export const unitAwayBody = (atSec: number): string => `Guest out since ${manilaTime(atSec)}. This is still a stay. Do not go in.`;
 export function unitOutBody(atSec: number, early: boolean): string {
   const at = manilaTime(atSec);

@@ -455,3 +455,53 @@ Deno.test('unit_in: at night owner and admin only; a failed staff read still tel
   assertEquals((await runInbox(inn(), fake({ ...o, recipients: async () => null }).deps)).ok, false);
   assertEquals((await runInbox(inn(AT - 13 * 3600), fake(o).deps)).push.sent, 0);
 });
+
+// unit_alert: the result check of the unit. AT is 11:05 am Manila, NOW 11:07 am.
+const alr = (code = 'still_on', things = ['tv', 'kettle'], at: number = AT) => ({ kind: 'unit_alert', property_id: HOUSE, at, code, things });
+const alrEvent = (b: unknown) => { const p = parseEvent(b); if (!p.ok) throw new Error(p.reason); return p.value; };
+Deno.test('unit_alert: only known codes and things pass, and nothing else is carried', () => {
+  assertEquals(parseEvent({ ...alr(), text: 'Juan' }), { ok: true, value: { kind: 'unit_alert', propertyId: HOUSE, at: AT, code: 'still_on', things: ['tv', 'kettle'] } });
+  for (const code of [undefined, 'x', 'toString', 1]) assertEquals(parseEvent({ ...alr(), code }), { ok: false, reason: 'bad_code' });
+  for (const things of [undefined, 'tv', [], ['fridge'], ['toString'], ['tv', 'tv'], [1]]) assertEquals(parseEvent({ ...alr(), things }), { ok: false, reason: 'bad_things' });
+  assertEquals(parseEvent(alr('fridge', ['tv'])), { ok: false, reason: 'bad_things' });
+  assertEquals(parseEvent({ ...alr(), property_id: 'x' }), { ok: false, reason: 'bad_property_id' });
+  assertEquals(parseEvent({ ...alr(), at: '1' }), { ok: false, reason: 'bad_at' });
+});
+Deno.test('unit_alert: the exact words, one claim for each event and code, the inbox phones', async () => {
+  for (const [code, things, body] of [
+    ['still_on', ['tv', 'kettle'], 'The guest seems to be out since 11:05 am. Still on: TV, kettle plug. Check first, then switch off in the app.'],
+    ['came_on', ['purifier'], 'Came on with the guest out: purifier. Last at 11:05 am. Please check.'],
+    ['not_on', ['tv', 'exhaust', 'aircon'], 'Did not switch on: TV, exhaust, aircon. Please check.'],
+    ['not_off', ['lamp', 'stove'], 'Did not switch off: lamp, stove. Please check.'],
+    ['fridge', [], 'The fridge plug is off. Please switch it on.'],
+    ['plugs', [], 'Three or more plugs went off in a stay. Please check the unit.'],
+    ['air_warm', [], 'The aircon is on, but the room does not cool. Please check it.'],
+    ['air_cool', [], 'The aircon still cools after the check-out. Please check it.'],
+  ] as [string, string[], string][]) {
+    const f = fake({ noticeRecipients: async () => { throw new Error('staff phones are not asked'); } });
+    const out = await runInbox(alrEvent(alr(code, things)), f.deps);
+    assertEquals(out.push.sent, 2);
+    assertEquals(f.sent[0].m, { title: 'Cascade Staff', body, url: './#unit', tag: `unit-alert-${code}` });
+    assert(f.calls.includes(`claim:unit_alert:${HOUSE}:${code}:${AT}`));
+  }
+});
+Deno.test('unit_alert: the stove also goes to the staff phones, each phone once', async () => {
+  const f = fake({ noticeRecipients: async () => [subs[1], { ...subs[1], id: 's3' }] });
+  await runInbox(alrEvent(alr('stove', [])), f.deps);
+  assertEquals(f.sent.map((s) => s.id), ['s1', 's2', 's3']);
+  assertEquals((f.sent[0].m as { body: string }).body, 'The stove is on and nobody is seen in the kitchen. Please ask the guest.');
+});
+Deno.test('unit_alert: too old, too far ahead or in the quiet hours sends and claims nothing; already claimed sends nothing', async () => {
+  const sec = NOW / 1000;
+  for (const [at, now, skipped] of [
+    [sec - 7201, NOW, 'not_important'], [sec + 301, NOW, 'not_important'], [sec - 7199, NOW, undefined],
+    [Date.UTC(2026, 9, 14, 12, 0) / 1000 - 60, Date.UTC(2026, 9, 14, 12, 0), 'quiet_hours'], [Date.UTC(2026, 9, 14, 12, 0) / 1000 - 60, Date.UTC(2026, 9, 14, 11, 59, 59), undefined],
+  ] as [number, number, string | undefined][]) {
+    const f = fake({ nowMs: () => now });
+    assertEquals((await runInbox(alrEvent(alr('still_on', ['tv'], at)), f.deps)).skipped, skipped);
+    if (skipped) assertEquals([f.calls, f.sent], [[], []]);
+  }
+  const g = fake({ claim: async () => false });
+  assertEquals((await runInbox(alrEvent(alr()), g.deps)).skipped, 'already_sent');
+  assertEquals(g.sent, []);
+});
