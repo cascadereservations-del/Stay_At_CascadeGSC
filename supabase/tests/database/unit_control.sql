@@ -1,6 +1,6 @@
 -- unit_control_20270224: switches from the app, the light call of Home Assistant, the new keys of the unit page. MADE-UP property, people and values only. Inside begin/rollback.
 begin;
-select plan(50);
+select plan(54);
 
 -- 1. Rights
 select ok(has_function_privilege('authenticated', 'public.unit_cmd_v1(text,text)', 'execute') and not has_function_privilege('anon', 'public.unit_cmd_v1(text,text)', 'execute'), 'commands: signed-in people only');
@@ -83,6 +83,12 @@ select is((select result from public.unit_commands where id = (select young from
 select pg_temp.sync(jsonb_build_object('q', 'cmd', 'done', jsonb_build_array(jsonb_build_object('id', young, 'r', 'no_answer')))) from ids;
 select is((select result from public.unit_commands where id = (select young from ids)), 'done', 'a second result changes nothing');
 
+delete from public.unit_commands;
+create temp table two as select pg_temp.row('lamp', 'on', 5, true) lamp, pg_temp.row('tv', 'on', 1) tv;
+select is(pg_temp.sync(jsonb_build_object('q', 'cmd', 'done', jsonb_build_array(jsonb_build_object('id', lamp, 'r', 'done'))))->'cmds', '[]'::jsonb, 'a call with results takes no command') from two;
+select is(pg_temp.sync('{"q": "cmd", "done": []}')#>>'{cmds,0,id}', (select tv::text from two), 'the next empty call gets the TV');
+select is(pg_temp.sync('{"q": "cmd", "done": null}')->'cmds', '[]'::jsonb, 'and only once');
+
 -- 5. The minute call
 delete from public.unit_commands;
 create temp table o as select pg_temp.row('lamp', 'on', 91, true) lost, pg_temp.row('tv', 'on', 80, true) open, pg_temp.row('stove', 'on', 2678400, true, 'done') ancient;
@@ -119,6 +125,13 @@ select pg_temp.put(p_drop => 'cmd');
 select is(pg_temp.st('owner')->>'can', 'false', 'can: no without commands');
 select pg_temp.put(p_age => '151 seconds');
 select is(pg_temp.st('owner')->>'can', 'false', 'can: no with an old report');
+
+-- the guest is marked as checked in, Home Assistant still says empty
+insert into public.calendar_events(property_id, uid, source, status, checkin_date, checkout_date, guest_name) values ('ee700000-0000-4000-8000-0000000000d1', 'zz-uc-1@test.invalid', 'airbnb', 'confirmed', '2028-03-10', '2028-03-12', 'Zed One');
+insert into public.staff_stay_marks(property_id, stay_key, kind, item_key, value, updated_by, updated_at) values ('ee700000-0000-4000-8000-0000000000d1', public.s137_stay_key_v1('zz-uc-1@test.invalid'), 'checked_in', 'stay', 'done', gen_random_uuid(), '2028-03-10 14:30+08');
+insert into public.unit_status(property_id, at, status) select 'ee700000-0000-4000-8000-0000000000d1', '2028-03-10 14:59:30+08', b from j on conflict (property_id) do update set at = excluded.at, status = excluded.status;
+select ok(x ? 'batt' and x ? 'cuts' and x->>'guest_in' = 'true' and not x ?| array['room', 'pm', 'on'], 'cleaner, guest checked in: no temperature, dust or "on"')
+  from (select public.unit_status_at_v1('ee700000-0000-4000-8000-0000000000d1', 'cleaner', '2028-03-10 15:00+08') x) q;
 
 -- 7. The last commands
 select pg_temp.put();

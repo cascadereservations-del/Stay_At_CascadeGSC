@@ -70,7 +70,9 @@ $a$, $b$then raise exception 'bad_status' using errcode = '22023'; end if;
         from (select substring(x->>'id' from '^[0-9]{1,15}$')::bigint id, x->>'r' r from jsonb_array_elements(p_status->'done') x) d
        where c.id = d.id and c.property_id = v_pid and c.taken_at is not null and c.result is null and d.r in ('done', 'sent', 'no_answer', 'refused');
     end if;
+    -- Home Assistant drops the answer of a call that brings results, so such a call takes nothing.
     with t as (update public.unit_commands c set taken_at = v_now where c.property_id = v_pid and c.taken_at is null and c.created_at > v_now - interval '30 seconds'
+                 and coalesce(jsonb_array_length(case when jsonb_typeof(p_status->'done') = 'array' then p_status->'done' end), 0) = 0
                returning c.id, c.device, c.action, c.created_at)
     select jsonb_build_object('cmds', coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'device', t.device, 'action', t.action, 'at', extract(epoch from t.created_at)::bigint) order by t.id), '[]'),
                               'as_of', extract(epoch from v_now)::bigint) into v_store from t;
@@ -89,7 +91,7 @@ $b$),
   -- The check-in on the first day$a$, $b$    -- unit_control: the cleaner gets batteries and cuts always; temperature, dust and what is on only in the empty unit.
     v_out := v_out || jsonb_build_object('batt', jsonb_build_object('lock', (select d.battery from public.door_lock_status d where d.property_id = p_property_id),
       'main', j#>'{batt,main}', 'gate', j#>'{batt,gate}'), 'cuts', j->'cuts');
-    if v_live and not v_stay then
+    if v_live and not v_stay and v_in is null then
       v_out := v_out || jsonb_build_object('room', jsonb_build_object('t', j#>'{room,t}'), 'pm', j->'pm');
       if jsonb_typeof(j->'ctl') = 'object' then
         v_out := v_out || jsonb_build_object('on', (select coalesce(jsonb_agg(dev), '[]') from unnest(array['lamp', 'tv', 'stove', 'kettle', 'purifier']) dev where j->'ctl'->>dev = 'on'));
