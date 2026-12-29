@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_alert_20270226",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/unit-alert",
+    "commit": "eca8be72c16504e12c871c99c53f220e478d7549"
+  },
+  "migrations": [
+    "20270226000000_unit_alert.sql"
+  ],
+  "migration_sha256": {
+    "20270226000000_unit_alert.sql": "290c98b37edff82d9d394bc29798a339acad648d8796e1bfb2cb6e6bbe689b7d"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261229T015215Z",
+    "verified_at": "2026-12-29T01:58:20.970Z",
+    "production_rule": "One new function. No table, column, row or grant of another object changes.",
+    "notes": "Stamp a fresh backup if the restore point is older than one hour at apply time."
+  },
+  "forward_verification": [
+    {
+      "name": "function_and_grants",
+      "query": "select has_function_privilege('anon','public.unit_alert_v1(jsonb)','execute') and not has_function_privilege('authenticated','public.unit_alert_v1(jsonb)','execute')",
+      "expect": true
+    },
+    {
+      "name": "definer",
+      "query": "select prosecdef and 'search_path=\"\"' = any(proconfig) from pg_proc where oid = 'public.unit_alert_v1(jsonb)'::regprocedure",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270226_unit_alert.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "New function only. Nothing calls it until the server check runs with --alert."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the suites have not passed on a restored copy"
+  ]
+}
