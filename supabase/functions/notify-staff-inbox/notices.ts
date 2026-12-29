@@ -129,6 +129,9 @@ export function unitOffBody(e: { at: number; on: OffThing[]; unknown: OffThing[]
   return `Could not check ${what} after check-out. Please look when you are in the room.`;
 }
 const manilaTime = (atSec: number): string => { const c = clock((Math.floor(atSec / 60) + 8 * 60) % 1440); return `${c.h}:${c.m} ${c.ap}`; };
+// unit_in: the guest has checked in (public.unit_out_push_trg). It opens Today, where the cards change.
+export const UNIT_IN_TAG = 'unit-in';
+export const unitInBody = (atSec: number): string => `Guest checked in ${manilaTime(atSec)}. Knock before you go in.`;
 export const unitAwayBody = (atSec: number): string => `Guest out since ${manilaTime(atSec)}. This is still a stay. Do not go in.`;
 export function unitOutBody(atSec: number, early: boolean): string {
   const at = manilaTime(atSec);

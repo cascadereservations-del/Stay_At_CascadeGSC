@@ -428,3 +428,30 @@ Deno.test('unit_off: only known things pass, and at least one problem', () => {
     assertEquals(parseEvent({ ...b, ...bad }), { ok: false, reason: 'bad_things' });
   }
 });
+
+// Lloyd 2026-12-29: everyone is told when the guest checks in.
+const inn = (at: number = AT) => ({ kind: 'unit_in' as const, propertyId: HOUSE, at });
+Deno.test('unit_in: parse carries the house and the time only', () => {
+  assertEquals(parseEvent({ kind: 'unit_in', property_id: HOUSE, at: AT, name: 'Juan', early: true }), { ok: true, value: inn() });
+  assertEquals(parseEvent({ kind: 'unit_in', property_id: 'x', at: AT }), { ok: false, reason: 'bad_property_id' });
+  assertEquals(parseEvent({ kind: 'unit_in', property_id: HOUSE, at: '1' }), { ok: false, reason: 'bad_at' });
+});
+Deno.test('unit_in: owner, admin and staff phones, each once; fixed words, no name; claimed once', async () => {
+  const s = (id: string) => ({ id, endpoint: 'https://push.example/' + id, p256dh: 'p', auth: 'a' });
+  const seen = new Set<string>();
+  const f = fake({ recipients: async () => [s('owner'), s('admin')], noticeRecipients: async () => [s('admin'), s('cleaner')], claim: async (k) => !seen.has(k) && !!seen.add(k) });
+  assertEquals((await runInbox(inn(), f.deps)).push.sent, 3);
+  assertEquals([...seen], [`unit_in:${HOUSE}:${AT}`]);
+  assertEquals(f.sent[0].m, { title: 'Cascade Staff', body: 'Guest checked in 11:05 am. Knock before you go in.', url: './#home', tag: 'unit-in' });
+  await runInbox(inn(), f.deps);
+  assertEquals(f.sent.length, 3);
+});
+Deno.test('unit_in: at night owner and admin only; a failed staff read still tells them; a failed admin read fails; an old check-in is not told', async () => {
+  const s = (id: string) => ({ id, endpoint: 'https://push.example/' + id, p256dh: 'p', auth: 'a' });
+  const night = Date.UTC(2026, 9, 14, 13, 0, 0); // 21:00 Manila
+  const o = { recipients: async () => [s('owner')], noticeRecipients: async () => [s('cleaner')] };
+  assertEquals((await runInbox(inn(night / 1000 - 60), fake({ ...o, nowMs: () => night }).deps)).push.sent, 1);
+  assertEquals((await runInbox(inn(), fake({ ...o, noticeRecipients: async () => null }).deps)).push.sent, 1);
+  assertEquals((await runInbox(inn(), fake({ ...o, recipients: async () => null }).deps)).ok, false);
+  assertEquals((await runInbox(inn(AT - 13 * 3600), fake(o).deps)).push.sent, 0);
+});
