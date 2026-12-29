@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_control_20270224",
+  "phase": "backfill",
+  "source": {
+    "branch": "claude/unit-control",
+    "commit": "0000000000000000000000000000000000000000"
+  },
+  "migrations": [
+    "20270224000000_unit_control.sql"
+  ],
+  "migration_sha256": {
+    "20270224000000_unit_control.sql": "d9c02b6a9a8db8becdae98fade2137ac691f5f2ac3023323707f5b7d1bbc6bdc"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261228T141233Z",
+    "verified_at": "2026-12-28T14:25:06.000Z",
+    "production_rule": "One new table (empty), one new function and two function bodies. No column, row or grant of an existing object changes at apply time. Nothing is switched.",
+    "notes": "Stamp a fresh backup before apply: this restore point is the copy that the suites used."
+  },
+  "forward_verification": [
+    {
+      "name": "bodies_changed",
+      "query": "select position('unit_commands' in pg_get_functiondef('public.unit_sync_v1(jsonb)'::regprocedure)) > 0 and position('lock_batt' in pg_get_functiondef('public.unit_sync_v1(jsonb)'::regprocedure)) > 0 and position('unit_commands' in pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure)) > 0 and position('door_lock_status' in pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure)) > 0",
+      "expect": true
+    },
+    {
+      "name": "grants",
+      "query": "select has_function_privilege('authenticated','public.unit_cmd_v1(text,text)','execute') and not has_function_privilege('anon','public.unit_cmd_v1(text,text)','execute') and has_function_privilege('anon','public.unit_sync_v1(jsonb)','execute') and not has_function_privilege('authenticated','public.unit_status_at_v1(uuid,text,timestamptz)','execute')",
+      "expect": true
+    },
+    {
+      "name": "table_closed",
+      "query": "select (select relrowsecurity from pg_class where oid = 'public.unit_commands'::regclass) and not has_table_privilege('anon','public.unit_commands','select') and not has_table_privilege('authenticated','public.unit_commands','select')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time; roll back Home Assistant first when it is already installed",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270224_unit_control.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": false,
+    "evidence": "Only new keys in unit_status_v1 and in the sync answer. Old Home Assistant reads only its own list of keys and its report has no cmd, so unit_cmd_v1 answers offline."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the suites have not passed on a restored copy"
+  ]
+}
