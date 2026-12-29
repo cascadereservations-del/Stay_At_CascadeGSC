@@ -42,7 +42,8 @@ select is((select first_name from public.unit_stay_times_v1('ee500000-0000-4000-
 select is(pg_temp.st('owner', '2028-03-09 10:00+08')->>'state', 'not_set_up', 'no report: not set up');
 select pg_temp.put((select b from j), '2028-03-09 10:00+08');
 select ok(pg_temp.st('cleaner', '2028-03-09 10:01+08') @> '{"state": "empty", "stay": false, "test": true}' and pg_temp.st('cleaner', '2028-03-09 10:01+08') ? 'zones' and pg_temp.st('cleaner', '2028-03-09 10:01+08') ? 'doors', 'cleaner, empty: status, doors, zones');
-select ok(not pg_temp.st('cleaner', '2028-03-09 10:01+08') ?| array['plugs', 'w', 'kwh', 'room', 'pm', 'lux', 'batt', 'cuts', 'taps', 'name', 'backup'], 'cleaner: no power, air or device data');
+-- unit_control_20270224: the cleaner now has batteries, cuts, and in the empty unit temperature and dust
+select ok(not pg_temp.st('cleaner', '2028-03-09 10:01+08') ?| array['plugs', 'w', 'kwh', 'lux', 'taps', 'name', 'backup', 'online'] and pg_temp.st('cleaner', '2028-03-09 10:01+08')->'room' = '{"t": 27.5}'::jsonb, 'cleaner: no power or device data');
 select ok(pg_temp.st('owner', '2028-03-09 10:01+08') @> '{"w": 95, "kwh": 3.2, "pm": 9, "lux": 12}' and pg_temp.st('owner', '2028-03-09 10:01+08')#>>'{plugs,0,w}' = '40', 'owner, empty: live power');
 select is(pg_temp.st('admin', '2028-03-09 10:01+08')#>>'{next,name}', 'Zed', 'next guest: first name only');
 
@@ -110,7 +111,7 @@ insert into public.calendar_events(property_id, uid, source, status, checkin_dat
   ('ee500000-0000-4000-8000-0000000000a1', 'zz-un-now@test.invalid', 'direct', 'confirmed', (now() at time zone 'Asia/Manila')::date - 2, (now() at time zone 'Asia/Manila')::date + 2, 'Wu Now'),
   ('ee500000-0000-4000-8000-0000000000a1', 'zz-un-blk@test.invalid', 'airbnb', 'blocked', (now() at time zone 'Asia/Manila')::date - 2, (now() at time zone 'Asia/Manila')::date + 2, null);
 create temp table a as select pg_temp.sync(repeat('k', 48), (select b from j)) v;
-select is((select string_agg(k, ',' order by k) from a, jsonb_object_keys(v) k), 'as_of,block,ci,co,cut_from,cut_to,empty,entry_staff,not_guest,nx,rdy,way', 'sync answers with times only');
+select is((select string_agg(k, ',' order by k) from a, jsonb_object_keys(v) k), 'as_of,block,ci,cmd,co,cut_from,cut_to,empty,entry_staff,lock_at,lock_batt,lock_on,not_guest,nx,rdy,way', 'sync answers with times and the lock only');
 select ok((select bool_and(jsonb_typeof(x.value) = 'number') from a, jsonb_each(v) x), 'each answer is a number: no name can be in it');
 select is((select (v->>'block')::bigint from a), 0::bigint, 'a block inside a confirmed stay is not a block');
 
