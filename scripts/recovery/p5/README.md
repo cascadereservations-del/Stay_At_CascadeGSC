@@ -19,15 +19,15 @@ the vault; the DB URL reaches Alfred only as a root-only env file that a trap de
 ## Approved cadence, pending explicit registration
 
 `Invoke-CascadeRecoverySchedule.ps1` is the non-secret runner. `Install-CascadeRecoverySchedule.ps1`
-registers a weekly Sunday 08:00 Manila backup and a first-Sunday 09:00 Manila restore drill. The
+registers a weekly Sunday 08:00 Manila backup and a Sunday 09:00 Manila restore drill that runs until one passes in 28 days. The
 task principal uses Lloyd's interactive token and starts when available, so the workstation must be
 on and Lloyd signed in. Registration is intentionally a separate approval because the recurring
 tasks access owner-only production credentials and write sensitive encrypted backups.
 
 The photo modes run through the same runner (`-Mode Photos`, `-Mode PhotosDrill`) inside a Git Bash login shell, so Git's
 `openssl`, `tar` and `sha256sum` are on PATH. They need only the passphrase file: the service-role key is read into memory through the stored
-Supabase CLI login (`npx supabase projects api-keys`) and is never written, logged or passed in an argument. The installer also registers
-`Cascade Guest ID Photos Daily Backup` (08:20 Manila) and `Cascade Guest ID Photos Monthly Drill` (first Sunday 09:30). To decrypt one photo by hand:
+Supabase CLI login (`supabase projects api-keys`) and is never written, logged or passed in an argument. The installer also registers
+`Cascade Guest ID Photos Daily Backup` (08:20 Manila) and `Cascade Guest ID Photos Monthly Drill` (Sunday 09:30, until one passes in 28 days). To decrypt one photo by hand:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha512 -pass file:%USERPROFILE%\Cascade-Secrets\supabase-backup-passphrase.txt -in X.jpg.enc -out X.jpg`.
 
 ## Retired path
@@ -42,3 +42,13 @@ restore or use it for current recovery work.
 The Supabase schema has `kb_documents.embedding vector`. A bare `postgres` image has no
 pgvector, so `pg_restore` silently skipped that table and every proof before 2026-09-09
 reported one table short while passing. The TOC assertion exists so that can never pass again.
+
+## Heartbeats, the drill gate, other buckets (30 Dec 2026)
+
+- `database-backup` and `database-restore-drill` report to `job_heartbeats` through `guest-id-photos.mjs beat`; so do
+  `storage-files-backup` and `storage-files-drill`. A heartbeat that cannot be sent only warns.
+- `-MonthlyGate` skips only when a drill **passed** in the last 28 days (read from the logs), so a missed or failed drill is
+  run by the next Sunday task. It was "first seven days of the month", which skipped December without a sound.
+- The daily photo task also backs up booking-receipts, expense-receipts, inventory-photos and cleaning-photos into
+  `storage-files/<bucket>` (same passphrase, same Alfred mirror). Restore: `node guest-id-photos.mjs restore-files <new dir>`.
+- `-DryRun` with `-MonthlyGate` says whether a drill is due and does nothing else.

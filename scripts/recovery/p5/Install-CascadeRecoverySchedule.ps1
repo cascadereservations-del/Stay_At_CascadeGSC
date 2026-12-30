@@ -21,7 +21,7 @@ $restoreAction = New-ScheduledTaskAction -Execute $powershell `
   -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$runner`" -Mode Restore -MonthlyGate"
 $restoreTrigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Sunday -At '09:00'
 $restore = New-ScheduledTask -Action $restoreAction -Trigger $restoreTrigger -Settings $settings -Principal $principal `
-  -Description 'First-Sunday disposable restore drill of the latest COMPLETE Cascade backup via Alfred.'
+  -Description 'Monthly (Sunday, until a drill passes) disposable restore drill of the latest COMPLETE Cascade backup via Alfred.'
 Register-ScheduledTask -TaskName 'Cascade Supabase Monthly Restore Drill' -InputObject $restore -Force | Out-Null
 
 # SPEC-40: guest ID photo backup (daily, encrypted, incremental) and its monthly restore drill. Heartbeats
@@ -37,7 +37,7 @@ $photosDrillAction = New-ScheduledTaskAction -Execute $powershell `
   -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$runner`" -Mode PhotosDrill -MonthlyGate"
 $photosDrillTrigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Sunday -At '09:30'
 $photosDrill = New-ScheduledTask -Action $photosDrillAction -Trigger $photosDrillTrigger -Settings $settings -Principal $principal `
-  -Description 'First-Sunday in-memory restore drill of the newest guest ID photo chain: decrypt, coverage of the live bucket, Alfred copy.'
+  -Description 'Monthly (Sunday, until a drill passes) in-memory restore drill of the newest guest ID photo chain: decrypt, coverage of the live bucket, Alfred copy.'
 Register-ScheduledTask -TaskName 'Cascade Guest ID Photos Monthly Drill' -InputObject $photosDrill -Force | Out-Null
 
 Get-ScheduledTask -TaskName 'Cascade Supabase Weekly Backup', 'Cascade Supabase Monthly Restore Drill', 'Cascade Guest ID Photos Daily Backup', 'Cascade Guest ID Photos Monthly Drill' |

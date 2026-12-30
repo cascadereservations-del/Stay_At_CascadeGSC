@@ -30,7 +30,7 @@ test("scheduled runner calls Git Bash and keeps secret values out of source", as
   assert.doesNotMatch(text, /postgres(?:ql)?:\/\/[^\s'\"]+:[^\s'\"]+@/i);
 });
 
-test("installer registers weekly backup and first-Sunday monthly restore", async () => {
+test("installer registers weekly backup and monthly restore drill", async () => {
   const text = await source("scripts/recovery/p5/Install-CascadeRecoverySchedule.ps1");
   assert.match(text, /Cascade Supabase Weekly Backup/);
   assert.match(text, /Cascade Supabase Monthly Restore Drill/);
