@@ -1,6 +1,7 @@
 // Lloyd 2026-12-30: "available po ang buong bahay = is terrible. better keep the important terms english"
 import { assertEquals } from 'jsr:@std/assert@1';
-import { claimsOpen, dropUndated, offRegister } from './voice.ts';
+import { claimsOpen, dropUndated, offRegister, taglishTouch } from './voice.ts';
+import { closers } from './persona.ts';
 import { VOICE } from '../_shared/cascade-core/facts.ts';
 
 Deno.test('one Tagalog word beyond courtesy sends the draft back; "po", "Opo" and "Salamat po" pass', () => {
@@ -26,4 +27,8 @@ Deno.test('open claims: "for your dates", "currently", "vacant"; a guest name is
   assertEquals(offRegister('Hi Kaya. Dec 17 is open.', 'en'), false);
   assertEquals(offRegister('Hi Ms. Ng. Dec 17 is open.', 'en'), false);
   assertEquals(dropUndated('Sa aming bahay ay available ang ref.', false), 'Sa aming bahay ay available ang ref.');
+});
+
+Deno.test('every English closing line takes a courtesy "po" for a Taglish guest (the line is picked at random)', () => {
+  for (const thanks of [true, false]) for (const line of closers('Ben', 'en', thanks)) assertEquals(/ po\b/.test(taglishTouch(line)), true, line);
 });

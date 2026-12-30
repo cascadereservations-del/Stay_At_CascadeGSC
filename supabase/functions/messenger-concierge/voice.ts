@@ -61,7 +61,7 @@ export function taglishTouch(text: string): string {
     if (i >= 0) lines[i] = lines[i].replace(re, to);
   };
   once(/\b(thank you)\b(?! po)/i, '$1 po');
-  once(/\b((?:you['\u2019]re|you are) (?:most |very )?welcome|our pleasure)\b(?! po)/i, '$1 po'); // the closer: "You're most welcome po, Ella."
+  once(/\b((?:you['\u2019]re|you are) (?:most |very )?welcome|our pleasure|noted with thanks)\b(?! po)/i, '$1 po'); // the closer: "You're most welcome po, Ella."
   once(/\b(is open|is available|are available)\b(?! po)/, '$1 po');
   if (have() < 2) { const i = lines.findIndex((l, k) => !skip[k] && !/(?:PHP|₱)\s?\d/.test(l) && /\?\s*$/.test(l) && !/ po\b/.test(l)); if (i >= 0) lines[i] = lines[i].replace(/\?(\s*)$/, ' po?$1'); }
   return thinPo(lines.join('\n'), Math.max(3, before)); // never thins the po that code-written Tagalog text already had
