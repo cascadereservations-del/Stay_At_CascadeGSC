@@ -99,7 +99,7 @@ const ASK_WORDS = new Set(('hello hi hey good morning afternoon evening day maga
 const ASK_MORE = /^(?:\d{1,2}|how|much|magkano|hm|rate|rates|price|per|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|weekends?|weekdays?|week|month|next|when|what|which|kailan|kanus-?a)$/;
 const HOME_FREE_RE = new RegExp(String.raw`\b(?:${AVAIL_WORD}|vacan\w*|openings?|open|libre|available(?:pa|po|ba)+)\b`, 'i');
 /** A looser reading, for a message openAsk does not know every word of: an availability word beside the home itself. */
-export const asksHomeFree = (text: string): boolean => text.split(/[.,;:?!\n]+/).some((c) => HOME_FREE_RE.test(c) && !AMENITY_RE.test(c) && /\b(?:unit|home|house|place|property|bnb|airbnb|stay|book(?:ing)?)\b/i.test(c) && !/\b(?:in|inside|sa loob ng) (?:the |your )?(?:unit|home|house|place)\b/i.test(c));
+export const asksHomeFree = (text: string): boolean => text.split(/[.,;:?!\n]+/).some((c) => HOME_FREE_RE.test(c) && !AMENITY_RE.test(c) && /\b(?:unit|home|house|place|property|bnb|airbnb|stay|book(?:ing)?)\b/i.test(c) && !/\b(?:in|inside|at|sa loob ng) (?:the |your )?(?:unit|home|house|place|property)\b/i.test(c));
 export function openAsk(text: string): 'pure' | 'mixed' | null {
   let ask = false, more = false;
   for (const c of text.toLowerCase().replace(/ma'am/g, 'maam').split(/[.,;:?!\n]+|\b(?:and|tapos|then)\b/)) {

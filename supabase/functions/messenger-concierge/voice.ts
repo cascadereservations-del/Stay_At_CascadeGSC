@@ -321,11 +321,11 @@ const WHEN = String.raw`(?:dates?|nights?|weekends?|weekdays?|weeks?|month|tonig
 const HOME_NOUN = String.raw`(?:unit|home|house|place|property|calendar|cascade(?: hideaway)?)`;
 const HOME_IS_RE = new RegExp(String.raw`(?<!\b(?:in|inside|of|at|near|around) (?:the |our )?)\b(?:${HOME_NOUN}(?: (?:in|at|here in) (?:[a-z]+ ){0,2}(?:city|gensan|santos|conel))?|${WHEN}) ?${ADV}(?:'s|is|are|ay|will be|remains?|stays?|looks?) ${ADV}${OPEN_ADJ}\b`, 'i');
 const ROOM_IS_RE = new RegExp(String.raw`\b(?:(?:the|our) (?:room|space)|it|they|we|that|this) ?${ADV}(?:'s|'re|is|are|will be|remains?) ${ADV}(?:available|avail|open|vacant|bakante|libre)\b`, 'i');
-const WE_HAVE_RE = new RegExp(String.raw`\b(?:(?:we|there|you) ?${ADV}(?:'s|'ve|is|are|have) ${ADV}(?:(?:some|plenty of|several|a|an|a few|the|got) )*(?:availability|openings?|vacanc(?:y|ies)|slots?|(?:open|available|free) (?:dates?|nights?|slots?|weekends?))|(?:may|meron|mayroon|naa)(?:ng)? ${ADV}(?:bakante|slots?|(?:available|open) (?:${ADV}(?:kami|kita|dates?|slots?)|(?:po|pa|na)\s*$)))\b`, 'i');
+const WE_HAVE_RE = new RegExp(String.raw`\b(?:(?:we|there|you) ?${ADV}(?:do )?(?:'s|'ve|is|are|have) ${ADV}(?:(?:some|plenty of|several|a|an|a few|the|got) )*(?:availability|openings?|vacanc(?:y|ies)|slots?|(?:open|available|free) (?:dates?|nights?|slots?|weekends?))|(?:may|meron|mayroon|naa)(?:ng)? ${ADV}(?:bakante|slots?|(?:available|open) (?:${ADV}(?:kami|kita|tayo|dates?|slots?)|(?:po|pa|na)\s*$)))\b`, 'i');
 const TAG_ORDER_RE = new RegExp(String.raw`\b${OPEN_ADJ} ${ADV}ang (?:\w+ )?${HOME_NOUN}\b`, 'i');
-const BARE_RE = new RegExp(String.raw`^\W*(?:(?:yes|yup|opo|oo|sure|of course|good news|ma'?am|sir) ?\W*)*${ADV}(?:available|open|bakante|libre)(?=\W*$| (?:po|pa|na|kami|for|from|on|this|until|sa|today|now|to book)\b)`, 'i');
+const BARE_RE = new RegExp(String.raw`^\W*(?:(?:yes|yup|opo|oo|sure|of course|good news|ma'?am|sir) ?\W*)*${ADV}(?:available|open|bakante|libre)(?! ${ADV}ang )(?=\W*$| (?:po|pa|na|kami|for|from|on|this|until|sa|today|now|to book)\b)`, 'i');
 const NOT_CLAIM_AFTER_RE = /\b(?:open|available|free)\s*(?:to (?!book)|plan\b|-plan|and airy|and bright|air\b|of\b|from (?:the|our)\b|24|only\b|for up to|here\b|anytime|by request|upon|on request)/i;
-const CONDITIONAL_RE = /\b(?:if|once|when|whenever|whether|kung|kapag|check|checking|confirm|see|let us know|next available)\b/i;
+const CONDITIONAL_RE = /\b(?:if|once|when|whenever|whether|as long as|provided|subject to|depend(?:s|ing)|kung|kapag|basta|check|checking|confirm|see|let us know|next available)\b/i;
 const AMENITY_WORD_RE = /\b(?:wi-?fi|parking|kitchen|aircon|tv|netflix|pool|breakfast|towels?|heater|laundry|washing|check-?(?:in|out)|gcash|payment|crib|promo)\b/i;
 const undatedClause = (c: string, asked: boolean): boolean => {
   if (NOT_CLAIM_AFTER_RE.test(c) || AMENITY_WORD_RE.test(c)) return false;

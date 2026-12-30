@@ -928,7 +928,7 @@ async function bookedNightsFor(db: Db, flow: Flow): Promise<Set<string> | null> 
   return booked;
 }
 /** 2026-12-30: the day the home is next free ("January 8") when tonight is booked; null when tonight is free or the read failed. */
-const MOVES_ON_RE = /\b(?:jan|feb|mar|apr|may(?! (?:ba|bakante|available|slot))|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\b|\b(?:next|week|weekend|month|tomorrow|tonight|today|bukas|karon|ugma|ngayon|mamaya|later|instead|other|another|different|after|holy)\b/i;
+const MOVES_ON_RE = /\bthe \d{1,2}(?:st|nd|rd|th)\b|\b(?:jan|feb|mar|apr|may(?! (?:ba|bakante|available|slot))|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\b|\b(?:next|week|weekend|month|tomorrow|tonight|today|bukas|karon|ugma|ngayon|mamaya|later|instead|other|another|different|after|holy)\b/i;
 async function bookedUntil(db: Db, now: Date): Promise<string | null> {
   const today = dayStr(new Date(now.getTime() + 8 * 3_600_000)); // Manila
   const booked = await bookedNightsFor(db, { checkin: today, checkout: addDays(today, HORIZON_DAYS) } as Flow);
