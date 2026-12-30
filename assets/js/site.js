@@ -430,7 +430,7 @@ else if (mid) x += 'background:rgba(214,184,143,.55);';
 else if (off) x += 'background:none;color:#6B5B50;' + (past || !calIn ? 'opacity:.55;' : 'text-decoration:line-through;');
 else x += 'background:none;border-radius:20px;';
 days.push({ n: k, off, on: end || mid, style: x, label: fmt(i) + (past ? ', past' : !calIn ? ', not loaded yet' : off ? ', booked' : ', available'), pick: () => {
-if (asOut) { this.setState({ co: i, note: '' }); this.quote(); track('dates_selected'); } else if (!booked(i)) this.setState({ ci: i, co: '', q1: null, note: picking && i > s.ci ? 'A night in between is booked, so we started from this day.' : '' }); } });
+if (asOut) { this.setState({ co: i, note: '' }); this.quote(); track('date_range_selected'); } else if (!booked(i)) this.setState({ ci: i, co: '', q1: null, note: picking && i > s.ci ? 'A night in between is booked, so we started from this day.' : '' }); } });
 }
 const Q1 = ready && s.q1 && s.q1.key === s.ci + '|' + s.co ? s.q1 : null, n = ready ? span(s.ci, s.co) : 0, total = Q1 ? Q1.total : 0, pct = Q1 ? Q1.pct : 0, nights = n + (n === 1 ? ' night' : ' nights');
 const T = Q1 ? Q1.tiers.map((x) => [Number(x.min_nights), Number(x.pct)]) : [], D = RULE.deposit;
