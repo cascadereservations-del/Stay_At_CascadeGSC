@@ -16,9 +16,14 @@ $logRoot = Join-Path $BackupRoot 'logs'
 
 # A drill is due when none has PASSED in 28 days, so a missed or failed one is taken up by the next run of the task.
 if ($MonthlyGate) {
-  $passText = if ($Mode -eq 'PhotosDrill') { '^drill PASS' } else { 'Disposable Supabase restore passed' }
+  # The photo drill has two parts, the ID photos and the other buckets: both lines must be in the same log.
+  $passText = if ($Mode -eq 'PhotosDrill') { @('^drill PASS', '^files drill PASS') } else { @('Disposable Supabase restore passed') }
   $lastPass = Get-ChildItem -Path (Join-Path $logRoot "$($Mode.ToLowerInvariant())-*.log") -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notlike '*.err.log' -and (Select-String -LiteralPath $_.FullName -Pattern $passText -Quiet) } |
+    Where-Object {
+      $log = $_
+      $log.Name -notlike '*.err.log' -and
+        -not ($passText | Where-Object { -not (Select-String -LiteralPath $log.FullName -Pattern $_ -Quiet) })
+    } |
     Sort-Object Name -Descending | Select-Object -First 1
   if ($lastPass -and $lastPass.Name -match '-(\d{8}T\d{6})Z\.log$') {
     $utc = [datetime]::ParseExact($Matches[1], "yyyyMMdd'T'HHmmss", [Globalization.CultureInfo]::InvariantCulture,
@@ -54,7 +59,7 @@ function Send-Beat([string]$phase, [string]$code) {
   try {
     $beatArgs = @((Join-Path $PSScriptRoot 'guest-id-photos.mjs'), 'beat', $job, $phase)
     if ($code) { $beatArgs += $code }
-    # From the repo folder, as the photo run does: the script gets the key through `npx supabase`.
+    # From the repo folder, as the photo run does: the script gets the key through the supabase CLI.
     Push-Location $repoRoot
     try { & node @beatArgs } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { Write-Warning "Heartbeat $job $phase was not recorded." }
