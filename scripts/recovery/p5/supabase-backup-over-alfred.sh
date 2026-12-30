@@ -20,6 +20,9 @@ if [[ -z "$SSH_BIN" ]]; then
   if [[ -x /c/Windows/System32/OpenSSH/ssh.exe ]]; then SSH_BIN=/c/Windows/System32/OpenSSH/ssh.exe; else SSH_BIN=ssh; fi
 fi
 rssh() { MSYS_NO_PATHCONV=1 "$SSH_BIN" -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=2 "$SSH_HOST" "$@"; }
+# For calls that need a second or two. On 25 Dec 2026 the mkdir below hung for 10 minutes before a person looked (cause not proven). -n keeps ssh from
+# waiting on this script's own input, and the time limit turns any other hang into a stop that says so.
+quick() { MSYS_NO_PATHCONV=1 timeout "${CASCADE_SSH_QUICK_SECONDS:-60}" "$SSH_BIN" -n -o BatchMode=yes -o ConnectTimeout=20 "$SSH_HOST" "$@" || { local rc=$?; [[ $rc -ne 124 ]] || echo "$SSH_HOST did not answer in time (stopped after ${CASCADE_SSH_QUICK_SECONDS:-60} seconds)" >&2; return $rc; }; }
 
 for t in openssl sha256sum node; do command -v "$t" >/dev/null || { echo "$t is required" >&2; exit 2; }; done
 [[ -s "$URL_FILE" ]] || { echo 'connection URL file is missing or empty' >&2; exit 2; }
@@ -57,8 +60,8 @@ remote_tmp="/opt/cascade/.supabase-backup-$suffix"
 cleanup() { MSYS_NO_PATHCONV=1 timeout 30 "$SSH_BIN" -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=2 "$SSH_HOST" "rm -rf $remote_tmp" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-rssh "docker image inspect $PG_IMAGE_ID >/dev/null" || { echo 'pinned postgres image missing on Alfred' >&2; exit 3; }
-rssh "mkdir -p $remote_tmp && chmod 700 $remote_tmp"
+quick "docker image inspect $PG_IMAGE_ID >/dev/null" || { echo 'pinned postgres image missing on Alfred' >&2; exit 3; }
+quick "mkdir -p $remote_tmp && chmod 700 $remote_tmp"
 emit_pg_env | rssh "umask 077; cat > $remote_tmp/pg.env"
 
 # Host networking: the Supabase direct host is IPv6-only and the Docker bridge has no IPv6 route.

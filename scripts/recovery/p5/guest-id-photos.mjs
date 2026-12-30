@@ -6,6 +6,11 @@
 //   node guest-id-photos.mjs drill             monthly. Decrypts the newest chain in memory, checks coverage of the live bucket and the Alfred copy.
 //   node guest-id-photos.mjs restore <outDir>  disaster only, Lloyd runs it. Decrypts the newest chain into a NEW folder.
 //
+// backup, drill and restore also cover the other Storage buckets (OTHER_BUCKETS), each its own chain under storage-files/<bucket>.
+// Their files are packed into objects/<n>.bin.enc parts (one openssl run costs about 1.4 s, far too slow for 2,600 files one by one);
+// MANIFEST.json holds each file's path, part and offset. No purge for these.
+//   node guest-id-photos.mjs beat <job> started|succeeded|failed [CODE]   heartbeat only (the database backup and drill).
+//
 // Layout (workstation, and the same set names on alfred:/opt/cascade/backups/guest-id-photos):
 //   <CASCADE_BACKUP_DIR>/guest-id-photos/gip-<UTC>-full|incr/{objects/<companionId>/<uuid>.<ext>.enc, MANIFEST.json, SHA256SUMS, COMPLETE}
 // Encryption: openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha512 -salt, ONE file per object, the same passphrase file as the
@@ -27,6 +32,8 @@ const SUPABASE_URL = `https://${PROJECT_REF}.supabase.co`;
 const BUCKET = 'guest-id-photos';
 const JOB_BACKUP = 'guest-id-photos-backup';
 const JOB_DRILL = 'guest-id-photos-drill';
+export const OTHER_BUCKETS = ['booking-receipts', 'expense-receipts', 'inventory-photos', 'cleaning-photos', 'guest-faces'];
+const FILES_REMOTE_DIR = '/opt/cascade/backups/storage-files';
 const REMOTE_DIR = '/opt/cascade/backups/guest-id-photos';
 const PURGE_CAP = 20;
 const COVERAGE_GRACE_MS = 26 * 3600 * 1000;
@@ -119,6 +126,15 @@ export function buildSums(entries) {
   return entries.map((e) => `${e.hash}  ${e.rel}\n`).join('');
 }
 const SUMS_LINE = /^([0-9a-f]{64}) {2}(objects\/[0-9a-f/-]+\.[a-z]+\.enc)$/;
+const photoRel = (path) => `objects/${path}.enc`;
+/** The encrypted file that holds an object: its own for an ID photo, a shared part for the other buckets. */
+const fileOf = (o) => o.file ?? photoRel(o.path);
+const PART_BYTES = 32 * 1024 * 1024;
+// No outside call may hang a run: a stuck openssl or ssh command is stopped, a stuck copy to Alfred too.
+const CALL_MS = 10 * 60_000;
+const SEND_MS = 30 * 60_000;
+const BEAT_MS = 15_000;
+
 /** Reads dir/SHA256SUMS and rehashes every file. Returns {ok, count}. */
 export function verifySums(dir) {
   const lines = readFileSync(join(dir, 'SHA256SUMS'), 'utf8').split('\n').filter(Boolean);
@@ -132,7 +148,7 @@ export function verifySums(dir) {
 
 const OPENSSL_BASE = ['enc', '-aes-256-cbc', '-pbkdf2', '-iter', '600000', '-md', 'sha512'];
 function openssl(extra, buf, passFile, code) {
-  const r = spawnSync('openssl', [...OPENSSL_BASE, ...extra, '-pass', `file:${passFile}`], { input: buf, maxBuffer: 256 * 1024 * 1024 });
+  const r = spawnSync('openssl', [...OPENSSL_BASE, ...extra, '-pass', `file:${passFile}`], { input: buf, maxBuffer: 256 * 1024 * 1024, timeout: CALL_MS });
   if (r.status !== 0 || !r.stdout || r.stdout.length === 0) throw new CodeError(code);
   return r.stdout;
 }
@@ -176,6 +192,31 @@ export async function collectLive(listPage) {
   return { live, all };
 }
 
+/** Every object of a bucket, folders of any depth. listPage as in collectLive. */
+export async function collectFiles(listPage) {
+  const live = [];
+  const walk = async (prefix) => {
+    for (let offset = 0; ;) {
+      const page = await listPage(prefix, offset);
+      if (!Array.isArray(page)) throw new CodeError('LIST');
+      if (page.length === 0) return;
+      for (const e of page) {
+        const path = `${prefix}${e.name}`;
+        if (e.id == null) { await walk(`${path}/`); continue; }
+        if (e.name === '.emptyFolderPlaceholder') continue;
+        const bytes = e.metadata?.size;
+        if (path.split('/').some((p) => p === '' || p === '.' || p === '..')) throw new CodeError('ODD_NAME');
+        if (!Number.isInteger(bytes) || bytes < 0 || !e.created_at) throw new CodeError('LIST');
+        live.push({ path, bytes, createdAt: e.created_at });
+      }
+      offset += page.length;
+      if (offset > 100000) throw new CodeError('LIST');
+    }
+  };
+  await walk('');
+  return live;
+}
+
 // ---------- disk ----------
 
 export function readSets(root) {
@@ -191,7 +232,7 @@ export function readSets(root) {
       if (complete) {
         try {
           const m = JSON.parse(readFileSync(join(dir, 'MANIFEST.json'), 'utf8'));
-          objects = m.objects.map((o) => ({ path: o.path, bytes: o.bytes, sha256: o.sha256 }));
+          objects = m.objects.map((o) => ({ path: o.path, bytes: o.bytes, sha256: o.sha256, file: o.file, at: o.at }));
           if (kind === 'incr') base = SET_RE.test(m.base ?? '') ? m.base : null;
         } catch { complete = false; }
       }
@@ -203,8 +244,14 @@ export function readSets(root) {
 function decryptChain(chain, passFile, onFile) {
   let count = 0;
   for (const s of chain.sets) {
+    let open = null;
+    let data = null;
     for (const o of s.objects) {
-      const plain = decryptBuffer(readFileSync(join(s.dir, 'objects', `${o.path}.enc`)), passFile);
+      if (fileOf(o) !== open) {
+        open = fileOf(o);
+        data = decryptBuffer(readFileSync(join(s.dir, open)), passFile);
+      }
+      const plain = o.file ? data.subarray(o.at, o.at + o.bytes) : data;
       if (plain.length !== o.bytes || sha256hex(plain) !== o.sha256) throw new CodeError('DECRYPT');
       if (onFile) onFile(o.path, plain);
       count += 1;
@@ -218,11 +265,11 @@ function decryptChain(chain, passFile, onFile) {
 let serviceKey = null;
 
 function fetchServiceKey() {
-  const run = (extra) => spawnSync(`npx supabase projects api-keys --project-ref ${PROJECT_REF} -o json${extra}`, {
-    shell: true, encoding: 'utf8', maxBuffer: 1 << 20,
+  const run = (extra) => spawnSync('supabase', ['projects', 'api-keys', '--project-ref', PROJECT_REF, '-o', 'json', ...extra], {
+    encoding: 'utf8', maxBuffer: 1 << 20, timeout: 60_000,
   });
   const jwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/;
-  for (const extra of ['', ' --reveal']) {
+  for (const extra of [[], ['--reveal']]) {
     const r = run(extra);
     let entry;
     try { entry = JSON.parse(r.stdout).find((k) => k.name === 'service_role'); } catch { throw new CodeError('KEY_FETCH'); }
@@ -233,59 +280,59 @@ function fetchServiceKey() {
   throw new CodeError('KEY_FETCH');
 }
 
-async function api(method, path, body, code = 'NETWORK') {
+async function api(method, path, body, code = 'NETWORK', ms = 120000) {
   try {
     return await fetch(SUPABASE_URL + path, {
       method,
       headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(120000),
+      signal: AbortSignal.timeout(ms),
     });
   } catch { throw new CodeError(code); }
 }
 
-async function rpc(fn, args, code) {
-  const res = await api('POST', `/rest/v1/rpc/${fn}`, args, code);
+async function rpc(fn, args, code, ms) {
+  const res = await api('POST', `/rest/v1/rpc/${fn}`, args, code, ms);
   if (!res.ok) throw new CodeError(code);
   const text = await res.text();
   return text ? JSON.parse(text) : null;
 }
 
 async function heartbeat(job, phase, errorCode = null) {
-  await rpc('record_job_heartbeat', { p_job_name: job, p_phase: phase, p_error_code: errorCode }, 'HEARTBEAT');
+  await rpc('record_job_heartbeat', { p_job_name: job, p_phase: phase, p_error_code: errorCode }, 'HEARTBEAT', BEAT_MS);
 }
 
-async function listLive() {
-  return collectLive(async (prefix, offset) => {
-    const res = await api('POST', `/storage/v1/object/list/${BUCKET}`, {
-      prefix, limit: 1000, offset, sortBy: { column: 'name', order: 'asc' },
-    }, 'LIST');
-    if (!res.ok) throw new CodeError('LIST');
-    return res.json();
-  });
-}
+const pageOf = (bucket) => async (prefix, offset) => {
+  const res = await api('POST', `/storage/v1/object/list/${bucket}`, {
+    prefix, limit: 1000, offset, sortBy: { column: 'name', order: 'asc' },
+  }, 'LIST');
+  if (!res.ok) throw new CodeError('LIST');
+  return res.json();
+};
+const listLive = () => collectLive(pageOf(BUCKET));
 
 // ---------- Alfred mirror (ciphertext only; Alfred never sees the passphrase) ----------
 
 function sshTools(cfg) {
   const env = { ...process.env, MSYS_NO_PATHCONV: '1' };
+  const remoteDir = cfg.remoteDir ?? REMOTE_DIR;
   const opts = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20'];
-  const run = (cmd) => spawnSync(cfg.sshBin, [...opts, cfg.sshHost, cmd], { encoding: 'utf8', env });
+  const run = (cmd) => spawnSync(cfg.sshBin, [...opts, cfg.sshHost, cmd], { encoding: 'utf8', env, timeout: CALL_MS });
   const safe = (names) => { for (const n of names) if (!SET_RE.test(n)) throw new CodeError('MIRROR'); return names; };
   return {
     /** Set names on Alfred whose SHA256SUMS verify and that carry COMPLETE. */
     verified(names) {
       if (!names.length) return new Set();
-      const r = run(`umask 077; mkdir -p ${REMOTE_DIR}; cd ${REMOTE_DIR} || exit 0; for s in ${safe(names).join(' ')}; do (cd "$s" 2>/dev/null && test -f COMPLETE && sha256sum -c --quiet SHA256SUMS >/dev/null 2>&1 && echo "OK $s"); done; exit 0`);
+      const r = run(`umask 077; mkdir -p ${remoteDir}; cd ${remoteDir} || exit 0; for s in ${safe(names).join(' ')}; do (cd "$s" 2>/dev/null && test -f COMPLETE && sha256sum -c --quiet SHA256SUMS >/dev/null 2>&1 && echo "OK $s"); done; exit 0`);
       if (r.status !== 0) throw new CodeError('MIRROR');
       return new Set(r.stdout.split('\n').filter((l) => l.startsWith('OK ')).map((l) => l.slice(3).trim()));
     },
     send(name) {
       safe([name]);
       return new Promise((done, fail) => {
-        const tar = spawn(cfg.tarBin, ['-cf', '-', name], { cwd: cfg.root, stdio: ['ignore', 'pipe', 'ignore'] });
-        const sh = spawn(cfg.sshBin, [...opts, cfg.sshHost, `umask 077 && mkdir -p ${REMOTE_DIR} && rm -rf ${REMOTE_DIR}/${name} && tar -xf - -C ${REMOTE_DIR}`],
-          { stdio: ['pipe', 'ignore', 'ignore'], env });
+        const tar = spawn(cfg.tarBin, ['-cf', '-', name], { cwd: cfg.root, stdio: ['ignore', 'pipe', 'ignore'], timeout: SEND_MS });
+        const sh = spawn(cfg.sshBin, [...opts, cfg.sshHost, `umask 077 && mkdir -p ${remoteDir} && rm -rf ${remoteDir}/${name} && tar -xf - -C ${remoteDir}`],
+          { stdio: ['pipe', 'ignore', 'ignore'], env, timeout: SEND_MS });
         let tarCode = null;
         let shCode = null;
         const settle = () => { if (tarCode !== null && shCode !== null) (tarCode === 0 && shCode === 0 ? done() : fail(new CodeError('MIRROR'))); };
@@ -293,16 +340,19 @@ function sshTools(cfg) {
         tar.stdout.pipe(sh.stdin);
         tar.on('error', () => fail(new CodeError('MIRROR')));
         sh.on('error', () => fail(new CodeError('MIRROR')));
-        tar.on('close', (c) => { tarCode = c; settle(); });
-        sh.on('close', (c) => { shCode = c; settle(); });
+        tar.on('close', (c) => { tarCode = c ?? 1; settle(); }); // null = stopped at the time limit
+        sh.on('close', (c) => { shCode = c ?? 1; settle(); });
       });
     },
     remove(name) {
       safe([name]);
-      if (run(`rm -rf ${REMOTE_DIR}/${name}`).status !== 0) throw new CodeError('PRUNE');
+      if (run(`rm -rf ${remoteDir}/${name}`).status !== 0) throw new CodeError('PRUNE');
     },
   };
 }
+
+// cfg.remoteOf stands in for Alfred in the tests.
+const remoteOf = (cfg) => (cfg.remoteOf ?? sshTools)(cfg);
 
 // ---------- backup ----------
 
@@ -315,24 +365,42 @@ async function writeSet(cfg, plan, now) {
     const objects = [];
     const sums = [];
     let bytes = 0;
-    for (const o of plan.todo) {
-      const res = await api('GET', `/storage/v1/object/${BUCKET}/${o.path.split('/').map(encodeURIComponent).join('/')}`, undefined, 'DOWNLOAD');
-      if (!res.ok) throw new CodeError('DOWNLOAD');
-      const plain = Buffer.from(await res.arrayBuffer());
-      if (plain.length !== o.bytes) throw new CodeError('SIZE_MISMATCH');
-      const sha = sha256hex(plain);
+    const seal = (plain, rel) => {
       const cipher = encryptBuffer(plain, cfg.passFile);
       // Decrypt it back now: a bad passphrase file is caught today, not at restore time.
       let back;
       try { back = decryptBuffer(cipher, cfg.passFile); } catch { throw new CodeError('ENCRYPT_VERIFY'); }
-      if (sha256hex(back) !== sha) throw new CodeError('ENCRYPT_VERIFY');
-      const rel = `objects/${o.path}.enc`;
+      if (sha256hex(back) !== sha256hex(plain)) throw new CodeError('ENCRYPT_VERIFY');
       mkdirSync(dirname(join(dir, rel)), { recursive: true });
       writeFileSync(join(dir, rel), cipher);
-      objects.push({ path: o.path, bytes: plain.length, sha256: sha });
       sums.push({ hash: sha256hex(cipher), rel });
+    };
+    let part = [];
+    let size = 0;
+    let parts = 0;
+    const flush = () => {
+      if (!part.length) return;
+      seal(Buffer.concat(part), `objects/${parts}.bin.enc`);
+      parts += 1;
+      part = [];
+      size = 0;
+    };
+    for (const o of plan.todo) {
+      const res = await api('GET', `/storage/v1/object/${cfg.bucket ?? BUCKET}/${o.path.split('/').map(encodeURIComponent).join('/')}`, undefined, 'DOWNLOAD');
+      if (!res.ok) throw new CodeError('DOWNLOAD');
+      const plain = Buffer.from(await res.arrayBuffer());
+      if (plain.length !== o.bytes) throw new CodeError('SIZE_MISMATCH');
+      const object = { path: o.path, bytes: plain.length, sha256: sha256hex(plain) };
+      if (cfg.bundle) {
+        Object.assign(object, { file: `objects/${parts}.bin.enc`, at: size });
+        part.push(plain);
+        size += plain.length;
+        if (size >= PART_BYTES) flush();
+      } else seal(plain, photoRel(o.path));
+      objects.push(object);
       bytes += plain.length;
     }
+    flush();
     writeFileSync(join(dir, 'MANIFEST.json'), `${JSON.stringify({ kind: plan.kind, base: plan.base ?? name, created_at_utc: now.toISOString(), objects }, null, 2)}\n`);
     writeFileSync(join(dir, 'SHA256SUMS'), buildSums(sums));
     rmSync(join(dir, 'INCOMPLETE'));
@@ -373,10 +441,23 @@ async function backupBody(cfg) {
   const plan = planRun(live, sets, now);
   const made = plan ? await writeSet(cfg, plan, now) : null;
   if (made) sets = readSets(cfg.root);
+  const { ok, doomed } = await mirrorAndPrune(cfg, sets);
 
+  const chain = newestChain(sets.filter((s) => !doomed.has(s.name)));
+  const backedUp = new Set(chain ? chain.sets.filter((s) => ok.has(s.name)).flatMap((s) => s.objects.map((o) => o.path)) : []);
+  const p = await purge(all, backedUp);
+  return [
+    `kind=${made ? plan.kind : 'none'}`, `new=${made ? made.count : 0}`, `bytes=${made ? made.bytes : 0}`,
+    `chain_objects=${backedUp.size}`, 'mirrored=yes', `pruned=${doomed.size}`, `purged=${p.purged}`,
+    `cleared_gone=${p.cleared}`, `due_not_backed_up=${p.dueNotBackedUp}`, `queued_not_due=${p.queuedNotDue}`,
+  ].join(' ');
+}
+
+/** Sends the kept sets to Alfred, verifies them there, then drops the old chains on both sides. */
+async function mirrorAndPrune(cfg, sets) {
   const doomed = new Set(pruneSets(sets));
   const keepNames = sets.filter((s) => s.complete && !doomed.has(s.name)).map((s) => s.name);
-  const remote = sshTools(cfg);
+  const remote = remoteOf(cfg);
   let ok = remote.verified(keepNames);
   for (const n of keepNames.filter((x) => !ok.has(x))) await remote.send(n);
   ok = remote.verified(keepNames);
@@ -387,15 +468,87 @@ async function backupBody(cfg) {
     remote.remove(name);
     rmSync(join(cfg.root, name), { recursive: true, force: true });
   }
+  return { ok, doomed };
+}
 
-  const chain = newestChain(sets.filter((s) => !doomed.has(s.name)));
-  const backedUp = new Set(chain ? chain.sets.filter((s) => ok.has(s.name)).flatMap((s) => s.objects.map((o) => o.path)) : []);
-  const p = await purge(all, backedUp);
-  return [
-    `kind=${made ? plan.kind : 'none'}`, `new=${made ? made.count : 0}`, `bytes=${made ? made.bytes : 0}`,
-    `chain_objects=${backedUp.size}`, 'mirrored=yes', `pruned=${doomed.size}`, `purged=${p.purged}`,
-    `cleared_gone=${p.cleared}`, `due_not_backed_up=${p.dueNotBackedUp}`, `queued_not_due=${p.queuedNotDue}`,
-  ].join(' ');
+// ---------- the other buckets ----------
+
+const bucketCfg = (cfg, bucket) => ({
+  ...cfg, bucket, bundle: true, root: join(cfg.filesRoot, bucket), remoteDir: `${FILES_REMOTE_DIR}/${bucket}`,
+});
+
+/** Every bucket gets its turn; the first failure is returned so the run still reports failed. */
+async function eachBucket(work) {
+  let failed = null;
+  for (const bucket of OTHER_BUCKETS) {
+    try { await work(bucket); } catch (e) {
+      console.error(`guest-id-photos bucket ${bucket} FAILED code=${e instanceof CodeError ? e.code : 'UNEXPECTED'}`);
+      failed ??= e;
+    }
+  }
+  return failed;
+}
+
+export async function filesBackupBody(cfg) {
+  const now = new Date();
+  const lines = [];
+  let seen = 0;
+  const failed = await eachBucket(async (bucket) => {
+    const c = bucketCfg(cfg, bucket);
+    mkdirSync(c.root, { recursive: true });
+    const live = await collectFiles(pageOf(bucket));
+    seen += live.length;
+    let sets = readSets(c.root);
+    const plan = planRun(live, sets, now);
+    const made = plan ? await writeSet(c, plan, now) : null;
+    if (made) sets = readSets(c.root);
+    await mirrorAndPrune(c, sets);
+    lines.push(`${bucket}: live=${live.length} new=${made ? made.count : 0} bytes=${made ? made.bytes : 0}`);
+  });
+  if (failed) throw failed;
+  if (seen === 0) throw new CodeError('LIST_EMPTY');
+  return `files ${lines.join('; ')}; mirrored=yes`;
+}
+
+export async function filesDrillBody(cfg) {
+  const lines = [];
+  const failed = await eachBucket(async (bucket) => {
+    const c = bucketCfg(cfg, bucket);
+    const live = await collectFiles(pageOf(bucket));
+    const chain = newestChain(readSets(c.root));
+    if (!chain) {
+      if (live.length) throw new CodeError('NO_CHAIN');
+      return;
+    }
+    for (const s of chain.sets) {
+      const sums = verifySums(s.dir);
+      if (!sums.ok || sums.count !== new Set(s.objects.map(fileOf)).size) throw new CodeError('CHECKSUM');
+    }
+    const n = decryptChain(chain, c.passFile);
+    const have = new Set(chain.sets.flatMap((s) => s.objects.map((o) => o.path)));
+    if (live.some((o) => Date.now() - Date.parse(o.createdAt) > COVERAGE_GRACE_MS && !have.has(o.path))) throw new CodeError('UNCOVERED');
+    const names = chain.sets.map((s) => s.name);
+    if (remoteOf(c).verified(names).size !== names.length) throw new CodeError('MIRROR');
+    lines.push(`${bucket}: decrypted_ok=${n} sets=${names.length}`);
+  });
+  if (failed) throw failed;
+  return `files drill PASS ${lines.join('; ')}`;
+}
+
+export function filesRestoreBody(cfg, outDirArg) {
+  const out = newOutDir(cfg, outDirArg);
+  let n = 0;
+  for (const bucket of OTHER_BUCKETS) {
+    const chain = newestChain(readSets(bucketCfg(cfg, bucket).root));
+    if (!chain) continue;
+    n += decryptChain(chain, cfg.passFile, (path, plain) => {
+      const file = join(out, bucket, path);
+      if (!isInside(file, out)) throw new CodeError('ODD_NAME');
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, plain);
+    });
+  }
+  return `restore-files OK files=${n}`;
 }
 
 // ---------- drill ----------
@@ -427,7 +580,7 @@ async function drillBody(cfg) {
 
 // ---------- restore (disaster only) ----------
 
-function restoreBody(cfg, outDirArg) {
+function newOutDir(cfg, outDirArg) {
   if (!outDirArg) throw new CodeError('USAGE');
   const out = resolve(nativePath(outDirArg));
   if (existsSync(out)) throw new CodeError('OUT_EXISTS');
@@ -436,6 +589,11 @@ function restoreBody(cfg, outDirArg) {
     if (existsSync(join(d, '.git'))) throw new CodeError('OUT_FORBIDDEN');
     if (dirname(d) === d) break;
   }
+  return out;
+}
+
+function restoreBody(cfg, outDirArg) {
+  const out = newOutDir(cfg, outDirArg);
   const chain = newestChain(readSets(cfg.root));
   if (!chain) throw new CodeError('NO_CHAIN');
   mkdirSync(out, { recursive: true });
@@ -460,7 +618,7 @@ function config() {
   const root = join(backupDir, 'guest-id-photos');
   mkdirSync(root, { recursive: true });
   return {
-    repoRoot, root, passFile,
+    repoRoot, root, passFile, filesRoot: join(backupDir, 'storage-files'),
     sshBin: nativePath(process.env.CASCADE_SSH_BIN || sshDefault),
     sshHost: process.env.CASCADE_SSH_HOST || 'alfred',
     tarBin: process.env.CASCADE_TAR_BIN || 'tar',
@@ -471,29 +629,47 @@ const hbCode = (e) => (e instanceof CodeError ? e.code : 'UNEXPECTED').replace(/
 
 async function monitored(job, body) {
   serviceKey = fetchServiceKey();
-  await heartbeat(job, 'started');
+  // A heartbeat that cannot be sent never fails the backup; a silent job is what the monitor reports.
+  const beat = (...a) => heartbeat(job, ...a).catch(() => console.error(`guest-id-photos ${job} heartbeat not recorded`));
+  await beat('started');
   try {
     const line = await body();
-    await heartbeat(job, 'succeeded');
+    await beat('succeeded');
     return line;
   } catch (e) {
-    try { await heartbeat(job, 'failed', hbCode(e)); } catch { /* the original failure is the one to report */ }
+    await beat('failed', hbCode(e));
     throw e;
   }
 }
 
 async function main() {
   const [mode, arg] = process.argv.slice(2);
-  try {
-    if (!['backup', 'drill', 'restore'].includes(mode)) throw new CodeError('USAGE');
-    const cfg = config();
-    const line = mode === 'backup' ? await monitored(JOB_BACKUP, () => backupBody(cfg))
-      : mode === 'drill' ? await monitored(JOB_DRILL, () => drillBody(cfg))
-        : restoreBody(cfg, arg);
-    console.log(line);
-  } catch (e) {
-    console.error(`guest-id-photos ${mode ?? ''} FAILED code=${e instanceof CodeError ? e.code : 'UNEXPECTED'}`);
+  const fail = (what, e) => {
+    console.error(`guest-id-photos ${what} FAILED code=${e instanceof CodeError ? e.code : 'UNEXPECTED'}`);
     process.exitCode = 1;
+  };
+  try {
+    if (mode === 'beat') {
+      const [, job, phase, errorCode] = process.argv.slice(2);
+      serviceKey = fetchServiceKey();
+      await heartbeat(job, phase, errorCode ?? null);
+      return;
+    }
+    if (!['backup', 'drill', 'restore', 'restore-files'].includes(mode)) throw new CodeError('USAGE');
+    const cfg = config();
+    if (mode === 'restore') console.log(restoreBody(cfg, arg));
+    else if (mode === 'restore-files') console.log(filesRestoreBody(cfg, arg));
+    else {
+      // ID photos and the other buckets report separately: one failing does not stop the other.
+      const jobs = mode === 'backup'
+        ? [[JOB_BACKUP, backupBody], ['storage-files-backup', filesBackupBody]]
+        : [[JOB_DRILL, drillBody], ['storage-files-drill', filesDrillBody]];
+      for (const [job, body] of jobs) {
+        try { console.log(await monitored(job, () => body(cfg))); } catch (e) { fail(job, e); }
+      }
+    }
+  } catch (e) {
+    fail(mode ?? '', e);
   }
 }
 
