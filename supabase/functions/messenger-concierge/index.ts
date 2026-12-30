@@ -928,6 +928,7 @@ async function bookedNightsFor(db: Db, flow: Flow): Promise<Set<string> | null> 
   return booked;
 }
 /** 2026-12-30: the day the home is next free ("January 8") when tonight is booked; null when tonight is free or the read failed. */
+const MOVES_ON_RE = /\b(?:jan|feb|mar|apr|may(?! (?:ba|bakante|available|slot))|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\b|\b(?:next|week|weekend|month|tomorrow|tonight|today|bukas|karon|ugma|ngayon|mamaya|later|instead|other|another|different|after|holy)\b/i;
 async function bookedUntil(db: Db, now: Date): Promise<string | null> {
   const today = dayStr(new Date(now.getTime() + 8 * 3_600_000)); // Manila
   const booked = await bookedNightsFor(db, { checkin: today, checkout: addDays(today, HORIZON_DAYS) } as Flow);
@@ -1609,7 +1610,8 @@ Reply in Messenger: ${link}`));
       // A booking flow still without dates is the same case; dates named earlier that are taken get the code's line for those dates.
       if ((!flowFollowUp || (flow && !flow.checkin)) && !heldFlow && !stayingNow) {
         const asks = openAsk(text), claimed = claimsUndated(out.reply, !!asks || asksHomeFree(text)), about = asks ?? (claimed && asksHomeFree(text) ? 'mixed' : null);
-        const named = stayFrom(guestTexts, now);
+        // "How about February?" moves on from the dates named earlier.
+        const named = !stayFrom([text], now) && MOVES_ON_RE.test(text) ? null : stayFrom(guestTexts, now);
         let line: string | null = null;
         if (named && (claimed || asks === 'pure') && !RESERVED_RE.test(out.reply)) {
           const f = { step: 'dates', ...named, lang: l3, started_at: now.toISOString(), updated_at: now.toISOString() } as Flow, nights = await bookedNightsFor(db, f);

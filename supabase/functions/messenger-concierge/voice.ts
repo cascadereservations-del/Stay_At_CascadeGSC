@@ -313,27 +313,26 @@ export function claimsOpen(reply: string): boolean {
   return reply.split('\n').some((l) => sentencesOf(l).some(openClaim));
 }
 // 2026-12-30 (Irish: "Yes po, the unit is available for upcoming dates", booked until Jan 8): the same claim with no date in it.
-// Read clause by clause: an availability word whose lead-in is the home, the calendar, a time, "we have", or nothing at all.
-const FREE_WORD_RE = /\b(?:available|availability|avail|bakant[ei]|vacan(?:t|cy|cies)|openings?|open|libre)\b/i;
-const HOME_WORD_RE = /\b(?:unit|home|house|place|property|room|space|calendar|cascade(?: hideaway)?|dates|nights|weekends?|weekdays|week|month|tonight|tomorrow|january|february|march|april|may(?= (?:is|remains))|june|july|august|september|october|november|december)\b/i;
-const FILLER_RE = /\b(?:yes|yup|opo|oo|sure|of course|good news|po|pa|na|still|currently|now|also|right|we're|we|are|is|it's|its|it|they're|they|have|there's|there|may|meron|mayroon|naa|some|plenty|of|several|a|an|few|the|our|ang|kami|will|be|and|but|so|as|irish|ma'am|maam|sir)\b/gi;
-const PART_OF_RE = /\b(?:in|inside|of|at|around|near|with|has|offers|includes|throughout) (?:the |our )?/i; // "the kitchen in the home is available", "the home has a dryer available"
-const NOT_CLAIM_AFTER_RE = /^(?:open|available)\b\s*(?:to\b|plan\b|-plan|and airy|and bright|air\b|24|only\b|for up to|here\b|anytime|by request|upon|on request)/i;
-const CONDITIONAL_RE = /\b(?:if|once|when|whenever|whether|kung|kapag|check|checking|confirm|see|share|let us know|next available)\b/i;
-const AMENITY_WORD_RE = /\b(?:wi-?fi|parking|kitchen|aircon|tv|netflix|pool|breakfast|towels?|heater|laundry|washing|check-?(?:in|out)|gcash|payment)\b/i;
+// Two levels. Always: the home, the calendar or a time stands DIRECTLY before "is available", or "we have openings / slots".
+// Only when the guest asked whether the home is free: also "Yes po, available po!" and "it's available".
+const ADV = String.raw`(?:(?:still|currently|now|also|right|always|very much|po|pa|na|rin|din) )*`;
+const OPEN_ADJ = String.raw`(?:available|avail|open|free|vacant|bakante|libre)`;
+const WHEN = String.raw`(?:dates?|nights?|weekends?|weekdays?|weeks?|month|tonight|tomorrow|january|february|march|april|may|june|july|august|september|october|november|december)`;
+const HOME_NOUN = String.raw`(?:unit|home|house|place|property|calendar|cascade(?: hideaway)?)`;
+const HOME_IS_RE = new RegExp(String.raw`(?<!\b(?:in|inside|of|at|near|around) (?:the |our )?)\b(?:${HOME_NOUN}(?: (?:in|at|here in) (?:[a-z]+ ){0,2}(?:city|gensan|santos|conel))?|${WHEN}) ?${ADV}(?:'s|is|are|ay|will be|remains?|stays?|looks?) ${ADV}${OPEN_ADJ}\b`, 'i');
+const ROOM_IS_RE = new RegExp(String.raw`\b(?:(?:the|our) (?:room|space)|it|they|we|that|this) ?${ADV}(?:'s|'re|is|are|will be|remains?) ${ADV}(?:available|avail|open|vacant|bakante|libre)\b`, 'i');
+const WE_HAVE_RE = new RegExp(String.raw`\b(?:(?:we|there|you) ?${ADV}(?:'s|'ve|is|are|have) ${ADV}(?:(?:some|plenty of|several|a|an|a few|the|got) )*(?:availability|openings?|vacanc(?:y|ies)|slots?|(?:open|available|free) (?:dates?|nights?|slots?|weekends?))|(?:may|meron|mayroon|naa)(?:ng)? ${ADV}(?:bakante|slots?|(?:available|open) (?:${ADV}(?:kami|kita|dates?|slots?)|(?:po|pa|na)\s*$)))\b`, 'i');
+const TAG_ORDER_RE = new RegExp(String.raw`\b${OPEN_ADJ} ${ADV}ang (?:\w+ )?${HOME_NOUN}\b`, 'i');
+const BARE_RE = new RegExp(String.raw`^\W*(?:(?:yes|yup|opo|oo|sure|of course|good news|ma'?am|sir) ?\W*)*${ADV}(?:available|open|bakante|libre)(?=\W*$| (?:po|pa|na|kami|for|from|on|this|until|sa|today|now|to book)\b)`, 'i');
+const NOT_CLAIM_AFTER_RE = /\b(?:open|available|free)\s*(?:to (?!book)|plan\b|-plan|and airy|and bright|air\b|of\b|from (?:the|our)\b|24|only\b|for up to|here\b|anytime|by request|upon|on request)/i;
+const CONDITIONAL_RE = /\b(?:if|once|when|whenever|whether|kung|kapag|check|checking|confirm|see|let us know|next available)\b/i;
+const AMENITY_WORD_RE = /\b(?:wi-?fi|parking|kitchen|aircon|tv|netflix|pool|breakfast|towels?|heater|laundry|washing|check-?(?:in|out)|gcash|payment|crib|promo)\b/i;
 const undatedClause = (c: string, asked: boolean): boolean => {
-  const m = FREE_WORD_RE.exec(c);
-  if (!m) return false;
-  const pre = c.slice(0, m.index).replace(/[’]/g, "'"), rest = c.slice(m.index);
-  if (NOT_CLAIM_AFTER_RE.test(rest) || CONDITIONAL_RE.test(pre) || AMENITY_WORD_RE.test(c)) return false;
-  if (/^availability$/i.test(m[0]) && !/\b(?:have|has|may|meron)\b/i.test(pre)) return false;
-  if (HOME_WORD_RE.test(pre)) return !PART_OF_RE.test(pre);
-  if (/^\s*(?:pa |po |na )*ang (?:\w+ )?(?:unit|home|house|place|room)\b/i.test(rest.slice(m[0].length))) return true;
-  // "we have openings", "may bakante pa": the noun is the claim itself, asked or not. "It's available": only when the home was asked about.
-  const bare = pre.replace(FILLER_RE, '').replace(/[^\p{L}]/gu, '') === '';
-  return bare && (asked || (/^(?:availability|openings?|bakant|vacanc)/i.test(m[0]) && /\b(?:have|there|may|meron|naa)\b/i.test(pre)) || /^\w+\s+(?:dates|nights|slots?|weekends?)\b/i.test(rest));
+  if (NOT_CLAIM_AFTER_RE.test(c) || AMENITY_WORD_RE.test(c)) return false;
+  const m = [HOME_IS_RE, WE_HAVE_RE, TAG_ORDER_RE, ...(asked ? [ROOM_IS_RE, BARE_RE] : [])].map((r) => r.exec(c)).find(Boolean);
+  return !!m && !CONDITIONAL_RE.test(c.slice(0, m.index));
 };
-const undated = (s: string, asked: boolean) => { const c = s.trim().replace(NOT_OPEN_RE, '').replace(/(\d)(?:st|nd|rd|th)\b/gi, '$1'); return !new RegExp(MD, 'i').test(c) && c.split(/[,;:]\s*|\s+(?:and|but|so)\s+/).some((x) => undatedClause(x, asked)); };
+const undated = (s: string, asked: boolean) => { const c = s.trim().replace(/[’]/g, "'").replace(/\s+/g, ' ').replace(NOT_OPEN_RE, '').replace(/(\d)(?:st|nd|rd|th)\b/gi, '$1'); return !new RegExp(MD, 'i').test(c) && c.split(/[,;:]\s*|\s+(?:and|but|so)\s+/).some((x) => undatedClause(x, asked)); };
 /** The reply says the home is free without saying when. `asked`: the guest asked that, so "yes, it's available" means the home. */
 export const claimsUndated = (reply: string, asked = true): boolean => reply.split('\n').some((l) => sentencesOf(l).some((s) => undated(s, asked)));
 /** Those sentences go; one that also carries another fact ("..., and the unit is available") loses only that clause. May return ''. */

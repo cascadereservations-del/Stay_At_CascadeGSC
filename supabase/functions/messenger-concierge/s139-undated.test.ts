@@ -112,10 +112,10 @@ Deno.test('s139: the pure pieces', () => {
 });
 // Opus review 2026-12-30: wordings that slipped past the first version, and right answers it cut.
 Deno.test('s139 review: a claim in any shape goes', () => {
-  for (const s of ['Yes po, available po!', 'Opo, available po kami.', 'We have availability.', 'May available pa po kami.', 'May bakante pa po kami.', "The unit's available.", 'We have vacancies.', 'We have openings in January.', 'Our calendar is open.', 'The unit will be available.', 'Our cozy home is available for upcoming dates.', "Yes, it's available for longer stays.", 'Yes, we still have open dates.', 'Yes po, open pa po.', 'Yes, our lovely little home is still open for bookings.']) assert(claimsUndated(s), s);
+  for (const s of ['Yes po, available po!', 'Opo, available po kami.', 'We have availability.', 'May available pa po kami.', 'May bakante pa po kami.', "The unit's available.", 'We have vacancies.', 'We have openings in January.', 'Our calendar is open.', 'The unit will be available.', 'Our cozy home is available for upcoming dates.', "Yes, it's available for longer stays.", 'Yes, we still have open dates.', 'Yes po, open pa po.', 'The unit is free for your stay.', 'We still have slots po.', "There's still availability this month.", 'Our home in General Santos is available.', 'Available po ang unit.', 'The dates are open.', 'The room is available.', 'Yes, our lovely little home is still open for bookings.']) assert(claimsUndated(s), s);
 });
 Deno.test('s139 review: right answers stay whole', () => {
-  for (const s of ["Yes, it's free for guests.", 'The home is open to 3 guests, children included.', 'Our home is open to guests from 2:00 PM.', 'The house is open plan, with a kitchen and living area.', 'A hair dryer is available in the unit.', 'We have a hair dryer available.', 'Early check-in is available for a small fee.', 'The unit is available only to registered guests.', "Once your dates are set, we'll check if the unit is available.", 'The iron and board are available in the unit.', 'Grab is available around the area.', 'Our direct rate starts at PHP 1,780 per night.', 'Extra towels are available on request.', 'The mall is open until 9 PM.', 'The home is available from October 9th onwards.', 'You may book on our site, where live availability is shown.']) assert(!claimsUndated(s), s);
+  for (const s of ["Yes, it's free for guests.", 'The home is open to 3 guests, children included.', 'Our home is open to guests from 2:00 PM.', 'The house is open plan, with a kitchen and living area.', 'A hair dryer is available in the unit.', 'We have a hair dryer available.', 'Early check-in is available for a small fee.', 'The unit is available only to registered guests.', "Once your dates are set, we'll check if the unit is available.", 'The iron and board are available in the unit.', 'Grab is available around the area.', 'Our direct rate starts at PHP 1,780 per night.', 'Extra towels are available on request.', 'The mall is open until 9 PM.', 'The property gate is open until 10 PM.', 'The house keys are available from the lockbox.', 'This month a promo is available.', 'The second room is available for your kids.', 'Our home is free of smoke.', 'A clothes line outside the home is there, and an iron inside the unit is available.', 'The shop near the house is open.', 'The kitchen in the home is available for your use.', 'We have an available parking slot.', 'The home is available from October 9th onwards.', 'You may book on our site, where live availability is shown.']) assert(!claimsUndated(s), s);
   assert(!claimsUndated("Yes, it's available.", false));
 });
 Deno.test('s139 review: the same through the real handler', async () => {
@@ -135,4 +135,13 @@ Deno.test('s139 review: a booking started without dates, and dates named earlier
     assert(/booked until January 8/.test(r) && !/is available/.test(r) && /dates/.test(r), r);
   const t = await ask('available po ba?', LIVE, BOOKED, { history: [['Jan 5 to 7 po', 'Thank you for thinking of us for Jan 5 to 7. Those dates are already reserved.']] });
   assert(/already reserved/.test(t) && !/unit is available/.test(t), t);
+});
+Deno.test('s139 re-check: other months, the gate and the crib', async () => {
+  const h = { history: [['Jan 5 to 7 po', 'Those dates are already reserved.']] };
+  for (const [g, m] of [['How about February, available?', 'Yes, February is open.'], ['Is next weekend available?', 'Yes, next weekend is available.']]) {
+    const r = await ask(g, m, BOOKED, h); assert(/booked until January 8/.test(r) && !/Jan 5|is open|weekend is available/.test(r), `${g}: ${r}`);
+  }
+  const gate = await ask('Until what time is the gate open?', 'The property gate is open until 10 PM.'); assert(/until 10 PM/.test(gate) && !/booked until/.test(gate), gate);
+  const crib = await ask('available po? may crib ba?', "Yes, there's an available crib on request."); assert(/crib/.test(crib) && /booked until January 8/.test(crib), crib);
+  const free = await ask('available po? how much', 'The unit is free for your stay. Our direct rate starts at PHP 1,780 per night.'); assert(!/is free/.test(free) && /1,780/.test(free), free);
 });
