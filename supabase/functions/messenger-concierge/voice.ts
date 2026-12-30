@@ -119,9 +119,10 @@ const CARE_RE = /\b(personally|passed it along|expect a reply|glad|look(ing)? fo
 // SPEC-28: a substantive Taglish reply needs TWO marks. English with one "po" passed as Taglish (live 2026-09-24,
 // "magkano po kung 3 nights?"), so nothing measured it; the function words added here are what real Taglish carries.
 const TL_MARK_RE = /\b(po|lang|dito|kayo|ninyo|namin|aming|puwede|pwede|salamat|kami|ang|sa|ng|mga|para|kaya|ba)\b/gi;
+const TL_WORD_RE = /\b(ang|ng|mga|lang|dito|kayo|kayong|ninyo|ninyong|niyo|namin|naming|aming|kami|kaming|puwede|pwede|sa|para|kaya|ba|bahay|buong|bakante|petsa|gabi|presyo|bayad|hindi|meron|muna|pong|ilan|kailan|kapag)\b/i;
 export function offRegister(reply: string, lang: 'en' | 'tl' | 'bis'): boolean {
   const n = (reply.match(TL_MARK_RE) ?? []).length;
-  if (lang === 'en') return n - (reply.match(/\bpo\b/gi) ?? []).length >= 3; // a Taglish guest's English carries 2-3 "po" on purpose (2026-12-16)
+  if (lang === 'en') return TL_WORD_RE.test(reply); // one Tagalog word beyond "po", "Opo", "Salamat" is one too many (Lloyd 2026-12-30)
   if (lang === 'bis') return /\b(po|opo|kayo|namin|niyo|kasya|hindi|ngayon|dito|aming)\b/i.test(reply);
   return reply.length > 120 && n < 2;
 }
@@ -280,7 +281,7 @@ export const asksHeld = (ask: string, held: { dates: boolean; pax: boolean; name
 // needs the DATE to be what is open: "Oct 27 to 29 is open", "those dates are available", "available po ang Oct 20",
 // "the unit is open from Oct 9".
 const MD = String.raw`(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.? ?\d{1,2}\b|\b\d{1,2}[/-]\d{1,2}\b)`;
-const OPEN_CLAIM_RE = new RegExp(String.raw`(?:${MD}|\b(?:those|these|your|the) (?:dates|nights)\b)[^.!?\n]{0,40}\b(?:is|are|remains?)\s+(?:still\s+)?(?:open|available|bakante)\b|\b(?:open|available|bakante)\s+(?:po\s+)?(?:ang|from|on|for|sa)\s+(?:the\s+)?(?:night\s+of\s+)?${MD}`, 'i');
+const OPEN_CLAIM_RE = new RegExp(String.raw`(?:${MD}|\b(?:those|these|your|the) (?:dates|nights)\b)[^.!?\n]{0,40}\b(?:is|are|ay|remains?)\s+(?:still\s+|po\s+)?(?:open|available|bakante)\b|\b(?:open|available|bakante)\s+(?:(?:po|pa|na)\s+)*(?:ang|from|on|for|sa)\s+(?:the\s+)?(?:night\s+of\s+)?${MD}`, 'i');
 const BOOKED_CLAIM_RE = new RegExp(String.raw`${MD}[^.!?\n]*\b(?:reserved|booked|taken)\b|\b(?:reserved|booked|taken)\b[^.!?\n]*${MD}`, 'i');
 const NOT_OPEN_RE = /\b(not|isn't|aren't|no longer|hindi|dili)\s+((?:yet|po|pa|na|rin|din|currently)\s+)*(available|open|bakante|libre|vacant)\b/gi;
 export const sentencesOf = (line: string): string[] => line.match(/[^.!?\n]+(?:[.!?]+|$)\s*/g) ?? [line];
@@ -319,7 +320,7 @@ const ADV = String.raw`(?:(?:still|currently|now|also|right|always|very much|po|
 const OPEN_ADJ = String.raw`(?:available|avail|open|free|vacant|bakante|libre)`;
 const WHEN = String.raw`(?:dates?|nights?|weekends?|weekdays?|weeks?|month|tonight|tomorrow|january|february|march|april|may|june|july|august|september|october|november|december)`;
 const HOME_NOUN = String.raw`(?:unit|home|house|place|property|bahay|calendar|cascade(?: hideaway)?)`;
-const HOME_IS_RE = new RegExp(String.raw`(?<!\b(?:in|inside|of|at|near|around) (?:the |our )?)\b(?:${HOME_NOUN}(?: (?:in|at|here in) (?:[a-z]+ ){0,2}(?:city|gensan|santos|conel))?|${WHEN}) ?${ADV}(?:'s|is|are|ay|will be|remains?|stays?|looks?) ${ADV}${OPEN_ADJ}\b`, 'i');
+const HOME_IS_RE = new RegExp(String.raw`(?<!\b(?:in|inside|of|at|near|around|sa|ng) (?:the |our |ang )?)\b(?:${HOME_NOUN}(?: (?:in|at|here in) (?:[a-z]+ ){0,2}(?:city|gensan|santos|conel))?|${WHEN}) ?${ADV}(?:'s|is|are|ay|will be|remains?|stays?|looks?) ${ADV}${OPEN_ADJ}\b`, 'i');
 const ROOM_IS_RE = new RegExp(String.raw`\b(?:(?:the|our) (?:room|space)|it|they|we|that|this) ?${ADV}(?:'s|'re|is|are|will be|remains?) ${ADV}(?:available|avail|open|vacant|bakante|libre)\b`, 'i');
 const WE_HAVE_RE = new RegExp(String.raw`\b(?:(?:we|there|you) ?${ADV}(?:do )?(?:'s|'ve|is|are|have) ${ADV}(?:(?:some|plenty of|several|a|an|a few|the|got) )*(?:availability|openings?|vacanc(?:y|ies)|slots?|(?:open|available|free) (?:dates?|nights?|slots?|weekends?))|(?:may|meron|mayroon|naa)(?:ng)? ${ADV}(?:bakante|slots?|(?:available|open) (?:${ADV}(?:kami|kita|tayo|dates?|slots?)|(?:po|pa|na)\s*$)))\b`, 'i');
 const TAG_ORDER_RE = new RegExp(String.raw`\b${OPEN_ADJ} ${ADV}ang (?:\w+ )?${HOME_NOUN}\b`, 'i');

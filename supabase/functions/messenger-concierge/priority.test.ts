@@ -150,9 +150,9 @@ Deno.test('the button stays away from prospects, past guests, a booking in progr
   assertEquals(fires('Can I talk to the host?', { history: [{ role: 'bot', at: ago(13), route: { chip: 'PRIORITY' } }] }), true);
 });
 
-Deno.test('a tap on the button enters priority help in the guest register, not the English label', async () => {
+Deno.test('a tap on the button enters priority help; a Taglish guest gets English (Lloyd 2026-12-30)', async () => {
   const r = await turn({ message: { mid: 'q1', text: 'Reach my host', quick_reply: { payload: 'PRIORITY' } } }, [{ role: 'guest', text: 'andito na po kami, wala pong tubig', at: ago(0.2) }, { role: 'bot', text: 'x', at: ago(0.2) }]);
-  assertEquals(/^Sige po, nandito lang kami/.test(r.reply), true, r.reply);
+  assertEquals(/^Of course( po)?, we.re right here for you/.test(r.reply), true, r.reply);
   assertEquals(r.saved.history.at(-2).route, { src: 'chip' });
 });
 

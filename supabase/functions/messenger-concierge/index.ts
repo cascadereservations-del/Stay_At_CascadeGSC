@@ -68,10 +68,9 @@ const HISTORY_KEEP = 16; // 32 stored entries; 12 dropped a guest's dates after 
 
 // Guest-facing handoff lines, the attachment reply, ACK_SUGGEST and the dates-first answer live in persona.ts (session 58).
 // Early/late check-in-out before dates are known (see needsDatesFirst in policy.ts).
-const LOCAL_RE = /\b(po|pwede|kailan|maaga|naa|moy|kami|namin|ba|ninyo|nyo)\b/i;
 // D-311.8: a Bisaya guest gets the English line.
 const datesFirstReply = (name: string | null, text: string, followUp: boolean) =>
-  datesFirstLine(name, !LOCAL_RE.test(text) || guestLang(text) === 'bisaya' ? 'en' : 'tl', followUp);
+  datesFirstLine(name, 'en', followUp);
 
 // Two turns that need no model (live audit 2026-09-13: the model padded "salamat po" with a
 // sales nudge and answered "are you a bot?" with "I ... just like a human host would").
@@ -85,7 +84,7 @@ const pick = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
 // Voice close-out (protocol 10): three registers, no exclamation words, one or two "po", and the open door offers both
 // routes. `lang` is the SETTLED register of the turn. D-311.8 (Lloyd 2026-10-07): a Bisaya or Bislish guest gets English.
 type L3 = 'en' | 'tl' | 'bis';
-const l3Of = (lang: string): L3 => (lang === 'taglish' ? 'tl' : 'en');
+const l3Of = (_lang: string): L3 => 'en'; // Lloyd 2026-12-30: key terms stay English, so no code line goes out in Tagalog; taglishTouch adds the "po"
 export function closingReply(name: string | null, lang: string, thanks: boolean, lastBotText: string): string {
   const l = l3Of(lang);
   const fresh = (xs: string[]) => { const ys = xs.filter((x) => !lastBotText.includes(x.replace(/^[^.]*\.\s*/, '').slice(0, 40))); return ys.length ? ys : xs; };
@@ -1544,7 +1543,7 @@ Reply in Messenger: ${link}`));
       // is decided in code, so it is checked in code: one rewrite, the same pattern as the negative opener.
       if (offRegister(out.reply, mL3)) {
         console.warn('off_register_retry', mL3, out.reply.slice(0, 160));
-        const fix = mL3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : (lang === 'taglish' ? 'The guest wrote Taglish; Cascade answers Taglish guests in English' : 'The guest wrote in English') + ' and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'taglish' ? ' (two or three "po" and an "Opo" are welcome, no full Tagalog sentences)' : lang === 'english_po' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
+        const fix = mL3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : (lang === 'taglish' ? 'The guest wrote Taglish; Cascade answers Taglish guests in English' : 'The guest wrote in English') + ' and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'taglish' ? ' (two or three "po" and an "Opo" are welcome; no other Tagalog word: home, dates, rate, available, guests stay English)' : lang === 'english_po' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
           : mL3 === 'bis' ? `[REWRITE REQUIRED. The guest writes Bisaya and your draft used Tagalog words. Write it in natural Bislish: no "po", no "kayo", "namin", "dito", "hindi". Keep every fact.] `
           : `[REWRITE REQUIRED. The guest wrote in Tagalog / Taglish and your draft was plain English. Write it in natural Taglish with "po" once or twice, English for the hospitality and money terms. Keep every fact.] `;
         out = await draft(thread, fix + hints + langHint + asked, context, 'full', followUp).catch(() => out);
