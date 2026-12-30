@@ -58,7 +58,7 @@
     "old_reader": true,
     "old_writer": true,
     "verified": true,
-    "evidence": "The live monitor ignores the new function and reads the new rows like any other job; job-watch-sync keeps the derived rows fresh without a function deploy. rain-alert-2h stays quiet for 3 hours until the new rain-alert reports."
+    "evidence": "The live monitor ignores the new function and reads the new rows like any other job; job-watch-sync keeps the derived rows fresh without a function deploy. Order: functions first, then this migration."
   },
   "approvals": {
     "production_required": true,
@@ -68,6 +68,6 @@
   "stop_conditions": [
     "any forward verification query returns anything other than its expected value",
     "no fresh backup",
-    "the new rain-alert cannot be deployed within 3 hours of the migration"
+    "the new job-heartbeat-monitor and rain-alert are not live yet: deploy both functions BEFORE this migration (migration first can give a false rain-alert alarm within 3 hours)"
   ]
 }
