@@ -88,6 +88,29 @@ const AVAIL_WORD = String.raw`av[a-z]{0,3}l[a-z]{0,3}b[a-z]{0,5}|ava[a-z]{0,2}bl
 const AVAIL_RE = new RegExp(String.raw`\b(?:${AVAIL_WORD}|vacant|open|free|may (?:vacancy|slot)|meron pa)\b`, 'i');
 /** The narrower ask (no "free" or "meron pa"), for rolledPastStay and index.ts's past-stay reply - one word rule everywhere. */
 export const AVAIL_WORD_RE = new RegExp(String.raw`\b(?:${AVAIL_WORD}|open)\b`, 'i');
+/** 2026-12-30 (Irish, "Hello po available"): does the message ask whether the HOME is free, without naming a stay? A clause counts
+ *  only when every word is one of these, so "is the hair dryer available?" and "what time does the gate open?" do not.
+ *  'pure' = nothing else is asked, so code writes the whole answer; 'mixed' = the model answers the rest. */
+const ASK_WORDS = new Set(('hello hi hey good morning afternoon evening day magandang umaga hapon gabi maam mam madam sir miss host po opo ask lang sana inquire inquiry inquiring about just '
+  + 'is are am i we may do does you your yours have has u ur meron mayroon naa moy mo any the a an this that it its ang ba pa kayo kayong ninyo nyo inyong still po ko namin sa at for in of on right currently cascade hideaway '
+  + 'unit room rooms house home place property space bnb airbnb staycation stay book booking date dates night nights slot slots vacancy vacancies there bukas can wanna want to know if kung check thanks thank salamat please pls '
+  + 'pax person persons people guest guests adult adults kids children kami lang na bang yung yun yan ito siya paba poba bay ni bai one two three four family group couple long short longer term stays us our me my your be will would '
+  + 'pwede puwede bukas karon ngayon now currently mag magstay mag-stay mastay rent rental transient whole entire cozy').split(' '));
+const ASK_MORE = /^(?:\d{1,2}|how|much|magkano|hm|rate|rates|price|per|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|weekends?|weekdays?|week|month|next|when|what|which|kailan|kanus-?a)$/;
+const HOME_FREE_RE = new RegExp(String.raw`\b(?:${AVAIL_WORD}|vacan\w*|openings?|open|libre|available(?:pa|po|ba)+)\b`, 'i');
+/** A looser reading, for a message openAsk does not know every word of: an availability word beside the home itself. */
+export const asksHomeFree = (text: string): boolean => text.split(/[.,;:?!\n]+/).some((c) => HOME_FREE_RE.test(c) && !AMENITY_RE.test(c) && /\b(?:unit|home|house|place|property|bnb|airbnb|stay|book(?:ing)?)\b/i.test(c) && !/\b(?:in|inside|at|sa loob ng) (?:the |your )?(?:unit|home|house|place|property)\b/i.test(c));
+export function openAsk(text: string): 'pure' | 'mixed' | null {
+  let ask = false, more = false;
+  for (const c of text.toLowerCase().replace(/ma'am/g, 'maam').split(/[.,;:?!\n]+|\b(?:and|tapos|then)\b/)) {
+    const words = c.match(/[\p{L}\d'-]+/gu) ?? [];
+    if (!words.length) continue;
+    const rest = words.filter((w) => !ASK_WORDS.has(w) && !HOME_FREE_RE.test(w));
+    if (HOME_FREE_RE.test(c) && rest.every((w) => ASK_MORE.test(w))) ask = true;
+    if (rest.length) more = true;
+  }
+  return !ask ? null : more ? 'mixed' : 'pure';
+}
 /** SPEC-14 (D-184): the answers to the hold offer ("Shall we hold those dates for you?") */
 const OFFER_YES_RE = /^\W*(yes|yes please|yes po|sure|of course|ok(ay)?( po)?|sige( po)?|oo( po)?|opo|go|please do|proceed|set (it|them) aside)\b/i;
 const OFFER_NO_RE = /^\W*(no|not (yet|now)|hindi( po)?|dili|wala( pa)?|later|maybe later)\b/i;

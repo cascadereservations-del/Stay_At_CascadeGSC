@@ -11,14 +11,14 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { classify, draftFailureNote, gate, houseRuleKind, isLongChat, modeFrom, needsDatesFirst, statedName, stayLines, type RiskCode, type StayRow } from './policy.ts';
-import { ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, LONG_CHAT, LONG_CHAT_NOTE, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
+import { askedNoDates, ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, LONG_CHAT, LONG_CHAT_NOTE, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
 import { JEV_INTENTS, jevRoute, primaryLang, routeRisk, type JevRoute } from './jev.ts'; // D-271
 import { turnStats } from './stats.ts'; // D-285
 import { longStayFirst, needsCalendarCheck } from './booking.ts';
 import { seedFlow } from './probe-seed.ts'; // SPEC-38 s8: Cassy's reply draft seeds the booking flow (probe path only)
 // Messenger book intent (booking PRD §A, session 27): code-driven slot filling, no model in the loop.
-import { noLangSignal, stickyGuestLang, AMENITY_RE, AVAIL_WORD_RE, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
-import { thinPo, addTurnoverNotice, dropStockTails, onceThanked, taglishTouch, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
+import { noLangSignal, stickyGuestLang, AMENITY_RE, AVAIL_WORD_RE, asksHomeFree, openAsk, BOOK_RE, flowBalance, payTermsReply, payTiming, CANCEL_RE, datesOf, rolledPastStay, stayFromPhrase, PAY_HOW_RE, payHowReply, answer, correctionCard, nameAfterReceipt as lateNameStep, isChatYes, PRICE_RE, availabilityAck, availabilityLine, bookingStart, dmRange, flowLead, greeting, guestLang, holdCancelReply, holdNote, isLongFlow, lastRef, otherQuestions, isActive, longStay, opener, openWindows, paidClaim, paidClaimReply, parseDates, paymentPromise, prompt, quoteTotal, rateLine, replyLang, SEE_RE, start, submitMessage, strayReceiptReply, toneOf, trimWindow, TRUST_RE, type Flow, type Window } from './booking.ts';
+import { claimsUndated, dropUndated, thinPo, addTurnoverNotice, dropStockTails, onceThanked, taglishTouch, asksEarlyCheckin, dedupeAvailability, dropRepeats, dropPassingRange, kusang, nameOnce, noPo, sentencesOf, dropBankUnlessAsked, payHoldReply, claimsOpen, contractions, dropNameAsk, dropPaxAsk, fixEarlyFee, gladNotHappy, isCold, parseDraftJson, offersEarlyCheckin, setTurnoverCheckin, turnoverCheckinLine, lintReply, offRegister, claimsPreparation, dropPreparation, setAvailability, lookNudge, STAY_PAY_CAP } from './voice.ts';
 import { currentContact, loadContact } from '../_shared/cascade-core/contact.ts';
 import { attachmentMarker, closerKind, replyNeed, type InTurn } from '../_shared/cascade-core/reply-need.ts'; // Cassy inbox: the one "needs a reply" rule
 import { dropJunctionDays, fetchChains, stayContinues } from '../_shared/cascade-core/chains.ts'; // D-290
@@ -351,6 +351,7 @@ async function availabilityBlock(db: Db): Promise<string> {
     `A stay needs EVERY night from check-in through the night before check-out to be open. The check-out day itself can be a new guest's check-in day.`,
     `OPEN WINDOWS (check-in to check-out): ${windows.join('; ') || 'none in the next ' + HORIZON_DAYS + ' days'}`,
     `BOOKED NIGHTS: ${booked.join(', ') || 'none'}`,
+    `If the guest has not named dates, never say or suggest that the unit is available or open: say until when it is booked if tonight is a booked night, and ask for their check-in and check-out.`,
     `If a requested range includes a booked night, say exactly which nights are taken and which are open, then offer the open part or the nearest window. For dates beyond ${pretty(horizonEnd)}, say the host will confirm.`,
     // Turnover safeguard (live test 2026-09-12: a free 1 PM check-out was promised with no dates known).
     `ANOTHER GUEST CHECKS OUT ON: ${[...checkouts].filter((d) => d >= today).sort().map(pretty).join(', ') || 'none'} - on these days check-in is from 2:00 PM and no earlier time is named (D-321): say once, in these words, "Check-in is from 2:00 PM, since we're preparing the unit after our earlier guest checks out. If it's ready a little sooner, we'll gladly message you right away." Never 12 noon, 12:00 NN or 1:00 PM, never "complimentary", never a time confirmed.`,
@@ -925,6 +926,15 @@ async function bookedNightsFor(db: Db, flow: Flow): Promise<Set<string> | null> 
   const booked = new Set<string>();
   for (const r of rows ?? []) for (let d = r.checkin_date; d < r.checkout_date; d = addDays(d, 1)) booked.add(d);
   return booked;
+}
+/** 2026-12-30: the day the home is next free ("January 8") when tonight is booked; null when tonight is free or the read failed. */
+const MOVES_ON_RE = /\bthe \d{1,2}(?:st|nd|rd|th)\b|\b(?:jan|feb|mar|apr|may(?! (?:ba|bakante|available|slot))|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\b|\b(?:next|week|weekend|month|tomorrow|tonight|today|bukas|karon|ugma|ngayon|mamaya|later|instead|other|another|different|after|holy)\b/i;
+async function bookedUntil(db: Db, now: Date): Promise<string | null> {
+  const today = dayStr(new Date(now.getTime() + 8 * 3_600_000)); // Manila
+  const booked = await bookedNightsFor(db, { checkin: today, checkout: addDays(today, HORIZON_DAYS) } as Flow);
+  let d = today;
+  while (booked?.has(d)) d = addDays(d, 1);
+  return d === today ? null : new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
 /** Lloyd 2026-09-17, incident 2026-10-07: another guest checks out on `day` (cancelled excluded) and that stay is not chained on
  *  (D-290: a junction day has no turnover). A failed read is logged and reads as no turnover, so the caller's line is left out. */
@@ -1595,6 +1605,24 @@ Reply in Messenger: ${link}`));
           } else openStay = { checkin: stay.checkin, lang: l3 }; // the calendar agrees the stay is open: the turnover notice may follow
         }
       }
+      // Live 2026-12-30 (Irish, "Hello po available"): the guard above needs the guest's dates, so an undated "Yes po, the unit is
+      // available" went out while the home was booked. With no dates known, code says until when it is booked and asks for them.
+      // A booking flow still without dates is the same case; dates named earlier that are taken get the code's line for those dates.
+      if ((!flowFollowUp || (flow && !flow.checkin)) && !heldFlow && !stayingNow) {
+        const asks = openAsk(text), claimed = claimsUndated(out.reply, !!asks || asksHomeFree(text)), about = asks ?? (claimed && asksHomeFree(text) ? 'mixed' : null);
+        // "How about February?" moves on from the dates named earlier.
+        const named = !stayFrom([text], now) && MOVES_ON_RE.test(text) ? null : stayFrom(guestTexts, now);
+        let line: string | null = null;
+        if (named && (claimed || asks === 'pure') && !RESERVED_RE.test(out.reply)) {
+          const f = { step: 'dates', ...named, lang: l3, started_at: now.toISOString(), updated_at: now.toISOString() } as Flow, nights = await bookedNightsFor(db, f);
+          if (!nights || nights.size) line = availabilityLine(f, nights, nights ? await nearestWindow(db, f) : null);
+        } else if (!named && (about || claimed)) line = about || !dropUndated(out.reply, false) ? askedNoDates(await bookedUntil(db, now), l3) : '';
+        if (line !== null) {
+          if (claimed) console.warn('undated_claim_guard', out.reply.slice(0, 160));
+          const rest = asks === 'pure' ? '' : dropUndated(out.reply, !!about);
+          out = { ...out, reply: [line, rest].filter(Boolean).join('\n\n'), ...(asks === 'pure' ? { ask: null, uncertain: false } : {}) };
+        }
+      }
       // D-286 (DESIGN-model-answers-code-composes-2026-09-30): the model wrote only the answer. The fact guards above ran on
       // it; the content guards below still do; compose() writes the greeting, the ONE next step and the close around it.
       // The seventeen frame repairs that stood here (greeting, intro, link strips, nudges, the chat route, the look block
@@ -1657,7 +1685,7 @@ Reply in Messenger: ${link}`));
       if (l3 === 'tl' && composed.reply.length > 700) {
         const en = await draft(thread, `[Your Taglish answer made the message too long for chat. Write the whole answer in warm, natural English with contractions and no "po". Keep every fact and figure exactly.] ${hints}${asked}`, context, 'full', followUp).catch(() => null);
         const enAnswer = en ? guard(fixEarlyFee(dropBankUnlessAsked(en.reply, text), text), true) : '';
-        if (en && enAnswer && !turnoverFixed && !claimsOpen(enAnswer) && !offersEarlyCheckin(enAnswer)) {
+        if (en && enAnswer && !turnoverFixed && !claimsOpen(enAnswer) && !claimsUndated(enAnswer, !!openAsk(text) || asksHomeFree(text)) && !offersEarlyCheckin(enAnswer)) {
           const c2 = compose({ answer: enAnswer, ask: holdQ ? holdAsk('en') : en.ask ?? null }, frame('en'));
           if (c2.reply.length < composed.reply.length) { console.warn('tl_too_long_english', JSON.stringify({ psid, tl: composed.reply.length, en: c2.reply.length })); composed = c2; }
         }

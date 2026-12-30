@@ -312,6 +312,37 @@ const availSentence = (s: string) => openClaim(s) || BOOKED_CLAIM_RE.test(s);
 export function claimsOpen(reply: string): boolean {
   return reply.split('\n').some((l) => sentencesOf(l).some(openClaim));
 }
+// 2026-12-30 (Irish: "Yes po, the unit is available for upcoming dates", booked until Jan 8): the same claim with no date in it.
+// Two levels. Always: the home, the calendar or a time stands DIRECTLY before "is available", or "we have openings / slots".
+// Only when the guest asked whether the home is free: also "Yes po, available po!" and "it's available".
+const ADV = String.raw`(?:(?:still|currently|now|also|right|always|very much|po|pa|na|rin|din) )*`;
+const OPEN_ADJ = String.raw`(?:available|avail|open|free|vacant|bakante|libre)`;
+const WHEN = String.raw`(?:dates?|nights?|weekends?|weekdays?|weeks?|month|tonight|tomorrow|january|february|march|april|may|june|july|august|september|october|november|december)`;
+const HOME_NOUN = String.raw`(?:unit|home|house|place|property|calendar|cascade(?: hideaway)?)`;
+const HOME_IS_RE = new RegExp(String.raw`(?<!\b(?:in|inside|of|at|near|around) (?:the |our )?)\b(?:${HOME_NOUN}(?: (?:in|at|here in) (?:[a-z]+ ){0,2}(?:city|gensan|santos|conel))?|${WHEN}) ?${ADV}(?:'s|is|are|ay|will be|remains?|stays?|looks?) ${ADV}${OPEN_ADJ}\b`, 'i');
+const ROOM_IS_RE = new RegExp(String.raw`\b(?:(?:the|our) (?:room|space)|it|they|we|that|this) ?${ADV}(?:'s|'re|is|are|will be|remains?) ${ADV}(?:available|avail|open|vacant|bakante|libre)\b`, 'i');
+const WE_HAVE_RE = new RegExp(String.raw`\b(?:(?:we|there|you) ?${ADV}(?:do )?(?:'s|'ve|is|are|have) ${ADV}(?:(?:some|plenty of|several|a|an|a few|the|got) )*(?:availability|openings?|vacanc(?:y|ies)|slots?|(?:open|available|free) (?:dates?|nights?|slots?|weekends?))|(?:may|meron|mayroon|naa)(?:ng)? ${ADV}(?:bakante|slots?|(?:available|open) (?:${ADV}(?:kami|kita|tayo|dates?|slots?)|(?:po|pa|na)\s*$)))\b`, 'i');
+const TAG_ORDER_RE = new RegExp(String.raw`\b${OPEN_ADJ} ${ADV}ang (?:\w+ )?${HOME_NOUN}\b`, 'i');
+const BARE_RE = new RegExp(String.raw`^\W*(?:(?:yes|yup|opo|oo|sure|of course|good news|ma'?am|sir) ?\W*)*${ADV}(?:available|open|bakante|libre)(?! ${ADV}ang )(?=\W*$| (?:po|pa|na|kami|for|from|on|this|until|sa|today|now|to book)\b)`, 'i');
+const NOT_CLAIM_AFTER_RE = /\b(?:open|available|free)\s*(?:to (?!book)|plan\b|-plan|and airy|and bright|air\b|of\b|from (?:the|our)\b|24|only\b|for up to|here\b|anytime|by request|upon|on request)/i;
+const CONDITIONAL_RE = /\b(?:if|once|when|whenever|whether|as long as|provided|subject to|depend(?:s|ing)|kung|kapag|basta|check|checking|confirm|see|let us know|next available)\b/i;
+const AMENITY_WORD_RE = /\b(?:wi-?fi|parking|kitchen|aircon|tv|netflix|pool|breakfast|towels?|heater|laundry|washing|check-?(?:in|out)|gcash|payment|crib|promo)\b/i;
+const undatedClause = (c: string, asked: boolean): boolean => {
+  if (NOT_CLAIM_AFTER_RE.test(c) || AMENITY_WORD_RE.test(c)) return false;
+  const m = [HOME_IS_RE, WE_HAVE_RE, TAG_ORDER_RE, ...(asked ? [ROOM_IS_RE, BARE_RE] : [])].map((r) => r.exec(c)).find(Boolean);
+  return !!m && !CONDITIONAL_RE.test(c.slice(0, m.index));
+};
+const undated = (s: string, asked: boolean) => { const c = s.trim().replace(/[’]/g, "'").replace(/\s+/g, ' ').replace(NOT_OPEN_RE, '').replace(/(\d)(?:st|nd|rd|th)\b/gi, '$1'); return !new RegExp(MD, 'i').test(c) && c.split(/[,;:]\s*|\s+(?:and|but|so)\s+/).some((x) => undatedClause(x, asked)); };
+/** The reply says the home is free without saying when. `asked`: the guest asked that, so "yes, it's available" means the home. */
+export const claimsUndated = (reply: string, asked = true): boolean => reply.split('\n').some((l) => sentencesOf(l).some((s) => undated(s, asked)));
+/** Those sentences go; one that also carries another fact ("..., and the unit is available") loses only that clause. May return ''. */
+export function dropUndated(reply: string, asked = true): string {
+  return reply.split('\n').map((l) => sentencesOf(l).map((s) => {
+    if (!undated(s, asked)) return s;
+    const keep = s.trim().replace(/[.!?]+$/, '').split(/,\s+(?:and|so|but)\s+|;\s*/).filter((c) => !undated(c, asked) && c.trim().split(/\s+/).length > 3);
+    return keep.length ? keep.join(', and ').replace(/^./u, (c) => c.toUpperCase()) + '. ' : '';
+  }).join('').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
 /** D-311.5 (golden first-avail-and-amenity-en: "Yes, Ben, Oct 21 to 23 is open..." from the model, then the flow's own "Oct 21
  *  to 23 is available, and we'd be delighted to welcome you."): when the answer already says the dates are open, the flow's
  *  availability paragraph goes and its ask stays. Only a paragraph naming a date the answer also names, so a different
