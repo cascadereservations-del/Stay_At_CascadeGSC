@@ -56,7 +56,7 @@ export const REAL: Impl = {
       loadContact(db as never),
     ]);
     const question = `${DATES_ASKED.test(a.text) ? DATES_HINT : ''}${a.airbnb ? historyBlock(a.before) : ''}${a.name ? `Guest name: ${a.name}\n` : ''}${ctx.length ? `What we know about this guest:\n${ctx.join('\n')}\n` : ''}Guest wrote:\n"""${a.text.slice(0, 1500)}"""\n` +
-      `Write two alternative replies the host could send, in the guest's language and register, using only what is in FACTS (and the guest context above): never contradict FACTS, never invent a time, amount or date. This answer format replaces the {"reply"} one: return ONLY JSON {"short": string, "details": string|null}. ` +
+      `Write two alternative replies the host could send, in English and in the guest's register (a Filipino guest gets a light "po"; key terms never in Tagalog), using only what is in FACTS (and the guest context above): never contradict FACTS, never invent a time, amount or date. This answer format replaces the {"reply"} one: return ONLY JSON {"short": string, "details": string|null}. ` +
       `"short": a real two-sentence reply (the answer, then one warm closing sentence).${a.airbnb ? ' Keep the greeting line and the two sign-off lines.' : ''} ` +
       `"details": only when the guest asked something that has a factual answer in FACTS worth spelling out (times, how something works, what is included): a warm reply with that answer spelled out, five sentences at most; otherwise null.`;
     const raw = await chatJson({ system: draftSystem(card, a.airbnb, a.calm), history: [], question, title: 'Cascade Cassy options', temperature: 0.6, maxTokens: 800, timeoutMs: 30_000 });
