@@ -1,7 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { cronSecretMatches } from '../_shared/cron-auth.ts';
-import { alertFingerprint, buildStaleJobNotifications, DIRECT_ALERT_KEY, directAlertDue, findStaleHeartbeats, manilaDay, type JobHeartbeat } from './logic.ts';
+import { alertFingerprint, buildRecoveryNotifications, buildStaleJobNotifications, DIRECT_ALERT_KEY, directAlertDue, findStaleHeartbeats, isSendingHour, manilaDay, type JobHeartbeat, type SentAlert } from './logic.ts';
 import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
@@ -50,8 +50,26 @@ Deno.serve(async (request) => {
       .neq('job_name', 'job-heartbeat-monitor-every-15m');
     if (error) throw new Error('heartbeat_query_failed');
 
-    const stale = findStaleHeartbeats((data ?? []) as JobHeartbeat[]);
-    const notifications = buildStaleJobNotifications(stale, correlationId);
+    const now = new Date();
+    const rows = (data ?? []) as JobHeartbeat[];
+    const stale = findStaleHeartbeats(rows, now);
+    let notifications: ReturnType<typeof buildStaleJobNotifications> = [];
+    // Staff messages go out in sending hours only; a stop found at night is told at 06:00.
+    if (isSendingHour(now)) {
+      const { data: sent, error: sentError } = await client
+        .from('automation_outbox')
+        .select('idempotency_key,route_class,payload,created_at')
+        .eq('event_type', 'system.job_stale')
+        .like('idempotency_key', 'job.%')
+        .gte('created_at', new Date(now.getTime() - 90 * 86_400_000).toISOString())
+        .order('created_at', { ascending: false })
+        .limit(1000);
+      if (sentError) throw new Error('outbox_query_failed');
+      notifications = [
+        ...buildStaleJobNotifications(stale, correlationId, now),
+        ...buildRecoveryNotifications((sent ?? []) as SentAlert[], rows, stale, correlationId, now),
+      ];
+    }
     for (const notification of notifications) {
       const { data: inserted, error: insertError } = await client.from('automation_outbox').upsert({
         event_type: 'system.job_stale',
@@ -65,7 +83,7 @@ Deno.serve(async (request) => {
       if (insertError) throw new Error('outbox_enqueue_failed');
       // The outbox is delivered by CH-S01. When S01 itself is the stale job, nothing would ever
       // carry this row, so the first alert of the episode goes straight to Telegram (D-075).
-      if ((inserted ?? []).length > 0 && String(notification.payload.job_name) === ROUTER_JOB) {
+      if ((inserted ?? []).length > 0 && notification.idempotency_key.startsWith('job.stale:') && String(notification.payload.job_name) === ROUTER_JOB) {
         // Once per Manila day at most (app_settings, like rain-alert): a new row each run must not become a new message.
         const day = manilaDay();
         const fp = alertFingerprint(notification.idempotency_key);

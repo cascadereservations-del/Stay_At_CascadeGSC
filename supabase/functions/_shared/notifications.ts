@@ -130,10 +130,31 @@ const TEMPLATES: Record<string, TemplateDefinition> = {
         fails > 0 && reason !== 'JOB_FAILING' ? `It has failed ${fails} ${fails === 1 ? 'time' : 'times'} in a row.` : '',
         '',
         `Do: open System, then Settings, Jobs, and check its last error: ${staffLink('system')}`,
-        'You hear this once per stop; it ends when the job runs again.',
+        'You hear this once a day until it works again.',
         `id ${text(fields, 'correlation_id').slice(0, 8)}`,
       ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
     },
+  },
+  'finance.system_recovered': {
+    route: 'finance',
+    required: ['job_name', 'correlation_id', 'last_succeeded_at'],
+    allowed: ['job_name', 'correlation_id', 'last_succeeded_at'],
+    render: (fields) => [
+      '✅ Cascade job works again',
+      `Job: ${text(fields, 'job_name')}`,
+      `Last success: ${text(fields, 'last_succeeded_at')}`,
+      `Correlation: ${text(fields, 'correlation_id')}`,
+    ].join('\n'),
+  },
+  'ops.operational_recovered': {
+    route: 'ops',
+    required: ['job_name', 'correlation_id'],
+    allowed: ['job_name', 'correlation_id'],
+    render: (fields) => [
+      '✅ Operational automation works again',
+      `Job: ${text(fields, 'job_name')}`,
+      `Correlation: ${text(fields, 'correlation_id')}`,
+    ].join('\n'),
   },
   'ops.operational_risk': {
     route: 'ops',

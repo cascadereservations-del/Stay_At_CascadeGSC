@@ -12,6 +12,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { withHeader } from '../_shared/cascade-core/format.ts';
 import { staffLink } from '../_shared/cascade-core/staff-links.ts';
 import { withObservability } from '../_shared/observability.ts';
+import { heartbeat } from '../_shared/heartbeat.ts';
 import { cronOrServiceAuthorized } from '../_shared/cron-auth.ts'; // s84 XS3: rain-alert now pushes to every staff phone, so it needs the cron signature
 import { RAIN_THRESHOLD, UNIT } from '../_shared/B_weather.ts'; // s81 lane B: one shared threshold (weather-proxy rain_watch uses it too)
 import { hoursFromGoogle, type HourProb, runRainPush } from './rainpush.ts'; // s84 XS2: the staff push for rain within 3 hours
@@ -176,6 +177,18 @@ Deno.serve(withObservability({ functionName: 'rain-alert', route: 'ops' }, async
   if (!cronOrServiceAuthorized(req, Deno.env.get('CASCADE_CRON_SHARED_SECRET'), SERVICE_ROLE)) {
     return new Response(JSON.stringify({ ok: false, error: 'unauthorized' }), { status: 401, headers: JSON_H });
   }
+  const beat = heartbeat(createClient(SUPABASE_URL, SERVICE_ROLE), 'rain-alert-2h');
+  try {
+    const response = await run();
+    await beat(response.ok ? 'succeeded' : 'failed', response.ok ? null : 'RAIN_ALERT_FAILED');
+    return response;
+  } catch (error) {
+    await beat('failed', 'RAIN_ALERT_FAILED');
+    throw error;
+  }
+}));
+
+async function run(): Promise<Response> {
 
   const manilaHour = getManilaHour();
   const today      = getManilaDateStr();
@@ -270,4 +283,4 @@ Deno.serve(withObservability({ functionName: 'rain-alert', route: 'ops' }, async
 
   console.log(`rain-alert v2: sent for ${today}, rain window ${rainWindow.startHour}-${rainWindow.endHour}h, peak ${rainWindow.peakProb}%`);
   return new Response(JSON.stringify({ ok: true, sent: true, rainWindow, date: today }), { status: 200, headers: JSON_H });
-}));
+}
