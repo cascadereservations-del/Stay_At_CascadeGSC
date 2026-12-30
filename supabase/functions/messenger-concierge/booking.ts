@@ -94,9 +94,12 @@ export const AVAIL_WORD_RE = new RegExp(String.raw`\b(?:${AVAIL_WORD}|open)\b`, 
 const ASK_WORDS = new Set(('hello hi hey good morning afternoon evening day magandang umaga hapon gabi maam mam madam sir miss host po opo ask lang sana inquire inquiry inquiring about just '
   + 'is are am i we may do does you your yours have has u ur meron mayroon naa moy mo any the a an this that it its ang ba pa kayo kayong ninyo nyo inyong still po ko namin sa at for in of on right currently cascade hideaway '
   + 'unit room rooms house home place property space bnb airbnb staycation stay book booking date dates night nights slot slots vacancy vacancies there bukas can wanna want to know if kung check thanks thank salamat please pls '
-  + 'pax person persons people guest guests adult adults kids children kami lang').split(' '));
+  + 'pax person persons people guest guests adult adults kids children kami lang na bang yung yun yan ito siya paba poba bay ni bai one two three four family group couple long short longer term stays us our me my your be will would '
+  + 'pwede puwede bukas karon ngayon now currently mag magstay mag-stay mastay rent rental transient whole entire cozy').split(' '));
 const ASK_MORE = /^(?:\d{1,2}|how|much|magkano|hm|rate|rates|price|per|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|weekends?|weekdays?|week|month|next|when|what|which|kailan|kanus-?a)$/;
-const HOME_FREE_RE = new RegExp(String.raw`\b(?:${AVAIL_WORD}|vacan\w*|open)\b`, 'i');
+const HOME_FREE_RE = new RegExp(String.raw`\b(?:${AVAIL_WORD}|vacan\w*|openings?|open|libre|available(?:pa|po|ba)+)\b`, 'i');
+/** A looser reading, for a message openAsk does not know every word of: an availability word beside the home itself. */
+export const asksHomeFree = (text: string): boolean => text.split(/[.,;:?!\n]+/).some((c) => HOME_FREE_RE.test(c) && !AMENITY_RE.test(c) && /\b(?:unit|home|house|place|property|bnb|airbnb|stay|book(?:ing)?)\b/i.test(c) && !/\b(?:in|inside|sa loob ng) (?:the |your )?(?:unit|home|house|place)\b/i.test(c));
 export function openAsk(text: string): 'pure' | 'mixed' | null {
   let ask = false, more = false;
   for (const c of text.toLowerCase().replace(/ma'am/g, 'maam').split(/[.,;:?!\n]+|\b(?:and|tapos|then)\b/)) {

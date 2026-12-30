@@ -73,7 +73,7 @@ Deno.test('s139: the live chat - no dates, booked now: until when, then the date
   assert(!CLAIM.test(r) && r.endsWith('Cassy, Cascade Concierge') && r.startsWith('Hi Irish'), r);
 });
 Deno.test('s139: the same ask as guests type it', async () => {
-  for (const t of ['Available?', 'available po ba?', 'Hi! Is the unit available?', 'avail pa po?', 'May bakante po ba?', 'Hello maam available pa po ba ang unit', 'vacant po?', 'Good evening, do you have a vacancy?']) {
+  for (const t of ['Available?', 'available po ba?', 'Hi! Is the unit available?', 'avail pa po?', 'May bakante po ba?', 'Hello maam available pa po ba ang unit', 'vacant po?', 'Good evening, do you have a vacancy?', 'available na po ba?', 'available po ba yung unit nyo?', 'available pa po bang unit?', 'Meron po bang available?', 'Available paba?', 'available poba', 'available for two?', 'Available ba siya?', 'Naa bay available?', 'Libre pa ba ang unit?', 'Is the unit available for long stay?', 'Is it available for a family of 3?']) {
     const r = await ask(t);
     assert(/January 8/.test(r) && !/unit is available|Yes po, /.test(r), `${t}: ${r}`);
   }
@@ -109,4 +109,30 @@ Deno.test('s139: the pure pieces', () => {
   for (const s of ['Yes po, available po.', 'We are available.', 'The home is open for bookings.', 'We have open dates in January.', 'January is still open po.', 'Available po ang unit.', "Yes, it's available po."]) assert(claimsUndated(s), s);
   for (const s of ['Free parking is available.', "We'll gladly check our availability for you.", 'The unit is not available tonight.', 'Our home is currently booked until January 8.', 'Our nearest open window is Jan 8 to 26.', "We're available here anytime for questions.", 'The kitchen in the home is available for light cooking.', 'The home has Wi-Fi available for you.']) assert(!claimsUndated(s), s);
   assertEquals(dropUndated('Yes po, the unit is available. Parking is free.').trim(), 'Parking is free.');
+});
+// Opus review 2026-12-30: wordings that slipped past the first version, and right answers it cut.
+Deno.test('s139 review: a claim in any shape goes', () => {
+  for (const s of ['Yes po, available po!', 'Opo, available po kami.', 'We have availability.', 'May available pa po kami.', 'May bakante pa po kami.', "The unit's available.", 'We have vacancies.', 'We have openings in January.', 'Our calendar is open.', 'The unit will be available.', 'Our cozy home is available for upcoming dates.', "Yes, it's available for longer stays.", 'Yes, we still have open dates.', 'Yes po, open pa po.', 'Yes, our lovely little home is still open for bookings.']) assert(claimsUndated(s), s);
+});
+Deno.test('s139 review: right answers stay whole', () => {
+  for (const s of ["Yes, it's free for guests.", 'The home is open to 3 guests, children included.', 'Our home is open to guests from 2:00 PM.', 'The house is open plan, with a kitchen and living area.', 'A hair dryer is available in the unit.', 'We have a hair dryer available.', 'Early check-in is available for a small fee.', 'The unit is available only to registered guests.', "Once your dates are set, we'll check if the unit is available.", 'The iron and board are available in the unit.', 'Grab is available around the area.', 'Our direct rate starts at PHP 1,780 per night.', 'Extra towels are available on request.', 'The mall is open until 9 PM.', 'The home is available from October 9th onwards.', 'You may book on our site, where live availability is shown.']) assert(!claimsUndated(s), s);
+  assert(!claimsUndated("Yes, it's available.", false));
+});
+Deno.test('s139 review: the same through the real handler', async () => {
+  const until = /booked until January 8/, bad = /available for|unit is available|available po!|it's available|openings/;
+  for (const [g, m] of [['available na po ba?', 'Yes po, available po!'], ['available po ba yung unit nyo?', "Yes po, it's available."], ['Is the unit available for long stay?', "Yes, it's available for longer stays."], ['How much po? available?', 'Our cozy home is available for upcoming dates. Our direct rate starts at PHP 1,780 per night.'], ['Is the unit available for my barkada reunion?', 'Yes, the unit is available. We would love to host you.']]) {
+    const r = await ask(g, m); assert(until.test(r) && !bad.test(r), `${g}: ${r}`);
+  }
+  const op = await ask('How much per night?', 'Our direct rate starts at PHP 1,780 per night. We have openings in January.'); assert(/1,780/.test(op) && !bad.test(op), op);
+  const pk = await ask('available po? is parking free?', "Yes, it's free for guests."); assert(until.test(pk) && /free for guests/.test(pk), pk);
+  for (const [g, m] of [['How many guests can stay?', 'The home is open to 3 guests, children included.'], ['What time is check-in?', 'Our home is open to guests from 2:00 PM.'], ['What does the house look like?', 'The house is open plan, with a kitchen and living area.'], ['Is the hair dryer available?', "Yes, it's available."]]) {
+    const r = await ask(g, m); assert(r.includes(m.replace(/\.$/, '')) && !until.test(r), `${g}: ${r}`);
+  }
+});
+Deno.test('s139 review: a booking started without dates, and dates named earlier that are taken', async () => {
+  const f: Flow = { step: 'dates', lang: 'en', started_at: ago(5), updated_at: ago(2) };
+  for (const r of [await ask('I want to book, is it available?', 'Yes, the unit is available for upcoming dates.'), await ask('available po ba?', LIVE, BOOKED, { flow: f })])
+    assert(/booked until January 8/.test(r) && !/is available/.test(r) && /dates/.test(r), r);
+  const t = await ask('available po ba?', LIVE, BOOKED, { history: [['Jan 5 to 7 po', 'Thank you for thinking of us for Jan 5 to 7. Those dates are already reserved.']] });
+  assert(/already reserved/.test(t) && !/unit is available/.test(t), t);
 });
