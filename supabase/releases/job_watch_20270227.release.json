@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "release_id": "job_watch_20270227",
+  "phase": "expand",
+  "source": {
+    "branch": "fix-weak-alarms-jan",
+    "commit": "4870a6a8128a8cb0b6c218e984386b1bdd4ae371"
+  },
+  "migrations": [
+    "20270227000000_job_watch.sql"
+  ],
+  "migration_sha256": {
+    "20270227000000_job_watch.sql": "4a76812a613ede72925766185fc189895d643c027bca5affba6365479b350287"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261229T015215Z",
+    "verified_at": "2026-12-29T01:58:20.970Z",
+    "production_rule": "One new function, one new pg_cron job and new job_heartbeats rows. No table, column or grant of another object changes.",
+    "notes": "This is the latest recorded restore point, not a fresh one. Take a fresh backup before applying and write its folder and time here."
+  },
+  "forward_verification": [
+    {
+      "name": "function_and_grants",
+      "query": "select has_function_privilege('service_role','public.sync_derived_heartbeats_v1()','execute') and not has_function_privilege('anon','public.sync_derived_heartbeats_v1()','execute') and not has_function_privilege('authenticated','public.sync_derived_heartbeats_v1()','execute')",
+      "expect": true
+    },
+    {
+      "name": "rows_seeded",
+      "query": "select count(*) = 17 from public.job_heartbeats where job_name in ('unit-ready-5m','weather-proxy-warm','meter-settle-estimates','system-tasks-sweep','airbnb-block-alert','rain-alert-2h','bill-daily-0800-manila','supply-daily-0700','supply-daily-1600','supply-arrival-1600','nightly-prune-logs','nightly-finance-reconcile','airbnb-email-sync','storage-files-backup','storage-files-drill','database-backup','database-restore-drill')",
+      "expect": true
+    },
+    {
+      "name": "sync_job",
+      "query": "select exists(select 1 from cron.job where jobname = 'job-watch-sync' and active)",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270227_job_watch.sql; the two functions have their own release on the codex/cascade-waves-0-1-sol line"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "The live monitor ignores the new function and reads the new rows like any other job; job-watch-sync keeps the derived rows fresh without a function deploy. Order: functions first, then this migration."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "no fresh backup",
+    "the new job-heartbeat-monitor and rain-alert are not live yet: deploy both functions BEFORE this migration (migration first can give a false rain-alert alarm within 3 hours)"
+  ]
+}
