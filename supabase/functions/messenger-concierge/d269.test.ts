@@ -46,3 +46,8 @@ Deno.test('D-270 risk gaps the Jev bench found: smoke, Bisaya complaints and "mo
   assertEquals(classify('Can we move our dates to Nov 2?'), 'cancellation');
   assertEquals(classify('Can we smoke on the porch?'), 'routine');
 });
+
+Deno.test('the length-of-stay price line is English for a Taglish guest too', () => {
+  const t = stayAnchor('2 weeks po, magkano para sa amin?');
+  assertEquals(/for 14 nights/.test(t) && !/para sa|bumababa|makakatipid/.test(t), true, t);
+});

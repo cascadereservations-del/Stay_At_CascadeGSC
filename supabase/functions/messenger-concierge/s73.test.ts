@@ -53,7 +53,7 @@ const DIGIT_P1 = /^(?:(?!\n\s*\n)[\s\S])*\d/; // golden s63-month: no figure in 
 Deno.test('s73 F1: a dated price question with no promo night gets code figures - 2 nights, PHP 3,382, never 5,073', async () => {
   const a = priceAnchor(['Hi, how much for Oct 19 to 21?'], now).text;
   assert(a.includes('2 nights') && a.includes('PHP 3,382') && a.includes('PHP 1,691') && !a.includes('5,073'), a);
-  assert(priceAnchor(['magkano po Oct 19 to 21?'], now, 'taglish').text.includes('PHP 3,382'));
+  assert(priceAnchor(['magkano po Oct 19 to 21?'], now).text.includes('PHP 3,382'));
   // a length named beside one date is that many nights from it (one date alone reads as one night)
   assert(priceAnchor(['Oct 19 po, how much for 3 nights?'], now).text.includes('3 nights'));
   // and it reaches the model through handle(): the turn's prompt carries the figures
