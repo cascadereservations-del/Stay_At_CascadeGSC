@@ -19,3 +19,11 @@ Deno.test('audit 2026-12-30: a dated claim after a no is still read; an answer a
   assertEquals(claimsOpen('Hindi po available ang Jan 5.'), false);
   for (const t of ['Sa loob ng bahay ay available po ang ref at microwave.', 'Lahat ng gamit sa bahay ay available po para sa inyo.']) assertEquals(dropUndated(t, false), t);
 });
+
+Deno.test('open claims: "for your dates", "currently", "vacant"; a guest name is no Tagalog word', () => {
+  for (const t of ['Yes po, the entire home is available for your dates.', 'Jan 8 is currently available.', 'Jan 8 is vacant.', 'Libre po ang Jan 8.']) assertEquals(claimsOpen(t), true, t);
+  for (const t of ['The home is not available for your dates.', 'Jan 8 is reserved.']) assertEquals(claimsOpen(t), false, t);
+  assertEquals(offRegister('Hi Kaya. Dec 17 is open.', 'en'), false);
+  assertEquals(offRegister('Hi Ms. Ng. Dec 17 is open.', 'en'), false);
+  assertEquals(dropUndated('Sa aming bahay ay available ang ref.', false), 'Sa aming bahay ay available ang ref.');
+});
