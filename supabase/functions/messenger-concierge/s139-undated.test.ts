@@ -1,0 +1,112 @@
+// deno test --no-check -A messenger-concierge/s139-undated.test.ts
+// Live 2026-12-30 18:42: "Hello po available" got "Yes po, the unit is available for upcoming dates" while the home was booked
+// until Jan 8. The calendar guard ran only when the guest named dates. Replayed through the real handle() with a stubbed model.
+import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { openAsk, type Flow } from './booking.ts';
+import { claimsUndated, dropUndated } from './voice.ts';
+import { setProviderKey } from '../_shared/cascade-core/providers.ts';
+
+(Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
+const { handle, probeEffects } = await import('./index.ts');
+
+const now = new Date('2026-12-30T10:42:00Z');
+const ago = (m: number) => new Date(now.getTime() - m * 60_000).toISOString();
+let CAL: Array<Record<string, unknown>> = [];
+let down = false;
+type Call = { fx: string; text?: string; detail?: { risk?: string; note?: string } };
+// deno-lint-ignore no-explicit-any
+function fakeDb(row: any) {
+  // deno-lint-ignore no-explicit-any
+  const writes: Array<{ table: string; v: any }> = [];
+  // deno-lint-ignore no-explicit-any
+  const q = (table: string, f: Array<(r: any) => boolean> = []): any => new Proxy({}, { get(_t, k) {
+    if (k === 'then') return (res: (x: unknown) => void) => res({ data: table === 'calendar_events' ? (down ? null : CAL.filter((r) => f.every((p) => p(r)))) : [], error: down && table === 'calendar_events' ? { message: 'down' } : null });
+    if (k === 'maybeSingle' || k === 'single') return () => Promise.resolve({ data: table === 'concierge_threads' ? row : null, error: null });
+    // deno-lint-ignore no-explicit-any
+    if (k === 'upsert' || k === 'insert' || k === 'update') return (v: any) => { writes.push({ table, v }); return q(table, f); };
+    // deno-lint-ignore no-explicit-any
+    const cmp: Record<string, (a: any, b: any) => boolean> = { eq: (a, b) => a === b, neq: (a, b) => a !== b, lt: (a, b) => a < b, lte: (a, b) => a <= b, gt: (a, b) => a > b, gte: (a, b) => a >= b };
+    if (typeof k === 'string' && cmp[k]) return (col: string, v: unknown) => q(table, [...f, (r) => cmp[k as string](r[col], v)]);
+    return () => q(table, f);
+  } });
+  return { db: { from: (t: string) => q(t), rpc: (fn: string) => Promise.resolve({ data: fn === 'stay_continues_v1' ? false : [], error: null }) }, writes };
+}
+function stub(answerText: string) {
+  const seen: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
+    if (!String(url).includes('openrouter.ai')) return Promise.resolve(new Response('{}', { status: 500 }));
+    seen.push(String(JSON.parse(String(init?.body ?? '{}')).messages?.at(-1)?.content ?? ''));
+    return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: answerText, ask: null, uncertain: false }) }, finish_reason: 'stop' }] }), { status: 200 }));
+  }) as typeof fetch;
+  setProviderKey('test');
+  return { seen, restore: () => { globalThis.fetch = real; setProviderKey(null); } };
+}
+async function turn(text: string, o: { flow?: Flow | null; history?: Array<[string, string]>; name?: string | null; human?: string | null } = {}) {
+  const history = o.history ?? [];
+  const row = { psid: 'probe:s139', guest_name: o.name === undefined ? 'Irish' : o.name, human_until: o.human ?? null, bot_turns: history.length, last_risk: null, last_mid: null, booking_flow: o.flow ?? null,
+    history: history.flatMap(([g, b], i) => [{ role: 'guest', text: g, at: ago(40 - 2 * i) }, { role: 'bot', text: b, at: ago(39 - 2 * i) }]) };
+  const { db, writes } = fakeDb(row);
+  const calls: Call[] = [];
+  // deno-lint-ignore no-explicit-any
+  await handle(db as any, { sender: { id: 'probe:s139' }, recipient: { id: 'page' }, message: { mid: 'm-' + Math.random(), text } }, 'auto', probeEffects(calls as any, o.name === undefined ? 'Irish' : o.name, now), now);
+  const reply = calls.filter((c) => c.fx === 'send').map((c) => c.text).join('\n\n');
+  if (Deno.env.get('S139_SHOW')) console.log(`\n>>> ${text}\n${reply}\n<<<`);
+  const saved = writes.filter((w) => w.table === 'concierge_threads').at(-1)?.v;
+  return { reply, calls, saved };
+}
+
+const BOOKED = [
+  { checkin_date: '2026-12-29', checkout_date: '2027-01-08', status: 'confirmed', source: 'airbnb' },
+  { checkin_date: '2027-01-26', checkout_date: '2027-01-30', status: 'confirmed', source: 'airbnb' },
+];
+const LIVE = "Yes po, the unit is available for upcoming dates. We'd be delighted to have you with us.";
+const CLAIM = /\b(?:is|are|yes[^.]*) (?:still |currently )?(?:available|open|vacant)\b|available for|bakante/i;
+async function ask(text: string, model = LIVE, cal = BOOKED, o: Parameters<typeof turn>[1] = {}) {
+  CAL = cal; const m = stub(model);
+  try { return (await turn(text, o)).reply; } finally { m.restore(); down = false; }
+}
+
+Deno.test('s139: the live chat - no dates, booked now: until when, then the dates ask, never "available"', async () => {
+  const r = await ask('Hello po available');
+  assert(/booked until January 8/.test(r) && /Which dates/.test(r) && /check-in and check-out/.test(r), r);
+  assert(!CLAIM.test(r) && r.endsWith('Cassy, Cascade Concierge') && r.startsWith('Hi Irish'), r);
+});
+Deno.test('s139: the same ask as guests type it', async () => {
+  for (const t of ['Available?', 'available po ba?', 'Hi! Is the unit available?', 'avail pa po?', 'May bakante po ba?', 'Hello maam available pa po ba ang unit', 'vacant po?', 'Good evening, do you have a vacancy?']) {
+    const r = await ask(t);
+    assert(/January 8/.test(r) && !/unit is available|Yes po, /.test(r), `${t}: ${r}`);
+  }
+});
+Deno.test('s139: free tonight or calendar down: only the dates ask, no claim either way', async () => {
+  for (const d of [false, true]) {
+    CAL = []; const m = stub(LIVE); down = d;
+    try { const r = (await turn('Hello po available')).reply; assert(!CLAIM.test(r) && !/booked/.test(r) && /Which dates/.test(r), r); } finally { m.restore(); down = false; }
+  }
+});
+Deno.test('s139: another question in the message keeps its answer', async () => {
+  const r = await ask('How much po per night? Available po ba?', "The unit is available po. Our direct rate starts at PHP 1,780 per night. We'd be glad to have you.");
+  assert(/1,780/.test(r) && /booked until January 8/.test(r) && !/unit is available/.test(r), r);
+});
+Deno.test('s139: a claim nobody asked for goes too', async () => {
+  const r = await ask('How much po per night?', "Our direct rate starts at PHP 1,780 per night. Yes po, the unit is available for upcoming dates. We'd be glad to have you.");
+  assert(/1,780/.test(r) && !/is available for/.test(r), r);
+});
+Deno.test('s139: a follow-up turn asks for the dates as well', async () => {
+  const r = await ask('available po ba?', LIVE, BOOKED, { history: [['Hello', 'Hi Irish, thank you for messaging Cascade Hideaway.']] });
+  assert(/January 8/.test(r) && /dates/i.test(r) && !/unit is available/.test(r), r);
+});
+Deno.test('s139: named dates and amenities are answered as before', async () => {
+  const open = await ask('Is Jan 10 to 12 available?'); assert(/Jan 10 to 12/.test(open) && /available|open/i.test(open) && !/booked until/.test(open), open);
+  const taken = await ask('Is Jan 5 to 7 available?'); assert(/already reserved/.test(taken), taken);
+  const wifi = await ask('Is Wi-Fi available?', "Yes, fast Wi-Fi is available in the whole home. We'd be glad to have you."); assert(/Wi-Fi is available/.test(wifi) && !/booked until/.test(wifi), wifi);
+});
+Deno.test('s139: the pure pieces', () => {
+  assertEquals(openAsk('Hello po available'), 'pure');
+  assertEquals(openAsk('Is parking available?'), null);
+  assertEquals(openAsk('What time does the gate open?'), null);
+  assertEquals(openAsk('How much po, available?'), 'mixed');
+  for (const s of ['Yes po, available po.', 'We are available.', 'The home is open for bookings.', 'We have open dates in January.', 'January is still open po.', 'Available po ang unit.', "Yes, it's available po."]) assert(claimsUndated(s), s);
+  for (const s of ['Free parking is available.', "We'll gladly check our availability for you.", 'The unit is not available tonight.', 'Our home is currently booked until January 8.', 'Our nearest open window is Jan 8 to 26.', "We're available here anytime for questions.", 'The kitchen in the home is available for light cooking.', 'The home has Wi-Fi available for you.']) assert(!claimsUndated(s), s);
+  assertEquals(dropUndated('Yes po, the unit is available. Parking is free.').trim(), 'Parking is free.');
+});

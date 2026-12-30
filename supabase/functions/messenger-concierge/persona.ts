@@ -150,6 +150,17 @@ export const datesChecking = (dates: string, lang?: Lang) => by(lang, {
   tl: `Iche-check po namin ang ${dates} sa calendar and we'll confirm shortly`,
   bis: `Amo i-check ang ${dates} sa calendar and we'll confirm shortly`,
 });
+/** 2026-12-30 (Lloyd's own correction to Irish): availability asked with no dates. Until when the home is booked, never "available";
+ *  the dates ask follows as the next step. `until` null: free tonight, or the calendar could not be read - no claim either way. */
+export const askedNoDates = (until: string | null, lang?: Lang) => until ? by(lang, {
+  en: `Our home is currently booked until ${until}, and we'd be happy to check the next dates that would work for your plans.`,
+  tl: `Naka-book po ang unit namin hanggang ${until}, and we'd be happy to check the next dates na babagay sa plans ninyo.`,
+  bis: `Booked pa ang unit namo hangtod ${until}, and we'd be happy to check the next dates nga mohaom sa inyong plans.`,
+}) : by(lang, {
+  en: `Our calendar changes from day to day, so we'd be glad to check the exact dates for you.`,
+  tl: `Araw-araw po nagbabago ang calendar namin, so we'd be glad to check the exact dates para sa inyo.`,
+  bis: `Kada adlaw mausab ang among calendar, so we'd be glad to check the exact dates para ninyo.`,
+});
 /** "Those dates are" / "That night is" for the taken line (Lloyd 2026-12-16: thank the guest first, then the fact). */
 const THOSE = (dates: string) => /^(tonight|the night)/i.test(dates) ? 'That night is' : 'Those dates are';
 /** Taken, nothing near to offer: the honest reason and one easy way on. index.ts matches "already reserved" / "reserved na". */
