@@ -306,6 +306,6 @@ Deno.test('index.ts guards: no pin setting key; selected columns match the types
   assertEquals([...keys.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]), ['wifi_ssid', 'wifi_password', 'onground_name', 'onground_phone']);
   const cols = (table: string) => new RegExp(String.raw`from\('${table}'\)\.select\('([^']*)'\)`).exec(src)?.[1].split(',').map((c) => c.trim());
   assertEquals(cols('concierge_threads'), ['psid', 'guest_name', 'history', 'booking_flow']);
-  assertEquals(cols('booking_inquiries'), ['id', 'guest_id', 'guest_name', 'checkin_date', 'checkout_date', 'pax', 'total_amount', 'deposit_amount', 'status']);
+  assertEquals(cols('booking_inquiries'), ['id', 'guest_id', 'guest_name', 'checkin_date', 'checkout_date', 'pax', 'total_amount', 'deposit_amount', 'security_deposit_required', 'status']);
   assert(!/pin/i.test(cols('booking_inquiries')!.join(',')));
 });

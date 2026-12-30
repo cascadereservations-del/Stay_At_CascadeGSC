@@ -68,10 +68,9 @@ const HISTORY_KEEP = 16; // 32 stored entries; 12 dropped a guest's dates after 
 
 // Guest-facing handoff lines, the attachment reply, ACK_SUGGEST and the dates-first answer live in persona.ts (session 58).
 // Early/late check-in-out before dates are known (see needsDatesFirst in policy.ts).
-const LOCAL_RE = /\b(po|pwede|kailan|maaga|naa|moy|kami|namin|ba|ninyo|nyo)\b/i;
 // D-311.8: a Bisaya guest gets the English line.
 const datesFirstReply = (name: string | null, text: string, followUp: boolean) =>
-  datesFirstLine(name, !LOCAL_RE.test(text) || guestLang(text) === 'bisaya' ? 'en' : 'tl', followUp);
+  datesFirstLine(name, 'en', followUp);
 
 // Two turns that need no model (live audit 2026-09-13: the model padded "salamat po" with a
 // sales nudge and answered "are you a bot?" with "I ... just like a human host would").
@@ -85,7 +84,7 @@ const pick = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
 // Voice close-out (protocol 10): three registers, no exclamation words, one or two "po", and the open door offers both
 // routes. `lang` is the SETTLED register of the turn. D-311.8 (Lloyd 2026-10-07): a Bisaya or Bislish guest gets English.
 type L3 = 'en' | 'tl' | 'bis';
-const l3Of = (lang: string): L3 => (lang === 'taglish' ? 'tl' : 'en');
+const l3Of = (_lang: string): L3 => 'en'; // Lloyd 2026-12-30: key terms stay English, so no code line goes out in Tagalog; taglishTouch adds the "po"
 export function closingReply(name: string | null, lang: string, thanks: boolean, lastBotText: string): string {
   const l = l3Of(lang);
   const fresh = (xs: string[]) => { const ys = xs.filter((x) => !lastBotText.includes(x.replace(/^[^.]*\.\s*/, '').slice(0, 40))); return ys.length ? ys : xs; };
@@ -115,7 +114,7 @@ export function anchorTotal(text: string): string {
   if (!n || n < 2 || isLongStay(n) || autoOn(card)) return '';
   return `[Their ${n} nights come to ${peso(n * tierRate(card, n))} at the direct rate - the one figure you may say.] `;
 }
-export function stayAnchor(text: string, lang = 'english'): string {
+export function stayAnchor(text: string): string {
   const n = stayNights(text);
   if (!n || autoOn(currentCard())) return '';
   // SPEC-34: the live card's tier for n nights and its base (the standard every saving is measured from).
@@ -125,11 +124,9 @@ export function stayAnchor(text: string, lang = 'english'): string {
   // Order and wording follow pricing research: anchor on the standard rate, adjust to the precise
   // direct rate (precise figures read as calculated and lower), then the per-stay total, then the
   // saving in pesos (rule of 100: absolute over percent when the base is large), then one value-add.
-  // SPEC-28 section 1: the quoted wording was English whatever the guest wrote, so a Taglish rate question got an English
-  // answer with one "po". A Taglish turn gets the same three facts, same order, in everyday Taglish.
-  const q = lang === 'taglish'
-    ? [`para sa ${n} nights po, bumababa ang direct rate namin sa ${peso(tier.rate)} per night mula sa standard ${peso(std)}`, `mga ${peso(n * tier.rate)} para sa buong stay imbes na ${peso(n * std)}`, `kaya makakatipid kayo ng mga ${peso(n * (std - tier.rate))}`, n >= 5 ? 'kasama na rin ang drinking water for the stay at complimentary mid-stay refresh with fresh linens and towels' : '']
-    : [`for ${n} nights your direct rate comes down to ${peso(tier.rate)} per night from the standard ${peso(std)}`, `about ${peso(n * tier.rate)} for the stay instead of ${peso(n * std)}`, `so you keep about ${peso(n * (std - tier.rate))}`, extras.slice(2)];
+  // English for every guest (owner, 2026-12-30: key terms stay English); the "po" is added later.
+  const q =
+    [`for ${n} nights your direct rate comes down to ${peso(tier.rate)} per night from the standard ${peso(std)}`, `about ${peso(n * tier.rate)} for the stay instead of ${peso(n * std)}`, `so you keep about ${peso(n * (std - tier.rate))}`, extras.slice(2)];
   return `[Stay anchor for ${n} nights - say it in THIS order, in one warm paragraph: (1) "${q[0]}", (2) "${q[1]}", (3) "${q[2]}"${q[3] ? `, (4) "${q[3]}"` : ''}. Do not state the percentage; do not use the word "discount" more than once. If their dates are not known, put the question about which dates they are looking at in "ask".] `;
 }
 /** s73 F2/R2-3: a price asked in words - booking.ts PRICE_RE (how much, magkano, rate, cost, hm...) and the plurals, "total",
@@ -170,7 +167,7 @@ export function pricedStay(guestTexts: string[], now: Date): { checkin: string; 
 /** SPEC-34 (D-262) + s73 F1 (golden fu-chat-yes-en: "how much for Oct 19 to 21?" got no figures and the model said PHP 5,073,
  *  three nights, for two): a dated stay gets code's figures (rateLine), promo or not, so the model never does the arithmetic;
  *  with no date, a named length gets stayAnchor. `total` is the stay total said, for the D-270 "already given" check. */
-export function priceAnchor(guestTexts: string[], now: Date, lang = 'english'): { text: string; total: number | null } {
+export function priceAnchor(guestTexts: string[], now: Date): { text: string; total: number | null } {
   const said = guestTexts.slice(-3), stay = pricedStay(said, now), sq = stay ? quoteTotal(stay.checkin, stay.checkout) : null;
   // s138 (D-429): from 28 nights code quotes nothing and neither may the model; the host arranges a long stay.
   const long = '[28 nights or more: quote no total; the host arranges long stays, the first month to confirm and then monthly.] ';
@@ -179,7 +176,7 @@ export function priceAnchor(guestTexts: string[], now: Date, lang = 'english'): 
     return { text: `[Stay figures computed by code for ${dmRange(stay.checkin, stay.checkout)} - say exactly these figures in one warm paragraph: "${rateLine({ checkin: stay.checkin, checkout: stay.checkout, lang: 'en' } as Flow, now)}" Never mention any other "was" or "usual" price.] `, total: sq.total };
   const n = stayNights(said.join(' '));
   if (!stay && n && isLongStay(n)) return { text: long, total: null };
-  const text = stayAnchor(said.join(' '), lang);
+  const text = stayAnchor(said.join(' '));
   return { text, total: text && n ? n * tierRate(currentCard(), n) : null };
 }
 /** s73 F7 (golden fu-checkout-steps: the steps came without the time): what to do before check-out starts with when. R2-8: only
@@ -1474,7 +1471,7 @@ Reply in Messenger: ${link}`));
       const datesHint = datesKnown.length && !takenAsked ? `[Guest's dates already given: ${datesKnown.join('; ')} - answer for these days, do not ask for dates.] ` : '';
       // Capacity rides on the guest turn too: "pwede 5 adults?" got "we can accommodate 5 adults" (live 2026-09-13).
       const capHint = /\b([4-9]|1\d)\s*(adults?|pax|persons?|people|guests?|tao|matanda)\b/i.test(text) ? '[Capacity is a hard limit: 3 guests, children included. This group does not fit - say so warmly and suggest a larger place; never say we can accommodate them.] ' : '';
-      const priced = priceAnchor(guestTexts, now, lang);
+      const priced = priceAnchor(guestTexts, now);
       // D-270 (live probe 2026-09-28: "Can you do 1,500?" repeated the whole month quote given one turn earlier): figures or a
       // promotion already said in the last three replies are referred to, not said again (protocol rule 4, no repetition).
       const recentBot = thread.history.filter((h) => h.role === 'bot').slice(-3).map((h) => h.text).join('\n');
@@ -1544,7 +1541,7 @@ Reply in Messenger: ${link}`));
       // is decided in code, so it is checked in code: one rewrite, the same pattern as the negative opener.
       if (offRegister(out.reply, mL3)) {
         console.warn('off_register_retry', mL3, out.reply.slice(0, 160));
-        const fix = mL3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : (lang === 'taglish' ? 'The guest wrote Taglish; Cascade answers Taglish guests in English' : 'The guest wrote in English') + ' and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'taglish' ? ' (two or three "po" and an "Opo" are welcome, no full Tagalog sentences)' : lang === 'english_po' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
+        const fix = mL3 === 'en' ? `[REWRITE REQUIRED. ${thisLang === 'bisaya' ? 'Bisaya guests get English replies (D-311) and your draft was in Bisaya or Taglish' : (lang === 'taglish' ? 'The guest wrote Taglish; Cascade answers Taglish guests in English' : 'The guest wrote in English') + ' and your draft was in Taglish'}. Write the whole reply in warm, natural English with contractions${lang === 'taglish' ? ' (two or three "po" and an "Opo" are welcome; no other Tagalog word: home, dates, rate, available, guests stay English)' : lang === 'english_po' ? ' (one courtesy "po" is welcome)' : ', no "po"'}. Keep every fact. Do not copy a reference reply.] `
           : mL3 === 'bis' ? `[REWRITE REQUIRED. The guest writes Bisaya and your draft used Tagalog words. Write it in natural Bislish: no "po", no "kayo", "namin", "dito", "hindi". Keep every fact.] `
           : `[REWRITE REQUIRED. The guest wrote in Tagalog / Taglish and your draft was plain English. Write it in natural Taglish with "po" once or twice, English for the hospitality and money terms. Keep every fact.] `;
         out = await draft(thread, fix + hints + langHint + asked, context, 'full', followUp).catch(() => out);

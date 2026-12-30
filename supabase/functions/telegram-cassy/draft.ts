@@ -105,9 +105,9 @@ async function conciergeDraft(before: Line[], latest: string, name: string | nul
 // deno-lint-ignore no-explicit-any
 async function rewrite(db: any, text: string, how: string, airbnb = false): Promise<string> {
   const card = await loadCard(db), lang = detectLang(text); await loadContact(db);
-  const register = { en: 'refined conversational English, no "po"', tl: 'natural Taglish, at most two "po"', bis: 'natural Bislish (Cebuano with English hospitality terms), never Tagalog words or "po"/"opo"' }[lang];
+  const register = { en: 'refined conversational English, no "po"', tl: 'warm English, at most two "po", key terms never in Tagalog', bis: 'natural Bislish (Cebuano with English hospitality terms), never Tagalog words or "po"/"opo"' }[lang];
   const base = `${voiceFor(card)}\n\nFACTS:\n${factsFor(card)}`;
-  const system = `${airbnb ? airbnbPrompt(base) : base}\n\nYou are rewriting a reply the HOST is about to send to a guest. It is in ${register}: keep exactly that register. ${how} Keep every fact, figure, date, amount, link and name exactly. Return ONLY JSON {"reply": "<the message>"}.`;
+  const system = `${airbnb ? airbnbPrompt(base) : base}\n\nYou are rewriting a reply the HOST is about to send to a guest. Write the result in ${register}. ${how} Keep every fact, figure, date, amount, link and name exactly. Return ONLY JSON {"reply": "<the message>"}.`;
   const raw = await chatJson({ system, history: [], question: `Reply:\n"""${text.slice(0, 1500)}"""`, title: 'Cascade Cassy rewrite', temperature: 0.4, maxTokens: 400, timeoutMs: 30_000 });
   return leafAtClose(thinPo(String(parseModelJson<{ reply?: string }>(raw, {}).reply ?? raw).trim().replace(/\s*\n{3,}/g, '\n\n'), lang === 'bis' ? 0 : lang === 'tl' ? 2 : 1));
 }
@@ -118,7 +118,7 @@ async function rewrite(db: any, text: string, how: string, airbnb = false): Prom
 /** The Airbnb voice (PLAYBOOK-airbnb-messaging-2026-10-02 section 1), appended to the draft prompt for an Airbnb guest. */
 export const AIRBNB_HOST_REGISTER = `AIRBNB REGISTER - this guest writes on AIRBNB and the reply is sent by MARIFEL, the host, as herself: write as Marifel, a person (never Cassy, never "our host" - she IS the host).
 - Open with "Hi {first name}!" - that greeting is the one "!" allowed. At most one 🌿 or 💚 in the whole reply.
-- A Filipino guest gets warm Taglish with "po" once or twice; a guest writing English gets plain English with no "po".
+- A Filipino guest gets warm English with "po" once or twice, never a Tagalog sentence or key term (home, dates, rate, available, check-in stay English); a guest writing English gets plain English with no "po".
 - Answer first ("Yes po, ..."), short and warm, two short paragraphs at most.
 - End with these two lines exactly, nothing after them: "Marifel & The Cascade Team" then "Hotel Comfort. Home Warmth."
 - Never links, phone numbers, e-mail, GCash, QR or any payment outside Airbnb, and never suggest booking elsewhere; for a booking, invite a booking request on the Airbnb listing.
@@ -248,7 +248,7 @@ export function airbnbTone(m: string, calm: boolean): string[] {
 export function draftSystem(card: RateCard, airbnb: boolean, calm = false): string {
   const base = `${voiceFor(card)}\n\nFACTS:\n${factsFor(card)}`;
   const channel = airbnb ? `${AIRBNB_HOST_REGISTER}${calm ? `\n${AIRBNB_CALM}` : ''}` : 'Do not invent availability or prices beyond FACTS.';
-  return `${airbnb ? airbnbPrompt(base) : base}\n\nYou are drafting for the HOST to copy and send; the host will read it first. Write only the reply to the guest, in the guest's language, warm and short. ${channel} If dates are asked, say you will check and confirm. Return ONLY JSON {"reply": "<the message>"}.`;
+  return `${airbnb ? airbnbPrompt(base) : base}\n\nYou are drafting for the HOST to copy and send; the host will read it first. Write only the reply to the guest, in English (a Filipino guest gets a light "po"; key terms never in Tagalog), warm and short. ${channel} If dates are asked, say you will check and confirm. Return ONLY JSON {"reply": "<the message>"}.`;
 }
 
 /** s74 G2: what an Airbnb draft may see of the earlier chat - the last 6 lines, 200 characters each, with every link, e-mail, phone
@@ -343,8 +343,8 @@ export async function reviseHostMessage(db: any, template: string, context: stri
   // Session 29 (live): a Bislish template came back as Tagalog with six "po". The register is read from the template
   // itself and enforced in code, as the Concierge does (D-170).
   const lang = detectLang(template);
-  const register = { en: 'refined conversational English, no "po"', tl: 'natural Taglish, at most two "po"', bis: 'natural Bislish (Cebuano with English hospitality terms), never Tagalog words or "po"/"opo"' }[lang];
-  const system = `${voiceFor(card)}\n\nFACTS:\n${factsFor(card)}\n\nYou are revising a message the HOST is about to send to a guest. The message is in ${register}: reply in exactly that register. Keep every fact, figure, date, amount and name exactly; make it warmer, shorter and more natural, one message, no greeting line if the original has none. Return ONLY JSON {"reply": "<the revised message>"}.`;
+  const register = { en: 'refined conversational English, no "po"', tl: 'warm English, at most two "po", key terms never in Tagalog', bis: 'natural Bislish (Cebuano with English hospitality terms), never Tagalog words or "po"/"opo"' }[lang];
+  const system = `${voiceFor(card)}\n\nFACTS:\n${factsFor(card)}\n\nYou are revising a message the HOST is about to send to a guest. Write the result in ${register}. Keep every fact, figure, date, amount and name exactly; make it warmer, shorter and more natural, one message, no greeting line if the original has none. Return ONLY JSON {"reply": "<the revised message>"}.`;
   const q = `${context ? `Card context:\n${context.slice(0, 800)}\n\n` : ''}Message to revise:\n\"\"\"${template.slice(0, 1500)}\"\"\"`;
   const raw = await chatJson({ system, history: [], question: q, title: 'Cascade Cassy revise', temperature: 0.5, maxTokens: 400, timeoutMs: 30_000 });
   const reply = thinPo(String(parseModelJson<{ reply?: string }>(raw, {}).reply ?? raw).trim().replace(/\s*\n{3,}/g, '\n\n'), lang === 'bis' ? 0 : lang === 'tl' ? 2 : 1);
@@ -388,7 +388,7 @@ export function inquiryDraftCard(o: { view: InquiryView; purpose: 'reply' | 'dec
   return { text: o.forOps ? maskMoney(lines.join('\n')) : lines.join('\n'), keyboard: draftKeyboard({ purpose: o.purpose, pid: o.pid, bookingId: o.view.id, first: firstName(o.view.guest_name), sendOk: ok }) };
 }
 
-const REGISTER: Record<Lang, string> = { en: 'refined conversational English, no "po"', tl: 'natural Taglish, at most two "po"', bis: 'natural Bislish (Cebuano with English hospitality terms), never Tagalog words or "po"/"opo"' };
+const REGISTER: Record<Lang, string> = { en: 'refined conversational English, no "po"', tl: 'warm English, at most two "po", key terms never in Tagalog', bis: 'natural Bislish (Cebuano with English hospitality terms), never Tagalog words or "po"/"opo"' };
 
 /** Draft the reply (the concierge through its probe, or the model with a request hint) or the "other" decline for one request. */
 // deno-lint-ignore no-explicit-any

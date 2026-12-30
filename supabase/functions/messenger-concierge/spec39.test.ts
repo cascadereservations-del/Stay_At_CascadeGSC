@@ -44,7 +44,7 @@ Deno.test('SPEC-39 3.8: "Thanks and God bless" is a closer, answered in code wit
 
 Deno.test('SPEC-39 4.1 / s138: from 28 nights (a month, two months, three months) code quotes nothing; three weeks is still priced', () => {
   assertEquals(stayAnchor('Hello, can I ask for details regarding our booking good for two months?'), '');
-  assertEquals(stayAnchor('para sa dalawang buwan po', 'taglish'), '');
+  assertEquals(stayAnchor('para sa dalawang buwan po'), '');
   assertEquals(stayAnchor('3 months'), '');
   assertEquals(stayAnchor('three months'), '');
   assertEquals(stayAnchor('If I book for a month, how much?'), '');
