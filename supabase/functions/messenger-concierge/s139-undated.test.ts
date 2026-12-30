@@ -137,7 +137,7 @@ Deno.test('s139 review: a booking started without dates, and dates named earlier
   assert(/already reserved/.test(t) && !/unit is available/.test(t), t);
 });
 Deno.test('s139 re-check: other months, the gate and the crib', async () => {
-  const h = { history: [['Jan 5 to 7 po', 'Those dates are already reserved.']] };
+  const h: { history: [string, string][] } = { history: [['Jan 5 to 7 po', 'Those dates are already reserved.']] };
   for (const [g, m] of [['How about February, available?', 'Yes, February is open.'], ['Is next weekend available?', 'Yes, next weekend is available.']]) {
     const r = await ask(g, m, BOOKED, h); assert(/booked until January 8/.test(r) && !/Jan 5|is open|weekend is available/.test(r), `${g}: ${r}`);
   }
