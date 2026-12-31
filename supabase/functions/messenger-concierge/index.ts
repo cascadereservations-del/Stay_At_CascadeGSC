@@ -44,7 +44,7 @@ import { bookingIdOf, idOpsLine, type IdPlan, mayRead, planId, stayNotOver } fro
 import { idThanks } from './persona.ts';
 import { fireInboxPush, type InboxKind } from './inbox-push.ts'; // s82 XS: the owner/admin Inbox push, fire and forget
 import { alertDecision, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, readOpenDatesLine, type AlertKind, type AlertSource } from '../_shared/cascade-core/reply-alert.ts'; // D-472: one rule, all the words
-import { CARD, cardBlock, cardWanted, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
+import { CARD, cardAsked, cardBlock, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 /** s82 XS: ask notify-staff-inbox to tell the owner/admin phones. Returns at once, never throws, and runs after the webhook has answered. */
@@ -234,7 +234,7 @@ function stayFrom(guestTexts: string[], now: Date): { checkin: string; checkout:
 }
 
 type Turn = { role: 'guest' | 'bot'; text: string; at: string; route?: Record<string, unknown> }; // D-271: route = regex vs Jev, per guest turn (shadow log)
-type Thread = { psid: string; guest_name: string | null; human_until: string | null; bot_turns: number; history: Turn[]; last_risk: string | null; booking_flow?: Flow | null; last_mid?: string | null; verified_until?: string | null; last_host_at?: string | null };
+type Thread = { psid: string; guest_name: string | null; human_until: string | null; bot_turns: number; history: Turn[]; last_risk: string | null; booking_flow?: Flow | null; last_mid?: string | null; verified_until?: string | null; last_host_at?: string | null; unlockedFlow?: Flow | null };
 // deno-lint-ignore no-explicit-any
 type Db = SupabaseClient<any, 'public', any>;
 
@@ -662,6 +662,8 @@ async function threadNow(db: Db, thread: Thread): Promise<{ history: Thread['his
 /** A host hold that began after this turn read the thread. */
 const hostTookOver = (cur: { human_until: string | null }, thread: Thread, now: Date): boolean =>
   !!cur.human_until && cur.human_until !== thread.human_until && Date.parse(cur.human_until) > now.getTime();
+/** A turn that did not wait for the lock writes booking_flow only if it changed it, so it cannot undo the other turn's step. */
+const flowColumn = (t: Thread): { booking_flow?: Flow | null } => 'unlockedFlow' in t && t.booking_flow === t.unlockedFlow ? {} : { booking_flow: t.booking_flow ?? null };
 /** The reply of a side path (priority help, the house check): not after a host took over; a refused send is told to the host. */
 async function sideSend(db: Db, thread: Thread, said: string, reply: string, link: string, fx: Effects, now: Date): Promise<boolean> {
   if (hostTookOver(await threadNow(db, thread), thread, now)) return false;
@@ -677,7 +679,7 @@ async function saveSideTurn(db: Db, thread: Thread, said: string, src: string, r
     psid: thread.psid, guest_name: thread.guest_name, bot_turns: thread.bot_turns,
     // Not sent: no bot turn. The route stays on the guest turn, so the 24 h limit on stay checks still counts it.
     history: [...cur.history, { role: 'guest', text: said, at, route: sent ? { src } : { src, ...route } }, ...(sent ? [{ role: 'bot', text: reply, at, route }] : [])].slice(-HISTORY_KEEP * 2),
-    last_risk: 'priority', updated_at: at, booking_flow: thread.booking_flow ?? null, last_mid: mid ?? thread.last_mid ?? null,
+    last_risk: 'priority', updated_at: at, ...flowColumn(thread), last_mid: mid ?? thread.last_mid ?? null,
     ...(thread.verified_until !== undefined ? { verified_until: thread.verified_until } : {}),
   });
 }
@@ -758,6 +760,37 @@ async function claimTurn(db: Db, key: string): Promise<boolean> {
     return data !== false;
   } catch { return true; }
 }
+// Two messages some seconds apart used to read the same thread, and the later save won. The lock is one claim row,
+// `busy:<psid>`; its claimed_at says whose it is. A holder that does not change for 25 s is from a stopped run and is taken
+// over. 40 s in all leaves the turn its time inside the 150 s worker limit. A claim or delete error never stops an answer.
+const BUSY_WAIT_STEPS = 40, BUSY_STALE_STEPS = 25; // 1 s each
+const pause = (fx: Effects, ms: number) => (fx.wait ?? ((n: number) => new Promise((r) => setTimeout(r, n))))(ms);
+// Fire and smoke words the risk rules miss. Only the wait is skipped; "aso" is also a dog, and one needless skip does no harm.
+const NO_WAIT_RE = /smok|fire|burn|spark|sunog|usok|aso|kalayo|apoy|liyab/i; // stems, no word borders: "nasusunog" counts too, and a needless "no wait" does no harm
+/** Returns the release, or undefined when no lock is held: then the turn goes on and deletes nothing. */
+async function lockThread(db: Db, psid: string, fx: Effects): Promise<(() => Promise<void>) | undefined> {
+  try {
+    const key = await claimKeyOf(`busy:${psid}`);
+    const claim = async () => (await bounded(Promise.resolve(db.rpc('staff_push_claim_v1', { p_key: key })), { data: null } as { data: unknown })).data;
+    const claimedAt = async (): Promise<string | null> => (await bounded(Promise.resolve<{ data: { claimed_at?: string } | null }>(db.from('staff_push_claims').select('claimed_at').eq('key', key).maybeSingle()), { data: null } as { data: { claimed_at?: string } | null })).data?.claimed_at ?? null;
+    const drop = async (at: string) => {
+      const { error } = await bounded(Promise.resolve<{ error: { message: string } | null }>(db.from('staff_push_claims').delete().eq('key', key).eq('claimed_at', at)), { error: { message: 'timeout' } } as { error: { message: string } | null });
+      if (error) console.error('turn_lock_delete_failed', String(error.message).slice(0, 120));
+    };
+    let got = await claim(), seen = got === false ? await claimedAt() : null, same = 0;
+    for (let i = 0, end = Date.now() + BUSY_WAIT_STEPS * 1000; got === false && i < BUSY_WAIT_STEPS && Date.now() < end; i++) {
+      await pause(fx, 1000);
+      got = await claim();
+      if (got !== false) break;
+      const at = await claimedAt();
+      if (at && at !== seen) { seen = at; same = 0; } // a new holder gets its own 25 s
+      else if (at && ++same >= BUSY_STALE_STEPS) { await drop(at); got = await claim(); } // only that row: a live lock is never deleted
+    }
+    if (got !== true) return;
+    const mine = await claimedAt();
+    return mine ? () => drop(mine) : undefined; // unreadable: leave it, the next message takes it over
+  } catch (e) { console.warn('turn_lock_failed', String(e).slice(0, 120)); }
+}
 // shortcut: 90 s, not the 150 s worker limit, so the waiting worker is not stopped too. A turn slower than that gets one
 // false "please check"; raise it if the function moves to a plan with a longer limit.
 const LOST_WAIT_MS = 90_000;
@@ -766,7 +799,7 @@ const LOST_WAIT_MS = 90_000;
 async function watchClaimed(db: Db, fx: Effects, done: string, line: string): Promise<void> {
   const work = (async () => {
     try {
-      await (fx.wait ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(LOST_WAIT_MS);
+      await pause(fx, LOST_WAIT_MS);
       if (await claimTurn(db, done)) await fx.ops(line);
     } catch (e) { console.error('lost_turn_watch_failed', String(e).slice(0, 160)); }
   })();
@@ -1118,11 +1151,11 @@ function settleLang(text: string, history: Thread['history'], jev: JevRoute | nu
   return read === 'english_po' && guestTexts.slice(-2).some((t) => guestLang(t) === 'taglish') ? 'taglish' : read;
 }
 export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0: Effects = liveEffects, now = new Date()): Promise<void> {
-  const run: { done?: string } = {};
+  const run: { done?: string; release?: () => Promise<void> } = {};
   // "done" is claimed for every turn that ended, silent ones too. A stopped runtime never reaches it (audit B4 C3).
-  try { await handleTurn(db, ev, mode, fx0, now, run); } finally { if (run.done) await claimTurn(db, run.done); }
+  try { await handleTurn(db, ev, mode, fx0, now, run); } finally { if (run.done) await claimTurn(db, run.done); await run.release?.(); }
 }
-async function handleTurn(db: Db, ev: Record<string, any>, mode: string, fx0: Effects, now: Date, run: { done?: string }): Promise<void> {
+async function handleTurn(db: Db, ev: Record<string, any>, mode: string, fx0: Effects, now: Date, run: { done?: string; release?: () => Promise<void> }): Promise<void> {
   // Lloyd 2026-12-16 (light Taglish): every guest-visible text of a Taglish turn goes out through taglishTouch, once, here.
   // `taglishReg` is set where thisLang is settled; a send before that point (priority, house asks) is left as written.
   let taglishReg = false;
@@ -1178,21 +1211,7 @@ async function handleTurn(db: Db, ev: Record<string, any>, mode: string, fx0: Ef
   // D-271: Jev runs beside the thread read, so its ~350 ms costs almost no wall time. Probes spend the probe key (D-254).
   const jevKey = env(psid.startsWith('probe:') ? 'CASCADE_OPENROUTER_PROBE_KEY' : 'CASCADE_OPENROUTER_BOT_KEY');
   const jevP = jevRoute(String(msg.text ?? '').trim(), jevKey);
-  // D-222: one retry, then stop. A failed read used to fall through as a brand-new thread, and the upsert at the end
-  // would have overwritten the guest's history with this one turn. The caller alerts the host with the link.
-  let { data: row, error: rowErr } = await db.from('concierge_threads').select('*').eq('psid', psid).maybeSingle();
-  if (rowErr) ({ data: row, error: rowErr } = await db.from('concierge_threads').select('*').eq('psid', psid).maybeSingle());
-  if (rowErr) throw new Error('thread_read_failed: ' + String(rowErr.message ?? rowErr).slice(0, 120));
-  const thread: Thread = (row as Thread | null) ?? { psid, guest_name: null, human_until: null, bot_turns: 0, history: [], last_risk: null, booking_flow: null, last_mid: null };
-
-  // Meta retries a webhook it considers slow, and this function answers synchronously BEFORE the 200 -
-  // one model call can take 25 s, two with a fallback. Without this the guest is answered twice.
-  // ponytail: last id only; a small recent-ids array if Meta is ever seen replaying out of order.
-  if (msg.mid && msg.mid === thread.last_mid) {
-    console.log('duplicate_mid_ignored', JSON.stringify({ psid, mid: msg.mid }));
-    return;
-  }
-  // last_mid is saved at the end of the turn; the claim covers the time before. Probes reuse their ids from run to run.
+  // last_mid is saved at the end of the turn; the claim covers the time before, and a re-delivery never waits for the turn lock. Probes reuse their ids from run to run.
   if (msg.mid && !psid.startsWith('probe:')) {
     const done = `done:${psid}:${msg.mid}`;
     if (!(await claimTurn(db, `turn:${psid}:${msg.mid}`))) {
@@ -1203,6 +1222,25 @@ async function handleTurn(db: Db, ev: Record<string, any>, mode: string, fx0: Ef
     run.done = done;
   }
 
+  // One turn at a time for a guest: the thread is read only with the lock held. An emergency or a help tap does not wait (C6).
+  const urgent = !!entry || NO_WAIT_RE.test(String(msg.text ?? '')) || URGENT_RISKS.includes(gate(String(msg.text ?? '') || 'attachment', { mode: 'off', humanUntil: null, botTurns: 0, now, hasBooking: true }).risk);
+  if (!urgent && !psid.startsWith('probe:')) run.release = await lockThread(db, psid, fx);
+  // D-222: one retry, then stop. A failed read used to fall through as a brand-new thread, and the upsert at the end
+  // would have overwritten the guest's history with this one turn. The caller alerts the host with the link.
+  let { data: row, error: rowErr } = await db.from('concierge_threads').select('*').eq('psid', psid).maybeSingle();
+  if (rowErr) ({ data: row, error: rowErr } = await db.from('concierge_threads').select('*').eq('psid', psid).maybeSingle());
+  if (rowErr) throw new Error('thread_read_failed: ' + String(rowErr.message ?? rowErr).slice(0, 120));
+  const thread: Thread = (row as Thread | null) ?? { psid, guest_name: null, human_until: null, bot_turns: 0, history: [], last_risk: null, booking_flow: null, last_mid: null };
+
+  if (urgent) thread.unlockedFlow = thread.booking_flow; // it may run beside another turn: see flowColumn
+
+  // Meta retries a webhook it considers slow, and this function answers synchronously BEFORE the 200 -
+  // one model call can take 25 s, two with a fallback. Without this the guest is answered twice.
+  // ponytail: last id only; a small recent-ids array if Meta is ever seen replaying out of order.
+  if (msg.mid && msg.mid === thread.last_mid) {
+    console.log('duplicate_mid_ignored', JSON.stringify({ psid, mid: msg.mid }));
+    return;
+  }
   thread.guest_name = addressName(thread.guest_name ?? await fx.name(psid)); // s78 G8: "Ma." alone is no name to address
 
   const said: string = (msg.text ?? '').trim();
@@ -1839,7 +1877,7 @@ Reply in Messenger: ${link}`));
       }
       // D-472: Cassy's booking card, once per conversation, after her own answer to a stay question. Decided here, sent after the thread upsert below (section 7), never before it.
       cardDue = CARD.on && !urgentNow && !cardBlock({
-        mode, replySent: replyOk, text, asked: !!text && cardWanted(text, reply, thread.history, now), // section 9: every guest turn and Cassy's reply
+        mode, replySent: replyOk, text, asked: cardAsked(text, reply, thread.history, !!msg.attachments?.length, now),
         staying: stayingNow, verified, hostHeld, handoff, hostOpen: hostOpen.length, risk, flowStep: flow?.step ?? null, hasBooking: !!booked?.ref, longStay: longStayTurn,
       });
     }
@@ -1873,7 +1911,7 @@ Reply in Messenger: ${link}`));
     psid, guest_name: thread.guest_name,
     bot_turns: priorTurns + (sentToGuest && !handoff && !flowReply && !closer ? 1 : 0),
     history: [...cur.history, ...turns].slice(-HISTORY_KEEP * 2), last_risk: risk, updated_at: now.toISOString(),
-    booking_flow: thread.booking_flow ?? null,
+    ...flowColumn(thread),
     last_mid: msg.mid ?? thread.last_mid ?? null,
     ...(thread.verified_until !== undefined ? { verified_until: thread.verified_until } : {}),
   });

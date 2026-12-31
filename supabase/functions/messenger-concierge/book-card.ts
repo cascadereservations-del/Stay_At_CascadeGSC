@@ -74,8 +74,8 @@ export function newStayAsk(text: string, priorGuest: string[]): boolean {
 /** The conditions, all required: every word of the guest's turns is on the allowed list, this message asks about a stay, and Cassy's reply carries the rate or dates (or asks for them).
  *  `history` is the thread's turns BEFORE this one. No card for an unreadable history, an empty or attachment turn, or a history at the 32-entry cap (older turns are unseen). */
 export const HISTORY_CAP = 32;
-/** D-472 section 9: the booking card SHIPS OFF (audit of fe79c992: a photo sent with text is not seen by the trigger). Turn on only after that is fixed and re-audited. */
-export const CARD = { on: false };
+/** On since 2026-12-31 (Lloyd asked for the button; a photo sent with text now gives no card, see cardAsked). false = the rollback. */
+export const CARD = { on: true };
 
 export function cardWanted(text: string, reply: string, history: unknown, now: Date = new Date()): boolean {
   const t = String(text ?? '');
@@ -87,6 +87,10 @@ export function cardWanted(text: string, reply: string, history: unknown, now: D
   }
   return newStayAsk(t, prior) && replyStates(reply, now);
 }
+
+/** A photo sent with text = no button: the words alone do not show what it is. (A wider rule, "her reply has the site link", was tried and dropped: a guest with a booking got the button.) */
+export const cardAsked = (text: string, reply: string, history: unknown, hasAttachment: boolean, now: Date = new Date()): boolean =>
+  !hasAttachment && cardWanted(text, reply, history, now);
 
 /** The Send API body: a button template with one web_url button. RESPONSE window: it follows Cassy's reply to the guest's own message. */
 export function cardPayload(psid: string) {
