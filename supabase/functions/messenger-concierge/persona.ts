@@ -497,6 +497,20 @@ export const houseRule = (kind: 'party' | 'pets' | 'guests', lang?: Lang) => {
     bis: `${CAPACITY.bis} Ang overnight para sa guests sa booking, ug welcome ang day visitors basta naay advance notice. For anything beyond that, ${host}`,
   });
 };
+/** Real test 2026-12-31: a suggested host reply offered a pet exception for PHP 500. The home is pet-free; the model never writes these. */
+export const PET_RE = /\b(?:pets?|dogs?|doggy|doggie|cats?|pups?|pupp(?:y|ies)|kitty|kittens?|furry|fur ?bab(?:y|ies)|asong|aso|pusang|pusa|irong|iro|iring|tuta|kuting)\b/i;
+/** Any house-rule message that names a pet gets the fixed options, except the known non-requests: "no pets", a neighbour's or stray dog, a bite, hair (audit 31 Dec). */
+export const petAsk = (text: string, risk: string): boolean => risk === 'policy_exception' && PET_RE.test(text)
+  && !/\b(?:no|without|walang|walay|wala (?:kaming|akong|mi|ko)|(?:don['’]?t|do not) have|hot) (?:any )?(?:pets?|dogs?|cats?|aso|iro|pusa|iring)\b|neighbou?r|stray|bark|\bbit(?:e|ten)?\b|kagat|\bhair\b/i.test(text);
+/** The host's two options for a pet question: warmth, then the no, then what we can do (owner 2026-12-31). */
+export const PET_OPTIONS: readonly string[] = [
+  'We know pets are family, and we wish we could welcome yours. Our home is pet-free, so that guests with allergies can stay comfortably.\n\nIf you can arrange care for your pet, we would love to have you. May we check your dates for you?',
+  "Thank you for thinking of bringing your furry companion along. We keep the home pet-free for every guest's comfort, so we are not able to host pets.\n\nIs there anything else we can help with as you plan your stay?",
+];
+/** No wording test can prove a model option is a clean refusal ("pet-free, but yours is welcome"), so on a house-rule question every option that names a pet is dropped.
+ *  Elsewhere ("sorry about the dog hair") only one that also welcomes, allows or charges. */
+export const offersPet = (o: string, risk: string): boolean => PET_RE.test(o)
+  && (risk === 'policy_exception' || /welcom|allow|\bbring|exception|deposit|\b(?:fee|charge)\b/i.test(o));
 /** D-269: a discount turn still reaches the host (Lloyd 2026-09-13), said once per thread and as part of the answer -
  *  not "That's a request our host would love to consider", which read as a form letter twice in one chat. */
 /** D-300.4 (Lloyd 2026-10-05: the forced Tagalog host line read worse than English): English in every register. */

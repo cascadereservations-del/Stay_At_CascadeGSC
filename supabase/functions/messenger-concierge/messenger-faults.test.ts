@@ -2,7 +2,7 @@
 import { assert, assertEquals, assertFalse } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { cardWanted } from './book-card.ts';
 import { answer, type Flow } from './booking.ts';
-import { greetBack, houseRule } from './persona.ts';
+import { greetBack, houseRule, offersPet, petAsk, PET_OPTIONS, PET_RE } from './persona.ts';
 import { lintReply } from './voice.ts';
 
 const T = new Date('2026-12-31T05:30:00Z');
@@ -27,4 +27,29 @@ Deno.test('button: an earlier question about the home does not close it; an earl
   for (const p of ['location?', 'may pool ba', 'do you allow pets?', 'may parking po ba?', 'wala po bang mas malaking discount?', 'do you have photos?', 'pwede po ba ang aso?', 'wala pong mas malaking discount']) assert(cardWanted('How much per night?', Q, h(p), T), p);
   for (const p of ['I booked your place', 'where is the key', 'wifi password po', 'do you have a towel', 'andito na kami', 'our dog is here', 'may booking po kami', 'not yet paid', 'where do i check in', 'you have my reservation', 'I have a room for tonight', 'I have a stay on Jan 5', 'yes i have the room for tonight', 'I have a reserve Jan 5 to 7', 'how do i open the bedroom?', 'where do i sleep tonight', 'guest for tonight, where is the location?', 'guest of Jan 5 to 7, what is the address?', 'where is the parking', 'the pool is dirty', 'our dog is allowed']) assertFalse(cardWanted('How much per night?', Q, h(p), T), p);
   assertFalse(cardWanted('may pool ba, how much per night?', Q, [], T), 'the message of now keeps the strict list');
+});
+Deno.test('pets: the host suggestions never offer an exception or a fee', async () => {
+  for (const t of ['can I bring my dog?', 'pwede ba ang aso?', 'we have a puppy']) assert(PET_RE.test(t), t);
+  for (const o of PET_OPTIONS) { assert(/pet-free/i.test(o), o); assertEquals(lintReply(o, 'can I bring my dog?'), [], o); }
+  assert(offersPet('While our home is typically pet-free, we can make an exception if your pet is small. We would ask for an additional cleaning fee of PHP 500.', 'policy_exception'));
+  assertFalse(offersPet('Our direct rate starts at PHP 1,780 per night.', 'policy_exception'));
+  const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url));
+  for (const w of ['if (petAsk(text, risk)) return [...PET_OPTIONS];', 'filter((s) => s && !offersPet(s, risk))']) assert(src.includes(w), w);
+});
+
+Deno.test('pets audit: every word for a pet is seen', () => {
+  for (const t of ['asong maliit', 'pusang gala', 'irong gamay', 'my doggy', 'my doggie', 'a pup', 'my furry friend', 'our fur baby', 'may tuta', 'may kuting']) assert(PET_RE.test(t), t);
+  for (const t of ['carpet', 'petsa', 'vacation', 'category', 'location']) assertFalse(PET_RE.test(t), t);
+});
+Deno.test('pets audit: on a house-rule question no model option that names a pet survives; elsewhere only a welcome or a fee is dropped', () => {
+  for (const o of ['Our home is pet-free, but your small dog is welcome this time.', 'We are usually pet-free, but we can allow your dog for an extra PHP 500.', 'We cannot wait to welcome your dog!', 'We can welcome your small dog this time.', 'For your furry friend we could make an exception with a cleaning fee of PHP 500.']) {
+    assert(offersPet(o, 'policy_exception'), o); assert(offersPet(o, 'complaint'), o);
+  }
+  assertFalse(offersPet('We are sorry about the dog hair on the bed. We will send our team.', 'complaint'));
+  for (const r of ['policy_exception', 'complaint']) assertFalse(offersPet('Our direct rate starts at PHP 1,780 per night.', r));
+});
+Deno.test('pets audit: an ordinary pet question gets the fixed options, a non-request does not', () => {
+  for (const t of ['bawal ba ang aso?', 'tumatanggap ba kayo ng aso?', 'pwedeng may aso?', 'isasama namin ang aso namin', 'I have a small dog, is it fine?', 'what is your pet policy?', 'is there a pet fee?', 'pets?', 'pwede magdala ng asong maliit?', 'can we bring our doggie', 'pwede ba ang iro?']) assert(petAsk(t, 'policy_exception'), t);
+  for (const t of ['we have no pets, can we get 1500 per night?', 'we dont have pets, can we get 1500 per night?', 'wala kaming pets, pwede ba 1500 per night?', 'the neighbor dog is barking, can we change rooms?', 'a dog bit my child', 'the unit is dirty, there is dog hair on the bed', 'pwede ba late check out?']) assertFalse(petAsk(t, 'policy_exception'), t);
+  for (const r of ['complaint', 'refund', 'safety']) assertFalse(petAsk('can I bring my dog?', r), r);
 });
