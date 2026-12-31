@@ -145,7 +145,7 @@ Deno.test('a holder that changes during the wait keeps its lock; the waiter goes
 });
 
 Deno.test('fire and smoke words never wait', async () => {
-  for (const said of ['There is smoke', 'may sunog po', 'naay aso sa kusina', 'may usok', 'naay kalayo', 'fire!']) {
+  for (const said of ['There is smoke', 'may sunog po', 'naay aso sa kusina', 'may usok', 'naay kalayo', 'fire!', 'may apoy sa kusina', 'nasusunog po', 'nasunog ang kusina', 'something is burning', 'nagliliyab ang outlet', 'may spark sa saksakan']) {
     const w = world();
     w.claims.set(BUSY, 'other');
     const r = send(w.db, said);

@@ -766,7 +766,7 @@ async function claimTurn(db: Db, key: string): Promise<boolean> {
 const BUSY_WAIT_STEPS = 40, BUSY_STALE_STEPS = 25; // 1 s each
 const pause = (fx: Effects, ms: number) => (fx.wait ?? ((n: number) => new Promise((r) => setTimeout(r, n))))(ms);
 // Fire and smoke words the risk rules miss. Only the wait is skipped; "aso" is also a dog, and one needless skip does no harm.
-const NO_WAIT_RE = /\b(smoke|fire|sunog|usok|aso|kalayo)\b/i;
+const NO_WAIT_RE = /smok|fire|burn|spark|sunog|usok|aso|kalayo|apoy|liyab/i; // stems, no word borders: "nasusunog" counts too, and a needless "no wait" does no harm
 /** Returns the release, or undefined when no lock is held: then the turn goes on and deletes nothing. */
 async function lockThread(db: Db, psid: string, fx: Effects): Promise<(() => Promise<void>) | undefined> {
   try {
