@@ -241,8 +241,8 @@ select set_config('lk.t1', pg_temp.pass(now())::text, true);
 select ok(current_setting('lk.t1')::jsonb -> 'backfill' @> jsonb_build_array(jsonb_build_object('id', (pg_temp.dc('zz-lk-a@test.invalid')).id, 'code', '4821')),
           'the pass asks for A''s history read (just linked)');
 select pg_temp.report(jsonb_build_object('backfill', jsonb_build_array(jsonb_build_object('id', (pg_temp.dc('zz-lk-a@test.invalid')).id,
-         'at_ms', jsonb_build_array(pg_temp.ms(pg_temp.mnl(-1, '15:10')), pg_temp.ms(pg_temp.mnl(0, '09:05')), pg_temp.ms(pg_temp.mnl(-1, '15:10')))))));
-select ok(pg_temp.card('zz-lk-a@test.invalid') -> 'lock' -> 'uses' = jsonb_build_object('n', 2, 'first_at', pg_temp.mnl(-1, '15:10'), 'last_at', pg_temp.mnl(0, '09:05'))
+         'at_ms', jsonb_build_array(pg_temp.ms(pg_temp.mnl(-1, '15:10')), pg_temp.ms(pg_temp.mnl(0, '00:00')), pg_temp.ms(pg_temp.mnl(-1, '15:10')))))));
+select ok(pg_temp.card('zz-lk-a@test.invalid') -> 'lock' -> 'uses' = jsonb_build_object('n', 2, 'first_at', pg_temp.mnl(-1, '15:10'), 'last_at', pg_temp.mnl(0, '00:00'))
           and (pg_temp.dc('zz-lk-a@test.invalid')).first_used_at = pg_temp.mnl(-1, '15:10'), '"Used 2 times · first ... · last ..." (one event per use)');
 select ok(not (pg_temp.pass(now()) -> 'backfill' @> jsonb_build_array(jsonb_build_object('id', (pg_temp.dc('zz-lk-a@test.invalid')).id))), 'once: not asked again');
 select ok(pg_temp.card('zz-lk-a@test.invalid') -> 'send' @> '{"using": true}', 'A: "Guest is using it"');

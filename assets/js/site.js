@@ -427,7 +427,7 @@ const i = s.view + '-' + pad(k), past = i < t0, asOut = picking && i > s.ci && f
 let x = 'height:40px;border:0;padding:0;font-size:17px;font-variant-numeric:tabular-nums;';
 if (end) x += 'background:#2E211C;color:#F8F2E8;border-radius:' + (!ready ? '20px' : i === s.ci ? '20px 0 0 20px' : '0 20px 20px 0') + ';';
 else if (mid) x += 'background:rgba(214,184,143,.55);';
-else if (off) x += 'background:none;color:#6B5B50;' + (past || !calIn ? 'opacity:.55;' : 'text-decoration:line-through;');
+else if (off) x += 'background:none;color:#6B5B50;' + (past || !calIn ? 'opacity:.55;' : 'color:rgba(107,91,80,.5);text-decoration:line-through rgba(43,33,28,.75);');
 else x += 'background:none;border-radius:20px;';
 days.push({ n: k, off, on: end || mid, style: x, label: fmt(i) + (past ? ', past' : !calIn ? ', not loaded yet' : off ? ', booked' : ', available'), pick: () => {
 if (asOut) { this.setState({ co: i, note: '' }); this.quote(); track('date_range_selected'); } else if (!booked(i)) this.setState({ ci: i, co: '', q1: null, note: picking && i > s.ci ? 'A night in between is booked, so we started from this day.' : '' }); } });
