@@ -119,7 +119,7 @@ const CARE_RE = /\b(personally|passed it along|expect a reply|glad|look(ing)? fo
 // SPEC-28: a substantive Taglish reply needs TWO marks. English with one "po" passed as Taglish (live 2026-09-24,
 // "magkano po kung 3 nights?"), so nothing measured it; the function words added here are what real Taglish carries.
 const TL_MARK_RE = /\b(po|lang|dito|kayo|ninyo|namin|aming|puwede|pwede|salamat|kami|ang|sa|ng|mga|para|kaya|ba)\b/gi;
-const TL_WORD_RE = /(?<!\b(?:hi|hello|sir|ma'am|mr\.?|ms\.?|mrs\.?) )\b(ang|ng|mga|lang|dito|kayo|kayong|ninyo|ninyong|niyo|namin|naming|aming|kami|kaming|puwede|pwede|sa|para|kaya|ba|bahay|buong|bakante|petsa|gabi|presyo|bayad|hindi|wala|walang|kung|din|meron|muna|pong|ilan|kailan|kapag)\b/i;
+const TL_WORD_RE = /(?<!\b(?:hi|hello|dear|sir|ma'am|mr\.?|ms\.?|mrs\.?) )\b(?!kung pao\b)(ang|ng|mga|lang|dito|kayo|kayong|ninyo|ninyong|niyo|namin|naming|aming|kami|kaming|puwede|pwede|sa|para|kaya|ba|bahay|buong|bakante|petsa|gabi|presyo|bayad|hindi|wala|walang|kung|din|meron|muna|pong|ilan|kailan|kapag)\b/i;
 export function offRegister(reply: string, lang: 'en' | 'tl' | 'bis'): boolean {
   const n = (reply.match(TL_MARK_RE) ?? []).length;
   if (lang === 'en') return TL_WORD_RE.test(reply); // one Tagalog word beyond "po", "Opo", "Salamat" is one too many (Lloyd 2026-12-30)

@@ -25,7 +25,9 @@ Deno.test('open claims: "for your dates", "currently", "vacant"; a guest name is
   for (const t of ['Yes po, the entire home is available for your dates.', 'Jan 8 is currently available.', 'Jan 8 is vacant.', 'Libre po ang Jan 8.']) assertEquals(claimsOpen(t), true, t);
   for (const t of ['The home is not available for your dates.', 'Jan 8 is reserved.']) assertEquals(claimsOpen(t), false, t);
   assertEquals(offRegister('Hi Kaya. Dec 17 is open.', 'en'), false);
-  assertEquals(offRegister('Hi Ms. Ng. Dec 17 is open.', 'en'), false);
+  for (const s of ['Hi Ms. Ng. Dec 17 is open.', 'Dear Ang, Dec 17 is open.', 'Try the Kung Pao chicken nearby.']) assertEquals(offRegister(s, 'en'), false, s);
+  assertEquals(offRegister('Kung may tanong, message us.', 'en'), true);
+  assertEquals(claimsOpen('The unit at the property is available for your dates.'), true); // stays strict: a false "open" is worse than one rewrite
   assertEquals(dropUndated('Sa aming bahay ay available ang ref.', false), 'Sa aming bahay ay available ang ref.');
 });
 
