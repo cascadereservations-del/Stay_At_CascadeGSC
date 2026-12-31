@@ -41,7 +41,7 @@ import { visionExtractText } from '../_shared/cascade-core/vision.ts';
 import { storeIdPhoto } from '../_shared/id-photo-store.ts'; // W2
 import { noteTopics } from './note-topics.ts'; // SPEC-47 (own module: index.ts runs Deno.serve at import, so a test cannot import it)
 import { bookingIdOf, idOpsLine, type IdPlan, mayRead, planId, stayNotOver } from './id-capture.ts';
-import { idThanks } from './persona.ts';
+import { idThanks, offersPet, PET_OPTIONS, PET_RE } from './persona.ts';
 import { fireInboxPush, type InboxKind } from './inbox-push.ts'; // s82 XS: the owner/admin Inbox push, fire and forget
 import { alertDecision, alertTelegramText, alertTgClaimKey, bounded, claimKeyOf, echoClaimKey, readOpenDatesLine, type AlertKind, type AlertSource } from '../_shared/cascade-core/reply-alert.ts'; // D-472: one rule, all the words
 import { CARD, cardAsked, cardBlock, cardPayload, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts'; // D-472: Cassy's booking card and the chat menu
@@ -506,10 +506,11 @@ async function tgCall(method: string, body: Record<string, unknown>): Promise<an
 /** D-286: the host's two options stay whole messages the host edits before sending, so they keep the reply contract. */
 const OPTIONS_CONTRACT = `OUTPUT: JSON only, {"reply": string, "uncertain": boolean, "guest_name": null}. Keep the blank lines between paragraphs inside the reply string.`;
 async function suggestOptions(thread: Thread, text: string, availability: string): Promise<string[]> {
-  const ask = `${stayAnchor(text)}The guest just wrote: "${text}". Our host will answer this personally. Draft exactly TWO alternative replies the host could send - one gently declining or holding the line, one accommodating if we can - each complete, in our voice, 40-90 words, no link. Name a rate, tier or promotion only in FACTS' own words and figures; never call it special, exclusive or a deal (a 5-night tier was called "a special rate", 2026-09-28). Return them in "reply" separated by a line containing only ---. Set uncertain to false.`;
+  if (PET_RE.test(text)) return [...PET_OPTIONS];
+  const ask = `${stayAnchor(text)}The guest just wrote: "${text}". Our host will answer this personally. Draft exactly TWO alternative replies the host could send - one gently declining or holding the line, one accommodating if we can - each complete, in our voice, 40-90 words, no link. Name a rate, tier or promotion only in FACTS' own words and figures; never call it special, exclusive or a deal. Never offer an exception to a house rule (the home is pet-free) and never name a fee FACTS does not state (a 5-night tier was called "a special rate", 2026-09-28). Return them in "reply" separated by a line containing only ---. Set uncertain to false.`;
   try {
     const out = await draft(thread, ask, availability, 'lite', true, OPTIONS_CONTRACT); // compact: 9.6k -> ~5.8k input tokens (llm_usage, 2026-09-13)
-    const parts = out.reply.split(/\n\s*---\s*\n/).map((s) => s.trim()).filter(Boolean);
+    const parts = out.reply.split(/\n\s*---\s*\n/).map((s) => s.trim()).filter((s) => s && !offersPet(s));
     for (const o of parts.slice(0, 2)) { const lint = lintReply(o, text); if (lint.length) console.warn('voice_lint', JSON.stringify({ source: 'host_option', psid: thread.psid, lint })); } // 2026-09-24
     return parts.slice(0, 2);
   } catch (e) { console.error('suggest_options_failed', String(e).slice(0, 200)); return []; }

@@ -110,6 +110,7 @@ const SAMPLES: Record<string, (l: Lang) => string[]> = {
   paymentMessage: (l) => [P.paymentMessage(pay, l), P.paymentMessage({ ...pay, hold: false }, l), P.paymentMessage({ ...pay, name: '', hold: false }, l)],
   relDayWord: (l) => [P.paymentMessage({ ...pay, rel: P.relDayWord(0, l) }, l)],
   houseRule: (l) => (['party', 'pets', 'guests'] as const).map((k) => P.houseRule(k, l)),
+  PET_OPTIONS: () => [...P.PET_OPTIONS],
   discountHostLine: (l) => [`Booking directly gives our best rate, and the nightly rate goes down the longer you stay. ${P.discountHostLine(l)}`],
   // D-311.6 / D-311.1 / D-311.8 (session 75): the haggle reply, the promo answer and the warm clause on a short rate answer.
   haggleLine: (l) => [`${P.haggleLine(l)} ${P.discountHostLine(l)}\n\n${P.haggleHold('Oct 26 to 29', l)}`],
@@ -160,7 +161,7 @@ const VOICE_LINES = (l: Lang) => [decisionInvite(l, SITE_URL),
   turnoverCheckinLine('Oct 2', l), lookNudge('may pictures po ba?', l, { site: false, reviews: false }), lookNudge('legit ba ni?', l, { site: true, reviews: false })];
 
 Deno.test('every persona export has samples, so a new move cannot skip the tone gate', () => {
-  const skip = new Set(['pick', 'CAPACITY', 'first', 'addressName', 'echoOf', 'DIRECT_BETTER_RE', 'PREP_PROMISE_RE', 'dedupeAssembly', 'OPENERS', 'openerIndex', 'LONG_CHAT', 'LONG_CHAT_NOTE']); // helpers and host-facing text, not guest lines
+  const skip = new Set(['pick', 'CAPACITY', 'first', 'addressName', 'echoOf', 'DIRECT_BETTER_RE', 'PREP_PROMISE_RE', 'dedupeAssembly', 'OPENERS', 'openerIndex', 'LONG_CHAT', 'LONG_CHAT_NOTE', 'PET_RE', 'offersPet']); // helpers and host-facing text, not guest lines
   for (const k of Object.keys(P)) if (!skip.has(k)) assert(k in SAMPLES, `persona.ts exports ${k} with no samples in persona.test.ts`);
 });
 

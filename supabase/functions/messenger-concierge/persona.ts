@@ -497,6 +497,15 @@ export const houseRule = (kind: 'party' | 'pets' | 'guests', lang?: Lang) => {
     bis: `${CAPACITY.bis} Ang overnight para sa guests sa booking, ug welcome ang day visitors basta naay advance notice. For anything beyond that, ${host}`,
   });
 };
+/** Real test 2026-12-31: a suggested host reply offered a pet exception for PHP 500. The home is pet-free; the model never writes these. */
+export const PET_RE = /\b(?:pets?|dogs?|cats?|pupp(?:y|ies)|kittens?|aso|pusa|iro|iring)\b/i;
+/** The host's two options for a pet question: warmth, then the no, then what we can do (owner 2026-12-31). */
+export const PET_OPTIONS: readonly string[] = [
+  'We know pets are family, and we wish we could welcome yours. Our home is pet-free, so that guests with allergies can stay comfortably.\n\nIf you can arrange care for your pet, we would love to have you. May we check your dates for you?',
+  "Thank you for thinking of bringing your furry companion along. We keep the home pet-free for every guest's comfort, so we are not able to host pets.\n\nIs there anything else we can help with as you plan your stay?",
+];
+/** A model option that bargains over a pet (a follow-up such as "he is small" has no pet word of its own). */
+export const offersPet = (o: string): boolean => PET_RE.test(o) && /exception|\bfee\b|deposit|\bPHP\b|₱/i.test(o);
 /** D-269: a discount turn still reaches the host (Lloyd 2026-09-13), said once per thread and as part of the answer -
  *  not "That's a request our host would love to consider", which read as a form letter twice in one chat. */
 /** D-300.4 (Lloyd 2026-10-05: the forced Tagalog host line read worse than English): English in every register. */

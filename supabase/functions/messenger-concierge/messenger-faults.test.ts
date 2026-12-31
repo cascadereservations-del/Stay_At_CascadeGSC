@@ -2,7 +2,7 @@
 import { assert, assertEquals, assertFalse } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { cardWanted } from './book-card.ts';
 import { answer, type Flow } from './booking.ts';
-import { greetBack, houseRule } from './persona.ts';
+import { greetBack, houseRule, offersPet, PET_OPTIONS, PET_RE } from './persona.ts';
 import { lintReply } from './voice.ts';
 
 const T = new Date('2026-12-31T05:30:00Z');
@@ -27,4 +27,12 @@ Deno.test('button: an earlier question about the home does not close it; an earl
   for (const p of ['location?', 'may pool ba', 'do you allow pets?', 'may parking po ba?', 'wala po bang mas malaking discount?', 'do you have photos?', 'pwede po ba ang aso?', 'wala pong mas malaking discount']) assert(cardWanted('How much per night?', Q, h(p), T), p);
   for (const p of ['I booked your place', 'where is the key', 'wifi password po', 'do you have a towel', 'andito na kami', 'our dog is here', 'may booking po kami', 'not yet paid', 'where do i check in', 'you have my reservation', 'I have a room for tonight', 'I have a stay on Jan 5', 'yes i have the room for tonight', 'I have a reserve Jan 5 to 7', 'how do i open the bedroom?', 'where do i sleep tonight', 'guest for tonight, where is the location?', 'guest of Jan 5 to 7, what is the address?', 'where is the parking', 'the pool is dirty', 'our dog is allowed']) assertFalse(cardWanted('How much per night?', Q, h(p), T), p);
   assertFalse(cardWanted('may pool ba, how much per night?', Q, [], T), 'the message of now keeps the strict list');
+});
+Deno.test('pets: the host suggestions never offer an exception or a fee', async () => {
+  for (const t of ['can I bring my dog?', 'pwede ba ang aso?', 'we have a puppy']) assert(PET_RE.test(t), t);
+  for (const o of PET_OPTIONS) { assert(/pet-free/i.test(o) && !offersPet(o), o); assertEquals(lintReply(o, 'can I bring my dog?'), [], o); }
+  assert(offersPet('While our home is typically pet-free, we can make an exception if your pet is small. We would ask for an additional cleaning fee of PHP 500.'));
+  assertFalse(offersPet('Our direct rate starts at PHP 1,780 per night.'));
+  const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url));
+  for (const w of ['if (PET_RE.test(text)) return [...PET_OPTIONS];', 'filter((s) => s && !offersPet(s))']) assert(src.includes(w), w);
 });
