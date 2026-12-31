@@ -75,10 +75,11 @@ async function tgSend(chatId: string, text: string): Promise<void> {
 // ── Rain window detection via Google Weather API ──────────────────
 interface RainWindow { startHour: number; endHour: number; peakProb: number; }
 
-async function checkRainAhead(manilaHour: number, today: string): Promise<RainWindow | null> {
+// null = no strong rain; undefined = no forecast (no key, refused, no answer), which is a failed run (audit B4 A2).
+async function checkRainAhead(manilaHour: number, today: string): Promise<RainWindow | null | undefined> {
   if (!WEATHER_KEY) {
     console.warn('rain-alert: GOOGLE_WEATHER_API_KEY not set');
-    return null;
+    return undefined;
   }
   try {
     const [todayY, todayM, todayD] = today.split('-').map(Number);
@@ -96,11 +97,12 @@ async function checkRainAhead(manilaHour: number, today: string): Promise<RainWi
     const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
     if (!res.ok) {
       console.error('Google Weather hourly non-ok:', res.status, await res.text().catch(() => '').then(t => t.slice(0, 200)));
-      return null;
+      return undefined;
     }
     const data = await res.json();
 
     const allHours = (data?.forecastHours ?? []) as any[];
+    if (!allHours.length) return undefined;
 
     // displayDateTime is in the location's local time (Manila).
     // Filter to today's hours within the look-ahead window.
@@ -126,7 +128,7 @@ async function checkRainAhead(manilaHour: number, today: string): Promise<RainWi
     };
   } catch (err) {
     console.warn('checkRainAhead failed:', String(err));
-    return null;
+    return undefined;
   }
 }
 
@@ -137,13 +139,14 @@ async function fetchHoursToday(today: string): Promise<HourProb[] | null> {
     const url = `https://weather.googleapis.com/v1/forecast/hours:lookup?key=${WEATHER_KEY}&location.latitude=${UNIT.lat}&location.longitude=${UNIT.lon}&hours=24`;
     const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
     if (!res.ok) { await res.body?.cancel().catch(() => {}); return null; }
-    return hoursFromGoogle(await res.json(), today);
+    const data = await res.json();
+    return data?.forecastHours?.length ? hoursFromGoogle(data, today) : null;
   } catch { return null; }
 }
 // deno-lint-ignore no-explicit-any
-async function staffRainPush(db: any, manilaHour: number, today: string): Promise<void> {
+async function staffRainPush(db: any, manilaHour: number, today: string): Promise<{ skipped?: string }> {
   const PUSH_KEY = 'rain_push_last_at';
-  await runRainPush({
+  return await runRainPush({
     nowMs: () => Date.now(), manilaDate: today, manilaHour,
     hours: () => fetchHoursToday(today),
     brownouts: async () => {
@@ -202,8 +205,15 @@ async function run(): Promise<Response> {
   const db = createClient(SUPABASE_URL, SERVICE_ROLE);
 
   // s84 XS2: tell the staff phones about rain within 3 hours first (never throws, never changes the Telegram path below)
-  await staffRainPush(db, manilaHour, today).catch((e) => console.warn('staffRainPush failed:', String(e).slice(0, 120)));
+  const push = await staffRainPush(db, manilaHour, today).catch((e) => { console.warn('staffRainPush failed:', String(e).slice(0, 120)); return null; });
+  const warned = await opsWarning(db, manilaHour, today);
+  return push?.skipped === 'no_forecast' ? noForecast() : warned;
+}
 
+const noForecast = () => new Response(JSON.stringify({ ok: false, error: 'no_forecast' }), { status: 502, headers: JSON_H });
+
+// deno-lint-ignore no-explicit-any
+async function opsWarning(db: any, manilaHour: number, today: string): Promise<Response> {
   // ① Dedup — already sent today?
   const { data: settingRow } = await db
     .from('app_settings')
@@ -233,6 +243,7 @@ async function run(): Promise<Response> {
 
   // ③ Check rain in 3–4 hours ahead (Google Weather API)
   const rainWindow = await checkRainAhead(manilaHour, today);
+  if (rainWindow === undefined) return noForecast();
   if (!rainWindow) {
     console.log(`rain-alert: no strong rain in +3/+4h window, skipping`);
     return new Response(JSON.stringify({ ok: true, skipped: 'no_rain' }), { status: 200, headers: JSON_H });
