@@ -741,6 +741,14 @@ async function openHandoffByShort(db: Db, short: string): Promise<any | null> {
   return (data ?? []).find((h: any) => String(h.id).startsWith(short)) ?? null;
 }
 
+/** Audit B4 C3: one run for each message id, also when Meta sends it again while the first run is busy. Only a clear "already
+ *  claimed" skips the turn: on an error or no answer the guest is still answered. */
+async function claimTurn(db: Db, key: string): Promise<boolean> {
+  try {
+    const { data } = await bounded(Promise.resolve(db.rpc('staff_push_claim_v1', { p_key: await claimKeyOf(key) })), { data: null } as { data: unknown });
+    return data !== false;
+  } catch { return true; }
+}
 /** D-472: what a reply alert needs. The rule and the words are in reply-alert.ts; this file only sends them. */
 export type ReplyAlert = { kind: AlertKind; psid: string; guestAt: number; nowMs: number; guestName: string | null; text: string; source: AlertSource };
 /** Section 7: one claim per key through staff_push_claim_v1 (the existing dedup). Only a clear true counts: a failed claim, an error or a missing database = no. */
@@ -1152,6 +1160,11 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
   // ponytail: last id only; a small recent-ids array if Meta is ever seen replaying out of order.
   if (msg.mid && msg.mid === thread.last_mid) {
     console.log('duplicate_mid_ignored', JSON.stringify({ psid, mid: msg.mid }));
+    return;
+  }
+  // last_mid is saved at the end of the turn; the claim covers the time before. Probes reuse their ids from run to run.
+  if (msg.mid && !psid.startsWith('probe:') && !(await claimTurn(db, `turn:${psid}:${msg.mid}`))) {
+    console.log('duplicate_mid_claimed', JSON.stringify({ psid, mid: msg.mid }));
     return;
   }
 

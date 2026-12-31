@@ -60,3 +60,12 @@ Deno.test('C2: a refused send is not shown as sent, and the host is told once', 
   assertEquals(f.saved().history.at(-1).role, 'guest');
   assertEquals(f.saved().bot_turns, 1);
 });
+
+Deno.test('C3: a message id that is already claimed is not answered again; a claim error still answers', async () => {
+  const dup = fakeDb({ rows: [row()], claim: { data: false, error: null } });
+  assertEquals((await turn(dup.db, 'thank you')).sends.length, 0);
+  assertEquals(dup.saved(), undefined);
+  assertEquals(dup.rpcs.find((c) => c.name === 'staff_push_claim_v1')?.args, { p_key: 'turn:900100:m1' });
+  const down = fakeDb({ rows: [row()], claim: { data: null, error: { message: 'down' } } });
+  assertEquals((await turn(down.db, 'thank you')).sends.length, 1);
+});
