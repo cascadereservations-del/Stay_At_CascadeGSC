@@ -2,7 +2,7 @@
   "schema_version": 1,
   "release_id": "partner_follows_staff_20270228",
   "phase": "expand",
-  "source": { "branch": "feat/partner-follows-staff", "commit": "0000000000000000000000000000000000000000" },
+  "source": { "branch": "feat/partner-follows-staff", "commit": "a1b8e21ba513955f0cb0cf7432be52ab80cdb04a" },
   "migrations": ["20270228000000_partner_follows_staff.sql"],
   "migration_sha256": { "20270228000000_partner_follows_staff.sql": "814c64fac47de7ba7b5bfefc3ac936a3c46bfb56bfeb15ee147290bbf196da31" },
   "backup": {
