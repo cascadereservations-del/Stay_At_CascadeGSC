@@ -1,4 +1,6 @@
-// submit-cleaning v32
+// submit-cleaning v33
+// v33 (Dec 31 2026): four named places (bed, living, kitchen, bathroom) before and after make a turnover complete, as Lloyd
+//   decided for the card checklist; it was five. Mid-stay was already four. A report sent by the old checklist still passes.
 // v32 (s103, 2026-10-31, D-354): a meter mismatch on an earlier report no longer blocks a new one (the 409
 //   meter_followup_unresolved gate is gone); the mismatch is flagged and resolved from the admin card.
 // v31 (session 41, 2026-09-21): the graduated meter-mismatch alert's last step. An unresolved
@@ -602,8 +604,8 @@ Deno.serve(withObservability({ functionName: 'submit-cleaning', route: 'ops' }, 
       if (precleanCount   < 4) reasons.push(`midstay_preclean_short_${precleanCount}_of_4`);
       if (aftercleanCount < 4) reasons.push(`midstay_afterclean_short_${aftercleanCount}_of_4`);
     } else {
-      if (precleanCount   < 5) reasons.push(`preclean_short_${precleanCount}_of_5`);
-      if (aftercleanCount < 5) reasons.push(`afterclean_short_${aftercleanCount}_of_5`);
+      if (precleanCount   < 4) reasons.push(`preclean_short_${precleanCount}_of_4`);
+      if (aftercleanCount < 4) reasons.push(`afterclean_short_${aftercleanCount}_of_4`);
       reasons.push(...meterReasons(meterCount, meterPhotosSkipped, previousSkipped));
       if (isNaN(elecNum))  reasons.push('electric_reading_missing');
       if (isNaN(waterNum)) reasons.push('water_reading_missing');
