@@ -549,7 +549,8 @@ export async function openHandoff(db: Db, thread: Thread, text: string, risk: Ri
   // Session 58 (DESIGN-guest-case-catalogue section 4): a follow-up to an open matter says which card it belongs to and
   // skips the two model options (one model call per follow-up, and the host already has the first card).
   const firstOpen: string | null = same[0]?.id ? String(same[0].id).slice(0, 8) : null;
-  const options = firstOpen || long ? [] : await suggestOptions(thread, text, await availabilityBlock(db));
+  // Audit B4 C6: an urgent alert never waits for a model; the host writes the answer.
+  const options = firstOpen || long || URGENT_RISKS.includes(risk) ? [] : await suggestOptions(thread, text, await availabilityBlock(db));
   const { data: row, error } = await db.from('concierge_handoffs').insert({ psid: thread.psid, guest_name: thread.guest_name, guest_text: text, risk, options }).select('id').single();
   const id: string = row?.id ?? '';
   if (!id) { // audit B4 C4: the guest was told the host will answer, so a failed save must still reach a person

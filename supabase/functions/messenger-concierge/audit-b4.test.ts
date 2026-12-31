@@ -96,3 +96,10 @@ Deno.test('C5: an open question card does not swallow a later request for help',
   await handoff(again.db, 'Priority help asked, stay not matched (check-in ?, initial B)', 'uncertain', true);
   assertEquals(again.writes.filter((w) => w.table === 'concierge_handoffs' && w.op === 'insert').length, 0);
 });
+
+Deno.test('C6: a safety report asks no model before the card goes out', async () => {
+  const f = fakeDb();
+  const net = await handoff(f.db, 'There is smoke', 'safety');
+  assertEquals(net.filter((c) => !c.url.includes('api.telegram.org')).map((c) => new URL(c.url).host), []);
+  assertEquals(f.writes.find((w) => w.table === 'concierge_handoffs' && w.op === 'insert')?.v.options, []);
+});
