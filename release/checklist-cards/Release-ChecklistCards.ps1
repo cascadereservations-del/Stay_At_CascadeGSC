@@ -1,17 +1,17 @@
 # Release-ChecklistCards.ps1 - the card checklist (Staff 3.11.34). Windows PowerShell 5.1.
 # Order: 1 server (four photos are complete), 2 report e-mail, 3 app. Stops at the first failure; run it again and finished steps are skipped.
 # The server goes first: before it, a report with four photos is marked Incomplete and the fee card is held back.
-param([string]$ScriptId = '', [string]$DeploymentId = '')
 $ErrorActionPreference = 'Stop'
 $env:SUPABASE_YES = 'true'
 $org = 'cascadereservations-del'; $ref = 'qkgfhsdppslwunarczeq'; $sol = 'codex/cascade-waves-0-1-sol'; $fn = 'submit-cleaning'
 $server = @{ Repo = "$org/Stay_At_CascadeGSC"; N = 218; Sha = '0e26580d61c564b6f77b8ed055d0ddb6923ca291' }
 $app    = @{ Repo = "$org/Cascade-Staff"; N = 100; Sha = '4b1fc35260759795e60009d629913ee33b5f2f21' }
 $mail   = @{ Repo = "$org/CH-Cleaners-Checklist"; N = 5; Sha = '5b78519f56fa9f52f7077286534672ecb171de34' }
-$codeHash = '58811557c306c0a959849cac3aa3e5bd78dbc3f5c055a59971c5a9006298e27a'
-$oldHash  = '75540378e658b64ea6b79b5f9f492b8e6497d859eda4877004161274ecdac368'
-$newHash  = '0de7e2f3d6ae4bd44af0f4b0d76e150edba7e7238ad2d5466990e1e315afaae6'
-$clasp = '@google/clasp@2.4.2'; $gasDesc = 'v3.12 card checklist e-mail'
+# the report e-mail's Google script: what is live today (18 Dec), and the reviewed files
+$scriptId = '1BKvEcv_L-U84R_4Z1xzZWgOf_E4RrxjlCf6x_G9EQWGXGXggNTWRO3Fq'; $depId = 'AKfycbxNPXXbihH0kO0_dRETzcNeqXTH0xV1B_PxnCln6D7p5CK53W-smpVmoI59ZcqTt3L8'
+$oldGas = '65d245a81adfb8181a24f4afb46446d068e8fe4bdc12caf6c7927380e03595df fae0412aa479a170e17b946e26b54538ee536c2103e43a0e14668b7c3b7af22c'
+$newGas = '58811557c306c0a959849cac3aa3e5bd78dbc3f5c055a59971c5a9006298e27a 0de7e2f3d6ae4bd44af0f4b0d76e150edba7e7238ad2d5466990e1e315afaae6'
+$clasp = "$env:APPDATA\npm\clasp.cmd"; $gasDesc = 'v3.12 card checklist e-mail'
 $work = "C:\Cascade-Backups\checklist-cards-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 $sb = "$env:USERPROFILE\.local\bin\supabase.exe"
 New-Item -ItemType Directory -Force $work | Out-Null
@@ -59,14 +59,22 @@ function Test-Sync($dir) {
   if ($o -match "(?m)^\s*$fn\s+in sync") { return $true }
   Write-Host $o; return $false
 }
-function Clasp($dir, [string[]]$a) { Push-Location $dir; try { $o = & npx.cmd -y $clasp @a; Check "clasp $($a[0])" } finally { Pop-Location }; $o }
+function Clasp($dir, [string[]]$a) { Push-Location $dir; try { $o = & $clasp @a; Check "clasp $($a[0])" } finally { Pop-Location }; $o }
 function Get-Gas($name, $version) {
   $dir = "$work\$name"; New-Item -ItemType Directory -Force $dir | Out-Null
-  $a = @('clone', $ScriptId); if ($version) { $a += $version }
+  $a = @('clone-script', $scriptId); if ($version) { $a += $version }
   Clasp $dir $a | Out-Null
-  $code = @(Get-ChildItem $dir -File | Where-Object { $_.BaseName -eq 'Code' }); $rep = @(Get-ChildItem $dir -File | Where-Object { $_.BaseName -eq 'ReportEmail' })
-  if ($code.Count -ne 1 -or $rep.Count -ne 1) { throw 'the live Google script does not hold one Code and one ReportEmail file' }
-  @{ Dir = $dir; Report = $rep[0].FullName; CodeHash = (LfHash $code[0].FullName); Hash = (LfHash $rep[0].FullName) }
+  $files = (Get-ChildItem $dir -File | Where-Object { $_.Name -ne '.clasp.json' } | ForEach-Object { $_.Name } | Sort-Object) -join ' '
+  if ($files -ne 'AirbnbEmailSync.js appsscript.json Code.js ReportEmail.js') { throw "the Google script holds other files than expected: $files" }
+  @{ Dir = $dir; Hash = "$(LfHash "$dir\Code.js") $(LfHash "$dir\ReportEmail.js")"; Rest = "$(LfHash "$dir\AirbnbEmailSync.js") $(LfHash "$dir\appsscript.json")" }
+}
+function Get-Served { $l = @(Clasp $work @('list-deployments', $scriptId) | Where-Object { $_ -match "$depId @(\d+)" }); if ($l.Count -ne 1) { throw 'the live web app deployment was not found' }; $null = $l[0] -match "$depId @(\d+)"; $Matches[1] }
+function Test-Gas {   # the script's own check that Google still lets it use Drive, the sheet and mail
+  for ($i = 0; $i -lt 4; $i++) {
+    if ($i) { Start-Sleep 8 }
+    try { $c = (Invoke-WebRequest -UseBasicParsing "https://script.google.com/macros/s/$depId/exec?action=selftest").Content; Write-Host "   self-test: $c"; if ($c -match '"ok":true,"checks"') { return $true } } catch { Write-Host "   self-test: $($_.Exception.Message)" }
+  }
+  $false
 }
 
 try {
@@ -93,39 +101,33 @@ try {
   }
 
   Step '2 of 3  Report e-mail: the new design with the stay cost'
-  if (-not $ScriptId) {
-    $ids = @(Get-ChildItem 'C:\Cascade-Backups' -Recurse -Force -Filter '.clasp.json' -ErrorAction SilentlyContinue |
-      Where-Object { @(Get-ChildItem $_.DirectoryName -File -Filter 'ReportEmail.*').Count -gt 0 } |
-      ForEach-Object { (Get-Content $_.FullName -Raw | ConvertFrom-Json).scriptId } | Sort-Object -Unique)
-    if ($ids.Count -ne 1) { throw "found $($ids.Count) saved ids for the report e-mail script. The server is live. Show this to Claude." }
-    $ScriptId = $ids[0]
-  }
-  $g = Get-Gas 'mail-before' ''
-  if ($g.CodeHash -ne $codeHash -or @($oldHash, $newHash) -notcontains $g.Hash) { throw 'the live Google script is not the version on GitHub. The e-mail was not changed; the server is live.' }
-  $deps = @(Clasp $g.Dir @('deployments') | Where-Object { $_ -match '^- (\S+) @(\d+)' } | ForEach-Object { $null = $_ -match '^- (\S+) @(\d+)'; [pscustomobject]@{ Id = $Matches[1]; Version = [int]$Matches[2] } })
-  if ($DeploymentId) { $deps = @($deps | Where-Object { $_.Id -ceq $DeploymentId }) }
-  elseif ($deps.Count -gt 1) { $top = ($deps | Measure-Object Version -Maximum).Maximum; $deps = @($deps | Where-Object { $_.Version -eq $top }) }
-  if ($deps.Count -ne 1) { throw 'could not tell which web app deployment is the live one. The e-mail was not changed; the server is live.' }
-  $dep = $deps[0]
-  $served = Get-Gas 'mail-served' ([string]$dep.Version)
-  if ($served.Hash -eq $newHash) { Ok 'already live' } else {
-    if ($served.Hash -ne $oldHash) { throw 'the version the web app serves is not the one on GitHub. The e-mail was not changed; the server is live.' }
-    if ($g.Hash -ne $newHash) {
-      $b64 = (gh api "repos/$($mail.Repo)/contents/ReportEmail.gs?ref=$($mail.Sha)" --jq .content) -join ''; Check 'read the new e-mail file'
+  $was = Get-Served
+  $served = Get-Gas 'mail-served' $was
+  if ($served.Hash -eq $newGas) { Ok 'already live' } else {
+    if ($served.Hash -ne $oldGas) { throw 'the live Google script is not the known version. The e-mail was not changed; the server is live.' }
+    $g = Get-Gas 'mail-before' ''
+    if (@($oldGas, $newGas) -notcontains $g.Hash) { throw 'the Google script was edited since. The e-mail was not changed; the server is live.' }
+    if ($g.Hash -ne $newGas) {
       Copy-Item $g.Dir "$work\mail-push" -Recurse
-      $to = Join-Path "$work\mail-push" (Split-Path -Leaf $g.Report)
-      [IO.File]::WriteAllBytes($to, [Convert]::FromBase64String($b64))
-      if ((LfHash $to) -ne $newHash) { throw 'the new e-mail file is not the reviewed one' }
+      foreach ($f in 'Code', 'ReportEmail') {
+        $b64 = (gh api "repos/$($mail.Repo)/contents/$f.gs?ref=$($mail.Sha)" --jq .content) -join ''; Check "read $f"
+        [IO.File]::WriteAllBytes("$work\mail-push\$f.js", [Convert]::FromBase64String($b64))
+      }
+      if ("$(LfHash "$work\mail-push\Code.js") $(LfHash "$work\mail-push\ReportEmail.js")" -ne $newGas) { throw 'the new e-mail files are not the reviewed ones' }
       Clasp "$work\mail-push" @('push', '--force') | Out-Null
       $back = Get-Gas 'mail-after' ''
-      if ($back.Hash -ne $newHash -or $back.CodeHash -ne $codeHash) { throw 'the script read back is not the reviewed one. The web app still serves the old version.' }
+      if ($back.Hash -ne $newGas -or $back.Rest -ne $g.Rest) { throw 'the script read back is not the reviewed one. The web app still serves the old version.' }
     }
-    $v = (Clasp $g.Dir @('version', $gasDesc)) -join ' '
+    $v = (Clasp $g.Dir @('create-version', $gasDesc)) -join ' '
     if ($v -notmatch 'version (\d+)') { throw 'no version number came back. The web app still serves the old version.' }
     $nv = $Matches[1]
-    Clasp $g.Dir @('deploy', '-i', $dep.Id, '-V', $nv, '-d', $gasDesc) | Out-Null
-    Ok "live as version $nv (it was $($dep.Version))"
-    Write-Host "   To undo the e-mail: cd `"$($g.Dir)`"; npx.cmd -y $clasp deploy -i $($dep.Id) -V $($dep.Version)"
+    Clasp $g.Dir @('update-deployment', $depId, '-V', $nv, '-d', $gasDesc) | Out-Null
+    if ((Get-Served) -ne $nv -or -not (Test-Gas)) {
+      Clasp $g.Dir @('update-deployment', $depId, '-V', $was, '-d', 'v3.11 report e-mail v2') | Out-Null
+      throw "version $nv did not pass its self-test, so the e-mail is back on version $(Get-Served)."
+    }
+    Ok "live as version $nv (it was $was), self-test passed"
+    Write-Host "   To undo the e-mail: cd `"$($g.Dir)`"; & `"$clasp`" update-deployment $depId -V $was"
   }
   if ($canMerge) { Merge-Pr $mail }
 
