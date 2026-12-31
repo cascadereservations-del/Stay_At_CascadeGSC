@@ -31,6 +31,7 @@ async function turn(db: Any, text: string, accepted = true, mid = 'm1') {
   const fx = mc.probeEffects(calls as Any, 'Ana', now);
   const send = fx.send;
   fx.send = async (p, t, c) => { await send(p, t, c); return accepted; };
+  fx.wait = () => Promise.resolve();
   await mc.handle(db, { sender: { id: '900100' }, recipient: { id: 'page' }, message: { mid, text } }, 'auto', fx, now);
   return { calls, sends: calls.filter((c) => c.fx === 'send'), ops: calls.filter((c) => c.fx === 'ops') };
 }
@@ -102,4 +103,22 @@ Deno.test('C6: a safety report asks no model before the card goes out', async ()
   const net = await handoff(f.db, 'There is smoke', 'safety');
   assertEquals(net.filter((c) => !c.url.includes('api.telegram.org')).map((c) => new URL(c.url).host), []);
   assertEquals(f.writes.find((w) => w.table === 'concierge_handoffs' && w.op === 'insert')?.v.options, []);
+});
+
+Deno.test('C3: a claimed message whose turn never ended is told to the host once; an ended turn is not', async () => {
+  const claims = (done: boolean) => {
+    const f = fakeDb({ rows: [row()] });
+    const taken = new Set<string>(['turn:900100:m1', ...(done ? ['done:900100:m1'] : [])]);
+    f.db.rpc = (name: string, a: Any) => Promise.resolve(name === 'staff_push_claim_v1' ? { data: !taken.has(a.p_key) && !!taken.add(a.p_key), error: null } : { data: null, error: { message: 'no' } });
+    return { f, taken };
+  };
+  const lost = claims(false);
+  const first = await turn(lost.f.db, 'There is smoke');
+  assertEquals([first.sends.length, first.ops.length], [0, 1]);
+  assert(first.ops[0].text!.includes('https://www.facebook.com/messages/t/900100'));
+  assertEquals((await turn(lost.f.db, 'There is smoke')).ops.length, 0);
+  assertEquals((await turn(claims(true).f.db, 'There is smoke')).ops.length, 0);
+  const ran = claims(false); ran.taken.delete('turn:900100:m1');
+  await turn(ran.f.db, 'thank you');
+  assert(ran.taken.has('done:900100:m1'));
 });

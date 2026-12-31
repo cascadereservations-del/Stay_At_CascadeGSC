@@ -758,6 +758,21 @@ async function claimTurn(db: Db, key: string): Promise<boolean> {
     return data !== false;
   } catch { return true; }
 }
+// shortcut: 90 s, not the 150 s worker limit, so the waiting worker is not stopped too. A turn slower than that gets one
+// false "please check"; raise it if the function moves to a plan with a longer limit.
+const LOST_WAIT_MS = 90_000;
+/** Audit B4 C3: the first run can be stopped after its claim, and this re-delivery is then the only trace. If no run ended
+ *  the turn after the wait, tell the host. Taking the "done" claim here makes it one alert. */
+async function watchClaimed(db: Db, fx: Effects, done: string, line: string): Promise<void> {
+  const work = (async () => {
+    try {
+      await (fx.wait ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(LOST_WAIT_MS);
+      if (await claimTurn(db, done)) await fx.ops(line);
+    } catch (e) { console.error('lost_turn_watch_failed', String(e).slice(0, 160)); }
+  })();
+  const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil?(p: Promise<unknown>): void } }).EdgeRuntime;
+  if (edge?.waitUntil) edge.waitUntil(work); else await work;
+}
 /** D-472: what a reply alert needs. The rule and the words are in reply-alert.ts; this file only sends them. */
 export type ReplyAlert = { kind: AlertKind; psid: string; guestAt: number; nowMs: number; guestName: string | null; text: string; source: AlertSource };
 /** Section 7: one claim per key through staff_push_claim_v1 (the existing dedup). Only a clear true counts: a failed claim, an error or a missing database = no. */
@@ -1006,6 +1021,7 @@ async function nearestWindow(db: Db, flow: Flow): Promise<Window | null> {
 type Effects = {
   send(psid: string, text: string, chips?: Chip[]): Promise<boolean | void>; // D-472: false = Messenger did not accept it (a probe returns nothing)
   qr(psid: string, flow: Flow | null, fallbackUrl: string): Promise<boolean | void>; // false = not accepted
+  wait?(ms: number): Promise<unknown>; // tests only
   ops(text: string): Promise<void>;
   /** s82 XS: tell the owner/admin phones a guest wrote while a host holds the chat. Fire and forget; returns at once. */
   inbox(kind: InboxKind, psid: string): void;
@@ -1102,6 +1118,11 @@ function settleLang(text: string, history: Thread['history'], jev: JevRoute | nu
   return read === 'english_po' && guestTexts.slice(-2).some((t) => guestLang(t) === 'taglish') ? 'taglish' : read;
 }
 export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0: Effects = liveEffects, now = new Date()): Promise<void> {
+  const run: { done?: string } = {};
+  // "done" is claimed for every turn that ended, silent ones too. A stopped runtime never reaches it (audit B4 C3).
+  try { await handleTurn(db, ev, mode, fx0, now, run); } finally { if (run.done) await claimTurn(db, run.done); }
+}
+async function handleTurn(db: Db, ev: Record<string, any>, mode: string, fx0: Effects, now: Date, run: { done?: string }): Promise<void> {
   // Lloyd 2026-12-16 (light Taglish): every guest-visible text of a Taglish turn goes out through taglishTouch, once, here.
   // `taglishReg` is set where thisLang is settled; a send before that point (priority, house asks) is left as written.
   let taglishReg = false;
@@ -1172,9 +1193,14 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
     return;
   }
   // last_mid is saved at the end of the turn; the claim covers the time before. Probes reuse their ids from run to run.
-  if (msg.mid && !psid.startsWith('probe:') && !(await claimTurn(db, `turn:${psid}:${msg.mid}`))) {
-    console.log('duplicate_mid_claimed', JSON.stringify({ psid, mid: msg.mid }));
-    return;
+  if (msg.mid && !psid.startsWith('probe:')) {
+    const done = `done:${psid}:${msg.mid}`;
+    if (!(await claimTurn(db, `turn:${psid}:${msg.mid}`))) {
+      console.log('duplicate_mid_claimed', JSON.stringify({ psid, mid: msg.mid }));
+      await watchClaimed(db, fx, done, withHeader('alert', 'message not handled', `⚠️ A Messenger message may not have been answered. Please read it and reply by hand.\n> ${maskMoney(msg.text || '[attachment]').slice(0, 300)}\n\nhttps://www.facebook.com/messages/t/${psid}`));
+      return;
+    }
+    run.done = done;
   }
 
   thread.guest_name = addressName(thread.guest_name ?? await fx.name(psid)); // s78 G8: "Ma." alone is no name to address
