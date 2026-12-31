@@ -634,17 +634,27 @@ async function priorityTurn(db: Db, thread: Thread, text: string, entry: Priorit
       reply = priorityUnmatched(lang); route = { priority: 'unmatched' };
     }
   }
-  await fx.send(thread.psid, reply);
+  if (!hostTookOver(await threadNow(db, thread), thread, now)) await fx.send(thread.psid, reply);
   console.log('priority_turn', JSON.stringify({ psid: thread.psid.slice(-6), entry: entry?.kind ?? null, outcome: route.priority }));
   await saveSideTurn(db, thread, text || '[priority help]', text === CONTACT_CHIP.title ? 'chip' : entry ? 'menu' : 'typed', reply, route, now, mid);
 }
 
-/** A turn answered outside the main path (priority help, the house check): the guest's words, our reply, the thread. */
+/** The thread as it is now. A model run takes seconds: a host may have replied, or another message of this guest may have been
+ *  saved. A failed read = what this turn started with. */
+async function threadNow(db: Db, thread: Thread): Promise<{ history: Thread['history']; human_until: string | null }> {
+  const { data } = await db.from('concierge_threads').select('history, human_until').eq('psid', thread.psid).maybeSingle();
+  return { history: data?.history ?? thread.history, human_until: data?.human_until ?? null };
+}
+/** A host hold that began after this turn read the thread. */
+const hostTookOver = (cur: { human_until: string | null }, thread: Thread, now: Date): boolean =>
+  !!cur.human_until && cur.human_until !== thread.human_until && Date.parse(cur.human_until) > now.getTime();
+/** A turn answered outside the main path (priority help, the house check): the guest's words, our reply, the thread.
+ *  human_until is never written by a turn: only a host reply sets it (D-317). */
 async function saveSideTurn(db: Db, thread: Thread, said: string, src: string, reply: string, route: Record<string, unknown>, now: Date, mid?: string): Promise<void> {
-  const at = now.toISOString();
+  const at = now.toISOString(), cur = await threadNow(db, thread);
   await db.from('concierge_threads').upsert({
-    psid: thread.psid, guest_name: thread.guest_name, human_until: thread.human_until, bot_turns: thread.bot_turns,
-    history: [...thread.history, { role: 'guest', text: said, at, route: { src } }, { role: 'bot', text: reply, at, route }].slice(-HISTORY_KEEP * 2),
+    psid: thread.psid, guest_name: thread.guest_name, bot_turns: thread.bot_turns,
+    history: [...cur.history, { role: 'guest', text: said, at, route: { src } }, { role: 'bot', text: reply, at, route }].slice(-HISTORY_KEEP * 2),
     last_risk: 'priority', updated_at: at, booking_flow: thread.booking_flow ?? null, last_mid: mid ?? thread.last_mid ?? null,
     ...(thread.verified_until !== undefined ? { verified_until: thread.verified_until } : {}),
   });
@@ -675,7 +685,7 @@ async function houseUnmatched(db: Db, thread: Thread, text: string, tries: numbe
     await fx.handoff(db, thread, `Asked "${question.slice(0, 200)}" (a guests-only detail); the stay did not match: ${text}`, 'uncertain', link, 'Could not match the stay - check who this is before sharing anything.', true);
     reply = priorityUnmatched(lang); route = { priority: 'unmatched' };
   }
-  await fx.send(thread.psid, reply);
+  if (!hostTookOver(await threadNow(db, thread), thread, now)) await fx.send(thread.psid, reply);
   console.log('house_verify', JSON.stringify({ psid: thread.psid.slice(-6), outcome: route.house ?? route.priority }));
   await saveSideTurn(db, thread, text, 'typed', reply, route, now, mid);
 }
@@ -1703,7 +1713,7 @@ Reply in Messenger: ${link}`));
     }
   }
 
-  const sentToGuest = Boolean(reply) && mode === 'auto';
+  let sentToGuest = Boolean(reply) && mode === 'auto';
   // D-281: one "Reach my host" button, only when the guest seems to be staying now (named the in-house guest, asked for the
   // host, said they are staying, or speaks for the guest with an urgent matter). DESIGN-contact-host-button-2026-09-28.
   let hostChip: typeof CONTACT_CHIP | null = null;
@@ -1739,7 +1749,13 @@ Reply in Messenger: ${link}`));
     // falls back to 'suggest', D-222), the guest gets the safety or access line and the host the card and the urgent alert.
     const urgentNow = handoff && (risk === 'safety' || risk === 'access');
     let replyOk: boolean | void = undefined; // D-472: false = Messenger refused the reply
-    if (mode === 'auto' || urgentNow) {
+    // Audit B4 C1: a host who answered while the model was writing wins. Read again right before the send.
+    const late = hostTookOver(await threadNow(db, thread), thread, now);
+    if (late) {
+      sentToGuest = false;
+      console.log('late_host_hold', JSON.stringify({ psid: psid.slice(-6) }));
+      if (flowImage) await fx.ops(withHeader('guest', 'host handling', `💬 You replied while Cassy was writing, so the payment QR was not sent to ${thread.guest_name ?? 'the guest'}. Please send it if it is still needed.\n\n${link}`));
+    } else if (mode === 'auto' || urgentNow) {
       replyOk = await fx.send(psid, reply, hostChip ? [hostChip] : []);
       if (flowImage) {
         await fx.qr(psid, flow, flowImage);
@@ -1757,7 +1773,7 @@ Reply in Messenger: ${link}`));
     }
     else { await fx.send(psid, ACK_SUGGEST, hostChip ? [hostChip] : []); await fx.ops(withHeader('guest', `draft · ${risk}`, `💬 Concierge draft (${risk})\nGuest: ${thread.guest_name ?? psid}\n> ${text.slice(0, 300)}\n\nSuggested reply:\n${reply}\n\n${link}`)); }
     // D-478: from the 4th free question the host is alerted (app push + Inbox row first, Telegram card as the fallback); Cassy's answer above stands and the guest sees nothing new.
-    longChatDue = !flowReply && !!text && isLongChat({ priorTurns, flow: !!flow, held: !!heldFlow, booked: !!booked, staying: stayingNow, closer: !!closer, handoff, hostHeld });
+    longChatDue = !flowReply && !!text && isLongChat({ priorTurns, flow: !!flow, held: !!heldFlow, booked: !!booked, staying: stayingNow, closer: !!closer, handoff, hostHeld: hostHeld || late });
     if (handoff) {
       // A discount or pet request goes to the host, but it must not mute the bot for 24 h: a
       // prospect who then asks about Wi-Fi still gets an answer (live guest, 2026-09-13). The hold
@@ -1771,17 +1787,18 @@ Reply in Messenger: ${link}`));
         if (text || card) await fx.handoff(db, thread, text || '[photo: likely a payment receipt]', risk, link, draftNote, card?.anyWording);
         else await fx.ops(withHeader(hostOpen.some((h) => h.risk === 'access' || h.risk === 'safety') ? 'alert' : 'guest', 'handoff · attachment', `🛎 Concierge handoff (attachment)\nGuest: ${thread.guest_name ?? psid}\n> [attachment]\n\n${link}`)); // SPEC-31 s3: a photo, not an uncertainty
       }
-    } else if (flagOnly && mode === 'auto') {
+    } else if (flagOnly && sentToGuest) {
       await fx.ops(withHeader('guest', 'glance', `👀 ${calendarDown ? 'The calendar could not be read: the guest was told we will confirm the dates. Please check and reply.' : 'Concierge answered but wants a host to glance'}\nGuest: ${thread.guest_name ?? psid}\n> ${text.slice(0, 300)}\n\nBot replied:\n${reply.slice(0, 500)}\n\n${link}`));
     }
   }
 
   const turns: Turn[] = [{ role: 'guest', text: said || attachmentMarker(msg.attachments), at: now.toISOString(), ...(jev ? { route: { re: g0.risk, jev: jev.intent, c: +jev.confidence.toFixed(2), h: +jev.needsHost.toFixed(2), l: jev.lang, rl: guestLang(text), up: jevRisk !== g0.risk } } : {}) }];
   if (sentToGuest) turns.push({ role: 'bot', text: reply, at: now.toISOString(), ...(hostChip ? { route: { chip: hostChip.payload } } : houseAskSent ? { route: { house: 1, q: text } } : {}) });
+  const cur = await threadNow(db, thread); // C1: keep what a host or another turn wrote meanwhile; human_until is not ours to write
   const { error: threadUpErr } = await db.from('concierge_threads').upsert({
-    psid, guest_name: thread.guest_name, human_until: thread.human_until,
+    psid, guest_name: thread.guest_name,
     bot_turns: priorTurns + (sentToGuest && !handoff && !flowReply && !closer ? 1 : 0),
-    history: [...thread.history, ...turns].slice(-HISTORY_KEEP * 2), last_risk: risk, updated_at: now.toISOString(),
+    history: [...cur.history, ...turns].slice(-HISTORY_KEEP * 2), last_risk: risk, updated_at: now.toISOString(),
     booking_flow: thread.booking_flow ?? null,
     last_mid: msg.mid ?? thread.last_mid ?? null,
     ...(thread.verified_until !== undefined ? { verified_until: thread.verified_until } : {}),

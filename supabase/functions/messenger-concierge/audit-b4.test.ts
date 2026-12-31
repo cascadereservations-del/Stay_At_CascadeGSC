@@ -41,3 +41,13 @@ Deno.test('C8: "3 days 2 nights" is priced as 2 nights', () => {
     assertEquals(mc.pricedStay([said], now), { checkin: '2027-01-19', checkout: out }, said);
   }
 });
+
+Deno.test('C1: a host reply during the run wins; the hold and the host line are kept', async () => {
+  const hold = new Date(now.getTime() + 30 * 86_400_000).toISOString();
+  const hostLine = { role: 'bot', text: 'Host here.', at: now.toISOString() };
+  const f = fakeDb({ rows: [row(), row({ human_until: hold, history: [...row().history, hostLine] })] });
+  const r = await turn(f.db, 'thank you');
+  assertEquals(r.sends.length, 0);
+  assertEquals('human_until' in f.saved(), false);
+  assertEquals(f.saved().history.map((h: Any) => h.text), ['hello', 'Hello, Ana.', 'Host here.', 'thank you']);
+});
