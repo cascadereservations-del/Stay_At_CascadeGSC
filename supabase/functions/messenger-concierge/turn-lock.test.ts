@@ -153,3 +153,12 @@ Deno.test('fire and smoke words never wait', async () => {
     assertEquals([r.waits.length, w.claims.get(BUSY)], [0, 'other'], said);
   }
 });
+
+Deno.test('the lost-message watch allows for the lock wait', async () => {
+  const w = world();
+  w.claims.set('turn:900100:m9001', 'other');
+  mid = 9000;
+  const r = send(w.db, 'thank you');
+  await r.done;
+  assertEquals(r.waits, [130_000]);
+});
