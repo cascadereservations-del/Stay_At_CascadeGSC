@@ -180,11 +180,11 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
     subs = await withStaff(d, await d.recipients());
     message = { title: INBOX_TITLE, body: unitInBody(e.at), url: UNIT_READY_URL, tag: UNIT_IN_TAG };
   } else if (e.kind === 'unit_alert') {
-    // Owner and admin act on it in the app; the stove is for the staff phones too. 06:00 to 20:00, and never older than 2 hours: after that the lead chat reads it in the check.
+    // Owner and admin act on it in the app; the stove and a missing Ready mark are for the staff phones too. 06:00 to 20:00 (a room that does not cool: at any hour, a guest is in it), and never older than 2 hours: after that the lead chat reads it in the check.
     if (!unitFresh(e.at, d.nowMs(), 2)) return { ok: true, skipped: 'not_important', push: none };
-    if (isQuietHour(d.nowMs())) return { ok: true, skipped: 'quiet_hours', push: none };
+    if (e.code !== 'air_warm' && isQuietHour(d.nowMs())) return { ok: true, skipped: 'quiet_hours', push: none };
     subs = await d.recipients();
-    if (e.code === 'stove') subs = await withStaff(d, subs);
+    if (e.code === 'stove' || e.code === 'no_ready') subs = await withStaff(d, subs);
     message = { title: INBOX_TITLE, body: unitAlertBody(e), url: UNIT_OUT_URL, tag: `${UNIT_ALERT_TAG}-${e.code}` };
   } else if (e.kind === 'unit_out' || e.kind === 'unit_check' || e.kind === 'unit_away' || e.kind === 'unit_ready' || e.kind === 'unit_zones' || e.kind === 'unit_off') {
     // not claimed when stale or quiet: nothing was sent

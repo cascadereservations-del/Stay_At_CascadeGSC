@@ -138,7 +138,7 @@ export const ALERT_THINGS = { tv: 'TV', stove: 'stove', kettle: 'kettle plug', e
 export type AlertThing = keyof typeof ALERT_THINGS;
 /** The codes that name things, and the codes that do not. */
 export const THING_CODES = ['still_on', 'came_on', 'not_on', 'not_off'] as const;
-export const PLAIN_CODES = ['stove', 'fridge', 'plugs', 'air_warm', 'air_cool'] as const;
+export const PLAIN_CODES = ['stove', 'fridge', 'plugs', 'air_warm', 'air_cool', 'no_ready'] as const;
 export type UnitAlertCode = (typeof THING_CODES)[number] | (typeof PLAIN_CODES)[number];
 export function unitAlertBody(e: { at: number; code: UnitAlertCode; things: AlertThing[] }): string {
   const what = e.things.map((k) => ALERT_THINGS[k]).join(', ');
@@ -152,6 +152,7 @@ export function unitAlertBody(e: { at: number; code: UnitAlertCode; things: Aler
     case 'fridge': return 'The fridge plug is off. Please switch it on.';
     case 'plugs': return 'Three or more plugs went off in a stay. Please check the unit.';
     case 'air_warm': return 'The aircon is on, but the room does not cool. Please check it.';
+    case 'no_ready': return 'A guest may be arriving and the room has no Ready mark. Please check the room and mark it Ready.';
     case 'air_cool': return 'The aircon still cools after the check-out. Please check it.';
   }
 }

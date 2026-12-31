@@ -485,6 +485,16 @@ Deno.test('unit_alert: the exact words, one claim for each event and code, the i
     assert(f.calls.includes(`claim:unit_alert:${HOUSE}:${code}:${AT}`));
   }
 });
+Deno.test('unit_alert: a room that does not cool goes out at night, to owner and admin only; no Ready mark waits for the day and goes to staff too', async () => {
+  const night = Date.UTC(2026, 9, 14, 19, 10), at = night / 1000 - 60; // 03:10 Manila
+  const f = fake({ nowMs: () => night, noticeRecipients: async () => { throw new Error('staff phones are not asked'); } });
+  assertEquals((await runInbox(alrEvent(alr('air_warm', [], at)), f.deps)).push.sent, 2);
+  assertEquals((await runInbox(alrEvent(alr('no_ready', [], at)), fake({ nowMs: () => night }).deps)).skipped, 'quiet_hours');
+  const g = fake({ noticeRecipients: async () => [subs[1], { ...subs[1], id: 's3' }] });
+  await runInbox(alrEvent(alr('no_ready', [])), g.deps);
+  assertEquals(g.sent.map((s) => s.id), ['s1', 's2', 's3']);
+  assertEquals((g.sent[0].m as { body: string }).body, 'A guest may be arriving and the room has no Ready mark. Please check the room and mark it Ready.');
+});
 Deno.test('unit_alert: the stove also goes to the staff phones, each phone once', async () => {
   const f = fake({ noticeRecipients: async () => [subs[1], { ...subs[1], id: 's3' }] });
   await runInbox(alrEvent(alr('stove', [])), f.deps);
