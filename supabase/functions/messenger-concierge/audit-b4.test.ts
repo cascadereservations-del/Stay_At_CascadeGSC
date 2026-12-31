@@ -51,3 +51,12 @@ Deno.test('C1: a host reply during the run wins; the hold and the host line are 
   assertEquals('human_until' in f.saved(), false);
   assertEquals(f.saved().history.map((h: Any) => h.text), ['hello', 'Hello, Ana.', 'Host here.', 'thank you']);
 });
+
+Deno.test('C2: a refused send is not shown as sent, and the host is told once', async () => {
+  const f = fakeDb({ rows: [row()] });
+  const r = await turn(f.db, 'thank you', false);
+  assertEquals(r.ops.length, 1);
+  assert(/did not accept/.test(r.ops[0].text!), r.ops[0].text);
+  assertEquals(f.saved().history.at(-1).role, 'guest');
+  assertEquals(f.saved().bot_turns, 1);
+});
