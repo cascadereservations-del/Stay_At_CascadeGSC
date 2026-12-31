@@ -765,6 +765,8 @@ async function claimTurn(db: Db, key: string): Promise<boolean> {
 // over. 40 s in all leaves the turn its time inside the 150 s worker limit. A claim or delete error never stops an answer.
 const BUSY_WAIT_STEPS = 40, BUSY_STALE_STEPS = 25; // 1 s each
 const pause = (fx: Effects, ms: number) => (fx.wait ?? ((n: number) => new Promise((r) => setTimeout(r, n))))(ms);
+// Fire and smoke words the risk rules miss. Only the wait is skipped; "aso" is also a dog, and one needless skip does no harm.
+const NO_WAIT_RE = /\b(smoke|fire|sunog|usok|aso|kalayo)\b/i;
 /** Returns the release, or undefined when no lock is held: then the turn goes on and deletes nothing. */
 async function lockThread(db: Db, psid: string, fx: Effects): Promise<(() => Promise<void>) | undefined> {
   try {
@@ -1221,7 +1223,7 @@ async function handleTurn(db: Db, ev: Record<string, any>, mode: string, fx0: Ef
   }
 
   // One turn at a time for a guest: the thread is read only with the lock held. An emergency or a help tap does not wait (C6).
-  const urgent = !!entry || URGENT_RISKS.includes(gate(String(msg.text ?? '') || 'attachment', { mode: 'off', humanUntil: null, botTurns: 0, now, hasBooking: true }).risk);
+  const urgent = !!entry || NO_WAIT_RE.test(String(msg.text ?? '')) || URGENT_RISKS.includes(gate(String(msg.text ?? '') || 'attachment', { mode: 'off', humanUntil: null, botTurns: 0, now, hasBooking: true }).risk);
   if (!urgent && !psid.startsWith('probe:')) run.release = await lockThread(db, psid, fx);
   // D-222: one retry, then stop. A failed read used to fall through as a brand-new thread, and the upsert at the end
   // would have overwritten the guest's history with this one turn. The caller alerts the host with the link.

@@ -143,3 +143,13 @@ Deno.test('a holder that changes during the wait keeps its lock; the waiter goes
   await r.done;
   assertEquals([r.waits.length, r.sends().length, w.claims.get(BUSY)], [40, 1, 'new']);
 });
+
+Deno.test('fire and smoke words never wait', async () => {
+  for (const said of ['There is smoke', 'may sunog po', 'naay aso sa kusina', 'may usok', 'naay kalayo', 'fire!']) {
+    const w = world();
+    w.claims.set(BUSY, 'other');
+    const r = send(w.db, said);
+    await r.done;
+    assertEquals([r.waits.length, w.claims.get(BUSY)], [0, 'other'], said);
+  }
+});
