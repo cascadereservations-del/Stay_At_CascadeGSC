@@ -177,9 +177,15 @@ Deno.serve(withObservability({ functionName: 'rain-alert', route: 'ops' }, async
   if (!cronOrServiceAuthorized(req, Deno.env.get('CASCADE_CRON_SHARED_SECRET'), SERVICE_ROLE)) {
     return new Response(JSON.stringify({ ok: false, error: 'unauthorized' }), { status: 401, headers: JSON_H });
   }
-  const beat = heartbeat(createClient(SUPABASE_URL, SERVICE_ROLE), 'rain-alert-2h');
+  const db = createClient(SUPABASE_URL, SERVICE_ROLE);
+  const beat = heartbeat(db, 'rain-alert-2h');
   try {
     const response = await run();
+    // A night run fetches nothing, so it proves nothing: after a failed day run it records nothing, or the monitor says "works again".
+    if (response.ok && (await response.clone().json()).skipped === 'outside_hours') {
+      const { data } = await db.from('job_heartbeats').select('consecutive_failures').eq('job_name', 'rain-alert-2h').maybeSingle();
+      if (Number(data?.consecutive_failures) > 0) return response;
+    }
     await beat(response.ok ? 'succeeded' : 'failed', response.ok ? null : 'RAIN_ALERT_FAILED');
     return response;
   } catch (error) {

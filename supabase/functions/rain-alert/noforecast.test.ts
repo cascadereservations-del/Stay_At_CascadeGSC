@@ -41,3 +41,9 @@ Deno.test('one timed-out weather call is retried and the run succeeds', async ()
   const r = await run('2026-12-31T03:00:00Z', () => ++calls === 1 ? Promise.reject(new DOMException('slow', 'TimeoutError')) : Promise.resolve(Response.json({ forecastHours: [{ displayDateTime: { year: 2026, month: 12, day: 31, hours: 14 }, precipitation: { probability: { percent: 0 } } }] })));
   assertEquals([r.status, r.phases], [200, ['succeeded']]);
 });
+
+Deno.test('a night run does not record success after a failed day run', async () => {
+  const off = () => Promise.reject(new Error('not called at night'));
+  assertEquals((await run('2026-12-31T14:00:00Z', off, 3)).phases, []); // 22:00 Manila
+  assertEquals((await run('2026-12-31T14:00:00Z', off, 0)).phases, ['succeeded']);
+});
