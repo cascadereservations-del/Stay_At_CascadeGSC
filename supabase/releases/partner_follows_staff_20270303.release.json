@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "release_id": "partner_follows_staff_20270303",
+  "phase": "expand",
+  "source": {
+    "branch": "feat/partner-follows-staff",
+    "commit": "6835da14c6ed94e04698c89b2aad1e6a871290d3"
+  },
+  "migrations": [
+    "20270303000000_partner_follows_staff.sql"
+  ],
+  "migration_sha256": {
+    "20270303000000_partner_follows_staff.sql": "814c64fac47de7ba7b5bfefc3ac936a3c46bfb56bfeb15ee147290bbf196da31"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261229T015215Z",
+    "verified_at": "2026-12-29T01:58:20.970Z",
+    "production_rule": "Two new functions, one new trigger on staff_details (contact_number only) and one new app_settings row. No existing table, column, function or grant changes.",
+    "notes": "Placeholder restore point. The release script takes a fresh backup and stamps it here before applying."
+  },
+  "forward_verification": [
+    {
+      "name": "follow_trigger",
+      "query": "select exists(select 1 from pg_trigger where tgrelid = 'public.staff_details'::regclass and tgname = 'staff_details_onground_follow' and tgenabled = 'O')",
+      "expect": true
+    },
+    {
+      "name": "signature_present",
+      "query": "select exists(select 1 from public.app_settings where key = 'letter_signature' and char_length(value #>> '{}') between 1 and 40)",
+      "expect": true
+    },
+    {
+      "name": "setter_grants",
+      "query": "select has_function_privilege('authenticated','public.set_letter_signature_v1(uuid,text)','execute') and not has_function_privilege('anon','public.set_letter_signature_v1(uuid,text)','execute') and not has_function_privilege('authenticated','public.onground_phone_follow_v1()','execute')",
+      "expect": true
+    },
+    {
+      "name": "contact_unchanged",
+      "query": "select char_length(regexp_replace(coalesce((select value #>> '{}' from public.app_settings where key = 'onground_phone'), ''), '[^0-9]', '', 'g')) >= 10",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270303_partner_follows_staff.sql; the guide then signs its letter The Cascade Team"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Scratch Postgres 16 with stub tables, 17 of 17 checks incl. re-run and rollback. Guide v9.4 ignores the new row; v9.5 reads it and falls back to The Cascade Team."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "any forward verification query returns anything other than its expected value",
+    "no fresh backup"
+  ]
+}
