@@ -2,7 +2,7 @@
 // D-269 (Lloyd's live sample, 2026-09-27): a house-rule question is answered, the discount host line is part of the answer
 // and said once, a month is priced by code, and a 🌿 only ever closes a message.
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { houseRuleKind } from './policy.ts';
+import { classify as risk, houseRuleKind } from './policy.ts';
 import { leafAtClose, lintReply } from './voice.ts';
 import { discountHostLine, houseRule } from './persona.ts';
 import { SITE_URL } from '../_shared/cascade-core/facts.ts';
@@ -50,4 +50,9 @@ Deno.test('D-270 risk gaps the Jev bench found: smoke, Bisaya complaints and "mo
 Deno.test('the length-of-stay price line is English for a Taglish guest too', () => {
   const t = stayAnchor('2 weeks po, magkano para sa amin?');
   assertEquals(/for 14 nights/.test(t) && !/para sa|bumababa|makakatipid/.test(t), true, t);
+});
+
+Deno.test('fire and smoke in Tagalog and Bisaya are an emergency; "how far", a dog and a smoking question are not', () => {
+  for (const s of ['may apoy sa kusina', 'nasusunog po', 'nasunog ang saksakan', 'may sunog po', 'SUNOG!', 'may usok sa kwarto', 'umuusok ang aircon', 'naay kalayo sa kusina', 'naay aso sa kusina', 'daghang aso gikan sa outlet', 'nagliliyab ang outlet', 'something is burning', 'the outlet is burning', 'nasunog ang aircon']) assertEquals(risk(s), 'safety', s);
+  for (const s of ['unsa kalayo ang mall?', 'pila kalayo sa airport', 'pwede po ba may aso kaming dala', 'may aso po ba sa area?', 'Can we smoke on the porch?', 'malayo po ba sa SM?', 'bawal po ba manigarilyo?']) assert(risk(s) !== 'safety', s);
 });

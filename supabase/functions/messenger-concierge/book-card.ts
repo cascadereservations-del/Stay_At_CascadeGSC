@@ -89,9 +89,12 @@ export function cardWanted(text: string, reply: string, history: unknown, now: D
   return newStayAsk(t, prior) && replyStates(reply, now);
 }
 
+// Words of a guest who already has a stay: no button. A missed button is fine, a booking button to a booked guest is not.
+const HAS_STAY_RE = /\b(?:book(?:ed|ing (?:ref|code|number))|(?:nag|naka|nakapag|na)[- ]?book|airbnb|(?:our|my|aming?|ming|akong?|among) (?:booking|reservation|stay|check[- ]?(?:in|out))|reserved|arriv\w*|(?:pa|da)rating|we(?:'re| are) (?:here|on our way|coming)|paid|bayad|balance|get in(?:side)?|door code)\b/i;
 /** The button follows Cassy's own answer that invites to the booking site, or a plain stay question (cardWanted). A photo sent with text = no button: the words alone do not show what it is. */
 export const cardAsked = (text: string, reply: string, history: unknown, hasAttachment: boolean, now: Date = new Date()): boolean =>
-  !!text.trim() && !hasAttachment && (reply.includes(SITE_URL) || cardWanted(text, reply, history, now));
+  !!text.trim() && !hasAttachment && (cardWanted(text, reply, history, now) ||
+    (reply.includes(SITE_URL) && Array.isArray(history) && ![text, ...history.filter((h) => h?.role === 'guest').map((h) => String(h.text ?? ''))].some((t) => HAS_STAY_RE.test(t))));
 
 /** The Send API body: a button template with one web_url button. RESPONSE window: it follows Cassy's reply to the guest's own message. */
 export function cardPayload(psid: string) {

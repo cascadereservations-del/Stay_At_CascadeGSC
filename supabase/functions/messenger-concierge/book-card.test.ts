@@ -492,3 +492,9 @@ Deno.test('button handle: "I want to book" sent with a photo gives no button', a
   await handle(db as any, { sender: { id: 'probe:pic1' }, recipient: { id: 'page' }, message: { mid: 'm-pic', text: 'I want to book', attachments: [{ type: 'image', payload: { url: 'https://example.test/a.jpg' } }] } }, 'auto', probeEffects(calls as any, 'Heather', now), now);
   assertEquals(calls.filter((c) => c.fx === 'card').length, 0, JSON.stringify(calls));
 });
+Deno.test('button rule: a guest who already has a booking gets no button on a reply with the link', () => {
+  const link = `Check-in is from 2:00 PM.\n\n👉 ${SITE_URL}`;
+  for (const s of ['What time is our check in tomorrow?', 'We arrive tomorrow, how do we get in?', 'I booked on Airbnb', 'naka book na po kami', 'nagbook na ako', 'about my reservation', 'paid na po ako', 'parating na po kami']) assertFalse(cardAsked(s, link, [], false, T0), s);
+  assertFalse(cardAsked('Is there parking?', link, [g('We booked your place on Airbnb', 3)], false, T0));
+  for (const s of ['Is there parking?', 'Is it good for a family?', 'What time is check in?']) assert(cardAsked(s, link, [g('Hi po', 1)], false, T0), s);
+});
