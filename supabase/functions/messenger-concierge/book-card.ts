@@ -29,8 +29,20 @@ export const CARD_ALLOWED: ReadonlySet<string> = Object.freeze(new Set((
 /** An EARLIER turn that is one whole question about the home, by somebody who is still choosing. Whole shapes, never single words: "I have a room for tonight" is made of
  *  harmless words and is a guest (review 2026-12-31). For old turns only. Politeness words are taken off first. */
 const POLITE = new Set('hi hello good morning afternoon evening maam sir po pong opo please thanks thank ba'.split(' '));
+// Plain check-in/out time and distance/location questions (real test 2026-12-31: they hid the button). The place list is closed too.
+const IO = 'check ?(?:in|out)(?: and check ?out)?(?: time)?';
+const PLACE = '(?:the )?(?:airport|gensan airport|sm(?: city| mall| gensan)?|robinsons(?: place| mall)?|kcc(?: mall)?|veranza|s r|downtown|city proper|city center|center|town|terminal|bus terminal|port|fish port)';
+const HOME = '(?: (?:it|you|kayo|mo|(?:the|your|inyong) (?:place|unit|house|home)))?';
 const ASKED_BEFORE_RE = new RegExp('^(?:' + [
-  'location',
+  `(?:what(?: s| is)? time(?: is| for)?(?: the| your| ang)?|when(?: is)?(?: the| your)?|what(?: s| is)(?: the| your)?) ${IO}`,
+  `what time (?:can (?:i|we)|pwede(?: mag)?) ${IO}`, `${IO} time`,
+  `(?:anong|ano ang|unsa|unsang|unsay) oras(?: pwede)?(?: ang| mag| mo| maka| ka)?(?: mag| maka)? ${IO}`,
+  `how far(?: away)?(?: is| are)?${HOME}(?: (?:from |to |sa )?${PLACE}(?: from (?:(?:the |your )?(?:place|unit|house)|here|you))?)?`,
+  `(?:gaano|gano|unsa|unsa ka) ?kalayo${HOME}(?: (?:sa|ang|from|to))? ${PLACE}`,
+  `(?:malayo|layo)${HOME} (?:sa|from) ${PLACE}`, `pila ka (?:km|kilometro|minutes|minutos) (?:sa|from|to) ${PLACE}`,
+  '(?:(?:what(?: s| is)|can i (?:get|have|know)|send(?: me)?|share) )?(?:(?:the|your) )?(?:exact )?(?:location|address)',
+  'where (?:is (?:it|the (?:place|unit|house))|are you|is your (?:place|unit))(?: located)?',
+  '(?:saan|asa)(?: ang| mo| kayo| banda| dapit)*(?: (?:location|address|unit|place|lugar)(?: (?:ninyo|niyo|nyo))?)?',
   '(?:(?:may|meron|is there|do you have|any|with|free)(?: bang| a| any| free)? )?(?:swimming pool|pool|parking|parking space)',
   '(?:do you allow|are|is|can i bring|pwede|allowed)(?: ang| a| the| my)? (?:pets?|dogs?|cats?|aso|pusa)(?: allowed)?', '(?:pets?|dogs?|cats?) allowed',
   '(?:(?:may|meron|wala|any|no|is there|do you have)(?: bang| a| any)? )?(?:mas malaking |bigger )?(?:discounts?|promos?)',

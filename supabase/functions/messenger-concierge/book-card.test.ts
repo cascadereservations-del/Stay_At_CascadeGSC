@@ -9,6 +9,17 @@ import { SITE_URL } from '../_shared/cascade-core/facts.ts';
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
 const { handle, probeEffects, sendHostReply } = await import('./index.ts');
 
+// ---- earlier time and distance questions (real test 2026-12-31) ----
+const earlier = (p: string) => cardWanted('How much per night?', 'Our direct rate starts at PHP 1,780 per night. Which dates?', [{ role: 'guest', text: p }], new Date('2026-12-31T05:30:00Z'));
+Deno.test('button: a plain check-in time or distance question earlier in the chat does not hide it', () => {
+  for (const p of ['what time po ang check in?', 'unsa kalayo sa SM?', 'how far is the airport?', 'What time is check-in?', 'what time is check out po?', 'what is the check in time?', "what's your check-in time", 'check in time po?', 'when is check in?', 'what time can I check in?',
+    'anong oras po ang check in?', 'anong oras pwede mag check in', 'unsa oras ang check out?', 'unsay oras pwede mo check in', 'how far is it from SM City?', 'how far are you from the airport?', 'how far is the place from KCC?', 'gaano po kalayo sa SM?', 'gaano kalayo kayo sa airport?', 'malayo ba sa airport?', 'pila ka minutes sa SM?',
+    'where are you located?', 'where is the unit po?', 'what is the exact address?', 'can I get the location?', 'saan po kayo banda?', 'saan po ang location ninyo?', 'asa mo dapit?']) assert(earlier(p), p);
+});
+Deno.test('button: a time or distance question with anything else still hides it', () => {
+  for (const p of ['what time is check in, I already booked', 'I already booked. what time is check in?', 'what time is check in tomorrow?', 'what time can I check in today', 'can I check in early?', 'can we have a late check out?', 'what time is check in, the wifi is not working', 'how far is the airport? we already paid', 'how far is SM, there is a fire', 'what time is check in? I want to cancel', 'what time is check in, can I move my dates?', 'how far is the airport, can I talk to a person?', 'where is the key', 'where is my booking', 'how far is my refund', 'what time is my check in', 'unsa oras check in, nakabayad na ko', 'anong oras check in namin', 'where are you, we are outside']) assertFalse(earlier(p), p);
+});
+
 // ---- words and bodies, word for word ----
 Deno.test('card: text, button title (20 characters), url and body shape are the contract', () => {
   assertEquals(CARD_TEXT, 'You may view open dates and our direct rate here, whenever you are ready. 🌿');
