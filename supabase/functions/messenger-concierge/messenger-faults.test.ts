@@ -8,7 +8,7 @@ import { lintReply } from './voice.ts';
 const T = new Date('2026-12-31T05:30:00Z');
 const offer = { step: 'offer', lang: 'en', checkin: '2027-01-09', checkout: '2027-01-11', pax: 2, started_at: T.toISOString(), updated_at: T.toISOString() } as unknown as Flow;
 Deno.test('offer: a question that opens on "wala" or "hindi" is not a no; a real no still ends it', () => {
-  for (const t of ['wala po bang mas malaking discount?', 'wala bang discount', 'hindi po ba pwede mas mura', 'no discount po?', 'wala na po bang promo']) assertEquals(answer(offer, t, T, 'Ben').action, 'passthrough', t);
+  for (const t of ['wala po bang mas malaking discount?', 'wala bang discount', 'hindi po ba pwede mas mura', 'no discount po?', 'wala na po bang promo', 'wala po kayong promo?', 'wala na po kayong discount?', 'no bigger discount?', 'no other promo?']) assertEquals(answer(offer, t, T, 'Ben').action, 'passthrough', t);
   for (const t of ['no', 'no po', 'hindi po', 'hindi na po', 'not yet', 'dili', 'wala pa', 'maybe later', 'later na lang po', 'no thank you, we found a cheaper place', 'hindi na po, may nakita kaming mas mura', 'no, sa iba na lang kami, mas mura', 'hindi po kami tuloy, mas mura sa iba', 'no, even with the discount it is too much', 'no thanks. ok?']) assertEquals(answer(offer, t, T, 'Ben').action, 'cancelled', t);
 });
 Deno.test('greetBack: by name, once', () => {
