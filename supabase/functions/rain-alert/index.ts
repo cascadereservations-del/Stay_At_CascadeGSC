@@ -75,6 +75,22 @@ async function tgSend(chatId: string, text: string): Promise<void> {
 // ── Rain window detection via Google Weather API ──────────────────
 interface RainWindow { startHour: number; endHour: number; peakProb: number; }
 
+// One retry: a single slow or refused answer must not fail the run. null = no forecast.
+// deno-lint-ignore no-explicit-any
+async function forecast(): Promise<any | null> {
+  if (!WEATHER_KEY) return null;
+  const url = `https://weather.googleapis.com/v1/forecast/hours:lookup?key=${WEATHER_KEY}&location.latitude=${UNIT.lat}&location.longitude=${UNIT.lon}&hours=24`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+      if (!res.ok) { console.error('Google Weather hourly non-ok:', res.status, await res.text().catch(() => '').then(t => t.slice(0, 200))); continue; }
+      const data = await res.json();
+      if (data?.forecastHours?.length) return data;
+    } catch (err) { console.warn('rain forecast failed:', String(err)); }
+  }
+  return null;
+}
+
 // null = no strong rain; undefined = no forecast (no key, refused, no answer), which is a failed run (audit B4 A2).
 async function checkRainAhead(manilaHour: number, today: string): Promise<RainWindow | null | undefined> {
   if (!WEATHER_KEY) {
@@ -86,23 +102,10 @@ async function checkRainAhead(manilaHour: number, today: string): Promise<RainWi
     const lookStart = manilaHour + 3;
     const lookEnd   = Math.min(manilaHour + 4, 23); // cap at 23:00 (op hours gate prevents late runs)
 
-    const url = [
-      `https://weather.googleapis.com/v1/forecast/hours:lookup`,
-      `?key=${WEATHER_KEY}`,
-      `&location.latitude=${UNIT.lat}`,
-      `&location.longitude=${UNIT.lon}`,
-      `&hours=24`,
-    ].join('');
-
-    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) {
-      console.error('Google Weather hourly non-ok:', res.status, await res.text().catch(() => '').then(t => t.slice(0, 200)));
-      return undefined;
-    }
-    const data = await res.json();
+    const data = await forecast();
+    if (!data) return undefined;
 
     const allHours = (data?.forecastHours ?? []) as any[];
-    if (!allHours.length) return undefined;
 
     // displayDateTime is in the location's local time (Manila).
     // Filter to today's hours within the look-ahead window.
@@ -134,14 +137,8 @@ async function checkRainAhead(manilaHour: number, today: string): Promise<RainWi
 
 // ── s84 XS2: staff push for rain within 3 hours (separate from the Telegram warning below; see rainpush.ts) ──
 async function fetchHoursToday(today: string): Promise<HourProb[] | null> {
-  if (!WEATHER_KEY) return null;
-  try {
-    const url = `https://weather.googleapis.com/v1/forecast/hours:lookup?key=${WEATHER_KEY}&location.latitude=${UNIT.lat}&location.longitude=${UNIT.lon}&hours=24`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) { await res.body?.cancel().catch(() => {}); return null; }
-    const data = await res.json();
-    return data?.forecastHours?.length ? hoursFromGoogle(data, today) : null;
-  } catch { return null; }
+  const data = await forecast();
+  return data ? hoursFromGoogle(data, today) : null;
 }
 // deno-lint-ignore no-explicit-any
 async function staffRainPush(db: any, manilaHour: number, today: string): Promise<{ skipped?: string }> {
