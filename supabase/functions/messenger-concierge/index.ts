@@ -761,11 +761,11 @@ async function claimTurn(db: Db, key: string): Promise<boolean> {
   } catch { return true; }
 }
 // Two messages some seconds apart used to read the same thread, and the later save won. The lock is one claim row,
-// `busy:<psid>`; its claimed_at says whose it is. 40 one-second steps leave the turn its time inside the 150 s worker limit
-// and end well before the 90 s watch below. A claim or delete error never stops an answer.
-const BUSY_WAIT_STEPS = 40;
+// `busy:<psid>`; its claimed_at says whose it is. A holder that does not change for 25 s is from a stopped run and is taken
+// over. 40 s in all leaves the turn its time inside the 150 s worker limit. A claim or delete error never stops an answer.
+const BUSY_WAIT_STEPS = 40, BUSY_STALE_STEPS = 25; // 1 s each
 const pause = (fx: Effects, ms: number) => (fx.wait ?? ((n: number) => new Promise((r) => setTimeout(r, n))))(ms);
-/** Returns the release, or undefined when no lock is held. A lock still taken after the wait is from a stopped run (or a very slow one): it is taken over. */
+/** Returns the release, or undefined when no lock is held: then the turn goes on and deletes nothing. */
 async function lockThread(db: Db, psid: string, fx: Effects): Promise<(() => Promise<void>) | undefined> {
   try {
     const key = await claimKeyOf(`busy:${psid}`);
@@ -775,9 +775,15 @@ async function lockThread(db: Db, psid: string, fx: Effects): Promise<(() => Pro
       const { error } = await bounded(Promise.resolve<{ error: { message: string } | null }>(db.from('staff_push_claims').delete().eq('key', key).eq('claimed_at', at)), { error: { message: 'timeout' } } as { error: { message: string } | null });
       if (error) console.error('turn_lock_delete_failed', String(error.message).slice(0, 120));
     };
-    let got = await claim();
-    for (let i = 0; got === false && i < BUSY_WAIT_STEPS; i++) { await pause(fx, 1000); got = await claim(); }
-    if (got === false) { const stale = await claimedAt(); if (stale) await drop(stale); got = await claim(); }
+    let got = await claim(), seen = got === false ? await claimedAt() : null, same = 0;
+    for (let i = 0, end = Date.now() + BUSY_WAIT_STEPS * 1000; got === false && i < BUSY_WAIT_STEPS && Date.now() < end; i++) {
+      await pause(fx, 1000);
+      got = await claim();
+      if (got !== false) break;
+      const at = await claimedAt();
+      if (at && at !== seen) { seen = at; same = 0; } // a new holder gets its own 25 s
+      else if (at && ++same >= BUSY_STALE_STEPS) { await drop(at); got = await claim(); } // only that row: a live lock is never deleted
+    }
     if (got !== true) return;
     const mine = await claimedAt();
     return mine ? () => drop(mine) : undefined; // unreadable: leave it, the next message takes it over

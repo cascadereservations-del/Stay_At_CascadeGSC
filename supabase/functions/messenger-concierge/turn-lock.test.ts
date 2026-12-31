@@ -84,7 +84,7 @@ Deno.test('a lock left by a stopped run costs one wait, then heals', async () =>
   w.claims.set(BUSY, 'old');
   const r = send(w.db, 'thank you');
   await r.done;
-  assertEquals([r.waits.length, r.sends().length, w.claims.has(BUSY)], [40, 1, false]);
+  assertEquals([r.waits.length, r.sends().length, w.claims.has(BUSY)], [25, 1, false]);
   const next = send(w.db, 'thanks');
   await next.done;
   assertEquals(next.waits.length, 0);
@@ -122,4 +122,24 @@ Deno.test('an emergency does not wait, leaves the other lock and does not rewrit
   assertEquals(r.waits.length, 0);
   assertEquals(w.claims.get(BUSY), 'other');
   assert(upserts.length === 1 && !('booking_flow' in upserts[0]), JSON.stringify(upserts));
+});
+
+Deno.test('a dead lock with two waiters: they never overlap and no line is lost', async () => {
+  for (let round = 0; round < 40; round++) {
+    const w = world();
+    w.claims.set(BUSY, 'old');
+    let active = 0, most = 0;
+    const onSend = async () => { most = Math.max(most, ++active); await new Promise((r) => setTimeout(r, 5)); active--; };
+    const a = send(w.db, 'thank you', { onSend }), b = send(w.db, 'thanks', { onSend });
+    await Promise.all([a.done, b.done]);
+    assertEquals([most, texts(w, 'guest').length, texts(w, 'bot').length, w.claims.has(BUSY)], [1, 2, 2, false], `round ${round}`);
+  }
+});
+
+Deno.test('a holder that changes during the wait keeps its lock; the waiter goes on without it', async () => {
+  const w = world();
+  w.claims.set(BUSY, 'old');
+  const r = send(w.db, 'thank you', { onWait: (n) => { if (n === 20) w.claims.set(BUSY, 'new'); } });
+  await r.done;
+  assertEquals([r.waits.length, r.sends().length, w.claims.get(BUSY)], [40, 1, 'new']);
 });
