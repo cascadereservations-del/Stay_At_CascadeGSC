@@ -2,8 +2,9 @@
 // D-472 contract sections 3-5 on the messenger-concierge side: the booking card (words, body, gates, once per conversation, probe), the chat menu bodies,
 // the Page-inbox echo alert and the Telegram card send alert. Frozen clock: `now`. No network: probeEffects and a fake db.
 import { assert, assertEquals, assertFalse } from 'jsr:@std/assert@1';
-import { CARD, CARD_BUTTON, CARD_TEXT, CARD_URL, cardBlock, CARD_ALLOWED, cardWanted, cardPayload, type CardGate, GET_STARTED_PAYLOAD, MENU_TITLE, MENU_URL, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts';
+import { CARD, cardAsked, CARD_BUTTON, CARD_TEXT, CARD_URL, cardBlock, CARD_ALLOWED, cardWanted, cardPayload, type CardGate, GET_STARTED_PAYLOAD, MENU_TITLE, MENU_URL, PROFILE_CLEAR_BODY, PROFILE_SET_BODY, sendCardOnce } from './book-card.ts';
 import { postbackText } from './priority.ts';
+import { SITE_URL } from '../_shared/cascade-core/facts.ts';
 
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
 const { handle, probeEffects, sendHostReply } = await import('./index.ts');
@@ -70,9 +71,9 @@ const NOTHING = 'Salamat po, we will be glad to help you.'; // a reply that quot
 const day = (n: number) => new Date(T0.getTime() - n * 86_400_000).toISOString();
 const g = (text: string, ago = 0.01) => ({ role: 'guest', text, at: day(ago) });
 const want = (text: string, reply = QUOTE, history: unknown = []) => cardWanted(text, reply, history, T0);
-const SHIPPED_ON = CARD.on; // read before the tests below turn it on
-Deno.test('card ships OFF', () => { if (SHIPPED_ON !== false) throw new Error('the booking card must ship off'); });
-CARD.on = true; // the tests below cover the dormant card
+const SHIPPED_ON = CARD.on;
+Deno.test('card ships ON', () => assert(SHIPPED_ON));
+
 
 Deno.test('trigger: MUST be no card (the third audit findings), alone and after a greeting', () => {
   const no = [
@@ -476,4 +477,18 @@ Deno.test('card off: the message that gets a card when on gets none through hand
     const fx = (await guestTurn('I want to book', { ...base({ history: [] }), psid: 'probe:off1' })).map((c) => c.fx);
     assert(fx.includes('send') && !fx.includes('card'), JSON.stringify(fx));
   } finally { CARD.on = true; }
+});
+Deno.test('button rule: her own answer with the booking link, or a plain stay question; never with a photo or an empty message', () => {
+  const link = `We have a kitchen and Wi-Fi.\n\n👉 ${SITE_URL}`;
+  assert(cardAsked('Is it good for a family with a baby?', link, [], false, T0)); // words outside the closed list, but Cassy invites to the site
+  assert(cardAsked('How much per night?', QUOTE, [], false, T0));
+  assertFalse(cardAsked('Is it good for a family with a baby?', NOTHING, [], false, T0));
+  assertFalse(cardAsked('How much per night?', QUOTE, [], true, T0)); assertFalse(cardAsked('Is it good?', link, [], true, T0));
+  assertFalse(cardAsked('', link, [], false, T0));
+});
+Deno.test('button handle: "I want to book" sent with a photo gives no button', async () => {
+  const { db } = fakeDb({ ...base({ history: [] }), psid: 'probe:pic1' }); const calls: Call[] = [];
+  // deno-lint-ignore no-explicit-any
+  await handle(db as any, { sender: { id: 'probe:pic1' }, recipient: { id: 'page' }, message: { mid: 'm-pic', text: 'I want to book', attachments: [{ type: 'image', payload: { url: 'https://example.test/a.jpg' } }] } }, 'auto', probeEffects(calls as any, 'Heather', now), now);
+  assertEquals(calls.filter((c) => c.fx === 'card').length, 0, JSON.stringify(calls));
 });
