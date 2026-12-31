@@ -34,5 +34,15 @@ Deno.test('pets: the host suggestions never offer an exception or a fee', async 
   assert(offersPet('While our home is typically pet-free, we can make an exception if your pet is small. We would ask for an additional cleaning fee of PHP 500.'));
   assertFalse(offersPet('Our direct rate starts at PHP 1,780 per night.'));
   const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url));
-  for (const w of ['if (PET_RE.test(text)) return [...PET_OPTIONS];', 'filter((s) => s && !offersPet(s))']) assert(src.includes(w), w);
+  for (const w of ['if (petAsk(text, risk)) return [...PET_OPTIONS];', 'filter((s) => s && !offersPet(s))']) assert(src.includes(w), w);
+});
+
+Deno.test('pets audit: every word for a pet is seen', () => {
+  for (const t of ['asong maliit', 'pusang gala', 'irong gamay', 'my doggy', 'my doggie', 'a pup', 'my furry friend', 'our fur baby', 'may tuta', 'may kuting']) assert(PET_RE.test(t), t);
+  for (const t of ['carpet', 'petsa', 'vacation', 'category', 'location']) assertFalse(PET_RE.test(t), t);
+});
+Deno.test('pets audit: an option that welcomes a pet or offers a way round is dropped; a refusal with the rate stays', () => {
+  for (const o of ['We can welcome your small dog this time.', 'Yes, you may bring your dog.', 'For your furry friend we could make an exception with a cleaning fee of PHP 500.', 'Extra cleaning charge of P500 for your pet',
+    'While our home is typically pet-free, we can make an exception for your dog.']) assert(offersPet(o), o);
+  for (const o of ['Our home is pet-free. For 1 night the rate is PHP 1,780.', 'We are not able to host pets, we are sorry.', 'Our direct rate starts at PHP 1,780 per night.']) assertFalse(offersPet(o), o);
 });

@@ -498,14 +498,19 @@ export const houseRule = (kind: 'party' | 'pets' | 'guests', lang?: Lang) => {
   });
 };
 /** Real test 2026-12-31: a suggested host reply offered a pet exception for PHP 500. The home is pet-free; the model never writes these. */
-export const PET_RE = /\b(?:pets?|dogs?|cats?|pupp(?:y|ies)|kittens?|aso|pusa|iro|iring)\b/i;
+export const PET_RE = /\b(?:pets?|dogs?|doggy|doggie|cats?|pups?|pupp(?:y|ies)|kitty|kittens?|furry|fur ?bab(?:y|ies)|asong|aso|pusang|pusa|irong|iro|iring|tuta|kuting)\b/i;
+/** The fixed options are for a pet REQUEST only: a complaint, a refund, a bite or "no pets" goes to the model (audit 31 Dec). */
+export const petAsk = (text: string, risk: string): boolean => risk === 'policy_exception' && PET_RE.test(text)
+  && /\b(?:bring|allow(?:ed)?|accept|friendly|welcome|pwede|puwede|magdala|dala|dalhin|can (?:i|we)|okay|ok)\b/i.test(text)
+  && !/\b(?:no|without|walang|walay) (?:pets?|dogs?|cats?)\b/i.test(text);
 /** The host's two options for a pet question: warmth, then the no, then what we can do (owner 2026-12-31). */
 export const PET_OPTIONS: readonly string[] = [
   'We know pets are family, and we wish we could welcome yours. Our home is pet-free, so that guests with allergies can stay comfortably.\n\nIf you can arrange care for your pet, we would love to have you. May we check your dates for you?',
   "Thank you for thinking of bringing your furry companion along. We keep the home pet-free for every guest's comfort, so we are not able to host pets.\n\nIs there anything else we can help with as you plan your stay?",
 ];
-/** A model option that bargains over a pet (a follow-up such as "he is small" has no pet word of its own). */
-export const offersPet = (o: string): boolean => PET_RE.test(o) && /exception|\bfee\b|deposit|\bPHP\b|₱/i.test(o);
+/** A model option about a pet is kept only when it refuses and offers no way round. */
+export const offersPet = (o: string): boolean => PET_RE.test(o)
+  && (!/pet[- ]free|not able|unable|cannot|can['’]t/i.test(o) || /exception|deposit|\b(?:fee|charge)\b/i.test(o));
 /** D-269: a discount turn still reaches the host (Lloyd 2026-09-13), said once per thread and as part of the answer -
  *  not "That's a request our host would love to consider", which read as a form letter twice in one chat. */
 /** D-300.4 (Lloyd 2026-10-05: the forced Tagalog host line read worse than English): English in every register. */

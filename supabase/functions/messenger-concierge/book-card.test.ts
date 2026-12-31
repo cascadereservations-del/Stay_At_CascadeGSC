@@ -7,17 +7,38 @@ import { postbackText } from './priority.ts';
 import { SITE_URL } from '../_shared/cascade-core/facts.ts';
 
 (Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
-const { handle, probeEffects, sendHostReply } = await import('./index.ts');
+const { handle, openHandoff, probeEffects, sendHostReply } = await import('./index.ts');
 
 // ---- earlier time and distance questions (real test 2026-12-31) ----
 const earlier = (p: string) => cardWanted('How much per night?', 'Our direct rate starts at PHP 1,780 per night. Which dates?', [{ role: 'guest', text: p }], new Date('2026-12-31T05:30:00Z'));
 Deno.test('button: a plain check-in time or distance question earlier in the chat does not hide it', () => {
-  for (const p of ['what time po ang check in?', 'unsa kalayo sa SM?', 'how far is the airport?', 'What time is check-in?', 'what time is check out po?', 'what is the check in time?', "what's your check-in time", 'check in time po?', 'when is check in?', 'what time can I check in?',
-    'anong oras po ang check in?', 'anong oras pwede mag check in', 'unsa oras ang check out?', 'unsay oras pwede mo check in', 'how far is it from SM City?', 'how far are you from the airport?', 'how far is the place from KCC?', 'gaano po kalayo sa SM?', 'gaano kalayo kayo sa airport?', 'malayo ba sa airport?', 'pila ka minutes sa SM?',
+  for (const p of ['what time po ang check in?', 'unsa kalayo sa SM?', 'how far is the airport?', 'What time is check-in?', 'what time is check in and check out po?', 'what is the check in time?', "what's your check-in time", 'check in time po?', 'when is check in?', 'what time can I check in?',
+    'anong oras po ang check in?', 'anong oras pwede mag check in', 'unsay oras pwede mo check in', 'how far is it from SM City?', 'how far are you from the airport?', 'how far is the place from KCC?', 'gaano po kalayo sa SM?', 'gaano kalayo kayo sa airport?', 'malayo ba sa airport?', 'pila ka minutes sa SM?',
     'where are you located?', 'where is the unit po?', 'what is the exact address?', 'can I get the location?', 'saan po kayo banda?', 'saan po ang location ninyo?', 'asa mo dapit?']) assert(earlier(p), p);
 });
 Deno.test('button: a time or distance question with anything else still hides it', () => {
-  for (const p of ['what time is check in, I already booked', 'I already booked. what time is check in?', 'what time is check in tomorrow?', 'what time can I check in today', 'can I check in early?', 'can we have a late check out?', 'what time is check in, the wifi is not working', 'how far is the airport? we already paid', 'how far is SM, there is a fire', 'what time is check in? I want to cancel', 'what time is check in, can I move my dates?', 'how far is the airport, can I talk to a person?', 'where is the key', 'where is my booking', 'how far is my refund', 'what time is my check in', 'unsa oras check in, nakabayad na ko', 'anong oras check in namin', 'where are you, we are outside']) assertFalse(earlier(p), p);
+  for (const p of ['what time is check in, I already booked', 'I already booked. what time is check in?', 'what time is check in tomorrow?', 'what time can I check in today', 'can I check in early?', 'can we have a late check out?', 'what time is check in, the wifi is not working', 'how far is the airport? we already paid', 'how far is SM, there is a fire', 'what time is check in? I want to cancel', 'what time is check in, can I move my dates?', 'how far is the airport, can I talk to a person?', 'where is the key', 'where is my booking', 'how far is my refund', 'what time is my check in', 'unsa oras check in, nakabayad na ko', 'what time is check out po?', 'what time can we check out', 'unsa oras ang check out?', 'saan', 'asa', 'saan po kayo?', 'Where are you??', 'anong oras check in namin', 'where are you, we are outside']) assertFalse(earlier(p), p);
+});
+
+// ---- the host's two options for a pet word (audit 31 Dec): the real openHandoff, no model reachable ----
+async function storedOptions(text: string, risk: string): Promise<string[]> {
+  let options: string[] = [];
+  // deno-lint-ignore no-explicit-any
+  const chain = (result: unknown): any => new Proxy(() => {}, { get: (_t, k) => k === 'then' ? (ok: (v: unknown) => void) => ok(result)
+    : k === 'insert' ? (row: { options?: string[] }) => { if (row.options) options = row.options; return chain({ data: { id: '00000000-0000-0000-0000-000000000000' }, error: null }); }
+    : () => chain(result) });
+  const db = { from: () => chain({ data: [], error: null }), rpc: () => chain({ data: null, error: null }) };
+  // deno-lint-ignore no-explicit-any
+  await openHandoff(db as any, { psid: 'probe:pet', guest_name: 'Ben', history: [], booking_flow: null } as any, text, risk as any, 'link');
+  return options;
+}
+Deno.test('pets audit: the fixed options are for a pet request only', async () => {
+  for (const [text, risk] of [['the unit is dirty, there is dog hair on the bed', 'complaint'], ['I want a refund, you did not tell me no pets', 'refund'], ['a dog bit my child', 'policy_exception'],
+    ['we have no pets, can we get 1500 per night?', 'policy_exception'], ['the aircon is not working and there is a stray cat', 'complaint'], ['may ipis at may pusa sa loob', 'complaint'],
+    ['your neighbor dog is barking we cannot sleep', 'complaint'], ['I already paid, can I bring my dog?', 'payment'], ['is there a hot dog stand nearby?', 'policy_exception']]) {
+    assertFalse((await storedOptions(text, risk)).some((o) => /pet-free/.test(o)), text);
+  }
+  for (const text of ['can we bring our doggie?', 'pwede magdala ng asong maliit?', 'do you allow pets?']) assertEquals((await storedOptions(text, 'policy_exception')).length, 2, text);
 });
 
 // ---- words and bodies, word for word ----
