@@ -542,7 +542,9 @@ export async function openHandoff(db: Db, thread: Thread, text: string, risk: Ri
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const { data: dup } = await db.from('concierge_handoffs').select('id, guest_text').eq('psid', thread.psid).eq('risk', risk).eq('status', 'open').gte('created_at', new Date(Date.now() - HUMAN_HOLD_MS).toISOString()).order('created_at', { ascending: true }).limit(10);
   // D-478: a long-chat alert and a real 'uncertain' card (priority help, house check) never dedupe each other.
-  const long = text.startsWith(LONG_CHAT), same = (dup ?? []).filter((d: any) => String(d.guest_text).startsWith(LONG_CHAT) === long);
+  // Audit B4 C5: a request for help that could not be matched is compared only with earlier ones, never with an ordinary question.
+  const long = text.startsWith(LONG_CHAT), kind = (s: string) => s.startsWith(LONG_CHAT) ? 'long' : /^(Priority help asked|Asked ")/.test(s) ? 'help' : '';
+  const same = (dup ?? []).filter((d: any) => kind(String(d.guest_text)) === kind(text));
   if (same.some((d: any) => anyWording || norm(String(d.guest_text)) === norm(text))) return;
   // Session 58 (DESIGN-guest-case-catalogue section 4): a follow-up to an open matter says which card it belongs to and
   // skips the two model options (one model call per follow-up, and the host already has the first card).

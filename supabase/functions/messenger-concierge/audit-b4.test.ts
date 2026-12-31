@@ -87,3 +87,12 @@ Deno.test('C4: a failed handoff save still reaches the OPS chat', async () => {
   assertEquals(ops.length, 1);
   assert(ops[0].body.includes('https://chat/900100'), ops[0].body);
 });
+
+Deno.test('C5: an open question card does not swallow a later request for help', async () => {
+  const f = fakeDb({ handoffs: [{ id: 'bbbbbbbb-1', guest_text: 'is there a hair dryer?' }] });
+  await handoff(f.db, 'Priority help asked, stay not matched (check-in ?, initial ?)', 'uncertain', true);
+  assertEquals(f.writes.filter((w) => w.table === 'concierge_handoffs' && w.op === 'insert').length, 1);
+  const again = fakeDb({ handoffs: [{ id: 'bbbbbbbb-2', guest_text: 'Priority help asked, stay not matched (check-in ?, initial ?)' }] });
+  await handoff(again.db, 'Priority help asked, stay not matched (check-in ?, initial B)', 'uncertain', true);
+  assertEquals(again.writes.filter((w) => w.table === 'concierge_handoffs' && w.op === 'insert').length, 0);
+});
