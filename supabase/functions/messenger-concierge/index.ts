@@ -1459,6 +1459,7 @@ async function handleTurn(db: Db, ev: Record<string, any>, mode: string, fx0: Ef
     } else if (flow.asked === 'question') flowFollowUp = flowLead(flow, thread.guest_name, '', now);
     else flowReply = opener(flow, thread.guest_name, '', false, greetNow, psid) + prompt(flow, thread.guest_name); // session 28: welcome first
   }
+  const priorFlow = thread.booking_flow;
   if (flow) thread.booking_flow = flow;
   if (flowReply) { handoff = false; risk = 'routine'; }
   if (card) { handoff = true; risk = card.risk; draftNote = card.note; } // SPEC-31: the code line goes to the guest AND the host gets the card
@@ -1787,6 +1788,7 @@ Reply in Messenger: ${link}`));
     });
   }
   let lint: string[] = []; // D-285: hoisted for the turn's stats row
+  let notDelivered = false; // a host took over, or Messenger refused the reply
   if (reply) {
     // Mid-flow (session 28 T6): the guest is already booking here - no site invite after the answer, and the composite
     // (model answer + card) is not lint-scored as one message. D-300.2: the confirm card no longer carries the site.
@@ -1813,13 +1815,18 @@ Reply in Messenger: ${link}`));
     // Audit B4 C1: a host who answered while the model was writing wins. Read again right before the send.
     const late = hostTookOver(await threadNow(db, thread), thread, now);
     if (late) {
-      sentToGuest = false;
+      sentToGuest = false; notDelivered = true;
       console.log('late_host_hold', JSON.stringify({ psid: psid.slice(-6) }));
-      if (flowImage) await fx.ops(withHeader('guest', 'host handling', `💬 You replied while Cassy was writing, so the payment QR was not sent to ${thread.guest_name ?? 'the guest'}. Please send it if it is still needed.\n\n${link}`));
+      const qrNote = flowImage ? '\nThe payment QR was not sent. Please send it if it is still needed.' : '';
+      // The same push and OPS line as a message under a host hold: without them this message pages nobody.
+      if (!handoff && !closer) {
+        fx.inbox('guest_wrote', thread.psid);
+        await fx.ops(withHeader('guest', 'host handling', `💬 ${thread.guest_name ?? 'A guest'} wrote on Messenger. You replied while Cassy was writing, so Cassy stayed quiet.\n> ${maskMoney(text || '[attachment]').slice(0, 300)}${qrNote}\n\nReply in Messenger: ${link}`));
+      } else if (qrNote) await fx.ops(withHeader('guest', 'host handling', `💬 ${thread.guest_name ?? 'A guest'}: you replied while Cassy was writing.${qrNote}\n\n${link}`));
     } else if (mode === 'auto' || urgentNow) {
       replyOk = await fx.send(psid, reply, hostChip ? [hostChip] : []);
       if (replyOk === false) {
-        sentToGuest = false; // C2: the thread must not show it as sent
+        sentToGuest = false; notDelivered = true; // C2: the thread must not show it as sent
         await fx.ops(refusedLine("Cassy's reply", thread.guest_name, text, link));
       } else if (flowImage && (await fx.qr(psid, flow, flowImage)) === false) {
         await fx.ops(refusedLine('the payment QR (the text before it was sent)', thread.guest_name, text, link));
@@ -1859,6 +1866,8 @@ Reply in Messenger: ${link}`));
 
   const turns: Turn[] = [{ role: 'guest', text: said || attachmentMarker(msg.attachments), at: now.toISOString(), ...(jev ? { route: { re: g0.risk, jev: jev.intent, c: +jev.confidence.toFixed(2), h: +jev.needsHost.toFixed(2), l: jev.lang, rl: guestLang(text), up: jevRisk !== g0.risk } } : {}) }];
   if (sentToGuest) turns.push({ role: 'bot', text: reply, at: now.toISOString(), ...(hostChip ? { route: { chip: hostChip.payload } } : houseAskSent ? { route: { house: 1, q: text } } : {}) });
+  // The guest never saw the next question, so the booking step stays. A booking that now exists is kept: it is real.
+  if (notDelivered && !thread.booking_flow?.booking_id) thread.booking_flow = priorFlow;
   const cur = await threadNow(db, thread); // C1: keep what a host or another turn wrote meanwhile; human_until is not ours to write
   const { error: threadUpErr } = await db.from('concierge_threads').upsert({
     psid, guest_name: thread.guest_name,

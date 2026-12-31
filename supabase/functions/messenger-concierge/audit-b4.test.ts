@@ -122,3 +122,17 @@ Deno.test('C3: a claimed message whose turn never ended is told to the host once
   await turn(ran.f.db, 'thank you');
   assert(ran.taken.has('done:900100:m1'));
 });
+
+Deno.test('C1: a late host hold pages the host, and an unsent reply does not advance the booking', async () => {
+  const hold = new Date(now.getTime() + 30 * 86_400_000).toISOString();
+  const late = fakeDb({ rows: [row(), row({ human_until: hold })] });
+  const r = await turn(late.db, 'I want to book Jan 19 to 21');
+  assertEquals([r.sends.length, r.ops.length, r.calls.filter((c) => c.fx === 'inbox').length], [0, 1, 1]);
+  assertEquals(late.saved().booking_flow, null);
+  const refused = fakeDb({ rows: [row()] });
+  await turn(refused.db, 'I want to book Jan 19 to 21', false);
+  assertEquals(refused.saved().booking_flow, null);
+  const ok = fakeDb({ rows: [row()] });
+  await turn(ok.db, 'I want to book Jan 19 to 21');
+  assert(ok.saved().booking_flow, 'a delivered reply starts the booking');
+});
