@@ -791,9 +791,9 @@ async function lockThread(db: Db, psid: string, fx: Effects): Promise<(() => Pro
     return mine ? () => drop(mine) : undefined; // unreadable: leave it, the next message takes it over
   } catch (e) { console.warn('turn_lock_failed', String(e).slice(0, 120)); }
 }
-// shortcut: 90 s for a turn plus the 40 s lock wait leaves 20 s of the 150 s worker limit; a worker older than that can be
-// stopped before it alerts. A turn slower than 90 s gets one false "please check". Revisit with a longer limit.
-const LOST_WAIT_MS = 130_000;
+// shortcut: 90 s, not the 150 s worker limit, so the waiting worker is not stopped too. A turn slower than that gets one
+// false "please check"; raise it if the function moves to a plan with a longer limit.
+const LOST_WAIT_MS = 90_000;
 /** Audit B4 C3: the first run can be stopped after its claim, and this re-delivery is then the only trace. If no run ended
  *  the turn after the wait, tell the host. Taking the "done" claim here makes it one alert. */
 async function watchClaimed(db: Db, fx: Effects, done: string, line: string): Promise<void> {
