@@ -510,7 +510,7 @@ async function suggestOptions(thread: Thread, text: string, availability: string
   const ask = `${stayAnchor(text)}The guest just wrote: "${text}". Our host will answer this personally. Draft exactly TWO alternative replies the host could send - one gently declining or holding the line, one accommodating if we can - each complete, in our voice, 40-90 words, no link. Name a rate, tier or promotion only in FACTS' own words and figures; never call it special, exclusive or a deal (a 5-night tier was called "a special rate", 2026-09-28). Never offer an exception to a house rule (the home is pet-free) and never name a fee FACTS does not state. Return them in "reply" separated by a line containing only ---. Set uncertain to false.`;
   try {
     const out = await draft(thread, ask, availability, 'lite', true, OPTIONS_CONTRACT); // compact: 9.6k -> ~5.8k input tokens (llm_usage, 2026-09-13)
-    const parts = out.reply.split(/\n\s*---\s*\n/).map((s) => s.trim()).filter((s) => s && !offersPet(s));
+    const parts = out.reply.split(/\n\s*---\s*\n/).map((s) => s.trim()).filter((s) => s && !offersPet(s, risk));
     for (const o of parts.slice(0, 2)) { const lint = lintReply(o, text); if (lint.length) console.warn('voice_lint', JSON.stringify({ source: 'host_option', psid: thread.psid, lint })); } // 2026-09-24
     return parts.slice(0, 2);
   } catch (e) { console.error('suggest_options_failed', String(e).slice(0, 200)); return []; }
