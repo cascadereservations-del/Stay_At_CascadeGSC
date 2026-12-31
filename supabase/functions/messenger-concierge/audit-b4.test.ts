@@ -69,3 +69,21 @@ Deno.test('C3: a message id that is already claimed is not answered again; a cla
   const down = fakeDb({ rows: [row()], claim: { data: null, error: { message: 'down' } } });
   assertEquals((await turn(down.db, 'thank you')).sends.length, 1);
 });
+
+/** openHandoff with the network faked: every outward call is recorded. */
+async function handoff(db: Any, text: string, risk: string, anyWording = false) {
+  const net: Array<{ url: string; body: string }> = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = ((u: Any, i: Any) => { net.push({ url: String(u), body: String(i?.body ?? '') }); return Promise.resolve(new Response('{"ok":true,"result":{}}')); }) as typeof fetch;
+  Deno.env.set('TELEGRAM_BOT_TOKEN', 't'); Deno.env.set('TELEGRAM_CHAT_ID', '-1'); Deno.env.set('CASCADE_GEMINI_BOT_KEY', 'k');
+  try { await mc.openHandoff(db, row() as Any, text, risk as Any, 'https://chat/900100', '', anyWording); await new Promise((r) => setTimeout(r, 20)); }
+  finally { globalThis.fetch = real; for (const k of ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'CASCADE_GEMINI_BOT_KEY']) Deno.env.delete(k); }
+  return net;
+}
+
+Deno.test('C4: a failed handoff save still reaches the OPS chat', async () => {
+  const net = await handoff(fakeDb({ insert: { data: null, error: { message: 'boom' } } }).db, 'can we bring a dog?', 'policy_exception');
+  const ops = net.filter((c) => c.url.includes('api.telegram.org'));
+  assertEquals(ops.length, 1);
+  assert(ops[0].body.includes('https://chat/900100'), ops[0].body);
+});

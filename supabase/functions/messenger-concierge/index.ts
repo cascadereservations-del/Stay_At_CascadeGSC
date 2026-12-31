@@ -533,7 +533,7 @@ async function openHostRisks(db: Db, psid: string, now: Date): Promise<{ risk: R
   return ((data ?? []) as { risk: RiskCode; created_at: string }[]).filter((h) => HOST_OWNED.includes(h.risk)).map((h) => ({ risk: h.risk, at: Date.parse(h.created_at) }));
 }
 
-async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode, link: string, note = '', anyWording = false): Promise<void> {
+export async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode, link: string, note = '', anyWording = false): Promise<void> {
   const chat = env('TELEGRAM_CHAT_ID'); // D-478: the app row, the push and the work order do not need Telegram; only the Telegram sends below do
   // A repeat of the SAME ask within 24 h nudges nobody twice. It used to be one open card per
   // guest per risk with no age limit: two stale policy cards from the day before silently
@@ -548,8 +548,14 @@ async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode,
   // skips the two model options (one model call per follow-up, and the host already has the first card).
   const firstOpen: string | null = same[0]?.id ? String(same[0].id).slice(0, 8) : null;
   const options = firstOpen || long ? [] : await suggestOptions(thread, text, await availabilityBlock(db));
-  const { data: row } = await db.from('concierge_handoffs').insert({ psid: thread.psid, guest_name: thread.guest_name, guest_text: text, risk, options }).select('id').single();
-  const id: string = row?.id ?? ''; if (!id) return;
+  const { data: row, error } = await db.from('concierge_handoffs').insert({ psid: thread.psid, guest_name: thread.guest_name, guest_text: text, risk, options }).select('id').single();
+  const id: string = row?.id ?? '';
+  if (!id) { // audit B4 C4: the guest was told the host will answer, so a failed save must still reach a person
+    console.error('handoff_save_failed', risk, String(error?.message ?? 'no row').slice(0, 160));
+    await tgOps(withHeader(URGENT_RISKS.includes(risk) ? 'alert' : 'guest', `handoff · ${risk} · not saved`, `🛎 Guest needs the host. The request could not be saved, so there is no card to tap. Please answer in Messenger.\nGuest: ${thread.guest_name ?? thread.psid}\n> ${maskMoney(text).slice(0, 400)}\n\n${link}`));
+    if (URGENT_RISKS.includes(risk)) await urgentAlert(db, thread, text, risk, 'not saved', link).catch((e) => console.error('urgent_alert_failed', String(e).slice(0, 200)));
+    return;
+  }
   const short = id.slice(0, 8);
   inboxPush('handover', thread.psid, id); // s82 XS: the Staff app Inbox push; fire and forget, claimed once per handoff
   // Something is wrong with the unit (or the guest is unsafe): make it a work order too. The
