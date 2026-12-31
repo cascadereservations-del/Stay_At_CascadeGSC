@@ -7,7 +7,7 @@ export type RiskCode =
 
 // 2026-12-31: fire, smoke and burning in English, Tagalog and Bisaya. Stems, on purpose wide: a missed fire is worse than a false alarm. "aso" is smoke in Bisaya and a dog in Tagalog,
 // "kalayo" is fire or "how far": both count only in a phrase that means fire. A question about smoking stays a house-rule question.
-export const FIRE_RE = /apoy|sun[ou]g|usok|liyab|\b(?:nag|ga|na|ni|nang|nanga)[- ]?(?:siga|kalayo|aso)\b|\b(?:na[ay]y?|may|dako(?:ng)?) kalayo\b|\bkalayo (?:sa (?:kusina|kwarto|outlet|saksakan|aircon|balay|unit)|gikan)|\bkalayo\s*!|\b(?:na[ay]y?|daghan\S*(?: kaayo)?(?: ug)?|baho (?:ug|og)) aso\b|\baso (?:sa (?:kusina|kwarto|outlet|saksakan|aircon)|gikan)|\b(?:pumutok|sumabog|nibuto|mibuto)\b|\bflames?\b|\bburn(?:ing|t|ed)?\b|\bsmok(?:e|y|ing)\b(?<!\b(?:can|may|could|to|we|i|you|pwede|puwede|allowed|no|mag|nag)\b[^.?!]{0,20}\bsmok(?:e|ing))(?! ?(?:detector|alarm|area|free|allowed|po ba|ba)\b)|\b(?:there is|there's|may|nag|ang)[- ]?smoke\b(?! ?(?:area|detector|alarm|po ba|ba)\b)|smoke (?:alarm|detector) (?:is|keeps|went)|tumutunog ang smoke/i;
+export const FIRE_RE = /apoy|dilaab|silaob|siklab|\bon fire\b|\bfire\s*!|\bsee smoke\b|\bsmoke is\b|\b(?:exploded|melted)\b|sun[ou]g|usok|liyab|\b(?:nag|ga|na|ni|nang|nanga)[- ]?(?:siga|kalayo|aso)\b|\b(?:na[ay]y?|may|dako(?:ng)?) kalayo\b|\bkalayo (?:sa (?:kusina|kwarto|outlet|saksakan|aircon|balay|unit)|gikan)|\bkalayo\s*!|\b(?:na[ay]y?|daghan\S*(?: kaayo)?(?: ug)?|baho (?:ug|og)) aso\b|\baso (?:sa (?:kusina|kwarto|outlet|saksakan|aircon)|gikan)|\b(?:pumutok|sumabog|nibuto|mibuto)\b|\bflames?\b|\bburn(?:ing|t|ed)?\b|\bsmok(?:e|y|ing)\b(?<!\b(?:can|may|could|to|we|i|you|pwede|puwede|allowed|no|mag|nag)\b[^.?!]{0,20}\bsmok(?:e|ing))(?! ?(?:detector|alarm|area|free|allowed|po ba|ba)\b)|\b(?:there is|there's|may|nag|ang)[- ]?smoke\b(?! ?(?:area|detector|alarm|po ba|ba)\b)|smoke (?:alarm|detector) (?:is|keeps|went)|tumutunog ang smoke/i;
 const RULES: Array<[RiskCode, RegExp]> = [
   ['safety',           /\b(emergency|fire|flood|injur|hurt|bleed|police|ambulance|unsafe|threat|suicid|kill myself|harass|stalk|smoke (coming|from|in the|everywhere)|smell(s|ing)? (of )?(gas|smoke|burning)|burning smell|gas leak|sparks?\b|electric(al)? shock|short circuit|nahimatay|fainted|unconscious|dumudugo|nagdugo|seizure|convuls|chest pain|hirap huminga|can'?t breathe|allerg|amoy (ng )?gas|baho (og|sa|ug) gas|sparking|nag-?spark|baha (na )?sa loob|water (coming|rising|leaking) (in|under|through)|knocking\b[^.?!\n]{0,25}\b(door|window)|stranger|intruder|sumusunod|nagsunod|gisundan|break(ing)? in|nakawan|robbed|magnanakaw|kawatan)/i], // D-270: Jev bench - "smoke coming from the kitchen" was routine; "can we smoke?" stays a house-rule question
   ['safety',           FIRE_RE],
@@ -62,7 +62,7 @@ const SAFETY_NOW_RE = /\b(now|right now|ngayon|karon|na po|na gyud|help|tulong|t
 export function classify(text: string, opts: { hasBooking?: boolean } = {}): RiskCode {
   const booked = !!opts.hasBooking || NAMES_BOOKING.test(text);
   for (const [code, re] of RULES) {
-    if (code === 'safety' && re.test(text) && SAFETY_ASK_RE.test(text) && !SAFETY_NOW_RE.test(text)) continue;
+    if (code === 'safety' && re !== FIRE_RE && re.test(text) && SAFETY_ASK_RE.test(text) && !SAFETY_NOW_RE.test(text)) continue;
     if (re.test(text)) return code;
     if (code === 'refund' && booked && REFUND_BOOKED.test(text) && !/\brefundable\b/i.test(text)) return 'refund';
   }
