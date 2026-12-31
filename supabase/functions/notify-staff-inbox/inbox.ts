@@ -123,6 +123,8 @@ export type InboxDeps = {
   /** The notice row a hazard push is for; undefined = no such notice; null = the read failed. Optional so older callers still type-check (absent = read failed). */
   hazardNotice?: (id: string) => Promise<HazardNoticeRow | null | undefined>;
   claim: (key: string) => Promise<boolean | null>; // null = the claim failed
+  /** Give a claim back when no phone got the push. Optional so older callers still type-check. */
+  unclaim?: (key: string) => Promise<void>;
   deleteSub: (id: string) => Promise<void>;
   touchSub: (id: string) => Promise<void>;
   /** null when the VAPID secrets are not set: nothing is sent. */
@@ -216,7 +218,8 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
   }
   if (subs === null) return { ok: false, reason: 'rpc_failed', push: none };
   if (!subs.length) return { ok: true, skipped: 'no_recipients', push: none };
-  const claimed = await d.claim(claimKey(e, d.nowMs()));
+  const key = claimKey(e, d.nowMs());
+  const claimed = await d.claim(key);
   if (claimed === null) return { ok: false, reason: 'rpc_failed', push: none };
   if (!claimed) return { ok: true, skipped: 'already_sent', push: { ...none, subscriptions: subs.length } };
 
@@ -232,6 +235,12 @@ export async function runInbox(e: InboxEvent, d: InboxDeps): Promise<InboxOutcom
       push.failed++;
       d.log(`inbox push: a send threw (${String((err as Error)?.message ?? err).slice(0, 80)})`);
     }
+  }
+  // Audit B4 A8: no phone got it, so it is not told. The claim goes back and a second ask can send it. One phone is enough to keep it.
+  if (!push.sent && push.failed) {
+    d.log(`inbox push: 0 sent, ${push.failed} failed`);
+    await d.unclaim?.(key);
+    return { ok: false, reason: 'push_failed', push };
   }
   return { ok: true, push };
 }
