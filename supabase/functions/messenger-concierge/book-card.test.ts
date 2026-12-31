@@ -89,7 +89,7 @@ Deno.test('card gate: each blocker alone closes it, with its reason', () => {
     [{ hostHeld: true }, 'host_held'],
     [{ handoff: true }, 'handoff'], [{ hostOpen: 1 }, 'handoff'],
     [{ risk: 'access' }, 'risk'], [{ risk: 'policy_exception' }, 'risk'], [{ risk: 'uncertain' }, 'risk'],
-    [{ flowStep: 'pax' }, 'flow_past_dates'], [{ flowStep: 'offer' }, 'flow_past_dates'], [{ flowStep: 'contact' }, 'flow_past_dates'], [{ flowStep: 'confirm' }, 'flow_past_dates'], [{ flowStep: 'await_receipt' }, 'flow_past_dates'],
+    [{ flowStep: 'pax' }, 'flow_past_dates'], [{ flowStep: 'contact' }, 'flow_past_dates'], [{ flowStep: 'confirm' }, 'flow_past_dates'], [{ flowStep: 'await_receipt' }, 'flow_past_dates'],
     [{ hasBooking: true }, 'booked'],
     [{ longStay: true }, 'long_stay'],
   ];
@@ -520,4 +520,22 @@ Deno.test('button handle: "I want to book" sent with a photo gives no button', a
   // deno-lint-ignore no-explicit-any
   await handle(db as any, { sender: { id: 'probe:pic1' }, recipient: { id: 'page' }, message: { mid: 'm-pic', text: 'I want to book', attachments: [{ type: 'image', payload: { url: 'https://example.test/a.jpg' } }] } }, 'auto', probeEffects(calls as any, 'Heather', now), now);
   assertEquals(calls.filter((c) => c.fx === 'card').length, 0, JSON.stringify(calls));
+});
+
+Deno.test('a price question with dates and guests (step offer) gets the button; the steps after the yes do not', () => {
+  const gate: CardGate = { mode: 'auto', replySent: true, text: 'Magkano po for 2 guests, February 10 to 12?', asked: true, staying: false, verified: false, hostHeld: false, handoff: false, hostOpen: 0, risk: 'routine', flowStep: 'offer', hasBooking: false, longStay: false };
+  assertEquals(cardBlock(gate), null);
+  for (const s of ['pax', 'contact', 'confirm', 'await_receipt']) assertEquals(cardBlock({ ...gate, flowStep: s }), 'flow_past_dates', s);
+});
+Deno.test('button handle: a stay ask with dates and guests goes to step offer and gets one button; the "yes please" after it goes to the details and gets none', async () => {
+  // deno-lint-ignore no-explicit-any
+  const turn = async (row: Row, text: string) => { const { db, writes } = fakeDb(row); const calls: Call[] = [];
+    await handle(db as any, { sender: { id: row.psid }, recipient: { id: 'page' }, message: { mid: 'm-' + text.length, text } }, 'auto', probeEffects(calls as any, 'Heather', now), now);
+    const w = writes.filter((x) => x.table === 'concierge_threads').map((x) => x.v as any).find((v) => v.booking_flow);
+    return { flow: w?.booking_flow, history: w?.history, cards: calls.filter((c) => c.fx === 'card').length }; };
+  const row = { ...base({ history: [] }), psid: 'probe:offer1' };
+  const a = await turn(row, 'I want to book Dec 14 to 16 for 2 guests');
+  assertEquals([a.flow?.step, a.cards], ['offer', 1]);
+  const b = await turn({ ...row, history: a.history, booking_flow: a.flow } as Row, 'yes please');
+  assertEquals([b.flow?.step, b.cards], ['contact', 0]);
 });

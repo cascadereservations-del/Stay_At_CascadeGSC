@@ -148,7 +148,7 @@ export function cardBlock(g: CardGate): string | null {
   if (g.hostHeld) return 'host_held';
   if (g.handoff || g.hostOpen > 0) return 'handoff';
   if (g.risk !== 'routine') return 'risk';
-  if (g.flowStep && g.flowStep !== 'dates' && g.flowStep !== 'checkout') return 'flow_past_dates';
+  if (g.flowStep && !['dates', 'checkout', 'offer'].includes(g.flowStep)) return 'flow_past_dates'; // offer = "Shall we hold those dates?": nothing is held yet, the guest still chooses (real test 2026-12-31)
   if (g.hasBooking) return 'booked';
   if (g.longStay) return 'long_stay';
   return null;
