@@ -515,3 +515,14 @@ Deno.test('unit_alert: too old, too far ahead or in the quiet hours sends and cl
   assertEquals((await runInbox(alrEvent(alr()), g.deps)).skipped, 'already_sent');
   assertEquals(g.sent, []);
 });
+
+Deno.test('audit B4 A8: no phone got the push, so the claim goes back; one phone is enough to keep it', async () => {
+  const dead: PushResult = { ok: false, status: 500, gone: false, transient: false };
+  const freed: string[] = [];
+  const f = fake({ results: [dead, dead], unclaim: async (k) => { freed.push(k); } });
+  const out = await runInbox(ev('handover'), f.deps);
+  assertEquals([out.ok, out.reason, freed], [false, 'push_failed', [`handover:${H}`]]);
+  const g = fake({ results: [dead, ok], unclaim: async (k) => { freed.push(k); } });
+  assertEquals((await runInbox(ev('handover'), g.deps)).ok, true);
+  assertEquals(freed.length, 1);
+});

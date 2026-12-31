@@ -100,7 +100,8 @@ const peso = (n: number) => 'PHP ' + n.toLocaleString('en-US');
  *  "two months" got the generic 28-night line and no total): number words count too. */
 const autoOn = (c: RateCard) => Object.keys(c.auto ?? {}).length > 0; // with Automatic on, a length without dates has no total to say
 function stayNights(text: string): number | null {
-  const m = /\b(\d{1,2})\s*(?:nights?|gabi|days?|araw)\b/i.exec(text);
+  // Nights win over days: "3 days 2 nights" is 2 nights (audit B4 C8). Days alone still count as nights.
+  const m = /\b(\d{1,2})\s*(?:nights?|gabi)\b/i.exec(text) ?? /\b(\d{1,2})\s*(?:days?|araw)\b/i.exec(text);
   if (m) return Number(m[1]);
   // D-269 (live 2026-09-27: "If I book for a month, how much?" got a nightly rate and "the total will be shown on our site").
   const w = /\b(a|an|one|two|three|isang|dalawang|tatlong|usa ka|duha ka|tulo ka|\d{1,2})\s*(month|months|buwan|bulan|weeks?|linggo|semana)\b|\bmonth-?long\b/i.exec(text);
@@ -260,9 +261,14 @@ async function fbSend(psid: string, text: string, humanAgent = false, chips: Chi
   const envelope = humanAgent ? { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } : { messaging_type: 'RESPONSE' };
   const quick = chips.length ? { quick_replies: chips.map((c) => ({ content_type: 'text', title: c.title, payload: c.payload })) } : {}; // D-281 contact-host button
   const r = await post({ recipient: { id: psid }, ...envelope, message: { text, ...quick } });
-  if (r && !r.ok) console.error('fb_send_failed', r.status, (await r.text()).slice(0, 200));
+  if (!r) console.error('fb_send_no_answer'); // a timeout or a network failure
+  else if (!r.ok) console.error('fb_send_failed', r.status, (await r.text()).slice(0, 200));
   return !!r?.ok;
 }
+
+/** Audit B4 C2: the OPS line when Messenger did not accept what Cassy sent. */
+const refusedLine = (what: string, who: string | null, text: string, link: string): string =>
+  withHeader('guest', 'not delivered', `⚠️ Messenger did not accept ${what} to ${who ?? 'a guest'}. Please answer by hand.\n> ${maskMoney(text || '[attachment]').slice(0, 300)}\n\n${link}`);
 
 /** D-472: Cassy's booking card (one button template). Never throws; false = Meta did not accept it. */
 async function fbSendCard(psid: string): Promise<boolean> {
@@ -527,7 +533,7 @@ async function openHostRisks(db: Db, psid: string, now: Date): Promise<{ risk: R
   return ((data ?? []) as { risk: RiskCode; created_at: string }[]).filter((h) => HOST_OWNED.includes(h.risk)).map((h) => ({ risk: h.risk, at: Date.parse(h.created_at) }));
 }
 
-async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode, link: string, note = '', anyWording = false): Promise<void> {
+export async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode, link: string, note = '', anyWording = false): Promise<void> {
   const chat = env('TELEGRAM_CHAT_ID'); // D-478: the app row, the push and the work order do not need Telegram; only the Telegram sends below do
   // A repeat of the SAME ask within 24 h nudges nobody twice. It used to be one open card per
   // guest per risk with no age limit: two stale policy cards from the day before silently
@@ -536,14 +542,23 @@ async function openHandoff(db: Db, thread: Thread, text: string, risk: RiskCode,
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const { data: dup } = await db.from('concierge_handoffs').select('id, guest_text').eq('psid', thread.psid).eq('risk', risk).eq('status', 'open').gte('created_at', new Date(Date.now() - HUMAN_HOLD_MS).toISOString()).order('created_at', { ascending: true }).limit(10);
   // D-478: a long-chat alert and a real 'uncertain' card (priority help, house check) never dedupe each other.
-  const long = text.startsWith(LONG_CHAT), same = (dup ?? []).filter((d: any) => String(d.guest_text).startsWith(LONG_CHAT) === long);
+  // Audit B4 C5: a request for help that could not be matched is compared only with earlier ones, never with an ordinary question.
+  const long = text.startsWith(LONG_CHAT), kind = (s: string) => s.startsWith(LONG_CHAT) ? 'long' : /^(Priority help asked|Asked ")/.test(s) ? 'help' : '';
+  const same = (dup ?? []).filter((d: any) => kind(String(d.guest_text)) === kind(text));
   if (same.some((d: any) => anyWording || norm(String(d.guest_text)) === norm(text))) return;
   // Session 58 (DESIGN-guest-case-catalogue section 4): a follow-up to an open matter says which card it belongs to and
   // skips the two model options (one model call per follow-up, and the host already has the first card).
   const firstOpen: string | null = same[0]?.id ? String(same[0].id).slice(0, 8) : null;
-  const options = firstOpen || long ? [] : await suggestOptions(thread, text, await availabilityBlock(db));
-  const { data: row } = await db.from('concierge_handoffs').insert({ psid: thread.psid, guest_name: thread.guest_name, guest_text: text, risk, options }).select('id').single();
-  const id: string = row?.id ?? ''; if (!id) return;
+  // Audit B4 C6: an urgent alert never waits for a model; the host writes the answer.
+  const options = firstOpen || long || URGENT_RISKS.includes(risk) ? [] : await suggestOptions(thread, text, await availabilityBlock(db));
+  const { data: row, error } = await db.from('concierge_handoffs').insert({ psid: thread.psid, guest_name: thread.guest_name, guest_text: text, risk, options }).select('id').single();
+  const id: string = row?.id ?? '';
+  if (!id) { // audit B4 C4: the guest was told the host will answer, so a failed save must still reach a person
+    console.error('handoff_save_failed', risk, String(error?.message ?? 'no row').slice(0, 160));
+    await tgOps(withHeader(URGENT_RISKS.includes(risk) ? 'alert' : 'guest', `handoff · ${risk} · not saved`, `🛎 Guest needs the host. The request could not be saved, so there is no card to tap. Please answer in Messenger.\nGuest: ${thread.guest_name ?? thread.psid}\n> ${maskMoney(text).slice(0, 400)}\n\n${link}`));
+    if (URGENT_RISKS.includes(risk)) await urgentAlert(db, thread, text, risk, 'not saved', link).catch((e) => console.error('urgent_alert_failed', String(e).slice(0, 200)));
+    return;
+  }
   const short = id.slice(0, 8);
   inboxPush('handover', thread.psid, id); // s82 XS: the Staff app Inbox push; fire and forget, claimed once per handoff
   // Something is wrong with the unit (or the guest is unsafe): make it a work order too. The
@@ -633,17 +648,35 @@ async function priorityTurn(db: Db, thread: Thread, text: string, entry: Priorit
       reply = priorityUnmatched(lang); route = { priority: 'unmatched' };
     }
   }
-  await fx.send(thread.psid, reply);
+  const sent = await sideSend(db, thread, text, reply, link, fx, now);
   console.log('priority_turn', JSON.stringify({ psid: thread.psid.slice(-6), entry: entry?.kind ?? null, outcome: route.priority }));
-  await saveSideTurn(db, thread, text || '[priority help]', text === CONTACT_CHIP.title ? 'chip' : entry ? 'menu' : 'typed', reply, route, now, mid);
+  await saveSideTurn(db, thread, text || '[priority help]', text === CONTACT_CHIP.title ? 'chip' : entry ? 'menu' : 'typed', reply, route, now, mid, sent);
 }
 
-/** A turn answered outside the main path (priority help, the house check): the guest's words, our reply, the thread. */
-async function saveSideTurn(db: Db, thread: Thread, said: string, src: string, reply: string, route: Record<string, unknown>, now: Date, mid?: string): Promise<void> {
-  const at = now.toISOString();
+/** The thread as it is now. A model run takes seconds: a host may have replied, or another message of this guest may have been
+ *  saved. A failed read = what this turn started with. */
+async function threadNow(db: Db, thread: Thread): Promise<{ history: Thread['history']; human_until: string | null }> {
+  const { data } = await db.from('concierge_threads').select('history, human_until').eq('psid', thread.psid).maybeSingle();
+  return { history: data?.history ?? thread.history, human_until: data?.human_until ?? null };
+}
+/** A host hold that began after this turn read the thread. */
+const hostTookOver = (cur: { human_until: string | null }, thread: Thread, now: Date): boolean =>
+  !!cur.human_until && cur.human_until !== thread.human_until && Date.parse(cur.human_until) > now.getTime();
+/** The reply of a side path (priority help, the house check): not after a host took over; a refused send is told to the host. */
+async function sideSend(db: Db, thread: Thread, said: string, reply: string, link: string, fx: Effects, now: Date): Promise<boolean> {
+  if (hostTookOver(await threadNow(db, thread), thread, now)) return false;
+  if ((await fx.send(thread.psid, reply)) !== false) return true;
+  await fx.ops(refusedLine("Cassy's reply", thread.guest_name, said, link));
+  return false;
+}
+/** A turn answered outside the main path (priority help, the house check): the guest's words, our reply, the thread.
+ *  human_until is never written by a turn: only a host reply sets it (D-317). */
+async function saveSideTurn(db: Db, thread: Thread, said: string, src: string, reply: string, route: Record<string, unknown>, now: Date, mid?: string, sent = true): Promise<void> {
+  const at = now.toISOString(), cur = await threadNow(db, thread);
   await db.from('concierge_threads').upsert({
-    psid: thread.psid, guest_name: thread.guest_name, human_until: thread.human_until, bot_turns: thread.bot_turns,
-    history: [...thread.history, { role: 'guest', text: said, at, route: { src } }, { role: 'bot', text: reply, at, route }].slice(-HISTORY_KEEP * 2),
+    psid: thread.psid, guest_name: thread.guest_name, bot_turns: thread.bot_turns,
+    // Not sent: no bot turn. The route stays on the guest turn, so the 24 h limit on stay checks still counts it.
+    history: [...cur.history, { role: 'guest', text: said, at, route: sent ? { src } : { src, ...route } }, ...(sent ? [{ role: 'bot', text: reply, at, route }] : [])].slice(-HISTORY_KEEP * 2),
     last_risk: 'priority', updated_at: at, booking_flow: thread.booking_flow ?? null, last_mid: mid ?? thread.last_mid ?? null,
     ...(thread.verified_until !== undefined ? { verified_until: thread.verified_until } : {}),
   });
@@ -651,7 +684,7 @@ async function saveSideTurn(db: Db, thread: Thread, said: string, src: string, r
 
 /** After an unmatched stay check, 24 h without another, so the check cannot be guessed by starting over. */
 const unmatchedRecently = (thread: Thread, now: Date) =>
-  thread.history.some((h) => h.role === 'bot' && h.route?.priority === 'unmatched' && now.getTime() - Date.parse(h.at) < 24 * 3_600_000);
+  thread.history.some((h) => h.route?.priority === 'unmatched' && now.getTime() - Date.parse(h.at) < 24 * 3_600_000);
 
 /** D-282: the welcome guide's check, factored out of priorityTurn so the house path verifies WITHOUT the host card and
  *  urgent alert: verify_booking(check-in date, initial) AND the stay is on today. A match opens guest-tier house facts on
@@ -674,9 +707,9 @@ async function houseUnmatched(db: Db, thread: Thread, text: string, tries: numbe
     await fx.handoff(db, thread, `Asked "${question.slice(0, 200)}" (a guests-only detail); the stay did not match: ${text}`, 'uncertain', link, 'Could not match the stay - check who this is before sharing anything.', true);
     reply = priorityUnmatched(lang); route = { priority: 'unmatched' };
   }
-  await fx.send(thread.psid, reply);
+  const sent = await sideSend(db, thread, text, reply, link, fx, now);
   console.log('house_verify', JSON.stringify({ psid: thread.psid.slice(-6), outcome: route.house ?? route.priority }));
-  await saveSideTurn(db, thread, text, 'typed', reply, route, now, mid);
+  await saveSideTurn(db, thread, text, 'typed', reply, route, now, mid, sent);
 }
 
 const URGENT_RISKS: RiskCode[] = ['access', 'safety', 'priority'];
@@ -717,6 +750,29 @@ async function openHandoffByShort(db: Db, short: string): Promise<any | null> {
   return (data ?? []).find((h: any) => String(h.id).startsWith(short)) ?? null;
 }
 
+/** Audit B4 C3: one run for each message id, also when Meta sends it again while the first run is busy. Only a clear "already
+ *  claimed" skips the turn: on an error or no answer the guest is still answered. */
+async function claimTurn(db: Db, key: string): Promise<boolean> {
+  try {
+    const { data } = await bounded(Promise.resolve(db.rpc('staff_push_claim_v1', { p_key: await claimKeyOf(key) })), { data: null } as { data: unknown });
+    return data !== false;
+  } catch { return true; }
+}
+// shortcut: 90 s, not the 150 s worker limit, so the waiting worker is not stopped too. A turn slower than that gets one
+// false "please check"; raise it if the function moves to a plan with a longer limit.
+const LOST_WAIT_MS = 90_000;
+/** Audit B4 C3: the first run can be stopped after its claim, and this re-delivery is then the only trace. If no run ended
+ *  the turn after the wait, tell the host. Taking the "done" claim here makes it one alert. */
+async function watchClaimed(db: Db, fx: Effects, done: string, line: string): Promise<void> {
+  const work = (async () => {
+    try {
+      await (fx.wait ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(LOST_WAIT_MS);
+      if (await claimTurn(db, done)) await fx.ops(line);
+    } catch (e) { console.error('lost_turn_watch_failed', String(e).slice(0, 160)); }
+  })();
+  const edge = (globalThis as unknown as { EdgeRuntime?: { waitUntil?(p: Promise<unknown>): void } }).EdgeRuntime;
+  if (edge?.waitUntil) edge.waitUntil(work); else await work;
+}
 /** D-472: what a reply alert needs. The rule and the words are in reply-alert.ts; this file only sends them. */
 export type ReplyAlert = { kind: AlertKind; psid: string; guestAt: number; nowMs: number; guestName: string | null; text: string; source: AlertSource };
 /** Section 7: one claim per key through staff_push_claim_v1 (the existing dedup). Only a clear true counts: a failed claim, an error or a missing database = no. */
@@ -964,7 +1020,8 @@ async function nearestWindow(db: Db, flow: Flow): Promise<Window | null> {
 // conversations run through the REAL handle() - real prompt, real model, real calendar - on a fresh probe: thread.
 type Effects = {
   send(psid: string, text: string, chips?: Chip[]): Promise<boolean | void>; // D-472: false = Messenger did not accept it (a probe returns nothing)
-  qr(psid: string, flow: Flow | null, fallbackUrl: string): Promise<void>;
+  qr(psid: string, flow: Flow | null, fallbackUrl: string): Promise<boolean | void>; // false = not accepted
+  wait?(ms: number): Promise<unknown>; // tests only
   ops(text: string): Promise<void>;
   /** s82 XS: tell the owner/admin phones a guest wrote while a host holds the chat. Fire and forget; returns at once. */
   inbox(kind: InboxKind, psid: string): void;
@@ -1005,7 +1062,7 @@ const liveEffects: Effects = {
     let sent = false;
     try { const amt = Number(flow?.deposit ?? 0); if (amt > 0) sent = await fbSendImageBytes(psid, await qrPng(qrphWithAmount(GCASH_QRPH_BASE, amt)), `gcash-${amt}.png`); }
     catch (e) { console.error('qr_amount_failed', String(e).slice(0, 200)); }
-    if (!sent) await fbSendImage(psid, fallbackUrl);
+    return sent || await fbSendImage(psid, fallbackUrl);
   },
   alert: (a, db) => sendReplyAlert(a, db),
   // D-472 section 7: no open handoff, then book_card_at is claimed (update ... where book_card_at is null, one row back), then the card goes out; a refused send leaves the claim set.
@@ -1061,6 +1118,11 @@ function settleLang(text: string, history: Thread['history'], jev: JevRoute | nu
   return read === 'english_po' && guestTexts.slice(-2).some((t) => guestLang(t) === 'taglish') ? 'taglish' : read;
 }
 export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0: Effects = liveEffects, now = new Date()): Promise<void> {
+  const run: { done?: string } = {};
+  // "done" is claimed for every turn that ended, silent ones too. A stopped runtime never reaches it (audit B4 C3).
+  try { await handleTurn(db, ev, mode, fx0, now, run); } finally { if (run.done) await claimTurn(db, run.done); }
+}
+async function handleTurn(db: Db, ev: Record<string, any>, mode: string, fx0: Effects, now: Date, run: { done?: string }): Promise<void> {
   // Lloyd 2026-12-16 (light Taglish): every guest-visible text of a Taglish turn goes out through taglishTouch, once, here.
   // `taglishReg` is set where thisLang is settled; a send before that point (priority, house asks) is left as written.
   let taglishReg = false;
@@ -1129,6 +1191,16 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
   if (msg.mid && msg.mid === thread.last_mid) {
     console.log('duplicate_mid_ignored', JSON.stringify({ psid, mid: msg.mid }));
     return;
+  }
+  // last_mid is saved at the end of the turn; the claim covers the time before. Probes reuse their ids from run to run.
+  if (msg.mid && !psid.startsWith('probe:')) {
+    const done = `done:${psid}:${msg.mid}`;
+    if (!(await claimTurn(db, `turn:${psid}:${msg.mid}`))) {
+      console.log('duplicate_mid_claimed', JSON.stringify({ psid, mid: msg.mid }));
+      await watchClaimed(db, fx, done, withHeader('alert', 'message not handled', `⚠️ A Messenger message may not have been answered. Please read it and reply by hand.\n> ${maskMoney(msg.text || '[attachment]').slice(0, 300)}\n\nhttps://www.facebook.com/messages/t/${psid}`));
+      return;
+    }
+    run.done = done;
   }
 
   thread.guest_name = addressName(thread.guest_name ?? await fx.name(psid)); // s78 G8: "Ma." alone is no name to address
@@ -1387,6 +1459,7 @@ export async function handle(db: Db, ev: Record<string, any>, mode: string, fx0:
     } else if (flow.asked === 'question') flowFollowUp = flowLead(flow, thread.guest_name, '', now);
     else flowReply = opener(flow, thread.guest_name, '', false, greetNow, psid) + prompt(flow, thread.guest_name); // session 28: welcome first
   }
+  const priorFlow = thread.booking_flow;
   if (flow) thread.booking_flow = flow;
   if (flowReply) { handoff = false; risk = 'routine'; }
   if (card) { handoff = true; risk = card.risk; draftNote = card.note; } // SPEC-31: the code line goes to the guest AND the host gets the card
@@ -1702,7 +1775,7 @@ Reply in Messenger: ${link}`));
     }
   }
 
-  const sentToGuest = Boolean(reply) && mode === 'auto';
+  let sentToGuest = Boolean(reply) && mode === 'auto';
   // D-281: one "Reach my host" button, only when the guest seems to be staying now (named the in-house guest, asked for the
   // host, said they are staying, or speaks for the guest with an urgent matter). DESIGN-contact-host-button-2026-09-28.
   let hostChip: typeof CONTACT_CHIP | null = null;
@@ -1715,6 +1788,7 @@ Reply in Messenger: ${link}`));
     });
   }
   let lint: string[] = []; // D-285: hoisted for the turn's stats row
+  let notDelivered = false; // a host took over, or Messenger refused the reply
   if (reply) {
     // Mid-flow (session 28 T6): the guest is already booking here - no site invite after the answer, and the composite
     // (model answer + card) is not lint-scored as one message. D-300.2: the confirm card no longer carries the site.
@@ -1738,10 +1812,25 @@ Reply in Messenger: ${link}`));
     // falls back to 'suggest', D-222), the guest gets the safety or access line and the host the card and the urgent alert.
     const urgentNow = handoff && (risk === 'safety' || risk === 'access');
     let replyOk: boolean | void = undefined; // D-472: false = Messenger refused the reply
-    if (mode === 'auto' || urgentNow) {
+    // Audit B4 C1: a host who answered while the model was writing wins. Read again right before the send.
+    const late = hostTookOver(await threadNow(db, thread), thread, now);
+    if (late) {
+      sentToGuest = false; notDelivered = true;
+      console.log('late_host_hold', JSON.stringify({ psid: psid.slice(-6) }));
+      const qrNote = flowImage ? '\nThe payment QR was not sent. Please send it if it is still needed.' : '';
+      // The same push and OPS line as a message under a host hold: without them this message pages nobody.
+      if (!handoff && !closer) {
+        fx.inbox('guest_wrote', thread.psid);
+        await fx.ops(withHeader('guest', 'host handling', `💬 ${thread.guest_name ?? 'A guest'} wrote on Messenger. You replied while Cassy was writing, so Cassy stayed quiet.\n> ${maskMoney(text || '[attachment]').slice(0, 300)}${qrNote}\n\nReply in Messenger: ${link}`));
+      } else if (qrNote) await fx.ops(withHeader('guest', 'host handling', `💬 ${thread.guest_name ?? 'A guest'}: you replied while Cassy was writing.${qrNote}\n\n${link}`));
+    } else if (mode === 'auto' || urgentNow) {
       replyOk = await fx.send(psid, reply, hostChip ? [hostChip] : []);
-      if (flowImage) {
-        await fx.qr(psid, flow, flowImage);
+      if (replyOk === false) {
+        sentToGuest = false; notDelivered = true; // C2: the thread must not show it as sent
+        await fx.ops(refusedLine("Cassy's reply", thread.guest_name, text, link));
+      } else if (flowImage && (await fx.qr(psid, flow, flowImage)) === false) {
+        await fx.ops(refusedLine('the payment QR (the text before it was sent)', thread.guest_name, text, link));
+      } else if (flowImage) {
         // SPEC-10 control 6: the payment promise, as its own message under the QR. It rides with the
         // QR rather than with paymentReply because that reply is already near lintReply's 700-character
         // cap, and because this is the moment the guest is looking at the QR wondering whose account
@@ -1756,7 +1845,7 @@ Reply in Messenger: ${link}`));
     }
     else { await fx.send(psid, ACK_SUGGEST, hostChip ? [hostChip] : []); await fx.ops(withHeader('guest', `draft · ${risk}`, `💬 Concierge draft (${risk})\nGuest: ${thread.guest_name ?? psid}\n> ${text.slice(0, 300)}\n\nSuggested reply:\n${reply}\n\n${link}`)); }
     // D-478: from the 4th free question the host is alerted (app push + Inbox row first, Telegram card as the fallback); Cassy's answer above stands and the guest sees nothing new.
-    longChatDue = !flowReply && !!text && isLongChat({ priorTurns, flow: !!flow, held: !!heldFlow, booked: !!booked, staying: stayingNow, closer: !!closer, handoff, hostHeld });
+    longChatDue = !flowReply && !!text && isLongChat({ priorTurns, flow: !!flow, held: !!heldFlow, booked: !!booked, staying: stayingNow, closer: !!closer, handoff, hostHeld: hostHeld || late });
     if (handoff) {
       // A discount or pet request goes to the host, but it must not mute the bot for 24 h: a
       // prospect who then asks about Wi-Fi still gets an answer (live guest, 2026-09-13). The hold
@@ -1770,17 +1859,20 @@ Reply in Messenger: ${link}`));
         if (text || card) await fx.handoff(db, thread, text || '[photo: likely a payment receipt]', risk, link, draftNote, card?.anyWording);
         else await fx.ops(withHeader(hostOpen.some((h) => h.risk === 'access' || h.risk === 'safety') ? 'alert' : 'guest', 'handoff · attachment', `🛎 Concierge handoff (attachment)\nGuest: ${thread.guest_name ?? psid}\n> [attachment]\n\n${link}`)); // SPEC-31 s3: a photo, not an uncertainty
       }
-    } else if (flagOnly && mode === 'auto') {
+    } else if (flagOnly && sentToGuest) {
       await fx.ops(withHeader('guest', 'glance', `👀 ${calendarDown ? 'The calendar could not be read: the guest was told we will confirm the dates. Please check and reply.' : 'Concierge answered but wants a host to glance'}\nGuest: ${thread.guest_name ?? psid}\n> ${text.slice(0, 300)}\n\nBot replied:\n${reply.slice(0, 500)}\n\n${link}`));
     }
   }
 
   const turns: Turn[] = [{ role: 'guest', text: said || attachmentMarker(msg.attachments), at: now.toISOString(), ...(jev ? { route: { re: g0.risk, jev: jev.intent, c: +jev.confidence.toFixed(2), h: +jev.needsHost.toFixed(2), l: jev.lang, rl: guestLang(text), up: jevRisk !== g0.risk } } : {}) }];
   if (sentToGuest) turns.push({ role: 'bot', text: reply, at: now.toISOString(), ...(hostChip ? { route: { chip: hostChip.payload } } : houseAskSent ? { route: { house: 1, q: text } } : {}) });
+  // The guest never saw the next question, so the booking step stays. A booking that now exists is kept: it is real.
+  if (notDelivered && !thread.booking_flow?.booking_id) thread.booking_flow = priorFlow;
+  const cur = await threadNow(db, thread); // C1: keep what a host or another turn wrote meanwhile; human_until is not ours to write
   const { error: threadUpErr } = await db.from('concierge_threads').upsert({
-    psid, guest_name: thread.guest_name, human_until: thread.human_until,
+    psid, guest_name: thread.guest_name,
     bot_turns: priorTurns + (sentToGuest && !handoff && !flowReply && !closer ? 1 : 0),
-    history: [...thread.history, ...turns].slice(-HISTORY_KEEP * 2), last_risk: risk, updated_at: now.toISOString(),
+    history: [...cur.history, ...turns].slice(-HISTORY_KEEP * 2), last_risk: risk, updated_at: now.toISOString(),
     booking_flow: thread.booking_flow ?? null,
     last_mid: msg.mid ?? thread.last_mid ?? null,
     ...(thread.verified_until !== undefined ? { verified_until: thread.verified_until } : {}),

@@ -44,6 +44,7 @@ export function makeDeps(db: DbLike, push: InboxDeps['push'], nowMs: () => numbe
       if (error) { console.error('staff_push_claim_v1 failed:', error.code); return null; }
       return data === true;
     },
+    unclaim: async (key) => { const { error } = await db.from('staff_push_claims').delete().eq('key', key); if (error) console.error('staff_push_claims delete failed:', error.code); },
     deleteSub: async (id) => { await db.from('staff_push_subscriptions').delete().eq('id', id); },
     touchSub: async (id) => { await db.from('staff_push_subscriptions').update({ last_ok_at: new Date(nowMs()).toISOString() }).eq('id', id); },
     push,

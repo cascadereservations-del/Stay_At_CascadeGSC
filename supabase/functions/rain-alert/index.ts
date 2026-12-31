@@ -75,30 +75,35 @@ async function tgSend(chatId: string, text: string): Promise<void> {
 // ── Rain window detection via Google Weather API ──────────────────
 interface RainWindow { startHour: number; endHour: number; peakProb: number; }
 
-async function checkRainAhead(manilaHour: number, today: string): Promise<RainWindow | null> {
+// One retry: a single slow or refused answer must not fail the run. null = no forecast.
+// deno-lint-ignore no-explicit-any
+async function forecast(): Promise<any | null> {
+  if (!WEATHER_KEY) return null;
+  const url = `https://weather.googleapis.com/v1/forecast/hours:lookup?key=${WEATHER_KEY}&location.latitude=${UNIT.lat}&location.longitude=${UNIT.lon}&hours=24`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+      if (!res.ok) { console.error('Google Weather hourly non-ok:', res.status, await res.text().catch(() => '').then(t => t.slice(0, 200))); continue; }
+      const data = await res.json();
+      if (data?.forecastHours?.length) return data;
+    } catch (err) { console.warn('rain forecast failed:', String(err)); }
+  }
+  return null;
+}
+
+// null = no strong rain; undefined = no forecast (no key, refused, no answer), which is a failed run (audit B4 A2).
+async function checkRainAhead(manilaHour: number, today: string): Promise<RainWindow | null | undefined> {
   if (!WEATHER_KEY) {
     console.warn('rain-alert: GOOGLE_WEATHER_API_KEY not set');
-    return null;
+    return undefined;
   }
   try {
     const [todayY, todayM, todayD] = today.split('-').map(Number);
     const lookStart = manilaHour + 3;
     const lookEnd   = Math.min(manilaHour + 4, 23); // cap at 23:00 (op hours gate prevents late runs)
 
-    const url = [
-      `https://weather.googleapis.com/v1/forecast/hours:lookup`,
-      `?key=${WEATHER_KEY}`,
-      `&location.latitude=${UNIT.lat}`,
-      `&location.longitude=${UNIT.lon}`,
-      `&hours=24`,
-    ].join('');
-
-    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) {
-      console.error('Google Weather hourly non-ok:', res.status, await res.text().catch(() => '').then(t => t.slice(0, 200)));
-      return null;
-    }
-    const data = await res.json();
+    const data = await forecast();
+    if (!data) return undefined;
 
     const allHours = (data?.forecastHours ?? []) as any[];
 
@@ -126,24 +131,19 @@ async function checkRainAhead(manilaHour: number, today: string): Promise<RainWi
     };
   } catch (err) {
     console.warn('checkRainAhead failed:', String(err));
-    return null;
+    return undefined;
   }
 }
 
 // ── s84 XS2: staff push for rain within 3 hours (separate from the Telegram warning below; see rainpush.ts) ──
 async function fetchHoursToday(today: string): Promise<HourProb[] | null> {
-  if (!WEATHER_KEY) return null;
-  try {
-    const url = `https://weather.googleapis.com/v1/forecast/hours:lookup?key=${WEATHER_KEY}&location.latitude=${UNIT.lat}&location.longitude=${UNIT.lon}&hours=24`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) { await res.body?.cancel().catch(() => {}); return null; }
-    return hoursFromGoogle(await res.json(), today);
-  } catch { return null; }
+  const data = await forecast();
+  return data ? hoursFromGoogle(data, today) : null;
 }
 // deno-lint-ignore no-explicit-any
-async function staffRainPush(db: any, manilaHour: number, today: string): Promise<void> {
+async function staffRainPush(db: any, manilaHour: number, today: string): Promise<{ skipped?: string }> {
   const PUSH_KEY = 'rain_push_last_at';
-  await runRainPush({
+  return await runRainPush({
     nowMs: () => Date.now(), manilaDate: today, manilaHour,
     hours: () => fetchHoursToday(today),
     brownouts: async () => {
@@ -177,9 +177,15 @@ Deno.serve(withObservability({ functionName: 'rain-alert', route: 'ops' }, async
   if (!cronOrServiceAuthorized(req, Deno.env.get('CASCADE_CRON_SHARED_SECRET'), SERVICE_ROLE)) {
     return new Response(JSON.stringify({ ok: false, error: 'unauthorized' }), { status: 401, headers: JSON_H });
   }
-  const beat = heartbeat(createClient(SUPABASE_URL, SERVICE_ROLE), 'rain-alert-2h');
+  const db = createClient(SUPABASE_URL, SERVICE_ROLE);
+  const beat = heartbeat(db, 'rain-alert-2h');
   try {
     const response = await run();
+    // A night run fetches nothing, so it proves nothing: after a failed day run it records nothing, or the monitor says "works again".
+    if (response.ok && (await response.clone().json()).skipped === 'outside_hours') {
+      const { data } = await db.from('job_heartbeats').select('consecutive_failures').eq('job_name', 'rain-alert-2h').maybeSingle();
+      if (Number(data?.consecutive_failures) > 0) return response;
+    }
     await beat(response.ok ? 'succeeded' : 'failed', response.ok ? null : 'RAIN_ALERT_FAILED');
     return response;
   } catch (error) {
@@ -202,8 +208,15 @@ async function run(): Promise<Response> {
   const db = createClient(SUPABASE_URL, SERVICE_ROLE);
 
   // s84 XS2: tell the staff phones about rain within 3 hours first (never throws, never changes the Telegram path below)
-  await staffRainPush(db, manilaHour, today).catch((e) => console.warn('staffRainPush failed:', String(e).slice(0, 120)));
+  const push = await staffRainPush(db, manilaHour, today).catch((e) => { console.warn('staffRainPush failed:', String(e).slice(0, 120)); return null; });
+  const warned = await opsWarning(db, manilaHour, today);
+  return push?.skipped === 'no_forecast' ? noForecast() : warned;
+}
 
+const noForecast = () => new Response(JSON.stringify({ ok: false, error: 'no_forecast' }), { status: 502, headers: JSON_H });
+
+// deno-lint-ignore no-explicit-any
+async function opsWarning(db: any, manilaHour: number, today: string): Promise<Response> {
   // ① Dedup — already sent today?
   const { data: settingRow } = await db
     .from('app_settings')
@@ -233,6 +246,7 @@ async function run(): Promise<Response> {
 
   // ③ Check rain in 3–4 hours ahead (Google Weather API)
   const rainWindow = await checkRainAhead(manilaHour, today);
+  if (rainWindow === undefined) return noForecast();
   if (!rainWindow) {
     console.log(`rain-alert: no strong rain in +3/+4h window, skipping`);
     return new Response(JSON.stringify({ ok: true, skipped: 'no_rain' }), { status: 200, headers: JSON_H });
