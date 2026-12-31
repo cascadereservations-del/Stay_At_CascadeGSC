@@ -100,7 +100,8 @@ const peso = (n: number) => 'PHP ' + n.toLocaleString('en-US');
  *  "two months" got the generic 28-night line and no total): number words count too. */
 const autoOn = (c: RateCard) => Object.keys(c.auto ?? {}).length > 0; // with Automatic on, a length without dates has no total to say
 function stayNights(text: string): number | null {
-  const m = /\b(\d{1,2})\s*(?:nights?|gabi|days?|araw)\b/i.exec(text);
+  // Nights win over days: "3 days 2 nights" is 2 nights (audit B4 C8). Days alone still count as nights.
+  const m = /\b(\d{1,2})\s*(?:nights?|gabi)\b/i.exec(text) ?? /\b(\d{1,2})\s*(?:days?|araw)\b/i.exec(text);
   if (m) return Number(m[1]);
   // D-269 (live 2026-09-27: "If I book for a month, how much?" got a nightly rate and "the total will be shown on our site").
   const w = /\b(a|an|one|two|three|isang|dalawang|tatlong|usa ka|duha ka|tulo ka|\d{1,2})\s*(month|months|buwan|bulan|weeks?|linggo|semana)\b|\bmonth-?long\b/i.exec(text);

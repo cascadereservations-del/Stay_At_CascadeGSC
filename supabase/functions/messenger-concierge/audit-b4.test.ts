@@ -1,0 +1,43 @@
+// deno test --no-lock --allow-env --allow-read messenger-concierge/audit-b4.test.ts
+// Audit B4 (2026-12-31): one test per fault. The database and the network are fakes; nothing is sent.
+import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+
+(Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown: () => Promise.resolve() });
+const mc = await import('./index.ts');
+
+const now = new Date('2026-12-31T04:00:00Z'); // noon, Dec 31 in Manila
+// deno-lint-ignore no-explicit-any
+type Any = any;
+/** A thread row per read (the last one repeats); every write and table read is recorded. */
+function fakeDb(o: { rows?: Any[]; claim?: { data: unknown; error: unknown }; handoffs?: Any[]; insert?: { data: unknown; error: unknown } } = {}) {
+  const writes: Array<{ table: string; op: string; v: Any }> = [], rpcs: Array<{ name: string; args: Any }> = [];
+  let reads = 0;
+  const rows = o.rows ?? [null];
+  const q = (table: string, op = 'select'): Any => new Proxy({}, { get(_t, k) {
+    if (k === 'then') return (res: (x: unknown) => void) => res({ data: table === 'concierge_handoffs' && op === 'select' ? o.handoffs ?? [] : [], error: null });
+    if (k === 'maybeSingle' || k === 'single') return () => Promise.resolve(
+      table === 'concierge_threads' ? { data: rows[Math.min(reads++, rows.length - 1)], error: null }
+      : table === 'concierge_handoffs' && op === 'insert' ? o.insert ?? { data: { id: 'aaaaaaaa-0000-4000-8000-000000000000' }, error: null } : { data: null, error: null });
+    if (k === 'upsert' || k === 'insert' || k === 'update') return (v: Any) => { writes.push({ table, op: String(k), v }); return q(table, String(k)); };
+    return () => q(table, op);
+  } });
+  const db = { from: (t: string) => q(t), rpc: (name: string, args: Any) => { rpcs.push({ name, args }); return Promise.resolve(name === 'staff_push_claim_v1' && o.claim ? o.claim : { data: null, error: { message: 'not in test' } }); } };
+  return { db: db as Any, writes, rpcs, saved: () => writes.filter((w) => w.table === 'concierge_threads' && w.op === 'upsert').at(-1)?.v };
+}
+const row = (extra: Any = {}) => ({ psid: '900100', guest_name: 'Ana', human_until: null, bot_turns: 1, last_risk: null, last_mid: null, booking_flow: null,
+  history: [{ role: 'guest', text: 'hello', at: new Date(now.getTime() - 3_600_000).toISOString() }, { role: 'bot', text: 'Hello, Ana.', at: new Date(now.getTime() - 3_600_000).toISOString() }], ...extra });
+async function turn(db: Any, text: string, accepted = true, mid = 'm1') {
+  const calls: Array<{ fx: string; text?: string; detail?: Any }> = [];
+  const fx = mc.probeEffects(calls as Any, 'Ana', now);
+  const send = fx.send;
+  fx.send = async (p, t, c) => { await send(p, t, c); return accepted; };
+  await mc.handle(db, { sender: { id: '900100' }, recipient: { id: 'page' }, message: { mid, text } }, 'auto', fx, now);
+  return { calls, sends: calls.filter((c) => c.fx === 'send'), ops: calls.filter((c) => c.fx === 'ops') };
+}
+
+Deno.test('C8: "3 days 2 nights" is priced as 2 nights', () => {
+  for (const [said, out] of [['Jan 19, 3 days 2 nights, how much?', '2027-01-21'], ['how much 3 days 2 nights Jan 19', '2027-01-21'],
+    ['Jan 19 5 days 4 nights po magkano', '2027-01-23'], ['3 days 2 nights from Jan 19 how much', '2027-01-21']]) {
+    assertEquals(mc.pricedStay([said], now), { checkin: '2027-01-19', checkout: out }, said);
+  }
+});
