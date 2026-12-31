@@ -1,4 +1,6 @@
 # Release-ChecklistCards.ps1 - the card checklist (Staff 3.11.34). Windows PowerShell 5.1.
+# LESSON (31 Dec 2026): never move this web app with clasp signed in as rocloyd87. Google then runs it as rocloyd87, which may not send mail
+# (?action=selftest says mail:false). Release it in the editor as cascadereservations: Deploy > Manage deployments > edit > version > Deploy.
 # Order: 1 server (four photos are complete), 2 report e-mail, 3 app. Stops at the first failure; run it again and finished steps are skipped.
 # The server goes first: before it, a report with four photos is marked Incomplete and the fee card is held back.
 $ErrorActionPreference = 'Stop'
