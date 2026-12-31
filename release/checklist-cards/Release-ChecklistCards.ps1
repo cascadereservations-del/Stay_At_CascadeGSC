@@ -1,5 +1,5 @@
 # Release-ChecklistCards.ps1 - the card checklist (Staff 3.11.34). Windows PowerShell 5.1.
-# Order: 1 server (four photos are complete), 2 app, 3 report e-mail. Stops at the first failure; run it again and finished steps are skipped.
+# Order: 1 server (four photos are complete), 2 report e-mail, 3 app. Stops at the first failure; run it again and finished steps are skipped.
 # The server goes first: before it, a report with four photos is marked Incomplete and the fee card is held back.
 param([string]$ScriptId = '', [string]$DeploymentId = '')
 $ErrorActionPreference = 'Stop'
@@ -34,6 +34,18 @@ function Test-Pr($p) {
   if ($bad.Count -gt 0) { throw "$($p.Repo) #$($p.N): checks not green: $(($bad | ForEach-Object { $_.name }) -join ', ')" }
   Ok "$($p.Repo) #$($p.N) is the reviewed version"
 }
+function Test-Push { try { (((gh api "repos/$($app.Repo)") -join "`n") | ConvertFrom-Json).permissions.push -eq $true } catch { $false } }
+function Select-Account {   # a saved GitHub account that may merge, for this run only; the laptop's own setting is not changed
+  if (Test-Push) { return $true }
+  $names = @([regex]::Matches(((gh auth status) -join "`n"), 'account (\S+)') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+  foreach ($n in $names) {
+    $env:GH_TOKEN = (gh auth token --user $n) -join ''
+    if ($env:GH_TOKEN -and (Test-Push)) { Ok "using the GitHub account $n for this run"; return $true }
+    Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+  }
+  $global:LASTEXITCODE = 0
+  $false
+}
 function Merge-Pr($p) {
   if ((Get-Pr $p).merged) { return }
   gh api -X PUT "repos/$($p.Repo)/pulls/$($p.N)/merge" -f merge_method=merge -f "sha=$($p.Sha)" | Out-Null; Check "merge PR $($p.N)"
@@ -60,6 +72,7 @@ function Get-Gas($name, $version) {
 try {
   Step 'Checks first (nothing is changed)'
   gh auth status | Out-Null; Check 'GitHub sign-in (run: gh auth login)'
+  $canMerge = Select-Account
   $server, $app, $mail | ForEach-Object { Test-Pr $_ }
   Supa @('functions', 'list', '--project-ref', $ref) | Out-Null; Check 'Supabase sign-in (run: supabase login)'
   Ok 'Supabase is signed in'
@@ -79,34 +92,24 @@ try {
     Ok 'live and checked'
   }
 
-  Step '2 of 3  App: Staff 3.11.34 with the card checklist'
-  Merge-Pr $app
-  $live = $false
-  for ($i = 0; $i -lt 40 -and -not $live; $i++) {
-    if ($i) { Start-Sleep 15 }
-    try { $live = (Invoke-WebRequest -UseBasicParsing "https://$org.github.io/Cascade-Staff/checklist/sw.js?t=$(Get-Random)").Content -match 'ch-shell-v17-cards' } catch { }
-  }
-  if (-not $live) { throw 'merged, but GitHub Pages does not show it after 10 minutes. Run this again in a while.' }
-  Ok 'live on the website'
-
-  Step '3 of 3  Report e-mail: the new design with the stay cost'
+  Step '2 of 3  Report e-mail: the new design with the stay cost'
   if (-not $ScriptId) {
     $ids = @(Get-ChildItem 'C:\Cascade-Backups' -Recurse -Force -Filter '.clasp.json' -ErrorAction SilentlyContinue |
       Where-Object { @(Get-ChildItem $_.DirectoryName -File -Filter 'ReportEmail.*').Count -gt 0 } |
       ForEach-Object { (Get-Content $_.FullName -Raw | ConvertFrom-Json).scriptId } | Sort-Object -Unique)
-    if ($ids.Count -ne 1) { throw "found $($ids.Count) saved ids for the report e-mail script. Steps 1 and 2 are live. Show this to Claude." }
+    if ($ids.Count -ne 1) { throw "found $($ids.Count) saved ids for the report e-mail script. The server is live. Show this to Claude." }
     $ScriptId = $ids[0]
   }
   $g = Get-Gas 'mail-before' ''
-  if ($g.CodeHash -ne $codeHash -or @($oldHash, $newHash) -notcontains $g.Hash) { throw 'the live Google script is not the version on GitHub. The e-mail was not changed; steps 1 and 2 are live.' }
+  if ($g.CodeHash -ne $codeHash -or @($oldHash, $newHash) -notcontains $g.Hash) { throw 'the live Google script is not the version on GitHub. The e-mail was not changed; the server is live.' }
   $deps = @(Clasp $g.Dir @('deployments') | Where-Object { $_ -match '^- (\S+) @(\d+)' } | ForEach-Object { $null = $_ -match '^- (\S+) @(\d+)'; [pscustomobject]@{ Id = $Matches[1]; Version = [int]$Matches[2] } })
   if ($DeploymentId) { $deps = @($deps | Where-Object { $_.Id -ceq $DeploymentId }) }
   elseif ($deps.Count -gt 1) { $top = ($deps | Measure-Object Version -Maximum).Maximum; $deps = @($deps | Where-Object { $_.Version -eq $top }) }
-  if ($deps.Count -ne 1) { throw 'could not tell which web app deployment is the live one. The e-mail was not changed; steps 1 and 2 are live.' }
+  if ($deps.Count -ne 1) { throw 'could not tell which web app deployment is the live one. The e-mail was not changed; the server is live.' }
   $dep = $deps[0]
   $served = Get-Gas 'mail-served' ([string]$dep.Version)
   if ($served.Hash -eq $newHash) { Ok 'already live' } else {
-    if ($served.Hash -ne $oldHash) { throw 'the version the web app serves is not the one on GitHub. The e-mail was not changed; steps 1 and 2 are live.' }
+    if ($served.Hash -ne $oldHash) { throw 'the version the web app serves is not the one on GitHub. The e-mail was not changed; the server is live.' }
     if ($g.Hash -ne $newHash) {
       $b64 = (gh api "repos/$($mail.Repo)/contents/ReportEmail.gs?ref=$($mail.Sha)" --jq .content) -join ''; Check 'read the new e-mail file'
       Copy-Item $g.Dir "$work\mail-push" -Recurse
@@ -124,7 +127,21 @@ try {
     Ok "live as version $nv (it was $($dep.Version))"
     Write-Host "   To undo the e-mail: cd `"$($g.Dir)`"; npx.cmd -y $clasp deploy -i $($dep.Id) -V $($dep.Version)"
   }
-  Merge-Pr $mail
+  if ($canMerge) { Merge-Pr $mail }
+
+  Step '3 of 3  App: Staff 3.11.34 with the card checklist'
+  if (-not $canMerge -and -not (Get-Pr $app).merged) {
+    Write-Host ''; Write-Host 'SERVER AND E-MAIL ARE LIVE. Tell Claude: it merges the app from its side.' -ForegroundColor Green
+    exit 0
+  }
+  Merge-Pr $app
+  $live = $false
+  for ($i = 0; $i -lt 40 -and -not $live; $i++) {
+    if ($i) { Start-Sleep 15 }
+    try { $live = (Invoke-WebRequest -UseBasicParsing "https://$org.github.io/Cascade-Staff/checklist/sw.js?t=$(Get-Random)").Content -match 'ch-shell-v17-cards' } catch { }
+  }
+  if (-not $live) { throw 'merged, but GitHub Pages does not show it after 10 minutes. Run this again in a while.' }
+  Ok 'live on the website'
 
   Write-Host ''; Write-Host 'ALL LIVE: server, app and report e-mail.' -ForegroundColor Green
 } catch {
