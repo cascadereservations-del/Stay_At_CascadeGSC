@@ -100,6 +100,7 @@ const SAMPLES: Record<string, (l: Lang) => string[]> = {
   qrAckLine: (l) => [P.qrAckLine('Ben', '₱3,382', l), P.qrAckLine('', '₱3,382', l)],
   longStayLine: (l) => [P.longStayLine(l)],
   DISCOUNT_HOST_PAST: (l) => [P.DISCOUNT_HOST_PAST[l]],
+  greetBack: () => [P.greetBack('Our direct rate starts at PHP 1,780 per night.', 'Ben'), P.greetBack('Yes, parking is free.', null)],
   cancelReply: (l) => [P.cancelReply(l)],
   holdCancelLine: (l) => (['cancel', 'receipt', 'change'] as const).map((k) => P.holdCancelLine(k, 'Ben Munez', 'Oct 20 to 22', l)),
   paidClaimLine: (l) => [P.paidClaimLine(true, 'Ben', 'DIR-1', l), P.paidClaimLine(false, null, 'DIR-1', l)],

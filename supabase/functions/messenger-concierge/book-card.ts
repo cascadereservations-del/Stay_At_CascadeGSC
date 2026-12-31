@@ -26,6 +26,12 @@ export const CARD_ALLOWED: ReadonlySet<string> = Object.freeze(new Set((
   'night nights stay unit room place house overnight weekend week month pax person people adults kids guest guests gabi gabii ' + // stay nouns
   'available availability open vacant vacancy bakante libre ' + 'book reserve ' + MONTHS + ' ' + DAYS + ' ' + WHENS
 ).split(' ')));
+/** Words of an EARLIER question about the home by somebody who is still choosing. A closed list too, for old turns only; the message of now keeps CARD_ALLOWED.
+ *  Not here, on purpose: every word that is absent above, and what a guest asks from inside (wifi, aircon, tv, password, towel, code, door). */
+export const CARD_ASKED_BEFORE: ReadonlySet<string> = Object.freeze(new Set((
+  'pool location located address where saan asa near nearby parking pet pets dog dogs cat cats allowed allow bring discount discounts promo promos bigger bang mas malaking wala meron ' +
+  'photo photos picture pictures pics video review reviews amenities details info inquire inquiry kitchen bedroom bedrooms bed beds sleep big private only ok okay yes no not do you your have has'
+).split(' ')));
 const MONTH_SET = new Set(MONTHS.split(' '));
 const isNumber = (w: string) => /^\d{1,4}$/.test(w);
 const isOrdinal = (w: string) => /^\d{1,2}(?:st|nd|rd|th)$/.test(w);
@@ -36,11 +42,11 @@ function tokens(s: string): string[] {
   return t ? t.split(/\s+/) : [];
 }
 /** Every token is allowed ("in" only after a month or before a number, ordinal or month); an empty list is not. */
-function allAllowed(tk: string[]): boolean {
+function allAllowed(tk: string[], before = false): boolean {
   if (!tk.length) return false;
   return tk.every((w, i) => {
     if (w === 'in') return MONTH_SET.has(tk[i - 1] ?? '') || isNumber(tk[i + 1] ?? '') || isOrdinal(tk[i + 1] ?? '') || MONTH_SET.has(tk[i + 1] ?? '');
-    return CARD_ALLOWED.has(w) || isNumber(w) || isOrdinal(w);
+    return CARD_ALLOWED.has(w) || (before && CARD_ASKED_BEFORE.has(w)) || isNumber(w) || isOrdinal(w);
   });
 }
 const AVAIL_SET = new Set('available availability open vacant vacancy bakante libre'.split(' '));
@@ -69,7 +75,7 @@ export function replyStates(reply: string, now: Date = new Date()): boolean {
 /** Section 9 (1) and (3): the history (every guest turn, any age) and this message are all on the allowed list, and this message holds one ask. */
 export function newStayAsk(text: string, priorGuest: string[]): boolean {
   const tk = tokens(text);
-  return allAllowed(tk) && oneAsk(tk) && priorGuest.every((p) => allAllowed(tokens(p)));
+  return allAllowed(tk) && oneAsk(tk) && priorGuest.every((p) => allAllowed(tokens(p), true));
 }
 /** The conditions, all required: every word of the guest's turns is on the allowed list, this message asks about a stay, and Cassy's reply carries the rate or dates (or asks for them).
  *  `history` is the thread's turns BEFORE this one. No card for an unreadable history, an empty or attachment turn, or a history at the 32-entry cap (older turns are unseen). */
