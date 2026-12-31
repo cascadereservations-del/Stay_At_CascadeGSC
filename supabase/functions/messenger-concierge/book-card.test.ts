@@ -527,3 +527,15 @@ Deno.test('a price question with dates and guests (step offer) gets the button; 
   assertEquals(cardBlock(gate), null);
   for (const s of ['pax', 'contact', 'confirm', 'await_receipt']) assertEquals(cardBlock({ ...gate, flowStep: s }), 'flow_past_dates', s);
 });
+Deno.test('button handle: a stay ask with dates and guests goes to step offer and gets one button; the "yes please" after it goes to the details and gets none', async () => {
+  // deno-lint-ignore no-explicit-any
+  const turn = async (row: Row, text: string) => { const { db, writes } = fakeDb(row); const calls: Call[] = [];
+    await handle(db as any, { sender: { id: row.psid }, recipient: { id: 'page' }, message: { mid: 'm-' + text.length, text } }, 'auto', probeEffects(calls as any, 'Heather', now), now);
+    const w = writes.filter((x) => x.table === 'concierge_threads').map((x) => x.v as any).find((v) => v.booking_flow);
+    return { flow: w?.booking_flow, history: w?.history, cards: calls.filter((c) => c.fx === 'card').length }; };
+  const row = { ...base({ history: [] }), psid: 'probe:offer1' };
+  const a = await turn(row, 'I want to book Dec 14 to 16 for 2 guests');
+  assertEquals([a.flow?.step, a.cards], ['offer', 1]);
+  const b = await turn({ ...row, history: a.history, booking_flow: a.flow } as Row, 'yes please');
+  assertEquals([b.flow?.step, b.cards], ['contact', 0]);
+});
