@@ -89,7 +89,7 @@ Deno.test('card gate: each blocker alone closes it, with its reason', () => {
     [{ hostHeld: true }, 'host_held'],
     [{ handoff: true }, 'handoff'], [{ hostOpen: 1 }, 'handoff'],
     [{ risk: 'access' }, 'risk'], [{ risk: 'policy_exception' }, 'risk'], [{ risk: 'uncertain' }, 'risk'],
-    [{ flowStep: 'pax' }, 'flow_past_dates'], [{ flowStep: 'offer' }, 'flow_past_dates'], [{ flowStep: 'contact' }, 'flow_past_dates'], [{ flowStep: 'confirm' }, 'flow_past_dates'], [{ flowStep: 'await_receipt' }, 'flow_past_dates'],
+    [{ flowStep: 'pax' }, 'flow_past_dates'], [{ flowStep: 'contact' }, 'flow_past_dates'], [{ flowStep: 'confirm' }, 'flow_past_dates'], [{ flowStep: 'await_receipt' }, 'flow_past_dates'],
     [{ hasBooking: true }, 'booked'],
     [{ longStay: true }, 'long_stay'],
   ];
@@ -520,4 +520,10 @@ Deno.test('button handle: "I want to book" sent with a photo gives no button', a
   // deno-lint-ignore no-explicit-any
   await handle(db as any, { sender: { id: 'probe:pic1' }, recipient: { id: 'page' }, message: { mid: 'm-pic', text: 'I want to book', attachments: [{ type: 'image', payload: { url: 'https://example.test/a.jpg' } }] } }, 'auto', probeEffects(calls as any, 'Heather', now), now);
   assertEquals(calls.filter((c) => c.fx === 'card').length, 0, JSON.stringify(calls));
+});
+
+Deno.test('a price question with dates and guests (step offer) gets the button; the steps after the yes do not', () => {
+  const gate: CardGate = { mode: 'auto', replySent: true, text: 'Magkano po for 2 guests, February 10 to 12?', asked: true, staying: false, verified: false, hostHeld: false, handoff: false, hostOpen: 0, risk: 'routine', flowStep: 'offer', hasBooking: false, longStay: false };
+  assertEquals(cardBlock(gate), null);
+  for (const s of ['pax', 'contact', 'confirm', 'await_receipt']) assertEquals(cardBlock({ ...gate, flowStep: s }), 'flow_past_dates', s);
 });
