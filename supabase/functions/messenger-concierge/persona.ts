@@ -100,9 +100,9 @@ export const signFirst = (reply: string, greetNow: boolean): string =>
   !greetNow || !reply.trim() || reply.trimEnd().endsWith(SIGNATURE) ? reply : `${reply.trimEnd()}\n\n${SIGNATURE}`;
 /** A guest who wrote before and is back after 12 hours is greeted by name (Messenger test 2026-12-31: the model answered cold after 3 months). */
 export const greetBack = (reply: string, name: string | null): string => {
-  if (!reply.trim() || /^\s*(?:hi|hello|hey|good (?:morning|afternoon|evening|day)|welcome|kumusta|maayong|magandang)\b/i.test(reply)) return reply;
+  if (!reply.trim() || /^\s*(?:hi|hello|hey|good (?:morning|afternoon|evening|day)|welcome|kumusta|maayong|magandang)\b/i.test(reply) || /\b(?:hear(?:ing)? from you|you back|welcome back|you again)\b/i.test(reply.slice(0, 120))) return reply;
   const n = first(name), hi = `${n ? `Hi ${n}` : 'Hello'}, it's good to hear from you again.`;
-  const m = n ? new RegExp(`^\\s*${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?: po)?,\\s*(\\p{L})`, 'iu').exec(reply) : null; // "Ben, our rate..." after "Hi Ben" says the name twice
+  const m = n ? new RegExp(`^\\s*${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?: po)?,\\s*([\\p{L}\\d])`, 'iu').exec(reply) : null; // "Ben, our rate..." after "Hi Ben" says the name twice
   return `${hi}\n\n${m ? m[1].toUpperCase() + reply.slice(m[0].length) : reply.trimStart()}`;
 };
 /** D-297.3 / D-299.10: the first reply's one question - their dates, gently, and no link (the conversation stays here). */
@@ -487,9 +487,9 @@ export const houseRule = (kind: 'party' | 'pets' | 'guests', lang?: Lang) => {
     bis: `Ang Cascade kay hilom nga private retreat for registered guests, suited to rest and work rather than parties or events, ug quiet hours from 10 PM to 6 AM. If naa moy gamay nga occasion nga gi-plano, ${host}`,
   });
   if (kind === 'pets') return by(lang, {
-    en: `We know pets are family, and we'd love to say yes. For now our home is pet-free, so that guests with allergies can stay comfortably. For anything we can do to help, ${host}`,
-    tl: `We know po na family ang pets, and we'd love to say yes. For now pet-free po ang home, para comfortable ang guests na may allergies. For anything we can do to help, ${host}`,
-    bis: `We know nga family ang pets, and we'd love to say yes. For now pet-free ang home, para comfortable ang guests nga naay allergies. For anything we can do to help, ${host}`,
+    en: `We know pets are family, and we wish we could welcome yours. Our home is pet-free, so that guests with allergies can stay comfortably. For anything we can do to help, ${host}`,
+    tl: `We know po na family ang pets, and we wish we could welcome yours. Pet-free po ang home, para comfortable ang guests na may allergies. For anything we can do to help, ${host}`,
+    bis: `We know nga family ang pets, and we wish we could welcome yours. Pet-free ang home, para comfortable ang guests nga naay allergies. For anything we can do to help, ${host}`,
   });
   return by(lang, {
     en: `${CAPACITY.en} Overnight stays are for the guests on the booking, and day visitors are welcome with advance notice. For anything beyond that, ${host}`,

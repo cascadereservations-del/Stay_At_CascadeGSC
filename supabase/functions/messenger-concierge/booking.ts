@@ -115,7 +115,7 @@ export function openAsk(text: string): 'pure' | 'mixed' | null {
 const OFFER_YES_RE = /^\W*(yes|yes please|yes po|sure|of course|ok(ay)?( po)?|sige( po)?|oo( po)?|opo|go|please do|proceed|set (it|them) aside)\b/i;
 const OFFER_NO_RE = /^\W*(no|not (yet|now)|hindi( po)?|dili|wala( pa)?|later|maybe later)\b/i;
 /** "wala po bang mas malaking discount?" opens on wala and is a question, not a no (Messenger test 2026-12-31: it cancelled the offer). */
-const offerNo = (t: string) => OFFER_NO_RE.test(t) && !/\?|\b(ba|bang|discount(ed)?|tawad|promo|mas mura|cheaper)\b/i.test(t);
+const offerNo = (t: string) => OFFER_NO_RE.test(t) && !/^\W*(?:(?:wala|hindi|dili)(?: na| pa)?(?: po)?(?: na| pa)? ba(?:ng)?|(?:no|wala)(?: po| pong)?(?: any| mas malaking)? (?:discounts?|promos?|tawad))\b/i.test(t);
 const ASK_RE = /\?|\b(magkano|how much|pila|tagpila|hm|pwede|can (i|we)|is (it|there)|are there|meron)\b/i;
 export const PRICE_RE = /\b(how much|magkano|tagpila|pila|price|rate|cost|hm)\b/i;
 const QUESTION_WORD_RE = /\b(magkano|pila|tagpila|hm|how|what|where|when|which|why|do you|does|can|could|pwede|puwede|is (it|there)|are there|meron|ano|saan|paano|asa|unsa)\b/i;

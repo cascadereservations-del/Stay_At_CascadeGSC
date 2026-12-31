@@ -1842,8 +1842,9 @@ Reply in Messenger: ${link}`));
       if (withNotice !== reply) console.log('turnover_notice', JSON.stringify({ psid, day: openStay.checkin }));
       reply = withNotice;
     }
+    // Never on a flow, payment or booking reply: those open with their own words.
+    if (greetNow && !handoff && !flowReply && !flowImage && !heldFlow && !closer && !stayingNow && thread.history.some((h) => h.role === 'bot')) reply = greetBack(reply, thread.guest_name);
     reply = dropRepeats(nameOnce(reply, thread.guest_name)); // D-311.5; s78: nothing said twice in one message: the greeting named the guest, so no paragraph opens on the name again
-    if (greetNow && !handoff && !flowImage && !closer && !stayingNow && thread.history.some((h) => h.role === 'bot')) reply = greetBack(reply, thread.guest_name);
     if (greetNow && !handoff && !flowImage) reply = signFirst(reply, true);
     lint = flowFollowUp ? [] : lintReply(reply, text, { firstTurn: !thread.history.length, name: thread.guest_name, cap: stayPayTurn ? STAY_PAY_CAP : undefined });
     if (lint.length) console.warn('voice_lint', JSON.stringify({ psid, lint, reply: reply.slice(0, 160) }));
