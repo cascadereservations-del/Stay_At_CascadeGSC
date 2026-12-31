@@ -478,23 +478,14 @@ Deno.test('card off: the message that gets a card when on gets none through hand
     assert(fx.includes('send') && !fx.includes('card'), JSON.stringify(fx));
   } finally { CARD.on = true; }
 });
-Deno.test('button rule: her own answer with the booking link, or a plain stay question; never with a photo or an empty message', () => {
-  const link = `We have a kitchen and Wi-Fi.\n\n👉 ${SITE_URL}`;
-  assert(cardAsked('Is it good for a family with a baby?', link, [], false, T0)); // words outside the closed list, but Cassy invites to the site
-  assert(cardAsked('How much per night?', QUOTE, [], false, T0));
-  assertFalse(cardAsked('Is it good for a family with a baby?', NOTHING, [], false, T0));
-  assertFalse(cardAsked('How much per night?', QUOTE, [], true, T0)); assertFalse(cardAsked('Is it good?', link, [], true, T0));
-  assertFalse(cardAsked('', link, [], false, T0));
+Deno.test('button rule: a plain stay question; never with a photo, and never for a guest who already has a booking', () => {
+  const link = `Check-in is from 2:00 PM. Which dates?\n\n👉 ${SITE_URL}`;
+  assert(cardAsked('How much per night?', QUOTE, [], false, T0)); assertFalse(cardAsked('How much per night?', QUOTE, [], true, T0));
+  for (const s of ['What time is our check in tomorrow?', 'We arrive tomorrow, how do we get in?', 'I booked on Airbnb', 'may booking na po kami', 'I have a reservation', 'nakabayad na ko', 'papunta na kami', 'naka book na po kami', 'padulong na mi']) assertFalse(cardAsked(s, link, [], false, T0), s);
 });
 Deno.test('button handle: "I want to book" sent with a photo gives no button', async () => {
   const { db } = fakeDb({ ...base({ history: [] }), psid: 'probe:pic1' }); const calls: Call[] = [];
   // deno-lint-ignore no-explicit-any
   await handle(db as any, { sender: { id: 'probe:pic1' }, recipient: { id: 'page' }, message: { mid: 'm-pic', text: 'I want to book', attachments: [{ type: 'image', payload: { url: 'https://example.test/a.jpg' } }] } }, 'auto', probeEffects(calls as any, 'Heather', now), now);
   assertEquals(calls.filter((c) => c.fx === 'card').length, 0, JSON.stringify(calls));
-});
-Deno.test('button rule: a guest who already has a booking gets no button on a reply with the link', () => {
-  const link = `Check-in is from 2:00 PM.\n\n👉 ${SITE_URL}`;
-  for (const s of ['What time is our check in tomorrow?', 'We arrive tomorrow, how do we get in?', 'I booked on Airbnb', 'naka book na po kami', 'nagbook na ako', 'about my reservation', 'paid na po ako', 'parating na po kami']) assertFalse(cardAsked(s, link, [], false, T0), s);
-  assertFalse(cardAsked('Is there parking?', link, [g('We booked your place on Airbnb', 3)], false, T0));
-  for (const s of ['Is there parking?', 'Is it good for a family?', 'What time is check in?']) assert(cardAsked(s, link, [g('Hi po', 1)], false, T0), s);
 });

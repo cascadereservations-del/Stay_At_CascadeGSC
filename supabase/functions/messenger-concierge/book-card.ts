@@ -1,7 +1,6 @@
 // D-472 (contract sections 4 and 5): Cassy's one booking card and the chat menu. Pure: the words, the Messenger bodies and the gate; the sends live in index.ts.
 // The card is one Messenger button template after Cassy's own answer to a price, date or booking question, once per conversation, English only for every guest.
 import { datesOf } from './booking.ts';
-import { SITE_URL } from '../_shared/cascade-core/facts.ts';
 
 export const SITE_BOOK_URL = 'https://cascadereservations-del.github.io/Stay_At_CascadeGSC/';
 export const CARD_TEXT = 'You may view open dates and our direct rate here, whenever you are ready. 🌿';
@@ -89,12 +88,9 @@ export function cardWanted(text: string, reply: string, history: unknown, now: D
   return newStayAsk(t, prior) && replyStates(reply, now);
 }
 
-// Words of a guest who already has a stay: no button. A missed button is fine, a booking button to a booked guest is not.
-const HAS_STAY_RE = /\b(?:book(?:ed|ing (?:ref|code|number))|(?:nag|naka|nakapag|na)[- ]?book|airbnb|(?:our|my|aming?|ming|akong?|among) (?:booking|reservation|stay|check[- ]?(?:in|out))|reserved|arriv\w*|(?:pa|da)rating|we(?:'re| are) (?:here|on our way|coming)|paid|bayad|balance|get in(?:side)?|door code)\b/i;
-/** The button follows Cassy's own answer that invites to the booking site, or a plain stay question (cardWanted). A photo sent with text = no button: the words alone do not show what it is. */
+/** A photo sent with text = no button: the words alone do not show what it is. (A wider rule, "her reply has the site link", was tried and dropped: a guest with a booking got the button.) */
 export const cardAsked = (text: string, reply: string, history: unknown, hasAttachment: boolean, now: Date = new Date()): boolean =>
-  !!text.trim() && !hasAttachment && (cardWanted(text, reply, history, now) ||
-    (reply.includes(SITE_URL) && Array.isArray(history) && ![text, ...history.filter((h) => h?.role === 'guest').map((h) => String(h.text ?? ''))].some((t) => HAS_STAY_RE.test(t))));
+  !hasAttachment && cardWanted(text, reply, history, now);
 
 /** The Send API body: a button template with one web_url button. RESPONSE window: it follows Cassy's reply to the guest's own message. */
 export function cardPayload(psid: string) {
