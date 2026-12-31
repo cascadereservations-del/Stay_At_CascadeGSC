@@ -11,7 +11,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { classify, draftFailureNote, gate, houseRuleKind, isLongChat, modeFrom, needsDatesFirst, statedName, stayLines, type RiskCode, type StayRow } from './policy.ts';
-import { askedNoDates, ACK_SUGGEST, addressName, ATTACHMENT_REPLY, HANDOFF, LONG_CHAT, LONG_CHAT_NOTE, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
+import { askedNoDates, ACK_SUGGEST, addressName, greetBack, ATTACHMENT_REPLY, HANDOFF, LONG_CHAT, LONG_CHAT_NOTE, holdOffer, accessVerify, attachmentNoted, houseVerifyAsk, priorityAsk, priorityRetry, priorityUnmatched, priorityVerified, closers, handoffFollowUp, voiceNote, botReply as botLine, datesFirstLine, pastStayAsk, datesTaken, discountHostLine, DISCOUNT_HOST_PAST, houseRule, compose, nudgeReady, receiptAlready, receiptLapsed, receiptRetry, receiptThanks, seeHomeLine, signFirst, submitFailed, haggleLine, haggleHold, promoFirst, turnoverNotice, warmClause, type PromoFacts } from './persona.ts';
 import { JEV_INTENTS, jevRoute, primaryLang, routeRisk, type JevRoute } from './jev.ts'; // D-271
 import { turnStats } from './stats.ts'; // D-285
 import { longStayFirst, needsCalendarCheck } from './booking.ts';
@@ -1842,6 +1842,8 @@ Reply in Messenger: ${link}`));
       if (withNotice !== reply) console.log('turnover_notice', JSON.stringify({ psid, day: openStay.checkin }));
       reply = withNotice;
     }
+    // Never on a flow, payment or booking reply: those open with their own words.
+    if (greetNow && !handoff && !flowReply && !flowImage && !heldFlow && !closer && !stayingNow && thread.history.some((h) => h.role === 'bot')) reply = greetBack(reply, thread.guest_name);
     reply = dropRepeats(nameOnce(reply, thread.guest_name)); // D-311.5; s78: nothing said twice in one message: the greeting named the guest, so no paragraph opens on the name again
     if (greetNow && !handoff && !flowImage) reply = signFirst(reply, true);
     lint = flowFollowUp ? [] : lintReply(reply, text, { firstTurn: !thread.history.length, name: thread.guest_name, cap: stayPayTurn ? STAY_PAY_CAP : undefined });

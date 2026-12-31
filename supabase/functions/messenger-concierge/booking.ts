@@ -114,6 +114,8 @@ export function openAsk(text: string): 'pure' | 'mixed' | null {
 /** SPEC-14 (D-184): the answers to the hold offer ("Shall we hold those dates for you?") */
 const OFFER_YES_RE = /^\W*(yes|yes please|yes po|sure|of course|ok(ay)?( po)?|sige( po)?|oo( po)?|opo|go|please do|proceed|set (it|them) aside)\b/i;
 const OFFER_NO_RE = /^\W*(no|not (yet|now)|hindi( po)?|dili|wala( pa)?|later|maybe later)\b/i;
+/** "wala po bang mas malaking discount?" opens on wala and is a question, not a no (Messenger test 2026-12-31: it cancelled the offer). */
+const offerNo = (t: string) => OFFER_NO_RE.test(t) && !/^\W*(?:(?:wala|hindi|dili)(?: na| pa)?(?: po)?(?: na| pa)? ba(?:ng)?|(?:no|wala)(?: na| pa| po| pong| kayo| kayong| any| bigger| other| more| mas malaking)* (?:discounts?|promos?|tawad))\b/i.test(t);
 const ASK_RE = /\?|\b(magkano|how much|pila|tagpila|hm|pwede|can (i|we)|is (it|there)|are there|meron)\b/i;
 export const PRICE_RE = /\b(how much|magkano|tagpila|pila|price|rate|cost|hm)\b/i;
 const QUESTION_WORD_RE = /\b(magkano|pila|tagpila|hm|how|what|where|when|which|why|do you|does|can|could|pwede|puwede|is (it|there)|are there|meron|ano|saan|paano|asa|unsa)\b/i;
@@ -786,7 +788,7 @@ function answerStep(flow: Flow, text: string, now = new Date(), name: string | n
         f.quoted = true;
         return ask(`${rateLine({ ...f, checkin: f.alt.start, checkout: f.alt.end }, now)}\n\n${P.holdOffer(one, L)}`);
       }
-      if (!d[0] && f.alt && OFFER_NO_RE.test(text)) return { flow: { ...f, step: 'cancelled', alt: undefined }, reply: P.cancelReply(L), action: 'cancelled' };
+      if (!d[0] && f.alt && offerNo(text)) return { flow: { ...f, step: 'cancelled', alt: undefined }, reply: P.cancelReply(L), action: 'cancelled' };
       f.alt = undefined;
       if (!d[0]) return retry('dates');
       if (d[0] < today) return ask(P.pastDate(L));
@@ -830,7 +832,7 @@ function answerStep(flow: Flow, text: string, now = new Date(), name: string | n
       return f.children ? ask(`${P.partyWelcome(f.pax, L, f.children)}\n\n${prompt(f, null, false, now)}`) : ask();
     }
     case 'offer': {
-      if (OFFER_NO_RE.test(text)) return { flow: { ...f, step: 'cancelled' }, reply: P.cancelReply(L), action: 'cancelled' };
+      if (offerNo(text)) return { flow: { ...f, step: 'cancelled' }, reply: P.cancelReply(L), action: 'cancelled' };
       // SPEC-39 3.6: the yes may carry a thank-you or a good night - returned before the details ask.
       if (OFFER_YES_RE.test(text)) { f.step = 'contact'; return ask(f.name || f.phone || f.email ? undefined : P.detailsAsk(P.first(name), L, true, P.echoOf(text))); }
       // s79 (probe 2026-10-08: "2 nights lng po ang pwde mabook :(" after Oct 19 to 22 was offered got the 3-night price again): a

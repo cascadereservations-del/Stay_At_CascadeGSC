@@ -26,6 +26,17 @@ export const CARD_ALLOWED: ReadonlySet<string> = Object.freeze(new Set((
   'night nights stay unit room place house overnight weekend week month pax person people adults kids guest guests gabi gabii ' + // stay nouns
   'available availability open vacant vacancy bakante libre ' + 'book reserve ' + MONTHS + ' ' + DAYS + ' ' + WHENS
 ).split(' ')));
+/** An EARLIER turn that is one whole question about the home, by somebody who is still choosing. Whole shapes, never single words: "I have a room for tonight" is made of
+ *  harmless words and is a guest (review 2026-12-31). For old turns only. Politeness words are taken off first. */
+const POLITE = new Set('hi hello good morning afternoon evening maam sir po pong opo please thanks thank ba'.split(' '));
+const ASKED_BEFORE_RE = new RegExp('^(?:' + [
+  'location',
+  '(?:(?:may|meron|is there|do you have|any|with|free)(?: bang| a| any| free)? )?(?:swimming pool|pool|parking|parking space)',
+  '(?:do you allow|are|is|can i bring|pwede|allowed)(?: ang| a| the| my)? (?:pets?|dogs?|cats?|aso|pusa)(?: allowed)?', '(?:pets?|dogs?|cats?) allowed',
+  '(?:(?:may|meron|wala|any|no|is there|do you have)(?: bang| a| any)? )?(?:mas malaking |bigger )?(?:discounts?|promos?)',
+  '(?:(?:may|meron|do you have|can i see)(?: bang| the| any| some)? )?(?:photos?|pictures?|pics)(?: of the (?:unit|place|house|room))?',
+].join('|') + ')$');
+const askedBefore = (tk: string[]): boolean => ASKED_BEFORE_RE.test(tk.filter((w) => !POLITE.has(w)).join(' '));
 const MONTH_SET = new Set(MONTHS.split(' '));
 const isNumber = (w: string) => /^\d{1,4}$/.test(w);
 const isOrdinal = (w: string) => /^\d{1,2}(?:st|nd|rd|th)$/.test(w);
@@ -69,7 +80,7 @@ export function replyStates(reply: string, now: Date = new Date()): boolean {
 /** Section 9 (1) and (3): the history (every guest turn, any age) and this message are all on the allowed list, and this message holds one ask. */
 export function newStayAsk(text: string, priorGuest: string[]): boolean {
   const tk = tokens(text);
-  return allAllowed(tk) && oneAsk(tk) && priorGuest.every((p) => allAllowed(tokens(p)));
+  return allAllowed(tk) && oneAsk(tk) && priorGuest.every((p) => allAllowed(tokens(p)) || askedBefore(tokens(p)));
 }
 /** The conditions, all required: every word of the guest's turns is on the allowed list, this message asks about a stay, and Cassy's reply carries the rate or dates (or asks for them).
  *  `history` is the thread's turns BEFORE this one. No card for an unreadable history, an empty or attachment turn, or a history at the 32-entry cap (older turns are unseen). */
