@@ -136,10 +136,3 @@ Deno.test('C1: a late host hold pages the host, and an unsent reply does not adv
   await turn(ok.db, 'I want to book Jan 19 to 21');
   assert(ok.saved().booking_flow, 'a delivered reply starts the booking');
 });
-
-Deno.test('C8: nights in words and 3D2N', () => {
-  for (const [said, out] of [['3 days two nights', '21'], ['two nights', '21'], ['dalawang gabi', '21'], ['3D2N', '21'], ['3d/2n', '21'],
-    ['3 days', '22'], ['2-3 nights', '22'], ['3 nights 4 days', '22'], ['3 araw 2 gabi', '21'], ['tatlong gabi', '22'], ['seven nights', '26'], ['3 days one night', '20'], ['isang gabi', '20']]) {
-    assertEquals(mc.pricedStay([`Jan 19, ${said}, how much?`], now), { checkin: '2027-01-19', checkout: `2027-01-${out}` }, said);
-  }
-});

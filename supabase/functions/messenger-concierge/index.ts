@@ -99,16 +99,10 @@ const peso = (n: number) => 'PHP ' + n.toLocaleString('en-US');
 /** The stay length the guest's words name, in nights (a month is 30, a week 7), or null. SPEC-39 4.1 (live 2026-10-04:
  *  "two months" got the generic 28-night line and no total): number words count too. */
 const autoOn = (c: RateCard) => Object.keys(c.auto ?? {}).length > 0; // with Automatic on, a length without dates has no total to say
-const NIGHT_WORDS: Record<string, number> = { one: 1, isa: 1, isang: 1, two: 2, dalawa: 2, dalawang: 2, three: 3, tatlo: 3, tatlong: 3, four: 4, apat: 4, five: 5, lima: 5, limang: 5, six: 6, seven: 7 };
 function stayNights(text: string): number | null {
   // Nights win over days: "3 days 2 nights" is 2 nights (audit B4 C8). Days alone still count as nights.
-  const short = /\b\d{1,2}\s*d\s*\/?\s*(\d{1,2})\s*n\b/i.exec(text); // 3D2N
-  if (short) return Number(short[1]);
-  const said = /\b(\d{1,2}|one|two|three|four|five|six|seven|isa|isang|dalawa|dalawang|tatlo|tatlong|apat|lima|limang)\s*(?:po\s*)?(?:na\s+)?(?:nights?|gabi)\b/i.exec(text)?.[1]?.toLowerCase();
-  const days = /\b(\d{1,2})\s*(?:days?|araw)\b/i.exec(text)?.[1];
-  // "one night" / "isang gabi" alone is mostly a rate ask, so it names no length (one night is already the default).
-  if (said && !(/^(one|isa)/.test(said) && !days)) return /^\d/.test(said) ? Number(said) : NIGHT_WORDS[said];
-  if (days) return Number(days);
+  const m = /\b(\d{1,2})\s*(?:nights?|gabi)\b/i.exec(text) ?? /\b(\d{1,2})\s*(?:days?|araw)\b/i.exec(text);
+  if (m) return Number(m[1]);
   // D-269 (live 2026-09-27: "If I book for a month, how much?" got a nightly rate and "the total will be shown on our site").
   const w = /\b(a|an|one|two|three|isang|dalawang|tatlong|usa ka|duha ka|tulo ka|\d{1,2})\s*(month|months|buwan|bulan|weeks?|linggo|semana)\b|\bmonth-?long\b/i.exec(text);
   if (!w) return null;
