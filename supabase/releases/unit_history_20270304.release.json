@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "release_id": "unit_history_20270304",
-  "phase": "expand",
+  "phase": "backfill",
   "source": {
     "branch": "claude/unit-tab",
     "commit": "52b0c0a10f04f9718b71c9a3aef3d838c9a7c1c2"
