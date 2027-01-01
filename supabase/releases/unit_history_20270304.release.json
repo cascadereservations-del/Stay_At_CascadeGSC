@@ -4,13 +4,13 @@
   "phase": "backfill",
   "source": {
     "branch": "claude/unit-tab",
-    "commit": "5a8872b61abfadaa5aedc7f60a2d3995a872da74"
+    "commit": "edfc703b458710a3b5425c85258bd54600410d7a"
   },
   "migrations": [
     "20270304000000_unit_history.sql"
   ],
   "migration_sha256": {
-    "20270304000000_unit_history.sql": "751663ebdc665d5f2cc82e0a002264b047a5e8872f7e42b51fb11bb43ff422d3"
+    "20270304000000_unit_history.sql": "aa67c809de6326cec6dcce57849b6e3d1d2eddc14102eed91b470c257aeea162"
   },
   "backup": {
     "required": true,
