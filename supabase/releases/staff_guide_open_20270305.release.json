@@ -15,10 +15,10 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270101T042132Z",
-    "verified_at": "2027-01-01T04:29:09.291Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270101T093845Z",
+    "verified_at": "2027-01-01T09:47:30.000Z",
     "production_rule": "One new nullable column on guide_staff_sessions and one new function. No existing row, function or grant changes.",
-    "notes": "Restore point of 1 January, 12:21 Manila time. Replaced by a fresh one before applying when the release takes one."
+    "notes": "Fresh backup of 1 January, 17:47 Manila time."
   },
   "forward_verification": [
     {
