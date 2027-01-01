@@ -15,10 +15,10 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261229T015215Z",
-    "verified_at": "2026-12-29T01:58:20.970Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270101T042132Z",
+    "verified_at": "2027-01-01T04:29:09.291Z",
     "production_rule": "One new table and two new functions. No existing table, row, function or grant changes.",
-    "notes": "Placeholder restore point. The release script takes a fresh backup and stamps it here before applying."
+    "notes": "Fresh backup, restore check passed (339 ledger rows)."
   },
   "forward_verification": [
     {

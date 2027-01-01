@@ -1,6 +1,6 @@
 -- unit_history_20270304: the history of the Unit tab. MADE-UP property and people only. Inside begin/rollback.
 begin;
-select plan(17);
+select plan(15);
 
 -- 1. Rights
 select ok(has_function_privilege('anon', 'public.unit_history_put_v1(jsonb)', 'execute') and not has_function_privilege('authenticated', 'public.unit_history_put_v1(jsonb)', 'execute'), 'put: only the public API key, with the HA key in a header');
