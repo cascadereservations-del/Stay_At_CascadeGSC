@@ -19,7 +19,7 @@ create table if not exists public.unit_history (
   data jsonb not null check (jsonb_typeof(data) = 'object' and octet_length(data::text) <= 2000),
   primary key (property_id, kind, at));
 alter table public.unit_history enable row level security;
-revoke all on public.unit_history from public, anon, authenticated;
+revoke all on public.unit_history from public, anon, authenticated, service_role;
 
 create or replace function public.unit_history_put_v1(p jsonb)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
@@ -80,6 +80,6 @@ begin
   return v_out;
 end $$;
 
-revoke all on function public.unit_history_put_v1(jsonb), public.unit_history_v1() from public, anon, authenticated;
+revoke all on function public.unit_history_put_v1(jsonb), public.unit_history_v1() from public, anon, authenticated, service_role;
 grant execute on function public.unit_history_put_v1(jsonb) to anon; -- HA has the public API key and its own secret key
 grant execute on function public.unit_history_v1() to authenticated;

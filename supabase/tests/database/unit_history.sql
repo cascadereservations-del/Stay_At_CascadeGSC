@@ -11,6 +11,8 @@ select ok(not has_table_privilege('authenticated', 'public.unit_history', 'selec
 -- 2. Fixture
 insert into public.properties(id, name, is_active) values ('ee500000-0000-4000-8000-0000000000b1', 'Synthetic Unit', true);
 insert into public.unit_link(property_id, key_sha256) values ('ee500000-0000-4000-8000-0000000000b1', encode(sha256(convert_to(repeat('z', 48), 'UTF8')), 'hex'));
+-- the owner can see every property and unit_caller_v1 takes the lowest linked one: only the made-up unit stays linked (rolled back)
+delete from public.unit_link where property_id <> 'ee500000-0000-4000-8000-0000000000b1';
 insert into auth.users(id) select ('ee700000-0000-4000-8000-0000000000a' || n)::uuid from generate_series(1, 5) n;
 insert into public.staff_access_profiles(user_id, role, disabled_at) values ('ee700000-0000-4000-8000-0000000000a1', 'owner', null), ('ee700000-0000-4000-8000-0000000000a2', 'admin', null),
   ('ee700000-0000-4000-8000-0000000000a3', 'cleaner', null), ('ee700000-0000-4000-8000-0000000000a4', 'finance', null), ('ee700000-0000-4000-8000-0000000000a5', 'admin', now() - interval '1 day');
