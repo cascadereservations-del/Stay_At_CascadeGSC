@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_history_20270304",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/unit-tab",
+    "commit": "52b0c0a10f04f9718b71c9a3aef3d838c9a7c1c2"
+  },
+  "migrations": [
+    "20270304000000_unit_history.sql"
+  ],
+  "migration_sha256": {
+    "20270304000000_unit_history.sql": "24e62d80eeea2278ed055a5e1a4b4483f36e75c50ece8466dedafdfdda06a9a3"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20261229T015215Z",
+    "verified_at": "2026-12-29T01:58:20.970Z",
+    "production_rule": "One new table and two new functions. No existing table, row, function or grant changes.",
+    "notes": "Placeholder restore point. The release script takes a fresh backup and stamps it here before applying."
+  },
+  "forward_verification": [
+    {
+      "name": "rights",
+      "query": "select has_function_privilege('anon','public.unit_history_put_v1(jsonb)','execute') and has_function_privilege('authenticated','public.unit_history_v1()','execute') and not has_function_privilege('anon','public.unit_history_v1()','execute') and not has_table_privilege('authenticated','public.unit_history','select')",
+      "expect": true
+    },
+    {
+      "name": "row_security",
+      "query": "select relrowsecurity from pg_class where oid = 'public.unit_history'::regclass",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "drop",
+        "action": "apply supabase/rollbacks/20270304_unit_history.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. The app hides the history cards when the function is missing."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "New names only. The old app and the old job do not call them."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite unit_history has not passed on a restored copy",
+    "the Opus review has not passed"
+  ]
+}
