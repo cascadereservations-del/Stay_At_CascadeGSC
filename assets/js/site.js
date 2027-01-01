@@ -119,7 +119,7 @@ ready() {
   if (document.readyState === 'complete') setTimeout(later, 1200); else window.addEventListener('load', () => setTimeout(later, 1200));
 }
 /* ---------- visitor analytics, only with a yes ---------- */
-consent() { if (!CLARITY) return; const v = store('localStorage', 'cascade.analytics'); if (v === null || v === undefined) setTimeout(() => this.setState({ ask: true }), 2500); else if (v) this.clarity(); }
+consent() { if (!CLARITY || window.top !== window) return; const v = store('localStorage', 'cascade.analytics'); if (v === null || v === undefined) setTimeout(() => this.setState({ ask: true }), 2500); else if (v) this.clarity(); }
 choose(v) { store('localStorage', 'cascade.analytics', v); this.setState({ ask: false }); if (v) this.clarity(); this.nudge(); }
 clarity() {
   if (window.clarity) return; const c = window.clarity = function () { (c.q = c.q || []).push(arguments); };
