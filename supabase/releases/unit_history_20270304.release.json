@@ -10,7 +10,7 @@
     "20270304000000_unit_history.sql"
   ],
   "migration_sha256": {
-    "20270304000000_unit_history.sql": "24e62d80eeea2278ed055a5e1a4b4483f36e75c50ece8466dedafdfdda06a9a3"
+    "20270304000000_unit_history.sql": "751663ebdc665d5f2cc82e0a002264b047a5e8872f7e42b51fb11bb43ff422d3"
   },
   "backup": {
     "required": true,

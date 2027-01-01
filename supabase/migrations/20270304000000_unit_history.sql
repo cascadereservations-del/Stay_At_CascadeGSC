@@ -7,7 +7,7 @@
 
 do $g$ begin
   if to_regprocedure('public.unit_caller_v1()') is null or to_regclass('public.door_sensor_lines') is null
-     or to_regclass('public.door_lock_records') is null or to_regclass('public.utility_rates') is null then
+     or to_regclass('public.door_lock_records') is null or to_regclass('public.door_lock_status') is null or to_regclass('public.utility_rates') is null then
     raise exception 'unit_history needs unit_status (20270210000000), door_app_r2 (20270216000000) and utility_rates' using errcode = '55000';
   end if;
 end $g$;
@@ -73,7 +73,9 @@ begin
               where l.property_id = c.property_id and l.at > v_now - interval '48 hours'), '[]'),
     'rules', coalesce((select jsonb_agg(jsonb_build_array(q.t, q.d->'cmd', q.d->'why', q.d->'d') order by q.t desc) from (select t, d from h where kind = 'rule' order by at desc limit 20) q), '[]'),
     'restart', coalesce((select jsonb_agg(t order by at) from h where kind = 'restart' and at > v_now - interval '7 days'), '[]'),
-    'health', coalesce((select d->'d' from h where kind = 'health' order by at desc limit 1), '[]'))
+    'health', coalesce((select d->'d' from h where kind = 'health' order by at desc limit 1), '[]'::jsonb)
+              || coalesce((select jsonb_build_array(jsonb_build_array('Door lock', extract(epoch from k.entry_read_at)::bigint, k.battery))
+                    from public.door_lock_status k where k.property_id = c.property_id), '[]'::jsonb))
   into v_out;
   return v_out;
 end $$;
