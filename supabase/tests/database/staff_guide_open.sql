@@ -34,7 +34,7 @@ select is(pg_temp.open_as(1)->>'ok', 'true', 'the 50th session');
 insert into public.guide_staff_sessions(token_hash, expires_at, pin_fp) select encode(extensions.digest('y', 'sha256'), 'hex'), now() + interval '1 hour', public.guide_staff_pin_fp_v1();
 select is(pg_temp.open_as(1)->>'reason', 'busy', 'over the cap: busy');
 insert into t select 4, jsonb_build_object('before', public.guide_secrets_v1(j->>'token')->>'ok') from t where n = 3;
-update public.app_settings set value = to_jsonb('synthetic'::text) where key = 'admin_pin_hash';
+insert into public.app_settings(key, value) values ('admin_pin_hash', to_jsonb('synthetic'::text)) on conflict (key) do update set value = excluded.value;
 select is((select j->>'before' from t where n = 4) || ' ' || (select public.guide_secrets_v1(j->>'token')->>'ok' from t where n = 3), 'true false', 'a changed staff code ends it');
 
 select * from finish();
