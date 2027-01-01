@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "release_id": "staff_guide_open_20270305",
+  "phase": "expand",
+  "source": {
+    "branch": "claude/guide-from-staff-app",
+    "commit": "f841c71dee7f13648a7d3cc7abc1dc2355ad4358"
+  },
+  "migrations": [
+    "20270305000000_staff_guide_open.sql"
+  ],
+  "migration_sha256": {
+    "20270305000000_staff_guide_open.sql": "89a2aa2e8584122c8a15cfaf8df40e36c761bd084ea3ba2a7b977d1f6053891a"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270101T042132Z",
+    "verified_at": "2027-01-01T04:29:09.291Z",
+    "production_rule": "One new nullable column on guide_staff_sessions and one new function. No existing row, function or grant changes.",
+    "notes": "Restore point of 1 January, 12:21 Manila time. Replaced by a fresh one before applying when the release takes one."
+  },
+  "forward_verification": [
+    {
+      "name": "rights",
+      "query": "select has_function_privilege('authenticated','public.staff_guide_open_v1()','execute') and not has_function_privilege('anon','public.staff_guide_open_v1()','execute') and not has_table_privilege('authenticated','public.guide_staff_sessions','select')",
+      "expect": true
+    },
+    {
+      "name": "column",
+      "query": "select exists(select 1 from information_schema.columns where table_schema='public' and table_name='guide_staff_sessions' and column_name='staff_user_id')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270305_staff_guide_open.sql; the Staff app then opens the guide as a guest sees it"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. Without the function the app opens the guide as a guest sees it."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "New names only. guide_staff_session_v1 and guide_staff_device_v1 name their columns, so the new column stays null for them."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000",
+    "any forward verification query returns anything other than its expected value",
+    "the pgTAP suite staff_guide_open has not passed",
+    "the design and Fable review findings are not fixed"
+  ]
+}
