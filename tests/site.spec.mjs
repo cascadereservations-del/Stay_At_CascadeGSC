@@ -238,17 +238,42 @@ test.describe('the page', () => {
     await swipe(200, 150, 200, 500); await swipe(5, 300, 300); expect(await at()).toBe('-1'); expect(net.errors).toEqual([]); await ctx.close();
   });
 
-  test('the swipe hint comes after 10 seconds on the first page only, centred, and never again once the guest has swiped', async ({ browser }) => {
+  test('the swipe hint comes after 8 seconds on the first page only, centred, and never again once the guest has swiped', async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, baseURL: test.info().project.use.baseURL }), page = await ctx.newPage(); await page.clock.install(); await open(page);
-    const hint = page.locator('.hintS'); await page.clock.runFor(9000); await expect(hint).toHaveCount(0); await page.clock.runFor(1500); await expect(hint).toHaveText('Swipe to see more');
+    const hint = page.locator('.hintS'); await page.clock.runFor(7000); await expect(hint).toHaveCount(0); await page.clock.runFor(1500); await expect(hint).toHaveText('Swipe to see more');
     expect(Math.abs(await hint.locator('span').evaluate((e) => { const b = e.getBoundingClientRect(); return (b.left + b.right) / 2 - innerWidth / 2; }))).toBeLessThan(1);
-    await page.getByRole('button', { name: 'Reviews', exact: true }).last().click(); await expect(hint).toHaveCount(0); await page.clock.runFor(30000); await expect(hint).toHaveCount(0); await page.goBack(); await page.clock.runFor(10500); await expect(hint).toHaveCount(1);
+    await page.getByRole('button', { name: 'Reviews', exact: true }).last().click(); await expect(hint).toHaveCount(0); await page.clock.runFor(30000); await expect(hint).toHaveCount(0); await page.goBack(); await page.clock.runFor(8500); await expect(hint).toHaveCount(1);
     await page.evaluate(() => { const el = document.elementFromPoint(300, 300), t = (x) => new Touch({ identifier: 1, target: el, clientX: x, clientY: 300 }), f = (n, x) => el.dispatchEvent(new TouchEvent(n, { bubbles: true, touches: n === 'touchend' ? [] : [t(x)], changedTouches: [t(x)] })); f('touchstart', 300); f('touchend', 100); });
     await expect(page).toHaveURL(/#studio$/); await page.clock.runFor(30000); await expect(hint).toHaveCount(0); await ctx.close();
   });
 
   test('photos: only the ones on screen are asked for at the start', async ({ page }) => {
     const got = []; page.on('request', (r) => { if (/images\/site\/[\w-]+\.webp/.test(r.url())) got.push(r.url()); }); await open(page); await page.waitForTimeout(500); expect(new Set(got).size).toBeLessThanOrEqual(3);
+  });
+
+  const phone = async (browser) => { const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, baseURL: test.info().project.use.baseURL }), page = await ctx.newPage(), got = new Set(); page.on('request', (r) => { const m = /images\/site\/([\w-]+)\.webp/.exec(r.url()); if (m) got.add(m[1]); }); return { ctx, page, got }; };
+  const sharp = '.ph.fone.on:not(.lq)', stand = '.ph.fone.on.lq';
+
+  test('photos: the next one is in before the guest swipes, and Save Data fetches nothing early', async ({ browser }) => {
+    const a = await phone(browser); await open(a.page); await expect.poll(() => a.got.has('soluna-m')).toBe(true); await a.page.waitForLoadState('networkidle');
+    await a.page.getByRole('button', { name: 'Discover', exact: true }).last().click(); await expect(a.page.locator(sharp)).toHaveAttribute('src', /soluna-m\.webp$/); await expect(a.page.locator(stand)).not.toHaveAttribute('src', /./); await expect.poll(() => a.got.has('edsai-m')).toBe(true); await a.ctx.close();
+    const b = await phone(browser); await b.page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true } })); await open(b.page); await b.page.waitForTimeout(2500); expect([...b.got]).toEqual(['coffee-m']); await b.ctx.close();
+  });
+
+  test('photos: a slow or failed one has a stand-in, comes in when it can, and never blocks the page', async ({ browser }) => {
+    const { ctx, page } = await phone(browser); let go, down = true, tries = 0; const gate = new Promise((ok) => { go = ok; });
+    await page.route(/site\/studio-[\w-]+-m\.webp/, async (r) => { await gate; return r.continue(); }); await page.route(/site\/soluna-m\.webp/, (r) => { tries++; return down ? r.abort() : r.continue(); });
+    const net = await open(page); await page.goto('/#studio'); await expect(page.locator(stand)).toHaveAttribute('src', /^data:image\/webp/); await expect(page.locator(stand)).toHaveCSS('opacity', '1'); await expect(page.locator(sharp)).not.toHaveAttribute('src', /./);
+    go(); await expect(page.locator(sharp)).toHaveAttribute('src', /-m\.webp$/); await expect(page.locator(sharp)).toHaveCSS('opacity', '1');
+    await page.goto('/#discover'); await expect.poll(() => tries).toBeGreaterThan(0); await expect(page.locator(stand)).toHaveCSS('opacity', '1'); await expect(page.locator(sharp)).not.toHaveAttribute('src', /./);
+    down = false; await expect(page.locator(sharp)).toHaveAttribute('src', /soluna-m/, { timeout: 8000 }); expect(net.errors).toEqual([]); await ctx.close();
+  });
+
+  test('photos: the one that leaves keeps its picture while it fades, forwards, backwards and on a jump', async ({ browser }) => {
+    const { ctx, page } = await phone(browser); await open(page, { url: '/#studio' }); const src = () => page.locator(sharp).getAttribute('src', { timeout: 5000 });
+    await expect(page.locator(sharp)).toHaveAttribute('src', /-m\.webp$/); let was = await src();
+    for (const i of [4, 3, 2, 0, 2, 3]) { await page.locator('.bars button').nth(i).click(); expect(await page.locator('.ph.fone:not(.on):not(.lq)').evaluateAll((e) => e.map((x) => x.getAttribute('src')))).toContain(was); await expect(page.locator(sharp)).toHaveAttribute('src', /-m\.webp$/); was = await src(); }
+    await ctx.close();
   });
 
   for (const [w, h] of [[320, 640], [360, 740], [375, 667], [390, 844], [430, 932], [820, 1180], [1024, 768], [1280, 720], [1440, 900], [1920, 1080]]) {

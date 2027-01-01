@@ -98,15 +98,38 @@ const BIG = 'That file is over 10 MB. Please choose a screenshot of your receipt
 const WHO = ['guests', 'name', 'cc', 'phone', 'email', 'mates', 'co2', 'req', 'rq2', 'pay', 'dep']; /* kept with a hold, so it can be finished in another tab */
 const KEEP = ['tab', 'step', 'view', 'ci', 'co', 'guests', 'name', 'cc', 'phone', 'email', 'mates', 'co2', 'req', 'rq2', 'pay', 'dep', 'hold', 'posted', 'done'];
 
+/* a 20 px copy of every photo, blurred by site.css: it holds the place until the photo itself is in */
+const TINY = { 'bedside-m': 'UklGRoAAAABXRUJQVlA4IHQAAAAQBACdASoLABUAPtFUpEuoJKOhsAgBABoJYgCdMoR3ACFxXel+r+kIkAD+4jlJlXCX3C4cviaVmaI8+RJ2ItnMEMZNJPryNS0quLrU0nrwXo/Ho4//yZvm7kLTWhDVbI8nMBsJA83I0BJjKGOx3CFD7VAAAA==', 'bedside': 'UklGRngAAABXRUJQVlA4IGwAAADwAwCdASoUAA0APtFWo0uoJKMhsAgBABoJQBWABEMr+5UGVIfwn+tMAP7n+PO3d8Bca8Fy7eXZII47merfpYE8/iyaA0sH2KBaxrCummXB2OShvcsL6yKIym6lmFjSv43c/1K/H/RBJxwUEAA=', 'coffee-m': 'UklGRogAAABXRUJQVlA4IHwAAAAQBACdASoLABUAPtFUo0uoJKMhsAgBABoJYwCdMoADgeYpWjm7DhZN4AD+zfkHT/ihnge3vuufgyn/vNkdliduwv9ityb0COQMhaDQgNz2I8qD+tqdmGV8uIwYdilNlnWQw27phN+/5sojxXj9gokv3AQhfJGSiEsBMAAA', 'coffee': 'UklGRnQAAABXRUJQVlA4IGgAAADwAwCdASoUAA0APtFWpEuoJKOhsAgBABoJYwCdG1/AWRKUNMXh74voAP7w+JJZs+moIVIuSt0A36KeaaCMTBypbXiJ+CdBmNR52FsbvgAWUFYYfKe8dN2ugMNn3aBQAzvlH6JLMOAAAA==', 'edsai': 'UklGRnwAAABXRUJQVlA4IHAAAADwAwCdASoUAA0APtFWpEuoJKOhsAgBABoJYwCw7CG6gR99HrBu10sAAP7qewUQizUk1EMRoRswSXoQXlgD65XpONc6uUxPFB5EH6NBISs0Hxlbsnei1Vz7HyFcMG2Ngz6eLcUBx57rzd9ekd9C44wA', 'euphoria': 'UklGRpIAAABXRUJQVlA4IIYAAABwBACdASoUAA4APtFUo0uoJKMhsAgBABoJaACdMoGv/gNpM0y0SsLsKiOXAAD+7NG29vDIDc6rEcnDnd/14Hl/uKvONVnlMHpqTrqE1Lj84rL6MBPKtJvoxrmn+tuSbtSRhAnmIzEThneI8h0r/uTXzEI7F3Z9m6K0r2K7EnJp1yN2E4AAAA==', 'gumasa': 'UklGRnYAAABXRUJQVlA4IGoAAAAwBACdASoUAA0APtFUo0uoJKMhsAgBABoJYgCxDDZDMmFWu6cm1Se+2QAA/uk5WB2L7cKdsZTsaFnZQ8KVX9W6bn01bVBu8EJBB+nHehaM1dg1BHq42cJgUU6MwfbEPeFXsyA+QHnY4HgA', 'kitchen-m': 'UklGRogAAABXRUJQVlA4IHwAAAAwBACdASoLABUAPtFUo0uoJKMhsAgBABoJYgCdMoADTpN4ZYfmpJ7GRUAA/urBBCg52RBI6ijUP+/pzgpONnxFG/ndT41LYVss1focvvMLf7jhTOD++hE2H8ZXh9iw/FYLky/H4Z/GHOa3mhZGRffAAXzcFDUHYP0XpYAA', 'kitchen': 'UklGRnoAAABXRUJQVlA4IG4AAADwAwCdASoUAA0APtFUo0uoJKMhsAgBABoJZQAAW41IywzrkuTPkSmAAP7F2tRZnELExvkkLEc/HI6mw1FLnctjSGjSrhXPupXW9VaYZzrigQDZ5Q1RPLC6/Kc967SQqSLf4Py96v8fq3+2UAkgAA==', 'lake-sebu': 'UklGRngAAABXRUJQVlA4IGwAAABQBACdASoUAA0APtFWo0uoJKMhsAgBABoJZACdH8GJ/gPf/QzRcU0awYsAAP6xYYBHtTZwu36C1mZnfrSGxMiSejkpQ9DvxRalSvH+uDN9pL4X+q8ZZumPYKT+jFsW5RY8FgFIL9t2oFgAAAA=', 'lamps-m': 'UklGRoAAAABXRUJQVlA4IHQAAADQAwCdASoLABUAPtFUo0uoJKMhsAgBABoJQBOgBCs4UfLiL07dX3AA3R/JMX8K08sXgkPbR+jbRwr+7lzvjFobTngxNGp3eV23/WCa0Be/GdXLoMghqyaMDm3WVBlwM6L3vmkkuecB94iIIcbHVCgwCigAAA==', 'lamps': 'UklGRpgAAABXRUJQVlA4IIwAAAAwBACdASoUAA0APtFUo0uoJKMhsAgBABoJYgCdMoR3ACPgu+SEMMLe1CAA/bOCLgE6IYLwHcaw2zOwKyDcZ6p2YMOGgrs8TDzmjVhZax+q+AbqKAN1DTIxDiuFkHb76/QiR1js9H4+m4RGbuYkSS1fUCcBTe1WtV32j/N1gFVnMhwbfnvIA4DbQNfAAA==', 'linen-m': 'UklGRl4AAABXRUJQVlA4IFIAAACwAwCdASoLABUAPtFUo0uoJKMhsAgBABoJYwCdMoADTs8vsxxVYAD+x2hOO7hAqDmG4lIb6WRBtKgE2GM/Fj86QpoIHbN4IMDcAZeGqksUzEAA', 'linen': 'UklGRmYAAABXRUJQVlA4IFoAAADQAwCdASoUAA0APtFWpEuoJKOhsAgBABoJYwCdAB6OwnWGI8ROYqAA/rIEoIAIGkaPiEfynrJxEg2x2QgztGPnbwOkuQMUOZ5lyd0KdJsZUDs0nqHbQTunAAA=', 'mugs-m': 'UklGRmwAAABXRUJQVlA4IGAAAADQAwCdASoLABUAPtFWo0uoJKMhsAgBABoJZQAAWpw8jRD6Y4ILJYAA/tdQinASCiWrYobzGGU6QZ0zvj24D7SfFoq6bH6yYY4/HZ0Nn7ozT0y+enobYKDJJhNBIEMBAAA=', 'mugs': 'UklGRmQAAABXRUJQVlA4IFgAAACwAwCdASoUAA0APtFUo0uoJKMhsAgBABoJZQAAOxl03etOTtrMAAD+ySjoJE3JSNeTCepuS68b+eptoGoSdZS5gz0XhXpr9zBnoFG627JY3CLtrrygAUAA', 'night-m': 'UklGRo4AAABXRUJQVlA4IIIAAAAwBACdASoLABUAPtFWo0uoJKMhsAgBABoJQBOmUI8DBR3/GHIQlwMXx4AAyZcy8lR0q4YFkRF3Q8NmuScz96Xq2eKjtBGh+rzOzyiVw6Fl0BSzUaxMFkcznRlqhzZsr+4CW9usf5msRwt4aw96u73oTLEhjbQH7GCWRXlZn6rm4AAA', 'night': 'UklGRn4AAABXRUJQVlA4IHIAAACQAwCdASoUAA0APtFWo0uoJKMhsAgBABoJQBOgAnZOaHQnf1VgANbpXPbqRiiJrQJZKXz4SDcVyh7O5IULLmQWEg9ZUGYa1cb4yyN9lSkTFo7ps2Ysuy8uvaK3+PW3zxOYE+u+pDj/5hTnJDrZ3Sm+AAA=', 'porch-m': 'UklGRoYAAABXRUJQVlA4IHoAAAAwBACdASoLABUAPtFUo0uoJKMhsAgBABoJQBOmUABWumSUNTDEheWCmwAA/sB0u9vpnj39YuTQ38wlRxh5KXlrpk9zVbXZfpYtBeKZ+NPLbZjL1LLXKjxBL6mTcxuADCW5z29mMMo94ijnhCrbHZjah+DEcxkoIzXAAA==', 'porch': 'UklGRnwAAABXRUJQVlA4IHAAAADwAwCdASoUAA0APtFUo0uoJKMhsAgBABoJQBOmUABF5S6UyJ+D29AAAP7QTWGL1h7rvv6tzq4rTvXk7HuZcI/bn2K3hmd0VjVvUmBko/7HJBVdQzxufuL0Uu6Xol8AbOTggOGKq5hrovsFLl7JoAAA', 'queen-tuna': 'UklGRnYAAABXRUJQVlA4IGoAAAAQBACdASoUAA4APtFUo0uoJKMhsAgBABoJYwCsIExB4VteyrGlUDkMAADdc/Z0V/ygMPi3xQW049eby8T5D8+Y9iKXzqjAAP+rZPe/qAjcTEs1RdkwiS+FRYGghz7VY8lMd/ZQwF/JwAAA', 'rest-m': 'UklGRnIAAABXRUJQVlA4IGYAAAAQBACdASoLABUAPtFUo0uoJKMhsAgBABoJYwCdMoACtQE1EajdKAdKsAD5ts8/ka0Rda7PiIERWyiBi9VzJ2Sb9HtkpOFPyxC/2jjv+qu7BtBj375ionA2eHddyCe0W1AQSwA6AAA=', 'rest': 'UklGRnQAAABXRUJQVlA4IGgAAAAwBACdASoUAAwAPtFWo0uoJKMhsAgBABoJZQCdMoAC2/kVgz18x2utBCgA9D81JUzBys5RCjEZgfbN+NszIBXAMBjdz7w2se0y7h32nb8PUzd7oUQWRmUlbvRKDWuu8GqAyN8DzgAAAA==', 'safi': 'UklGRmoAAABXRUJQVlA4IF4AAACwAwCdASoUAAsAPtFUpEuoJKOhsAgBABoJZAAAT9aBvzQd1VvvgAD+7V/gqL/wrTSNHyJBzdIWzPLOPXroeWP6X5ZfWpBnVbyKwW+gfzGuXlL7kdWMch4k6jD+uAAA', 'sanchez-peak': 'UklGRm4AAABXRUJQVlA4IGIAAACwAwCdASoUAAsAPtFUo0uoJKMhsAgBABoJZQC7AB7HkTvlT+8AAAD+9ZnIP+oCj+8g0u2Sxhc/4Xsf+jno67PZ4AwcFbS6rlD0ZNdYwh1Mu10xZoyHYAcE7wQr/VfSEbLwAA==', 'sarangani-bay': 'UklGRmAAAABXRUJQVlA4IFQAAADwAwCdASoUAAsAPtFUo0uoJKMhsAgBABoJZQC06CKVROr1VUtWolAAAPyO7x/Tej6w7laLA7zweQQ+mPOvU0g0jdwO95mOhjWB2JSD813TE5EAAAA=', 'seven-monkeys': 'UklGRoAAAABXRUJQVlA4IHQAAADwAwCdASoUAA4APtFUpEuoJKOhsAgBABoJYgCdACHcD/jPouEfpWwAAP7vZRkGTwVD7EeDVyY5jhNIXbCeGOr6g2+4yz41STDDAcQRCAVW1BrP2mwQjNofo7RZNcs2NAr8csgbn9oeZjVkTLHUTavxYLgAAA==', 'sg-farm': 'UklGRpwAAABXRUJQVlA4IJAAAACwAwCdASoUAA0APtFUo0uoJKMhsAgBABoJaACdIExCOfa6DtaSMAD9tXXxcNBA4MMqRdvq75NXR2JUYqSSyqQYLH2EJpna7wX0V6OlgnZ1ggWlg+U1MsRqkbR9dfT2AtRB84syiMN9SLMz04fs39XyJFk0hk00Yhl1J3WXD3fBJtw60MsJpYClmbmGARuRcAA=', 'sofa-m': 'UklGRpQAAABXRUJQVlA4IIgAAAAQBACdASoLABUAPtFUo0uoJKMhsAgBABoJYgCdACIB63l6cFb+s1d6AAD+jG7oj9ANQ8iSDJkW31zadne2nRfd3vvHbFuoffBv/SLPZAEJBJp7gRiiatRTvcqCz+rtqFJo3c1IR/FNCm1eakj5NJX/5xBwflXBetucUGGEu0Yh2ufYdc+zgAAA', 'sofa': 'UklGRoYAAABXRUJQVlA4IHoAAADwAwCdASoUAAwAPtFUo0uoJKMhsAgBABoJYgCdACLKQBgd57Y4bjYAAPa4advb6kGawIbgr3G9uRwZQCQmMPVdagcynI8Mi2VEzODf8jtfwCZ8jraJ8z0t3VhhOTlzV1s/8O+SH48MkrHx1I13+5G6BA/qIaIrfJ5AAA==', 'soluna': 'UklGRp4AAABXRUJQVlA4IJIAAABwBACdASoUABAAPtFUo0uoJKMhsAgBABoJZgCdMoLT9A3+iLT+m7d0lmHZAAD+29j6hrd893wulgmotw9TWJfn5FAeK5vjp9v/TNf/qvhZri4p/Y8NJpagx1anUj6jtHIJc0dLUbnFqyKj6oXtf+CRwjNLlFyS4knHeMRACWxsjQaZiJ15Zs4qjYo9RKW7HUAAAA==', 'studio-day-m': 'UklGRpQAAABXRUJQVlA4IIgAAABQBACdASoLABUAPtFWo0uoJKMhsAgBABoJYgCdMoJYAArnGBlTNqjiZNiAAP7FtpFyNIHUZYQzCynd0JpAcDH+XsyPsUPGm3yrSxNKF6TXtRj349FwbC/Vwx74DWqP9YbZvlGtSEhrv/1qUEeo+4WoZRQv6VetzEoWTavvoYlen8iEyMZXQAAA', 'studio-day': 'UklGRpAAAABXRUJQVlA4IIQAAABQBACdASoUAA0APtFUo0uoJKMhsAgBABoJQBOmUGbaaP01XmbT0c+t3n8QAP7nqa7FxtlZjH1JCOpeTPQ5IHta5XB7M5hedM7h4s/kg4Mo2t1TkkJnaJajDY3utDWkBCXdXbr8AZq2e1/f3G/qDH6+Naa7V1FO/BCobuIqXk12PXIAAAA=', 'studio-evening-m': 'UklGRnYAAABXRUJQVlA4IGoAAACwAwCdASoLABUAPtFUo0uoJKMhsAgBABoJZQCdAB478aU6ae5rwADU2aQDXxhlmWcCjJXm496Nx2V6HIrPWmdatLcNol2fjS/mE2cwZAyLq5TIy18c3HBwfCox02mEXNVAvpNNkSA2+AAA', 'studio-evening': 'UklGRn4AAABXRUJQVlA4IHIAAACQAwCdASoUAA0APtFUo0uoJKMhsAgBABoJYwCdABuMaE6idIuQAMwksjwGhs6B1De7aOEhGLtldBtV8GidxspJZ7sFUKRx0LrbOA4/8QGuRRbmAXlZbCjmj9b4hw9cL4Q65+7YT+CbXTbwsby6CH2EAAA=', 'towels-m': 'UklGRngAAABXRUJQVlA4IGwAAAAQBACdASoLABUAPtFUpEuoJKOhsAgBABoJZQCsACFZuh2mEMzhq6GK4AD+12DOt8SBoGmD2EFu1ZCEV+E8bBkDwzoMx2ssmzH9nfZTSg2H96MY26ohCGnRNx9fh9WHAF4pLInsURJJnXSgAAA=', 'towels': 'UklGRogAAABXRUJQVlA4IHwAAAAwBACdASoUAAwAPtFUo0uoJKMhsAgBABoJZQC06YyK1Xj4QganBZYxFgAA/ueSwYtfYBDqElj/efUoAVnrgC5SR1hTYvyTCTQxTqQ6Je4KCuxKa13bfA8wuxgAuPYLSzr7QhX1fAHPbhvquVV1fLQ6pWjpvWyPNjfE+YAA', 'valley-high': 'UklGRnoAAABXRUJQVlA4IG4AAABQAwCdASoUAA0APtFUo0uoJKMhsAgBABoJQBYdgbFDyaaj4AD8EQBX/1TN/Ld6f6kqnwIQ0h8ETlceJnbHiSmdmBkpspbzmKEnAY0407S8RR7tfMlHBrSxHPdfKQRUdX00l7LhkdU0mTj5hoAAAA==' };
+const NARROW = '(max-aspect-ratio:66/100)'; /* the phone files of the places are cut to 7:10; a wider screen needs the whole photo */
+/* Save Data or a 2G line: no photo is fetched before it is opened */
+const thrifty = () => { const c = navigator.connection; return !!c && (c.saveData || /2g/.test(c.effectiveType || '')); };
+
 class Site extends window.DCLogic {
 constructor() {
   super();
   this.state = { tab: 'home', step: 1, view: today().slice(0, 7), ci: '', co: '', guests: 2, name: '', cc: '+63', phone: '', email: '', mates: ['', ''], co2: false, req: '', rq2: false, pay: 'g', dep: 0, hold: null, posted: null, done: null,
     shot: 0, place: 0, story: 0, copied: '', zoom: false, q: false, big: false, rec: null, busy: '', err: {}, note: '', back: false, q1: null, qErr: 0, blocked: [], cal: '' };
-  this.seen = {}; this.got = {};
+  this.got = {}; this.full = {}; this.soft = {}; this.seen = {}; this.bad = {}; this.at = {}; this.near = []; this.warms = [];
 }
-/* the photo is asked for only when it is about to show, and only in the size this screen uses */
-pic(src, on, k) { const want = this.phone === (k === 4); if (on && want) this.seen[src] = 1; return this.seen[src] ? src : null; }
+/* fetches and decodes one photo. A failed one leaves its stand-in up and is tried again while it is open, on the next visit, and when the line is back */
+get(src, low) {
+  if (this.got[src]) return; const i = this.got[src] = new Image(); if (low) i.fetchPriority = 'low'; i.src = src;
+  i.decode().catch((e) => { if (!i.naturalWidth) throw e; }).then(() => { this.full[src] = 1; this.bad = {}; if (src === this.cur) this.render(); else this.warm(); }, () => {
+    delete this.got[src]; this.bad[src] = 1; if (src === this.first) this.first = '';
+    if (src === this.cur) { this.render(); clearTimeout(this.again); this.again = setTimeout(() => { if (src === this.cur) this.get(src); }, 3000); } else this.warm();
+  });
+}
+/* the photo of the open screen. It gets its address only when it is ready to paint, so it fades in over its stand-in and never pops;
+   the first one of a visit is already on its way (index.html) and shows as it comes in */
+pic(src, on, want) {
+  if (on && want && this.cur !== src) { this.first ??= src; this.soft[src] = !this.full[src]; this.cur = src; this.get(src); }
+  return (this.full[src] || src === this.first) && (this.seen[src] || (on && want)) ? (this.seen[src] = 1, src) : null;
+}
+/* ahead of the guest, one at a time: the next photo, the one before, then (page at rest) the first photo of every tab */
+warm() {
+  if (!this.loaded || !this.full[this.cur] || thrifty()) return;
+  const need = (x) => !this.full[x] && !this.bad[x], src = this.near.find(need) || (this.rested && this.warms.find(need)); if (src) this.get(src, !this.near.includes(src));
+}
 ready() {
   const mq = matchMedia('(max-width:760px)'); mq.addEventListener('change', () => { this.phone = mq.matches; this.render(); });
   this.gestures(); this.nudge(); this.consent();
@@ -115,8 +138,10 @@ ready() {
   window.addEventListener('popstate', () => this.route());
   window.addEventListener('online', () => { if (this.state.cal !== 'ok') this.loadCal(); });
   this.route(true); this.loadCal(); this.quote(); this.facts(); this.weather();
-  const later = () => { ['studio-evening', 'rest', 'porch', 'soluna', 'lamps'].forEach((n) => { new Image().src = 'assets/images/site/' + n + (this.phone && n !== 'soluna' ? '-m' : '') + '.webp'; }); };
-  if (document.readyState === 'complete') setTimeout(later, 1200); else window.addEventListener('load', () => setTimeout(later, 1200));
+  matchMedia(NARROW).addEventListener('change', () => this.render());
+  const go = () => { this.loaded = true; this.warm(); setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { this.rested = true; this.warm(); }), 1200); };
+  window.addEventListener('online', () => { this.bad = {}; this.get(this.cur); this.warm(); });
+  if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
 }
 /* ---------- visitor analytics, only with a yes ---------- */
 consent() { if (!CLARITY || window.top !== window) return; const v = store('localStorage', 'cascade.analytics'); if (v === null || v === undefined) setTimeout(() => this.setState({ ask: true }), 2500); else if (v) this.clarity(); }
@@ -127,12 +152,15 @@ clarity() {
   const el = document.createElement('script'); el.async = true; el.src = 'https://www.clarity.ms/tag/' + CLARITY; document.head.appendChild(el);
 }
 /* ---------- one swipe path through the whole site: home, studio photos, rest, stories, places, reserve ---------- */
-flow(d) {
-  const s = this.state; if (s.q || s.zoom || s.big) return;
-  const path = [['home', 1], ['studio', this.cnt[0], 'shot'], ['rest', 1], ['reviews', this.cnt[1], 'story'], ['nearby', this.cnt[2], 'place'], ['reserve', 1]];
+step(d) {
+  const s = this.state, path = [['home', 1], ['studio', this.cnt[0], 'shot'], ['rest', 1], ['reviews', this.cnt[1], 'story'], ['nearby', this.cnt[2], 'place'], ['reserve', 1]];
   let t = path.findIndex((x) => x[0] === s.tab), i = (path[t][2] ? s[path[t][2]] : 0) + d;
-  if (i < 0 || i >= path[t][1]) { t += d; if (!path[t]) return; i = d > 0 ? 0 : path[t][1] - 1; }
-  this.setState({ tab: path[t][0], ...(path[t][2] ? { [path[t][2]]: i } : {}), ...(path[t][0] === 'reserve' && s.done ? this.fresh() : {}) });
+  if (i < 0 || i >= path[t][1]) { t += d; if (!path[t]) return null; i = d > 0 ? 0 : path[t][1] - 1; }
+  return { tab: path[t][0], i, ...(path[t][2] ? { [path[t][2]]: i } : {}) };
+}
+flow(d) {
+  const s = this.state, n = s.q || s.zoom || s.big ? null : this.step(d); if (!n) return; delete n.i;
+  this.setState({ ...n, ...(n.tab === 'reserve' && s.done ? this.fresh() : {}) });
 }
 /* listens on the page, so a swipe that starts on words, dots or the menu counts too; the outer 20 px belong to the phone's own Back gesture */
 gestures() {
@@ -151,12 +179,12 @@ gestures() {
   document.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' && e.button === 0) { from(e, e); if (z && z.card) z = null; } });
   document.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') end(e.clientX, e.clientY); });
 }
-/* a quiet hint on the first page: comes after 10 seconds, stays until the guest moves on, never returns after a swipe */
+/* a quiet hint on the first page: comes after 8 seconds, stays until the guest moves on, never returns after a swipe */
 learned() { this.knows = true; store('sessionStorage', 'cascade.swipe', 1); clearTimeout(this.nt); if (this.state.hint) this.setState({ hint: false }); }
 nudge() {
   clearTimeout(this.nt); if (this.state.hint) this.setState({ hint: false });
   if (this.state.tab !== 'home' || this.knows || store('sessionStorage', 'cascade.swipe') || !matchMedia('(pointer:coarse)').matches) return;
-  this.nt = setTimeout(() => { const s = this.state; if (s.q || s.ask) return this.nudge(); this.setState({ hint: true }); }, 10000);
+  this.nt = setTimeout(() => { const s = this.state; if (s.q || s.ask) return this.nudge(); this.setState({ hint: true }); }, 8000);
 }
 /* ---------- the layout keeper: after every change it measures the words, buttons and menus on the screen. When two of them come too close,
    it steps up one level (site.css, html[data-fit]): 1 = greeting on one row, 2 to 6 = smaller words, from 4 = no line under the title. ---------- */
@@ -205,7 +233,7 @@ route(first) {
 }
 fresh() { return { ci: '', co: '', step: 1, hold: null, posted: null, done: null, rec: null, back: false, dep: 0, q1: null, err: {}, note: '' }; }
 after() {
-  this.fit();
+  this.fit(); this.warm();
   const s = this.state, k = s.tab + s.step + (s.rec ? 'r' : '') + s.q;
   if (this.was !== undefined && this.was !== k && (s.tab === 'reserve' || s.q)) { const h = document.querySelector(s.q ? '.qs h2' : '.card h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } const c = document.querySelector('.card'); if (c) c.scrollTop = 0; }
   if (this.wasT !== undefined && this.wasT !== s.tab && !this.knows) this.nudge();
@@ -413,9 +441,14 @@ const HL = W ? { g: W.g, lang: W.lang, t: W.t, u: W.u, st: at({ fs: W.fs ?? f1, 
 const showT = !!W && !s.zoom && !(s.tab === 'studio' && s.shot > 0);
 const flip = (TABS.indexOf(s.tab) * 7 + s.story) % 2 === 0;
 /* two slots per tab, so one photo melts into the next */
-const SETS = { home: [[SUN], 0], studio: [SHOTS, s.shot], rest: [[REST], 0], reviews: [STORY.map((x) => x.p), s.story], nearby: [PLACES.map((x) => [...x.slice(0, 4), x[0]]), s.place], reserve: [[1, 2, 3, 4, 5].map((k) => RES[k]), Math.min(5, s.step) - 1] };
-const photos = TABS.flatMap((t) => { const [list, i] = SETS[t]; return [0, 1].flatMap((slot) => { const me = i % 2 === slot, x = list[me ? i : Math.max(0, i - 1)], on = me && t === s.tab; return [[0, 'ph desk'], [4, 'ph fone']].map(([k, cls]) => ({ cls: cls + (on ? ' on' : ''), src: this.pic(B + x[k] + X, on, k), alt: on ? x[1] : '', hide: on ? 'false' : 'true', style: 'object-position:' + x[2] + ';opacity:' + (on ? 1 : 0) })); }); });
+const narrow = matchMedia(NARROW).matches, SETS = { home: [[SUN], 0], studio: [SHOTS, s.shot], rest: [[REST], 0], reviews: [STORY.map((x) => x.p), s.story], nearby: [PLACES.map((x) => [...x.slice(0, 4), narrow ? x[0] + '-m' : x[0]]), s.place], reserve: [[1, 2, 3, 4, 5].map((k) => RES[k]), Math.min(5, s.step) - 1] };
+const photos = TABS.flatMap((t) => { const [list, i] = SETS[t], at = this.at[t] ||= { open: 0, 0: i, 1: i }; if (at[at.open] !== i) { at.open ^= 1; at[at.open] = i; } /* two frames take turns: the one that leaves keeps its photo while it fades */ return [0, 1].flatMap((slot) => { const x = list[at[slot]], on = at.open === slot && t === s.tab; return [[0, 'ph desk'], [4, 'ph fone']].flatMap(([k, cls]) => {
+  const src = B + x[k] + X, full = this.pic(src, on, this.phone === (k === 4)), soft = this.soft[src], look = (o) => 'object-position:' + x[2] + ';opacity:' + (o ? 1 : 0); cls += on ? ' on' : '';
+  return [{ cls: cls + ' lq', src: soft ? 'data:image/webp;base64,' + (TINY[x[k]] || TINY[x[0]]) : null, alt: '', hide: 'true', style: look(on && soft) }, { cls, src: full, alt: on ? x[1] : '', hide: on ? 'false' : 'true', style: look(on && full) }];
+}); }); });
 const go = {}, is = {}, cur = {}; this.cnt = [SHOTS.length, STORY.length, PLACES.length];
+const url = (t, i) => B + SETS[t][0][i][this.phone ? 4 : 0] + X;
+this.near = [1, -1].map((d) => this.step(d)).filter(Boolean).map((n) => url(n.tab, n.i)); if (s.tab === 'reserve') this.near.unshift(url('reserve', Math.min(4, s.step))); this.warms = TABS.map((t) => url(t, 0));
 TABS.forEach((t) => { go[t] = () => this.setState({ tab: t, q: false, zoom: false, big: false, shot: 0, story: 0, place: 0, ...(t === 'reserve' && s.done ? this.fresh() : {}) }); is[t] = s.tab === t; cur[t] = s.tab === t ? 'page' : 'false'; });
 const nt = TABS[Math.min(5, TABS.indexOf(s.tab) + 1)];
 const calIn = s.cal === 'ok', noCal = s.cal === 'fail', booked = (d) => this.isBooked(d), free = (a, b) => this.free(a, b), t0 = today();
