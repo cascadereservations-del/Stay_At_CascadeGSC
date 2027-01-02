@@ -4,8 +4,8 @@ do $p$
 declare v_def text; r record;
 begin
   for r in select * from (values
-    ('public.unit_status_at_v1(uuid,text,timestamptz)', $a$outings): the main door closes, the gate moves in 3 minutes (it opens, or an open gate closes: unit_gate_move), and the main door stays closed for 10 minutes or more.$a$, $b$outings): the main door closes, the gate opens in 90 seconds, and the main door stays closed for 10 minutes or more.$b$),
-    ('public.unit_status_at_v1(uuid,text,timestamptz)', $a$x.door = 'gate' and x.at between m.at and m.at + interval '3 minutes'$a$, $b$x.door = 'gate' and x.action = 'open' and x.at between m.at and m.at + interval '90 seconds'$b$),
+    ('public.unit_status_at_v1(uuid,text,timestamptz)', $a$outings): the main door closes, the gate opens in 3 minutes, or closes when it was open for 5 minutes or more (unit_gate_move; opened just before = somebody came in), and the main door stays closed for 10 minutes or more.$a$, $b$outings): the main door closes, the gate opens in 90 seconds, and the main door stays closed for 10 minutes or more.$b$),
+    ('public.unit_status_at_v1(uuid,text,timestamptz)', $a$x.door = 'gate' and x.at between m.at and m.at + interval '3 minutes' and (x.action = 'open' or not exists (select 1 from public.door_sensor_lines y where y.property_id = p_property_id and y.door = 'gate' and y.action = 'open' and y.at between m.at - interval '5 minutes' and m.at))$a$, $b$x.door = 'gate' and x.action = 'open' and x.at between m.at and m.at + interval '90 seconds'$b$),
     ('public.unit_status_at_v1(uuid,text,timestamptz)', $a$<= extract(epoch from o.a) + 300)$a$, $b$<= extract(epoch from o.a) + 120)$b$),
     ('public.unit_status_at_v1(uuid,text,timestamptz)', $a$-- A leaving through a gate that stays open has no gate line.$a$, $b$-- A leaving through a gate that was already open has no gate line.$b$)
   ) v(sig, old, new) loop

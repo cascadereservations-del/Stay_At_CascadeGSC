@@ -10,7 +10,7 @@
     "20270307000000_unit_gate_move.sql"
   ],
   "migration_sha256": {
-    "20270307000000_unit_gate_move.sql": "b56e377ab089eb2a068c1b8b9552d4f7da3787a5d35ffaf32fbd976b6bb99464"
+    "20270307000000_unit_gate_move.sql": "7c7afe32c9859a13759f9e95479b3f8127fc9fc200f30e4d380bb65e0f803273"
   },
   "backup": {
     "required": true,

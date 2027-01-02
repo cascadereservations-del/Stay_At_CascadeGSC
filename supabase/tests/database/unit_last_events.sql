@@ -1,6 +1,6 @@
 -- unit_last_events_20270306: the last guest event, rule and aircon command. MADE-UP property and values only. Inside begin/rollback.
 begin;
-select plan(44);
+select plan(46);
 insert into public.properties(id, name, is_active) values ('ee700000-0000-4000-8000-0000000000e1', 'Synthetic Last', true);
 create function pg_temp.pid() returns uuid language sql as $$ select 'ee700000-0000-4000-8000-0000000000e1'::uuid $$;
 create function pg_temp.ago(m numeric) returns bigint language sql as $$ select extract(epoch from now())::bigint - (m * 60)::bigint $$;
@@ -60,7 +60,7 @@ select is(pg_temp.l('guest'), pg_temp.ev(15, 'out'), 'a missed door opening: out
 -- 2b. unit_gate_move: an open gate that closes, 3 minutes, 5 minutes for the kitchen sensor
 delete from public.unit_history where property_id = pg_temp.pid(); delete from public.door_sensor_lines where property_id = pg_temp.pid();
 select pg_temp.hist('kit', 200, jsonb_build_object('e', pg_temp.ago(55.7)));
-select pg_temp.door('gate', 'open', 61), pg_temp.door('main', 'open', 60.5), pg_temp.door('main', 'close', 60), pg_temp.door('gate', 'close', 59.8);
+select pg_temp.door('gate', 'open', 110), pg_temp.door('main', 'open', 60.5), pg_temp.door('main', 'close', 60), pg_temp.door('gate', 'close', 59.8);
 select is(pg_temp.l('guest'), pg_temp.ev(60, 'out'), 'the gate was open and closes after the door: out. The kitchen sensor went off 4.3 minutes after the door');
 select pg_temp.hist('kit', 56, jsonb_build_object('e', pg_temp.ago(54.5)));
 select is(pg_temp.l('guest'), pg_temp.ev(600, 'arrived'), 'movement in the kitchen 5.5 minutes after the door: not out');
@@ -76,6 +76,11 @@ select is(pg_temp.l('guest'), pg_temp.ev(600, 'arrived'), 'the gate opens after 
 delete from public.door_sensor_lines where property_id = pg_temp.pid();
 select pg_temp.door('gate', 'open', 61), pg_temp.door('gate', 'close', 60.2), pg_temp.door('main', 'close', 60);
 select is(pg_temp.l('guest'), pg_temp.ev(600, 'arrived'), 'the gate closed before the door did: somebody came in, not a leaving');
+delete from public.door_sensor_lines where property_id = pg_temp.pid();
+select pg_temp.door('gate', 'open', 60.6), pg_temp.door('main', 'open', 60.1), pg_temp.door('main', 'close', 60), pg_temp.door('gate', 'close', 59.8);
+select is(pg_temp.l('guest'), pg_temp.ev(600, 'arrived'), 'the gate opened just before the door: somebody came in and shut the gate last, not a leaving');
+select pg_temp.door('main', 'open', 20);
+select is(pg_temp.l('guest'), pg_temp.ev(600, 'arrived'), 'and the next door opening is not a return');
 select pg_temp.door('main', 'close', 15), pg_temp.door('gate', 'open', 14.5); -- a leaving, so the reading is used
 select pg_temp.hist('kit', 1, '{"e": "word"}');
 select ok(not s ? 'last' and s->>'state' = 'occupied', 'a broken reading: no lines, the status stays') from (select public.unit_status_at_v1(pg_temp.pid(), 'owner', now()) s) x;
