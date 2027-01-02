@@ -76,6 +76,7 @@ select is(pg_temp.l('guest'), pg_temp.ev(600, 'arrived'), 'the gate opens after 
 delete from public.door_sensor_lines where property_id = pg_temp.pid();
 select pg_temp.door('gate', 'open', 61), pg_temp.door('gate', 'close', 60.2), pg_temp.door('main', 'close', 60);
 select is(pg_temp.l('guest'), pg_temp.ev(600, 'arrived'), 'the gate closed before the door did: somebody came in, not a leaving');
+select pg_temp.door('main', 'close', 15), pg_temp.door('gate', 'open', 14.5); -- a leaving, so the reading is used
 select pg_temp.hist('kit', 1, '{"e": "word"}');
 select ok(not s ? 'last' and s->>'state' = 'occupied', 'a broken reading: no lines, the status stays') from (select public.unit_status_at_v1(pg_temp.pid(), 'owner', now()) s) x;
 delete from public.unit_history where property_id = pg_temp.pid();
