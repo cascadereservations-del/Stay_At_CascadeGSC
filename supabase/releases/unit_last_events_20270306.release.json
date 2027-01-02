@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_last_events_20270306",
+  "phase": "backfill",
+  "source": {
+    "branch": "claude/unit-last-events-sql",
+    "commit": "2f73bb224692c66117f21eed2f60319e14ddf5d9"
+  },
+  "migrations": [
+    "20270306000000_unit_last_events.sql"
+  ],
+  "migration_sha256": {
+    "20270306000000_unit_last_events.sql": "7930332038b6caeb8e7442ace46602164aa8d3396696eabbb0fa311997ed937a"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270102T142536Z",
+    "verified_at": "2027-01-02T14:37:13.074Z",
+    "production_rule": "One function body gets one new key (last) for owner and admin. No table, row or grant changes.",
+    "notes": "Fresh backup of 2 January, 22:25 Manila time. Restore check passed."
+  },
+  "forward_verification": [
+    {
+      "name": "body_changed",
+      "query": "select position('unit_last_events' in pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure)) > 0",
+      "expect": true
+    },
+    {
+      "name": "grants",
+      "query": "select not has_function_privilege('authenticated','public.unit_status_at_v1(uuid,text,timestamptz)','execute') and not has_function_privilege('anon','public.unit_status_at_v1(uuid,text,timestamptz)','execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270306_unit_last_events.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. The app hides the three lines when the key is missing."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "Only one new key in unit_status_v1 for owner and admin. The old app does not read it."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite unit_last_events has not passed on a restored copy",
+    "the Opus review has not passed"
+  ]
+}
