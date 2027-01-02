@@ -15,10 +15,10 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270102T142536Z",
-    "verified_at": "2027-01-02T14:37:13.074Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270102T150613Z",
+    "verified_at": "2027-01-02T15:17:03.167Z",
     "production_rule": "One function body changes: which door and gate movements count as a leaving. No table, row or grant changes.",
-    "notes": "Fresh backup of 2 January, 22:25 Manila time. Restore check passed."
+    "notes": "Fresh backup of 2 January, 23:06 Manila time. Restore check passed."
   },
   "forward_verification": [
     {
