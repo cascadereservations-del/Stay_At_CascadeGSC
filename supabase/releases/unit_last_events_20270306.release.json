@@ -15,10 +15,10 @@
   "backup": {
     "required": true,
     "scope": "production",
-    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270101T093845Z/",
-    "verified_at": "2027-01-01T09:46:59.000Z",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270102T142536Z",
+    "verified_at": "2027-01-02T14:37:13.074Z",
     "production_rule": "One function body gets one new key (last) for owner and admin. No table, row or grant changes.",
-    "notes": "Stamp a fresh backup before apply: this restore point is the copy that the suites used."
+    "notes": "Fresh backup of 2 January, 22:25 Manila time. Restore check passed."
   },
   "forward_verification": [
     {
