@@ -5,6 +5,8 @@
 -- Inside begin/rollback. Dates count from today in Manila.
 begin;
 select plan(106);
+update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes'; -- a copy of the live database has the owner's choice
+delete from public.door_lock_codes; -- and the real lock list; the test ends with rollback
 
 -- 1. Shape and rights
 select ok((select bool_and(p.prosecdef and p.proconfig = array['search_path=""']) from pg_proc p where p.oid in (

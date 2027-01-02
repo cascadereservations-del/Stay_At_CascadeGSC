@@ -22,8 +22,9 @@ select ok(not has_function_privilege('authenticated', 'public.door_code_proposed
           and (select bool_and(not has_function_privilege(r, f, 'execute')) from unnest(array['authenticated', 'service_role', 'anon']) r,
                  unnest(array['public.door_code_ready_v1(uuid,text)', 'public.door_code_window_v1(uuid,text,timestamptz)', 'public.door_code_start_v1(uuid,text,timestamptz)',
                               'public.door_code_test_day_v1(uuid,text,date)']) f), 'the helpers are internal');
+update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes'; -- a copy of the live database has the owner's choice
 select is((select value from public.app_settings where key = 'door_codes'), '{"enabled": true, "lock_writes": false, "auto_send_direct": false}'::jsonb,
-          'the switches start with the lock untouched');
+          'the switches: on, the lock untouched, nothing sent by itself');
 select ok((select bool_and(public.door_code_weak_v1(c)) from unnest(array['0000', '1111', '1234', '4321', '0123', '98765', '777777', '12a4', null]) c)
           and not public.door_code_weak_v1('4821') and not public.door_code_weak_v1('2580'), 'weak: repeats and straight runs; 4821 and 2580 are fine');
 

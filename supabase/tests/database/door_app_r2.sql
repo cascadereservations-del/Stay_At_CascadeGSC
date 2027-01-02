@@ -12,7 +12,8 @@ insert into public.entry_points (entry_key, property_id, label) values ('zz_test
 update public.entry_settings set paused = false, staff_on = true where id;
 insert into public.entry_grants (user_id, entry_key, key_name) select ('ee600000-0000-4000-8000-0000000000a' || n)::uuid, 'zz_test_door', 'zz_key' from generate_series(1, 2) n;
 
-select ok((select api_roles = '{}' from public.entry_settings where id), 'api_roles is empty on release');
+select is((select column_default from information_schema.columns where table_schema = 'public' and table_name = 'entry_settings' and column_name = 'api_roles'), '''{}''::text[]', 'api_roles is empty unless the owner sets it');
+update public.entry_settings set api_roles = '{}' where id; -- a copy of the live database has the owner's choice
 select is(public.entry_unlock_gate_v1('ee600000-0000-4000-8000-0000000000a1', 'zz_test_door', gen_random_uuid(), 'lock') ->> 'reason', 'no_api', 'no role in the list: no lock');
 update public.entry_settings set api_roles = '{owner}' where id;
 select ok((public.entry_my_buttons_v1('ee600000-0000-4000-8000-0000000000a1') ->> 'api')::boolean and not (public.entry_my_buttons_v1('ee600000-0000-4000-8000-0000000000a2') ->> 'api')::boolean, 'api only for the listed role');
@@ -102,7 +103,7 @@ select pg_temp.rec(400, 'failed', 'passcode', '0000'); select pg_temp.rec(300, '
 select is((select string_agg(concat_ws(' ', x ->> 'door', x ->> 'action', x ->> 'method', x ->> 'who'), ', ' order by n)
    from jsonb_array_elements(public.staff_door_activity_v1(20) -> 'rows') with ordinality e(x, n)),
   'close auto, failed passcode, gate open, main close, main open passcode Zed, open app', 'sensor lines are the base; one lock record joins one line');
-delete from public.door_lock_records; select pg_temp.rec(550, 'open', 'key'); select pg_temp.rec(500, 'open', 'card', null, 7);
+delete from public.door_lock_records; select pg_temp.rec(550, 'open', 'key'); select pg_temp.rec(499, 'open', 'card', null, 7); -- not the gate's second: a tie is sorted by id
 select is((select string_agg(concat_ws(' ', x ->> 'door', x ->> 'action', x ->> 'method'), ', ' order by n)
    from jsonb_array_elements(public.staff_door_activity_v1(20) -> 'rows') with ordinality e(x, n)), 'open card, gate open, main close, main open key', 'up to 1 minute after the door: joined; later: its own line');
 
