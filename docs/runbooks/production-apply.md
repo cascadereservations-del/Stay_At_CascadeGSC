@@ -48,6 +48,12 @@ Restores the set into a throwaway, network-internal container, applies the contr
 migrations in timestamp order, asserts every `forward_verification` query, removes everything.
 Last line must be `cleanup leftovers ...: 0`.
 
+With pgTAP suites, give the copy the live rights first (the backup holds none), then add the suites to the command:
+```bash
+bash scripts/migrations/run-sql-on-host.sh scripts/recovery/p6/live-grants.sql | grep '^do ' > "$TEMP/live-grants.sql"
+CASCADE_REHEARSAL_PRE_SQL="$TEMP/live-grants.sql" bash scripts/recovery/p6/migration-rehearsal-on-host.sh "C:/Cascade-Backups/<set>" supabase/releases/<contract>.release.json supabase/tests/database/door_*.sql
+```
+
 ## 5. Pre-state check, then apply (1 min)
 
 ```bash

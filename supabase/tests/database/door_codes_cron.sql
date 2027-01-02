@@ -2,8 +2,9 @@
 begin;
 select plan(4);
 
-select ok(exists (select 1 from public.job_heartbeats where job_name = 'door-codes-5m' and expected_interval_seconds = 600 and ops_risk = false),
-  'the heartbeat row exists: 600 s, not ops-risk');
+select ok(exists (select 1 from public.job_heartbeats where job_name = 'door-codes-5m' and expected_interval_seconds = 600
+             and ops_risk = (select (value ->> 'lock_writes')::boolean from public.app_settings where key = 'door_codes')),
+  'the heartbeat row exists: 600 s, ops-risk only while the job writes the lock');
 
 create function public.test_door_codes_cron_contract() returns setof text language plpgsql as $t$
 begin

@@ -18,7 +18,7 @@
 # Usage: migration-rehearsal-on-host.sh <backup-set-dir> <release-contract-json> [pgtap-suite.sql ...]
 # Env:   CASCADE_SSH_HOST (default alfred), CASCADE_SSH_BIN, CASCADE_SUPABASE_PASSPHRASE_FILE
 #        CASCADE_REHEARSAL_PRE_SQL (optional local .sql file run on the copy after the shims and before the migrations: baseline grants a --no-acl restore lacks, so a strict read-back such as
-#        has_table_privilege('service_role', ...) can be rehearsed without weakening it; it never touches production)
+#        has_table_privilege('service_role', ...) can be rehearsed without weakening it; it never touches production). Make it with scripts/recovery/p6/live-grants.sql.
 #        REHEARSAL_TAP_LINES (optional; default 40): how many failure lines of a failing pgTAP suite are printed (a positive integer, else 40); "all" prints every not-ok, comment and psql error line
 set -euo pipefail
 
@@ -50,6 +50,7 @@ release_abs="$(cd "$(dirname "$RELEASE")" && pwd)/$(basename "$RELEASE")"
 mapfile -t MIGRATIONS < <(node -e 'const c=require(process.argv[1]);for(const m of c.migrations)process.stdout.write(m+"\n");' "$release_abs")
 [[ ${#MIGRATIONS[@]} -gt 0 ]] || { echo 'release contract lists no migrations' >&2; exit 2; }
 echo "migrations to rehearse: ${#MIGRATIONS[@]}, pgTAP suites: ${#TESTS[@]}"
+[[ ${#TESTS[@]} -eq 0 || -n "${CASCADE_REHEARSAL_PRE_SQL:-}" ]] || echo 'WARNING: no live rights on this copy, so tests of who may use what will fail (see scripts/recovery/p6/live-grants.sql)' >&2
 for t in "${TESTS[@]}"; do [[ -f "$t" ]] || { echo "missing test suite: $t" >&2; exit 2; }; done
 
 suffix="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"

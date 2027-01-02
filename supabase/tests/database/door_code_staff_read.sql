@@ -3,6 +3,7 @@
 -- that "now" and "next" do not depend on the hour (in since yesterday until the day after tomorrow; the next one arrives in three days).
 begin;
 select plan(82);
+update public.app_settings set value = value || '{"lock_writes": false}'::jsonb where key = 'door_codes'; -- a copy of the live database has the owner's choice
 
 -- 1. Shape and rights
 select ok((select p.prosecdef and p.proconfig = array['search_path=""'] and p.provolatile = 's' from pg_proc p where p.oid = 'public.staff_door_code_peek_v1(text)'::regprocedure),
