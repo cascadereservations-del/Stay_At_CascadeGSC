@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "release_id": "unit_gate_move_20270307",
+  "phase": "backfill",
+  "source": {
+    "branch": "claude/unit-gate-move-sql",
+    "commit": "41425e3d98be63d1a4dbc58bd244e7d5e73b4986"
+  },
+  "migrations": [
+    "20270307000000_unit_gate_move.sql"
+  ],
+  "migration_sha256": {
+    "20270307000000_unit_gate_move.sql": "7c7afe32c9859a13759f9e95479b3f8127fc9fc200f30e4d380bb65e0f803273"
+  },
+  "backup": {
+    "required": true,
+    "scope": "production",
+    "restore_point": "C:/Cascade-Backups/cascade-supabase-20270102T150613Z",
+    "verified_at": "2027-01-02T15:17:03.167Z",
+    "production_rule": "One function body changes: which door and gate movements count as a leaving. No table, row or grant changes.",
+    "notes": "Fresh backup of 2 January, 23:06 Manila time. Restore check passed."
+  },
+  "forward_verification": [
+    {
+      "name": "body_changed",
+      "query": "select position('unit_gate_move' in d) > 0 and position('90 seconds' in d) = 0 and position('o.a) + 300)' in d) > 0 from pg_get_functiondef('public.unit_status_at_v1(uuid,text,timestamptz)'::regprocedure) d",
+      "expect": true
+    },
+    {
+      "name": "grants",
+      "query": "select not has_function_privilege('authenticated','public.unit_status_at_v1(uuid,text,timestamptz)','execute') and not has_function_privilege('anon','public.unit_status_at_v1(uuid,text,timestamptz)','execute')",
+      "expect": true
+    }
+  ],
+  "rollback": {
+    "strategy": "compensating",
+    "safe_until": "any time",
+    "steps": [
+      {
+        "name": "undo",
+        "action": "run supabase/rollbacks/20270307_unit_gate_move.sql with run-sql-on-host.sh"
+      }
+    ]
+  },
+  "feature_flags": [
+    {
+      "name": "no_flag",
+      "required_state": "None. Both app versions read the same key."
+    }
+  ],
+  "compatibility": {
+    "mode": "additive",
+    "old_reader": true,
+    "old_writer": true,
+    "verified": true,
+    "evidence": "The key last keeps its form. Only the value of guest can differ."
+  },
+  "approvals": {
+    "production_required": true,
+    "owner_mfa_required": false,
+    "automatic_deployment_authorized": false
+  },
+  "stop_conditions": [
+    "the migration raises 55000",
+    "any forward verification query returns anything other than its expected value",
+    "the restore point is older than one hour",
+    "the pgTAP suite unit_last_events has not passed on a restored copy",
+    "the Opus review has not passed"
+  ]
+}
