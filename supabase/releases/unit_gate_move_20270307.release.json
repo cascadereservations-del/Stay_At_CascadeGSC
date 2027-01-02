@@ -4,7 +4,7 @@
   "phase": "backfill",
   "source": {
     "branch": "claude/unit-gate-move-sql",
-    "commit": "2f73bb224692c66117f21eed2f60319e14ddf5d9"
+    "commit": "350081eb6eddbb31d3c311115aa2a3f04f034bb4"
   },
   "migrations": [
     "20270307000000_unit_gate_move.sql"
